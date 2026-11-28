@@ -56,12 +56,22 @@ build exits `4` immediately and reports the holder's pid.
 
 ### Incremental fast path
 
-Unchanged files (same FNV-1a hash, size, and mtime) carry their symbols and
-edges from the previous database. A carried file is re-extracted when:
+Unchanged files (same FNV-1a hash, size, and mtime) carry their rows from the
+previous database **with their ids**, so carried call edges stay valid without
+re-extracting their sources.
 
-- a newly added or renamed symbol matches one of its unresolved call sites;
-- a file it imports changed; or
-- the grammar, signature, or metrics version changed.
+A changed file is re-extracted and its resolved interface — symbols,
+inheritance, class-field types, module exports, star re-exports — is compared
+with the previous index:
+
+- an identical interface (a body-only edit) touches no other file;
+- a different interface propagates to structural dependents (subclasses, field
+  holders, barrel importers) and one hop of inbound callers, bounded to eight
+  rounds before the build falls back to a full rebuild.
+
+A carried file is also re-extracted when a newly added or renamed symbol matches
+one of its unresolved call sites, or when the grammar, signature, or metrics
+version changed.
 
 The build prints `carried=N` and a per-phase wall-time breakdown. `--force`
 skips the fast path and re-extracts everything.
