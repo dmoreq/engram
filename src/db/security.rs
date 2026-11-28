@@ -187,6 +187,129 @@ fn tracked_detail() -> String {
         .to_string()
 }
 
+/// The exact schema a cloned `index.db` must show before the delta writer may
+/// mutate it. Every deviation — wrong version, any trigger or view, one extra
+/// or missing table or index, any object the binary does not own — answers
+/// `false`, and the caller falls back to a fresh full build instead of
+/// mutating repository-controlled bytes it does not fully understand.
+pub(crate) fn validate_delta_source(conn: &Connection) -> bool {
+    let version: i32 = match conn.query_row("PRAGMA user_version", [], |r| r.get(0)) {
+        Ok(v) => v,
+        Err(_) => return false,
+    };
+    if version != SCHEMA_VERSION {
+        return false;
+    }
+    let extras: i64 = match conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('trigger', 'view')",
+        [],
+        |r| r.get(0),
+    ) {
+        Ok(n) => n,
+        Err(_) => return false,
+    };
+    if extras != 0 {
+        return false;
+    }
+    let Ok(mut stmt) =
+        conn.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')")
+    else {
+        return false;
+    };
+    let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+        Ok(rows) => rows,
+        Err(_) => return false,
+    };
+    let mut tables = HashSet::new();
+    let mut indexes = HashSet::new();
+    for row in rows.flatten() {
+        match row.0.as_str() {
+            "table" => tables.insert(row.1),
+            "index" => indexes.insert(row.1),
+            _ => return false,
+        };
+    }
+    tables == DELTA_TABLES.iter().map(|s| (*s).to_string()).collect()
+        && indexes == DELTA_INDEXES.iter().map(|s| (*s).to_string()).collect()
+}
+
+/// The 14 tables of schema v12: 9 content tables plus the FTS5 virtual table
+/// and its 5 shadow tables.
+const DELTA_TABLES: &[&str] = &[
+    "meta",
+    "files",
+    "symbols",
+    "class_fields",
+    "edges",
+    "unresolved_calls",
+    "module_exports",
+    "module_stars",
+    "symbols_fts",
+    "symbols_fts_config",
+    "symbols_fts_content",
+    "symbols_fts_data",
+    "symbols_fts_docsize",
+    "symbols_fts_idx",
+];
+
+/// The 15 indexes of schema v12: the declared secondary indexes plus the two
+/// implicit UNIQUE indexes on `files` and `meta`.
+const DELTA_INDEXES: &[&str] = &[
+    "edges_dst_cover",
+    "edges_src",
+    "symbols_is_test",
+    "symbols_file",
+    "symbols_file_path",
+    "symbols_qualname",
+    "unresolved_calls_file_kind_line",
+    "unresolved_calls_kind",
+    "symbols_name",
+    "class_fields_file",
+    "class_fields_class",
+    "module_exports_file",
+    "module_stars_file",
+    "sqlite_autoindex_files_1",
+    "sqlite_autoindex_meta_1",
+];
+
+pub(crate) fn validate_clone_gate(
+    root: &Path,
+    dir: &Path,
+    index_db: &Path,
+    lock: &crate::db::BuildLock,
+) -> Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(dir_meta) = fs::symlink_metadata(dir) else {
+        return Ok(false);
+    };
+    if dir_meta.uid() != lock.uid()? || dir_meta.mode() & 0o002 != 0 {
+        return Ok(false);
+    }
+    let Ok(db_meta) = fs::symlink_metadata(index_db) else {
+        return Ok(false);
+    };
+    if link_count(&db_meta) != 1 {
+        return Ok(false);
+    }
+    let source = match open_readonly_hardened(index_db) {
+        Ok(source) => source,
+        Err(_) => return Ok(false),
+    };
+    let ok = validate_delta_source(&source) && reject_tracked_eg_dir(root).is_ok();
+    drop(source);
+    Ok(ok)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn validate_clone_gate(
+    _root: &Path,
+    _dir: &Path,
+    _index_db: &Path,
+    _lock: &BuildLock,
+) -> Result<bool> {
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,12 +1,7 @@
-//! rusqlite layer: schema lifecycle, meta manifest, build lock (flock),
-//! build inserts under one caller-owned transaction (Amendment 11b; 500-row
-//! prepared batches), and the full-atomic-replacement build policy.
-//!
-//! Build semantics (spec, single rule): `eg build` always produces a full
-//! atomic replacement — extract into `.engram/index.db.new` (fresh schema), close,
-//! then rename(2) onto `index.db`. A concurrent reader sees the old or the new
-//! DB, never a missing one. There is no delete step; orphan sidecars are
-//! cleaned at build start and by `doctor`.
+//! rusqlite layer: schema lifecycle, meta manifest, build lock (flock), the
+//! caller-owned build transaction, and the atomic-replacement build policy:
+//! `eg build` extracts into `.engram/index.db.new`, then rename(2)s it onto
+//! `index.db`. Readers see the old or the new DB, never a missing one.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -35,13 +30,11 @@ fn unsafe_lock(path: &Path) -> EgError {
     EgError::Internal(format!("refusing unsafe build lock: {}", path.display()))
 }
 
-/// Create or validate a directory, refusing a symlinked path. A symlink can
-/// redirect every later write outside the intended root. `recursive` creates
-/// missing parents (the global store may nest under `$HOME/.engram`); the
-/// repo-local `.engram` must not. Creation race (two first-time writers, e.g.
-/// concurrent mem writes — memory takes no build lock): the loser's create
-/// reports AlreadyExists and re-validates the winner's directory. The single
-/// implementation shared by the local and global `.engram` sides.
+/// Create or validate a directory, refusing a symlinked path (a symlink can
+/// redirect every later write outside the confinement root). `recursive`
+/// creates missing parents for the global store; the repo-local `.engram`
+/// must not nest. A creation race (two first-time writers) re-validates the
+/// winner's directory. Shared by the local and global `.engram` sides.
 pub(crate) fn ensure_dir_validated(path: &Path, label: &str, recursive: bool) -> Result<()> {
     reject_symlink(path, label)?;
     match fs::symlink_metadata(path) {
@@ -82,11 +75,10 @@ fn unexpected_gitignore(marker: &Path) -> EgError {
     ))
 }
 
-/// Write the tool-owned `.engram/.gitignore` (`*`) on first build: the whole
+/// Write the tool-owned `.engram/.gitignore` (`*`) on first build so the
 /// directory disappears from `git status` without touching the repo's own
-/// .gitignore (allowed write path per invariant 3's constant list).
-/// Fail-closed: a symlink, non-regular file (FIFO/device — rejected before
-/// any open), over-cap file, or wrong content is an error, never kept silent.
+/// .gitignore. Fail-closed: a symlink, non-regular file (FIFO/device —
+/// rejected before any open), over-cap file, or wrong content is an error.
 pub fn ensure_eg_gitignore(root: &Path) -> Result<()> {
     let dir = ensure_eg_dir(root)?;
     let marker = dir.join(".gitignore");
@@ -108,11 +100,10 @@ pub fn ensure_eg_gitignore(root: &Path) -> Result<()> {
     }
 }
 
-/// Publish a missing marker atomically: write a private temp file, then
-/// hard-link it into place. A concurrent creator either loses the link (and
-/// validates the complete marker) or wins; no reader can observe a
-/// half-written marker (the create-then-write race). Fail-closed: a symlink,
-/// non-regular file, or wrong content is an error, never kept silent.
+/// Publish a missing marker atomically: private temp file, then hard-link.
+/// A concurrent loser validates the complete marker; no reader can observe a
+/// half-written marker. Fail-closed on symlinks, non-regular files, and
+/// wrong content.
 fn publish_gitignore_marker(dir: &Path, marker: &Path) -> Result<()> {
     let tmp = dir.join(format!(".gitignore.{}.tmp", std::process::id()));
     let write = fs::OpenOptions::new()
@@ -154,19 +145,18 @@ fn publish_gitignore_marker(dir: &Path, marker: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn link_count(meta: &fs::Metadata) -> u64 {
+pub(crate) fn link_count(meta: &fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     meta.nlink()
 }
 
 #[cfg(not(unix))]
-fn link_count(_: &fs::Metadata) -> u64 {
+pub(crate) fn link_count(_: &fs::Metadata) -> u64 {
     1
 }
 
-/// Exclusive flock over `.engram/build.lock` for the whole build (CUJ6). This is
-/// the only build lock: one POSIX flock identity for builds and (via the same
-/// acquire) for `doctor --invalidate`.
+/// Exclusive flock over `.engram/build.lock` for the whole build: one POSIX
+/// flock identity for builds and (via the same acquire) `doctor --invalidate`.
 pub struct BuildLock {
     file: File,
 }
@@ -193,7 +183,7 @@ impl BuildLock {
             Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
         }
         // Orphan sidecar cleanup AFTER the lock is held: deleting index.db.new
-        // while another build is writing it would destroy its in-progress work.
+        // under a running build would destroy its in-progress work.
         let new = db_new_path(root);
         if new.exists() {
             let _ = fs::remove_file(&new);
@@ -205,8 +195,7 @@ impl BuildLock {
     }
 }
 
-/// Open (or create) the lock file, rejecting symlinks and hard-linked files
-/// before and after the open.
+/// Open (or create) the lock file, rejecting symlinks and hard links.
 fn open_lock_file(lock_path: &Path) -> Result<fs::File> {
     reject_symlink(lock_path, "build lock")?;
     let file = match fs::symlink_metadata(lock_path) {
@@ -245,16 +234,19 @@ fn open_lock_file(lock_path: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-/// First line's leading integer of the lock file, when it parses.
-fn read_lock_pid(lock_path: &Path) -> Option<u32> {
-    fs::read_to_string(lock_path)
-        .ok()?
-        .lines()
-        .next()?
-        .split_whitespace()
-        .next()?
-        .parse::<u32>()
-        .ok()
+impl BuildLock {
+    /// Owner uid of the lock file, so the delta-clone gate can prove the
+    /// confinement directory belongs to the same account that holds the lock.
+    #[cfg(unix)]
+    pub(crate) fn uid(&self) -> Result<u32> {
+        use std::os::unix::fs::MetadataExt;
+        Ok(self.file.metadata()?.uid())
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn uid(&self) -> Result<u32> {
+        Ok(0)
+    }
 }
 
 impl Drop for BuildLock {
@@ -263,9 +255,9 @@ impl Drop for BuildLock {
     }
 }
 
-/// Fresh DB at `.engram/index.db.new` with tables, FTS, and user_version stamped.
-/// Secondary indexes are created later by `create_secondary_indexes` (after
-/// the bulk insert) so each index is sorted once instead of maintained per row.
+/// Fresh DB at `.engram/index.db.new` with tables, FTS, and user_version
+/// stamped; secondary indexes are created after the bulk insert so each index
+/// is sorted once instead of maintained per row.
 pub fn create_fresh(root: &Path) -> Result<Connection> {
     reject_tracked_eg_dir(root)?;
     ensure_eg_gitignore(root)?;
@@ -274,9 +266,8 @@ pub fn create_fresh(root: &Path) -> Result<Connection> {
     reject_symlink(&path, "index.db.new")?;
     let conn = Connection::open(&path)?;
     // Build-only pragmas (A2): `.new` is disposable until publish_new_index
-    // renames it, so this connection drops the rollback journal (no double
-    // writes) and per-commit fsyncs. publish_new_index fsyncs the finished file
-    // before the atomic rename, so the published index is durable.
+    // renames it, so this connection drops the rollback journal and per-commit
+    // fsyncs; publish_new_index fsyncs the finished file before the rename.
     conn.execute_batch(
         "PRAGMA journal_mode = OFF;
          PRAGMA synchronous = OFF;
@@ -288,13 +279,6 @@ pub fn create_fresh(root: &Path) -> Result<Connection> {
     // and this pragma_update stamps the compiled SCHEMA_VERSION.
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(conn)
-}
-
-/// Create the secondary indexes after every bulk insert. The final schema is
-/// identical to the historical schema.sql layout; only the creation order moves.
-pub fn create_secondary_indexes(conn: &Connection) -> Result<()> {
-    conn.execute_batch(include_str!("../schema/indexes.sql"))?;
-    Ok(())
 }
 
 /// Fsync the finished `.new` index and atomically publish it onto `index.db`.
@@ -320,8 +304,69 @@ pub fn publish_new_index(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Unlink a disposable in-progress index. Used when a delta is rolled back
-/// because a carried row lost its destination; the published index is intact.
+/// Open a copy-on-write clone of the published index for the delta writer.
+///
+/// Every gate here is fail-safe, not fail-hard: anything that is not a
+/// provably clean, same-owner, unlinked, v12 database answers `Ok(None)` and
+/// the caller rebuilds in full. The hard provenance checks still abort, but
+/// they ran before the lock was acquired too. `lock` proves the caller holds
+/// the build lock: the clone is mutated under the same serialization.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_delta_clone(
+    root: &Path,
+    lock: &BuildLock,
+    delta_files: usize,
+    total_files: usize,
+) -> Result<Option<Connection>> {
+    let dir = eg_dir(root);
+    let index_db = db_path(root);
+    let index_db_new = db_new_path(root);
+    // Ratio gate: replacing more than a quarter of the corpus through row-level
+    // updates costs more than a fresh replacement database.
+    if total_files == 0 || delta_files * 4 > total_files || !index_db.exists() {
+        return Ok(None);
+    }
+    // Safe fallback triggers: wrong owner, world-writable directory, a
+    // hard-linked index (a clone would fork someone else's bytes), or a schema
+    // the binary does not fully own.
+    if !validate_clone_gate(root, &dir, &index_db, lock)? {
+        return Ok(None);
+    }
+    // Copy-on-write clone: APFS/Btrfs/XFS make this a reflink, near O(1).
+    // Every failure is fail-safe: drop the clone, answer None, rebuild in full.
+    let discard = || {
+        let _ = fs::remove_file(&index_db_new);
+        Ok::<_, EgError>(None)
+    };
+    if let Err(copy_err) = fs::copy(&index_db, &index_db_new) {
+        if matches!(
+            copy_err.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+        ) {
+            return discard();
+        }
+        return Err(copy_err.into());
+    }
+    let conn = match Connection::open_with_flags(&index_db_new, OpenFlags::SQLITE_OPEN_READ_WRITE) {
+        Ok(conn) => conn,
+        Err(_) => return discard(),
+    };
+    // Build-speed pragmas are safe on a disposable clone: the published index
+    // is untouched, and the rename below publishes only a committed file.
+    let setup = "PRAGMA foreign_keys = ON;
+         PRAGMA journal_mode = OFF;
+         PRAGMA synchronous = OFF;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -32768;";
+    if harden_connection(&conn).is_err() || conn.execute_batch(setup).is_err() {
+        drop(conn);
+        return discard();
+    }
+    Ok(Some(conn))
+}
+
+/// Unlink a disposable in-progress index after a delta rollback; the
+/// published index stays intact.
 pub(crate) fn discard_new_index(root: &Path) -> Result<()> {
     let new = db_new_path(root);
     match fs::symlink_metadata(&new) {
@@ -338,31 +383,16 @@ pub(crate) fn discard_new_index(root: &Path) -> Result<()> {
     }
 }
 
-/// Escape LIKE metacharacters so a ref containing `%` or `_` cannot match an
-/// arbitrary path and report itself verified. Pair with `ESCAPE '\'` on every
-/// LIKE term built from caller-controlled text.
-pub(crate) fn like_escape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 2);
-    for ch in raw.chars() {
-        if matches!(ch, '%' | '_' | '\\') {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 #[cfg(test)]
 pub(crate) mod test_support {
     //! Filesystem mutation helpers for db tests: every fs write performed by
-    //! the db test modules is defined here, lexically inside `db.rs`, keeping
-    //! the write-confinement invariant intact.
+    //! the db test modules is defined here, lexically inside `db.rs`.
 
     use std::fs;
     use std::path::{Path, PathBuf};
 
     /// Fresh throwaway test root (`eg-{name}-{pid}`), wiped from any previous
-    /// run; shared by journal, doctor, and walk tests via `crate::db::temp_root`.
+    /// run; shared by journal, doctor, and walk tests.
     pub(crate) fn temp_root(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("eg-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -385,15 +415,12 @@ pub(crate) mod test_support {
         fs::rename(from, to)
     }
 
-    /// Unlink one fixture file (test-only; keeps the write primitive in `db.rs`).
+    /// Unlink one fixture file (test-only write primitive).
     pub(crate) fn unlink_fixture(path: impl AsRef<Path>) -> std::io::Result<()> {
         fs::remove_file(path)
     }
 
-    /// A git command for fixture repositories with every `GIT_*` variable
-    /// stripped: a hook environment (`GIT_DIR` exported by `git push`) would
-    /// otherwise redirect the fixture's git operations into the shared
-    /// checkout's index.
+    /// A git command for fixtures with every `GIT_*` variable stripped.
     pub(crate) fn stripped_git() -> std::process::Command {
         let mut command = std::process::Command::new("git");
         for key in std::env::vars().map(|(k, _)| k).collect::<Vec<_>>() {
@@ -408,8 +435,7 @@ pub(crate) mod test_support {
         fs::create_dir_all(path)
     }
 
-    /// Symlink fixture for liveness tests (`link` -> `target`). Unix-only;
-    /// journal paths are POSIX filesystem identities.
+    /// Symlink fixture for liveness tests (`link` -> `target`); Unix-only.
     #[cfg(unix)]
     pub(crate) fn make_symlink(
         target: impl AsRef<Path>,
@@ -426,6 +452,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 pub(crate) use test_support::temp_root;
 
+mod delta;
 mod inserts;
 mod memory_fts;
 #[cfg(test)]
@@ -453,6 +480,7 @@ pub use open::{
 };
 pub(crate) use open::{harden_connection, open_readonly_hardened}; // harden_connection: attach path
 
+pub(crate) use delta::{apply_delta, DeltaOutcome, DeltaPayload};
 pub(crate) use inserts::*;
 pub(crate) use memory_fts::*;
 pub(crate) use memory_query::*;

@@ -2,23 +2,30 @@
 //! meta counts/identity/universe, and the resolved-index swap.
 
 use super::*;
+use meta::*;
 
 /// Written totals plus the DB phase wall time, or the signal that the caller
 /// must rebuild in full (a carried row lost its destination, or the delta
 /// writer's clone gate refused).
 pub(super) enum WriteOutcome {
-    Committed(MetaTotals, f64),
+    Committed(MetaTotals, f64, &'static str),
     NeedsFullRebuild,
 }
 
 /// Write the new index, publish it atomically, and report its SQL totals.
+/// Small deltas mutate a copy-on-write clone in place; everything else
+/// replaces the database wholesale.
 pub(super) fn write_index(
     prep: &BuildPrep,
     rows: &[crate::db::FilesRow],
     planned: &PlannedBuild,
     source_rev: &str,
+    lock: &crate::db::BuildLock,
 ) -> Result<WriteOutcome> {
     let t0 = Instant::now();
+    if let Some(outcome) = write_delta_clone(prep, rows, planned, source_rev, lock, t0)? {
+        return Ok(outcome);
+    }
     let conn = crate::db::create_fresh(&prep.root)?;
     // ATTACH before BEGIN: the carry-forward pass reads the previous database,
     // and a DETACH inside a write transaction that read it is refused.
@@ -43,7 +50,143 @@ pub(super) fn write_index(
     conn.close()
         .map_err(|(_, e)| crate::error::EgError::from(e))?;
     crate::db::publish_new_index(&prep.root)?;
-    Ok(WriteOutcome::Committed(totals, t0.elapsed().as_secs_f64()))
+    Ok(WriteOutcome::Committed(
+        totals,
+        t0.elapsed().as_secs_f64(),
+        "full",
+    ))
+}
+
+/// One delta write: `None` = the clone was refused, fall back to the fresh
+/// path; `Some(outcome)` = the write is done either way.
+fn write_delta_clone(
+    prep: &BuildPrep,
+    rows: &[crate::db::FilesRow],
+    planned: &PlannedBuild,
+    source_rev: &str,
+    lock: &crate::db::BuildLock,
+    started: Instant,
+) -> Result<Option<WriteOutcome>> {
+    if prep.opts.force {
+        // `--force` re-extracts everything; a clone would carry stale rows.
+        return Ok(None);
+    }
+    let Some(conn) = crate::db::open_delta_clone(
+        &prep.root,
+        lock,
+        prep.cls.fresh.len(),
+        prep.stats.files.len(),
+    )?
+    else {
+        return Ok(None);
+    };
+    let payload = delta_payload(prep, rows, planned);
+    match crate::db::apply_delta(&conn, &payload) {
+        Ok(crate::db::DeltaOutcome::Applied) => {}
+        Ok(crate::db::DeltaOutcome::NeedsFullRebuild) => {
+            drop(conn);
+            crate::db::discard_new_index(&prep.root)?;
+            return Ok(Some(WriteOutcome::NeedsFullRebuild));
+        }
+        Err(err) => {
+            drop(conn);
+            crate::db::discard_new_index(&prep.root)?;
+            return Err(err);
+        }
+    }
+    // The clone already carries the secondary indexes (they came with the
+    // published database); re-running CREATE INDEX would fail on the name.
+    let totals = write_meta_counts(&conn, source_rev)?;
+    write_meta_universe(&conn)?;
+    conn.execute_batch("COMMIT")?;
+    conn.close()
+        .map_err(|(_, e)| crate::error::EgError::from(e))?;
+    crate::db::publish_new_index(&prep.root)?;
+    Ok(Some(WriteOutcome::Committed(
+        totals,
+        started.elapsed().as_secs_f64(),
+        "delta",
+    )))
+}
+
+/// Map the planned build onto the delta writer's payload: every id concrete,
+/// every child row pre-mapped, so the writer only executes SQL. Allocation
+/// mirrors the full path: preserved id when one matched, otherwise a fresh id
+/// above the previous maximum.
+fn delta_payload<'a>(
+    prep: &'a BuildPrep,
+    rows: &'a [crate::db::FilesRow],
+    planned: &'a PlannedBuild,
+) -> crate::db::DeltaPayload<'a> {
+    let resolution = &planned.resolution;
+    let mut next_file_id = prep.max_old_file_id + 1;
+    let file_ids: Vec<i64> = rows
+        .iter()
+        .map(|row| match planned.preserved.files.get(&row.rel) {
+            Some(kept) => *kept,
+            None => {
+                let allocated = next_file_id;
+                next_file_id += 1;
+                allocated
+            }
+        })
+        .collect();
+    let mut next_sym_id = prep.max_old_sym_id + 1;
+    let mut fresh_pos: Vec<Option<usize>> = Vec::with_capacity(resolution.symbols.len());
+    let mut fresh_symbols: Vec<(&crate::extract::NewSymbol, i64)> = Vec::new();
+    for (i, (sym, existing)) in resolution
+        .symbols
+        .iter()
+        .zip(&resolution.existing_ids)
+        .enumerate()
+    {
+        if existing.is_some() {
+            fresh_pos.push(None);
+            continue;
+        }
+        fresh_pos.push(Some(fresh_symbols.len()));
+        let id = planned
+            .preserved
+            .symbols
+            .get(i)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| {
+                let allocated = next_sym_id;
+                next_sym_id += 1;
+                allocated
+            });
+        fresh_symbols.push((sym, id));
+    }
+    let fresh_sym_ids: Vec<i64> = fresh_symbols.iter().map(|(_, id)| *id).collect();
+    let fresh_paths: Vec<String> = rows.iter().map(|r| r.rel.clone()).collect();
+    let edge_rows = edge_rows_for(resolution, &fresh_pos, &fresh_sym_ids);
+    let module_exports: Vec<(usize, String, String, i64)> = resolution
+        .module_exports
+        .iter()
+        .filter_map(|e| {
+            let target_id =
+                resolve_sym_id(e.target_sym_idx, &fresh_pos, &fresh_sym_ids, resolution)?;
+            Some((
+                e.file_idx,
+                e.module_qualname.clone(),
+                e.exported_name.clone(),
+                target_id,
+            ))
+        })
+        .collect();
+    crate::db::DeltaPayload {
+        deleted_rels: prep.deleted_paths(),
+        rows,
+        file_ids,
+        mtime_updates: &prep.cls.mtime_updates,
+        resolution,
+        fresh_symbols,
+        fresh_paths,
+        edges: edge_rows,
+        module_exports,
+        module_stars: &resolution.module_stars,
+    }
 }
 
 /// Insert every row of the new index inside the caller's transaction. Returns
@@ -199,155 +342,6 @@ fn edge_rows_for<'a>(
 
 pub(super) fn write_fts_indexes(conn: &rusqlite::Connection) -> Result<()> {
     crate::db::populate_symbols_fts(conn)
-}
-
-/// Authoritative SQL totals for the meta manifest, one scan per table (A3).
-struct MetaCounts {
-    sym_total: i64,
-    edge_total: i64,
-    calls_total: i64,
-    imports_total: i64,
-    inherits_total: i64,
-    file_total: i64,
-    perr_total: i64,
-    unres_total: i64,
-}
-
-pub(super) fn write_meta_counts(
-    conn: &rusqlite::Connection,
-    source_rev: &str,
-) -> Result<MetaTotals> {
-    use crate::db::meta_keys;
-    // Meta manifest; counts are authoritative SQL totals over the whole index.
-    // Keys come from `db::meta_keys`, the same vocabulary the pre-counter
-    // fallback registers in `db::meta_counters`.
-    write_meta_identity(conn, source_rev)?;
-    let c = meta_counts(conn)?;
-    for (key, n) in [
-        (meta_keys::FILE_COUNT, c.file_total),
-        (meta_keys::SYMBOL_COUNT, c.sym_total),
-        (meta_keys::EDGE_COUNT, c.edge_total),
-        (meta_keys::PARSE_ERROR_COUNT, c.perr_total),
-        (meta_keys::EDGE_CALLS, c.calls_total),
-        (meta_keys::EDGE_IMPORTS, c.imports_total),
-        (meta_keys::EDGE_INHERITS, c.inherits_total),
-        (meta_keys::UNRESOLVED_CALLEE_COUNT, c.unres_total),
-    ] {
-        crate::db::set_meta(conn, key, &n.to_string())?;
-    }
-    // Authoritative totals for the stats line.
-    Ok(MetaTotals {
-        sym_total: c.sym_total,
-        edge_total: c.edge_total,
-        perr_total: c.perr_total,
-        unres_total: c.unres_total,
-    })
-}
-
-/// Identity and provenance meta: grammar/signature/metrics versions, build
-/// time, and the source revision captured before the build transaction opened.
-fn write_meta_identity(conn: &rusqlite::Connection, source_rev: &str) -> Result<()> {
-    // Millisecond precision keeps consecutive sub-second rebuilds from
-    // colliding on the same epoch value.
-    let built_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis().to_string())
-        .unwrap_or_else(|_| "0".into());
-    for (key, value) in [
-        (
-            crate::db::meta_keys::ENGRAM_VERSION,
-            env!("CARGO_PKG_VERSION"),
-        ),
-        (
-            crate::db::meta_keys::GRAMMAR_VERSION,
-            crate::db::GRAMMAR_VERSION,
-        ),
-        (
-            crate::db::meta_keys::SIGNATURE_VERSION,
-            crate::db::SIGNATURE_VERSION,
-        ),
-        (
-            crate::db::meta_keys::METRICS_VERSION,
-            crate::db::METRICS_VERSION,
-        ),
-        (crate::db::meta_keys::BUILT_AT, built_at.as_str()),
-        (crate::db::meta_keys::SOURCE_REV, source_rev),
-    ] {
-        crate::db::set_meta(conn, key, value)?;
-    }
-    Ok(())
-}
-
-/// One scan per table instead of one query per count (A3).
-fn meta_counts(conn: &rusqlite::Connection) -> Result<MetaCounts> {
-    let sym_total: i64 = conn.query_row("SELECT COUNT(*) FROM symbols", [], |r| r.get(0))?;
-    let (edge_total, calls_total, imports_total, inherits_total) = conn.query_row(
-        &format!(
-            "SELECT COUNT(*),
-            COALESCE(SUM(kind = '{}'), 0),
-            COALESCE(SUM(kind = '{}'), 0),
-            COALESCE(SUM(kind = '{}'), 0)
-     FROM edges",
-            crate::extract::EdgeKind::Calls.as_str(),
-            crate::extract::EdgeKind::Imports.as_str(),
-            crate::extract::EdgeKind::Inherits.as_str()
-        ),
-        [],
-        crate::db::ints4,
-    )?;
-    let (file_total, perr_total, unres_total) = conn.query_row(
-        "SELECT COUNT(*),
-            COALESCE(SUM(parse_status != 'ok'), 0),
-            COALESCE(SUM(unresolved), 0)
-     FROM files",
-        [],
-        crate::db::ints3,
-    )?;
-    Ok(MetaCounts {
-        sym_total,
-        edge_total,
-        calls_total,
-        imports_total,
-        inherits_total,
-        file_total,
-        perr_total,
-        unres_total,
-    })
-}
-
-pub(super) fn write_meta_universe(conn: &rusqlite::Connection) -> Result<()> {
-    // files per kind plus the union; old indexes fall back to an edge scan.
-    let (calls, imports, inherits) = (
-        crate::extract::EdgeKind::Calls,
-        crate::extract::EdgeKind::Imports,
-        crate::extract::EdgeKind::Inherits,
-    );
-    let (calls_src, imports_src, inherits_src, all_src) = conn.query_row(
-        &format!(
-            "SELECT COUNT(DISTINCT CASE WHEN e.kind = '{}' THEN s.file_path END),
-            COUNT(DISTINCT CASE WHEN e.kind = '{}' THEN s.file_path END),
-            COUNT(DISTINCT CASE WHEN e.kind = '{}' THEN s.file_path END),
-            COUNT(DISTINCT CASE WHEN e.kind IN ('{}','{}','{}') THEN s.file_path END)
-     FROM edges e JOIN symbols s ON s.id = e.src_id",
-            calls.as_str(),
-            imports.as_str(),
-            inherits.as_str(),
-            calls.as_str(),
-            imports.as_str(),
-            inherits.as_str()
-        ),
-        [],
-        crate::db::ints4,
-    )?;
-    for (key, n) in [
-        (crate::db::meta_keys::EDGE_CALLS_SRC_FILES, calls_src),
-        (crate::db::meta_keys::EDGE_IMPORTS_SRC_FILES, imports_src),
-        (crate::db::meta_keys::EDGE_INHERITS_SRC_FILES, inherits_src),
-        (crate::db::meta_keys::EDGE_ALL_SRC_FILES, all_src),
-    ] {
-        crate::db::set_meta(conn, key, &n.to_string())?;
-    }
-    Ok(())
 }
 
 /// The `eg: built index: ...` stats line shared by the full build and the

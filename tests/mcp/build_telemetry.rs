@@ -212,3 +212,53 @@ fn mcp_build_emits_incremental_reuse_hints() {
     );
     assert!(text.contains("transform_data"), "{text}");
 }
+
+#[test]
+fn b2_mcp_cached_handle_invalidates_on_cow_atomic_swap() {
+    // A delta build publishes through the same atomic rename as a full one:
+    // the MCP process-local cached connection must re-stamp and answer from
+    // the new index, never the cloned-then-replaced inode. The corpus carries
+    // a hub plus twelve leaves so a one-file edit stays under the quarter
+    // threshold and the clone path actually runs.
+    let repo = fixture("b2-mcp-swap");
+    for i in 0..12 {
+        fs::write(
+            repo.join(format!("leaf_{i}.py")),
+            format!("from utils import normalize\n\n\ndef leaf_{i}(text: str) -> str:\n    return normalize(text) + '{i}'\n"),
+        ).unwrap();
+    }
+    let build = eg_cmd(&repo).arg("build").output().unwrap();
+    assert_eq!(build.status.code(), Some(0));
+
+    let mut srv = spawn(&repo);
+    let before = rpc(
+        &mut srv,
+        1,
+        "tools/call",
+        json!({"name": "symbols", "arguments": {"file": "utils.py"}}),
+    );
+    assert_eq!(before["result"]["isError"], false, "{before}");
+    let text = result_text(&before);
+    assert!(text.contains("utils.normalize"), "{text}");
+
+    // One-file body edit: a small delta that goes through the clone path.
+    let utils = fs::read_to_string(repo.join("utils.py")).unwrap();
+    fs::write(repo.join("utils.py"), format!("{utils}\n# body edit\n")).unwrap();
+    let build = eg_cmd(&repo).arg("build").output().unwrap();
+    assert_eq!(build.status.code(), Some(0), "{build:?}");
+    let log = fs::read_to_string(repo.join(".engram/usage.log")).unwrap();
+    assert!(
+        log.contains("\"mode\":\"delta\""),
+        "the delta path must journal its shape: {log}"
+    );
+
+    // The same server process must observe the swap through its cache.
+    let after = rpc(
+        &mut srv,
+        2,
+        "tools/call",
+        json!({"name": "symbols", "arguments": {"file": "utils.py"}}),
+    );
+    assert_eq!(after["result"]["isError"], false, "{after}");
+    let _ = fs::remove_dir_all(&repo);
+}

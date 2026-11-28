@@ -38,6 +38,7 @@ pub(super) fn finish_index(
     planned: PlannedBuild,
     parse_secs: f64,
     resolve_secs: f64,
+    lock: &crate::db::BuildLock,
 ) -> Result<FinishOutcome> {
     let FreshExtract {
         mut rows,
@@ -55,9 +56,9 @@ pub(super) fn finish_index(
     // index.db is still open (ERROR_ACCESS_DENIED).
     drop(prep.old.take());
     let is_incremental = !prep.opts.force && !prep.old_map.is_empty();
-    let recorded = write_index(prep, &rows, &planned, &source_rev)?;
-    let (totals, db_secs) = match recorded {
-        WriteOutcome::Committed(totals, secs) => (totals, secs),
+    let recorded = write_index(prep, &rows, &planned, &source_rev, lock)?;
+    let (totals, db_secs, mode) = match recorded {
+        WriteOutcome::Committed(totals, secs, mode) => (totals, secs, mode),
         WriteOutcome::NeedsFullRebuild => return Ok(FinishOutcome::NeedsFullRebuild),
     };
     let total_files = prep.stats.files.len();
@@ -67,8 +68,10 @@ pub(super) fn finish_index(
         0,
     );
     crate::journal::set_build_stats(crate::journal::BuildJournalStats {
-        // Phase B1 writes a whole replacement database on every non-noop build.
-        mode: "full",
+        // `"full"` until the delta writer replaces this: the mode travels out
+        // of `write_index` so the journal cannot claim a shape that did not
+        // happen.
+        mode,
         delta_files: prep.cls.fresh.len(),
         propagated_files: prep
             .cls

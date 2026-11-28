@@ -176,25 +176,26 @@ pub fn run_build(
     // index.db.new and rewrites build.lock, so a denied build must not mutate
     // committed files.
     crate::db::reject_tracked_eg_dir(&root)?;
-    let _lock = crate::db::BuildLock::acquire(&root)?;
-    run_locked(&root, force, force, max_parse_error_rate, started)
+    let lock = crate::db::BuildLock::acquire(&root)?;
+    run_locked(&root, &lock, force, force, max_parse_error_rate, started)
 }
 
 /// One build with the lock already held. `ignore_old` skips the previous
 /// index; `force` additionally bypasses the parse gate (CLI `--force`).
 fn run_locked(
     root: &Path,
+    lock: &crate::db::BuildLock,
     ignore_old: bool,
     force: bool,
     max_parse_error_rate: f64,
     started: Instant,
 ) -> Result<(String, String, usize)> {
-    match build_once(root, ignore_old, force, max_parse_error_rate, started)? {
+    match build_once(root, lock, ignore_old, force, max_parse_error_rate, started)? {
         BuiltOutcome::Done(written) => Ok(written),
         BuiltOutcome::NeedsFullRebuild => {
             // prep and the extraction are already dropped here: the fallback
             // builds its own state instead of carrying a stale delta.
-            run_full_rebuild_locked(root, max_parse_error_rate, started)
+            run_full_rebuild_locked(root, lock, max_parse_error_rate, started)
         }
     }
 }
@@ -203,6 +204,7 @@ fn run_locked(
 /// caller can drop both before rerunning the whole build.
 fn build_once(
     root: &Path,
+    lock: &crate::db::BuildLock,
     ignore_old: bool,
     force: bool,
     max_parse_error_rate: f64,
@@ -226,7 +228,7 @@ fn build_once(
     let resolve_secs = plan_started.elapsed().as_secs_f64();
     let parse_secs = t0.elapsed().as_secs_f64();
     parse_gate(&prep, &fe)?;
-    match finish_index(&mut prep, fe, planned, parse_secs, resolve_secs)? {
+    match finish_index(&mut prep, fe, planned, parse_secs, resolve_secs, lock)? {
         FinishOutcome::Written(stdout, stderr, shown) => {
             Ok(BuiltOutcome::Done((stdout, stderr, shown)))
         }
@@ -246,10 +248,11 @@ enum BuiltOutcome {
 /// still holds the first. The parse gate stays active.
 fn run_full_rebuild_locked(
     root: &Path,
+    lock: &crate::db::BuildLock,
     max_parse_error_rate: f64,
     started: Instant,
 ) -> Result<(String, String, usize)> {
-    run_locked(root, true, false, max_parse_error_rate, started)
+    run_locked(root, lock, true, false, max_parse_error_rate, started)
 }
 
 fn parse_gate(prep: &BuildPrep, fe: &FreshExtract) -> Result<()> {
@@ -274,6 +277,7 @@ fn parse_gate(prep: &BuildPrep, fe: &FreshExtract) -> Result<()> {
 
 mod diff;
 mod extract;
+mod meta;
 mod plan;
 mod write;
 
@@ -353,7 +357,7 @@ mod tests {
         .unwrap();
         let lock = crate::db::BuildLock::acquire(&repo).unwrap();
         let (line, _, shown) =
-            run_full_rebuild_locked(&repo, 0.05, Instant::now()).expect("fallback build");
+            run_full_rebuild_locked(&repo, &lock, 0.05, Instant::now()).expect("fallback build");
         assert_eq!(shown, 1, "{line}");
         assert!(line.contains("files=1"), "{line}");
         drop(lock);

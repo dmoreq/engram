@@ -3,6 +3,8 @@
 //! No filesystem access lives here.
 
 use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
 
 use rusqlite::Connection;
 
@@ -61,4 +63,36 @@ pub(crate) fn ints3(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, i64, i64)> 
 
 pub(crate) fn ints4(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, i64, i64, i64)> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+}
+/// Escape LIKE metacharacters so a ref containing `%` or `_` cannot match an
+/// arbitrary path and report itself verified. Pair with `ESCAPE '\\'` on every
+/// LIKE term built from caller-controlled text.
+pub(crate) fn like_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    for ch in raw.chars() {
+        if matches!(ch, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Create the secondary indexes after every bulk insert. The final schema is
+/// identical to the historical schema.sql layout; only the creation order moves.
+pub(crate) fn create_secondary_indexes(conn: &Connection) -> Result<()> {
+    conn.execute_batch(include_str!("../../schema/indexes.sql"))?;
+    Ok(())
+}
+
+/// First line's leading integer of the lock file, when it parses.
+pub(crate) fn read_lock_pid(lock_path: &Path) -> Option<u32> {
+    fs::read_to_string(lock_path)
+        .ok()?
+        .lines()
+        .next()?
+        .split_whitespace()
+        .next()?
+        .parse::<u32>()
+        .ok()
 }

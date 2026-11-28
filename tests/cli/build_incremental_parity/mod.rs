@@ -5,6 +5,7 @@
 
 use super::common::*;
 
+mod delta;
 mod fuzz;
 
 /// One normalized projection of every content table. Surrogate ids are mapped
