@@ -240,7 +240,12 @@ pub(super) fn budget(tool: &str) -> Option<(f64, f64)> {
         "mem_write" | "mem_touch" | "mem_delete" | "mem_retire" | "mem_restore" | "mem_gc"
         | "mem_import" => Some((100.0, 300.0)),
         "mem_triage" => Some((500.0, 1500.0)),
-        "build" | "reuse" => Some((5000.0, 15000.0)),
+        // Build shapes have different floors: a no-op rebuild is a stat walk,
+        // a full one replaces the whole index.
+        "build:noop" => Some((250.0, 1000.0)),
+        "build:delta" => Some((1000.0, 4000.0)),
+        "build:full" | "build" => Some((5000.0, 15000.0)),
+        "reuse" => Some((5000.0, 15000.0)),
         _ => None,
     }
 }

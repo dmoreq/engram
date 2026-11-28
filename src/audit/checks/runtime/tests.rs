@@ -110,3 +110,12 @@ fn ops_errors_warns_on_high_mem_rejection_rate() {
     assert!(c.message.contains("1 mem rejections"), "{}", c.message);
     remove_tree(&root);
 }
+
+#[test]
+fn build_shape_budgets_are_stratified() {
+    assert_eq!(super::budget("build:noop"), Some((250.0, 1000.0)));
+    assert_eq!(super::budget("build:delta"), Some((1000.0, 4000.0)));
+    assert_eq!(super::budget("build:full"), Some((5000.0, 15000.0)));
+    // Legacy lines (no shape recorded) keep the whole-build budget.
+    assert_eq!(super::budget("build"), Some((5000.0, 15000.0)));
+}

@@ -173,6 +173,7 @@ fn entry(tool: &str) -> super::Entry {
         latency_us: Some(100),
         ts: 1_800_000_000,
         repo: std::path::PathBuf::from("/tmp/eg-audit-taxonomy"),
+        build_mode: None,
     }
 }
 
@@ -233,6 +234,7 @@ fn exit_1_empty_tracks_counters_without_success_or_latency() {
             latency_us: latency,
             ts: 100,
             repo: PathBuf::from("/tmp/r"),
+            build_mode: None,
         });
     }
     assert_eq!(
@@ -248,4 +250,58 @@ fn exit_1_empty_tracks_counters_without_success_or_latency() {
         (3, 0, 0, 1, 1, 1, 1)
     );
     assert!(m.tools["callers"].latencies_ms.is_empty() && m.tools["callers"].empty == 1);
+}
+
+/// One build journal line with an optional `build.mode`.
+fn build_line(root: &std::path::Path, ts: i64, latency_us: i64, mode: Option<&str>) -> String {
+    let mut value = serde_json::json!({
+        "ts": ts,
+        "tool": "build",
+        "exit_code": 0,
+        "result_count": 1,
+        "shown": 1,
+        "latency_us": latency_us,
+        "repo": root.to_string_lossy(),
+    });
+    if let Some(mode) = mode {
+        value["build"] = serde_json::json!({ "mode": mode, "delta_files": 1 });
+    }
+    value.to_string()
+}
+
+#[test]
+fn b1_audit_stratified_and_legacy_buckets() {
+    let now = 1_800_000_000;
+    let root = temp_root("audit-build-modes");
+    let mut lines = Vec::new();
+    for i in 0..21 {
+        lines.push(build_line(&root, now - 600 + i, 100_000, Some("noop")));
+        lines.push(build_line(&root, now - 600 + i, 400_000, Some("delta")));
+        lines.push(build_line(&root, now - 600 + i, 700_000, Some("full")));
+        // Legacy line: no `build` object at all.
+        lines.push(build_line(&root, now - 600 + i, 900_000, None));
+    }
+    // An unknown mode is not a shape the audit trusts; it joins the legacy
+    // bucket instead of inventing a budget.
+    lines.push(build_line(&root, now - 10, 800_000, Some("bogus")));
+    let root = seed("audit-build-modes", &lines);
+    let data = collect(&Mode::Local(root.clone()), now, 30, 30).unwrap();
+
+    let tools = &data.window_metrics.tools;
+    // The legacy bucket holds the 21 shapeless lines plus the unknown-mode one.
+    for (bucket, samples, latency) in [
+        ("build:noop", 21, 100.0),
+        ("build:delta", 21, 400.0),
+        ("build:full", 21, 700.0),
+        ("build", 22, 900.0),
+    ] {
+        let agg = tools.get(bucket).unwrap_or_else(|| panic!("{bucket}"));
+        assert_eq!(agg.latencies_ms.len(), samples, "{bucket}");
+        assert_eq!(agg.p95(), latency, "{bucket}");
+    }
+    // The unknown-mode line has no `build:<mode>` bucket of its own.
+    assert!(!tools.contains_key("build:bogus"), "{:?}", tools.keys());
+    // Tool-level pricing and counters stay on the plain name.
+    assert_eq!(tools.get("build").map(|a| a.calls), Some(22));
+    remove_tree(&root);
 }
