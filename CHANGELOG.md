@@ -14,6 +14,21 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.2.3] - 2026-11-29
+
+### Added
+- Incremental `eg build` acceleration while preserving `SCHEMA_VERSION = 12` compatibility:
+  - Stable file and symbol ID preservation (`match_stable_ids`) paired with per-file `ResolvedInterface` diffing and bounded fixed-point propagation across `MRO`, `class_fields`, `module_stars`, `module_exports`, and one-hop inbound callers, eliminating transitive re-extraction on body-only hub edits.
+  - Copy-on-write cloned SQL delta commits (`std::fs::copy` + `ON CONFLICT(id) DO UPDATE` + `fsync` + atomic `rename`) for small incremental edits (`delta_files * 4 <= total_files`), validated by a read-only `sqlite_master` allowlist and ownership/mode checks with automatic full-rebuild fallback.
+  - Per-mode `eg build` journal telemetry (`noop`, `delta`, `full`) and stratified `eg audit` latency budgets.
+  - `bench/build_bench.py` reproducible multi-corpus benchmark harness and a 200-step seeded multi-language differential fuzzer.
+
+### Changed
+- `eg build` reads `.git/HEAD` and worktree `commondir` directly (removing `git status --porcelain` from the build write lock), while `eg doctor` reports working-tree dirty status lazily.
+- Read-only index opens (`open_for_query`, `try_open_index`, `probe_old`, `attach_old_index`) enforce `PRAGMA trusted_schema = OFF` and `SQLITE_DBCONFIG_DEFENSIVE`.
+- Build-time memory hints query repo-local guarding notes for disk-changed files only, sanitized via `crate::query::sanitize` and capped at five hints.
+- Extended `tests/scripts/write_path_check.sh` with a dedicated SQLite-open confinement check (`SQLITE_OPEN_READ_WRITE`, `SQLITE_OPEN_CREATE`, `Connection::open(`).
+
 ## [1.2.1] - 2026-11-28
 
 ### Added
