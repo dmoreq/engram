@@ -33,10 +33,34 @@ pub fn open_for_query(root: &Path) -> Result<Connection> {
             root.display()
         )));
     }
-    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // Hardened before the schema check: the version probe itself is the first
+    // statement against repository-controlled bytes.
+    let conn = open_readonly_hardened(&path)?;
     check_schema_version(&conn)?;
     let _ = conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;");
     Ok(conn)
+}
+
+/// Open one SQLite file read-only with the untrusted-schema hardening every
+/// repository-controlled database gets: refuse schema-derived SQL inside
+/// functions, virtual tables, and triggers (`trusted_schema = OFF`), then
+/// enable the defensive configuration so SQLite itself rejects writes to
+/// shadow tables and the writable-schema escape hatch.
+pub(crate) fn open_readonly_hardened(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    harden_connection(&conn)?;
+    Ok(conn)
+}
+
+/// Apply the untrusted-schema hardening to an already-open connection; every
+/// database this process reads or writes from repository-controlled paths goes
+/// through it. Also covers attached databases, whose settings follow the
+/// connection.
+pub(crate) fn harden_connection(conn: &Connection) -> Result<()> {
+    conn.execute_batch("PRAGMA trusted_schema = OFF;")?;
+    conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+        .map_err(EgError::from)?;
+    Ok(())
 }
 
 pub fn check_schema_version(conn: &Connection) -> Result<()> {
@@ -74,8 +98,7 @@ pub fn try_open_index(root: &Path) -> std::result::Result<Connection, IndexOpenE
             Err(_) => return Err(IndexOpenError::Corrupt),
         }
     }
-    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|_| IndexOpenError::Corrupt)?;
+    let conn = open_readonly_hardened(&path).map_err(|_| IndexOpenError::Corrupt)?;
     let have: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(|_| IndexOpenError::Corrupt)?;

@@ -281,6 +281,26 @@ pub fn read_bounded(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Read a small, size-capped text file, refusing symlinks and non-regular
+/// files before any open (a FIFO would block the reader) and capping the read
+/// so a hostile file cannot force an unbounded allocation. Shared by the git
+/// directory readers (`HEAD`, loose refs, `.git` pointers, `commondir`): each
+/// holds one short line, and a larger file is not a value this reader trusts.
+pub(crate) fn read_capped(path: &Path, cap: u64) -> Option<String> {
+    use std::io::Read as _;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut raw = Vec::new();
+    (&mut file).take(cap + 1).read_to_end(&mut raw).ok()?;
+    if raw.len() as u64 > cap {
+        return None;
+    }
+    String::from_utf8(raw).ok()
+}
+
 /// Fallback discovery when git cannot answer: `ignore`'s textual rules.
 fn walk_fallback(root: &Path, exts: &[&str]) -> Result<WalkStats> {
     let mut builder = WalkBuilder::new(root);
