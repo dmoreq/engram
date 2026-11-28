@@ -126,7 +126,14 @@ impl Metrics {
         self.active_days.insert(e.ts.div_euclid(86400));
         self.oldest_ts = Some(self.oldest_ts.map_or(e.ts, |v| v.min(e.ts)));
         self.repos.insert(e.repo.clone());
-        let tool = self.tools.entry(e.tool.clone()).or_default();
+        // Latency is aggregated per build shape so a no-op rebuild cannot
+        // dilute (or be diluted by) a full one. Every other counter keeps the
+        // plain tool name.
+        let latency_key = match (e.tool.as_str(), e.build_mode.as_deref()) {
+            ("build", Some(mode)) => format!("build:{mode}"),
+            _ => e.tool.clone(),
+        };
+        let tool = self.tools.entry(latency_key).or_default();
         tool.calls += 1;
         if matches!(
             e.tool.as_str(),
@@ -230,6 +237,9 @@ struct Entry {
     latency_us: Option<i64>,
     ts: i64,
     repo: PathBuf,
+    /// Build shape from the entry's optional `build.mode` field. Only `build`
+    /// entries carry one; `None` covers legacy lines and every other tool.
+    build_mode: Option<String>,
 }
 
 enum LineOutcome {

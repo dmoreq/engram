@@ -91,6 +91,7 @@ pub(super) fn parse_line(
         Err(outcome) => return outcome,
     };
     LineOutcome::Valid(Entry {
+        build_mode: build_mode(&v, tool_raw),
         tool: canonical_tool(tool_raw),
         exit_code,
         result_count,
@@ -99,6 +100,17 @@ pub(super) fn parse_line(
         ts,
         repo,
     })
+}
+
+/// Build shape from the optional `build` object. Only the three known modes
+/// are accepted; a missing object, an unknown mode, or a `build` object on a
+/// different tool all answer `None` (the legacy bucket).
+fn build_mode(v: &serde_json::Value, tool: &str) -> Option<String> {
+    if tool != "build" {
+        return None;
+    }
+    let mode = v.get("build")?.get("mode")?.as_str()?;
+    matches!(mode, "noop" | "delta" | "full").then(|| mode.to_string())
 }
 
 #[cfg(test)]

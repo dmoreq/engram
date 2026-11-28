@@ -61,7 +61,7 @@ Statuses are `pass`, `warn`, `critical`, `insufficient`, and `skipped`. `status`
 | `index.staleness` | Changed indexed files (≥20 files, ≥2 changed) | >10% | >25% and ≥5 changed |
 | `telemetry.malformed` | Malformed plus invalid lines / non-empty lines | >0.5% | >2% |
 | `telemetry.continuity` | Age of the newest entry | >96h; no entries in `W` after an active baseline | >336h |
-| `performance.p95` | p95 per tool with ≥20 calls | navigation 50 ms, search/symbols 100 ms, memory 50–100 ms, build/reuse 5 s, or 2× baseline | 3× the warning budget |
+| `performance.p95` | p95 per tool with ≥20 calls | navigation 50 ms, search/symbols 100 ms, memory 50–100 ms, build 5 s (no-op 250 ms, delta 1 s), reuse 5 s, or 2× baseline | 3× the warning budget (4× for build:delta and build:noop) |
 | `memory.refs` | Broken and modified current refs (≥5 checkable) | broken ≥2 and >5%, or modified >30% | broken ≥5 and >20% |
 | `adoption.navigation` | Successful six-tool navigation calls / successful calls | <10% or <0.5× baseline | none |
 | `adoption.pillars` | Last 7 days include navigation, prewrite, and memory-read calls | one pillar missing | none |
