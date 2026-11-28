@@ -3,39 +3,96 @@
 
 use super::*;
 
-pub(super) fn resolve_index(
-    old: &Option<rusqlite::Connection>,
-    carried: &HashSet<String>,
-    extractions: Vec<crate::extract::FileExtraction>,
-) -> Result<crate::extract::Resolution> {
-    let carried_index = match &old {
-        Some(c) => crate::db::load_carried(c, carried)?,
-        None => crate::extract::CarriedIndex::default(),
-    };
-    Ok(crate::extract::resolve(extractions, carried_index))
+/// Written totals plus the DB phase wall time, or the signal that the caller
+/// must rebuild in full (a carried row lost its destination, or the delta
+/// writer's clone gate refused).
+pub(super) enum WriteOutcome {
+    Committed(MetaTotals, f64),
+    NeedsFullRebuild,
 }
 
-pub(super) fn write_rows(
+/// Write the new index, publish it atomically, and report its SQL totals.
+pub(super) fn write_index(
+    prep: &BuildPrep,
+    rows: &[crate::db::FilesRow],
+    planned: &PlannedBuild,
+    source_rev: &str,
+) -> Result<WriteOutcome> {
+    let t0 = Instant::now();
+    let conn = crate::db::create_fresh(&prep.root)?;
+    // ATTACH before BEGIN: the carry-forward pass reads the previous database,
+    // and a DETACH inside a write transaction that read it is refused.
+    let has_carried = !prep.cls.carried.is_empty();
+    if has_carried {
+        crate::db::attach_old_index(&conn, &prep.root)?;
+    }
+    conn.execute_batch("BEGIN")?;
+    if !write_rows(&conn, prep, rows, planned, has_carried)? {
+        // A carried edge or export points at a symbol this delta removed.
+        // Dropping the connection rolls the transaction back; the published
+        // index is untouched and the caller rebuilds in full.
+        drop(conn);
+        crate::db::discard_new_index(&prep.root)?;
+        return Ok(WriteOutcome::NeedsFullRebuild);
+    }
+    write_fts_indexes(&conn)?;
+    crate::db::create_secondary_indexes(&conn)?;
+    let totals = write_meta_counts(&conn, source_rev)?;
+    write_meta_universe(&conn)?;
+    conn.execute_batch("COMMIT")?;
+    conn.close()
+        .map_err(|(_, e)| crate::error::EgError::from(e))?;
+    crate::db::publish_new_index(&prep.root)?;
+    Ok(WriteOutcome::Committed(totals, t0.elapsed().as_secs_f64()))
+}
+
+/// Insert every row of the new index inside the caller's transaction. Returns
+/// `false` when a carried edge or export lost its destination.
+fn write_rows(
     conn: &rusqlite::Connection,
     prep: &BuildPrep,
     rows: &[crate::db::FilesRow],
-    resolution: &crate::extract::Resolution,
-) -> Result<()> {
-    if !prep.cls.carried.is_empty() {
+    planned: &PlannedBuild,
+    has_carried: bool,
+) -> Result<bool> {
+    let resolution = &planned.resolution;
+    if has_carried {
         let unchanged = carry_forward_rows(&prep.cls, &prep.old_map);
-        crate::db::carry_forward_unchanged(conn, &prep.root, &unchanged)?;
+        crate::db::carry_forward_prefix(conn, &unchanged)?;
     }
-    let fresh_file_ids = crate::db::insert_files(conn, rows)?;
+    let fresh_file_ids = crate::db::insert_files_with_ids(
+        conn,
+        rows,
+        &planned.preserved.files,
+        prep.max_old_file_id + 1,
+    )?;
+
+    // Symbols: fresh rows insert (with preserved ids where they matched);
+    // carried rows keep their previous ids.
+    let (fresh_symbols, fresh_pos) = split_fresh_symbols(resolution, &planned.preserved);
+    let fresh_paths: Vec<String> = rows.iter().map(|r| r.rel.clone()).collect();
+    let fresh_sym_ids = crate::db::insert_symbols_with_ids(
+        conn,
+        &fresh_symbols,
+        &fresh_file_ids,
+        &fresh_paths,
+        prep.max_old_sym_id + 1,
+    )?;
+
+    if has_carried {
+        // Before any fresh child row: carried edges keep their previous ids,
+        // and a fresh auto-allocated id would collide with them. The anti-join
+        // sees every fresh symbol either way, because symbols are complete.
+        let drops = crate::db::carry_forward_edges_and_exports(conn)?;
+        if drops.any() {
+            return Ok(false);
+        }
+    }
+
     // Schema v6 / Amendment 19: unresolved edge sites per fresh file, so a
     // later build can re-extract exactly the files whose gaps a new symbol
     // could heal.
     crate::db::insert_unresolved_calls(conn, &resolution.unresolved_calls, &fresh_file_ids)?;
-
-    // Symbols: fresh rows insert; carried rows keep their previous ids.
-    let (fresh_symbols, fresh_pos, _) = split_fresh_symbols(resolution);
-    let fresh_paths: Vec<String> = rows.iter().map(|r| r.rel.clone()).collect();
-    let fresh_sym_ids =
-        crate::db::insert_symbols(conn, &fresh_symbols, &fresh_file_ids, &fresh_paths)?;
     crate::db::insert_class_fields(conn, &resolution.class_fields, &fresh_file_ids)?;
 
     // Edges: endpoints map fresh -> inserted id, carried -> previous row id.
@@ -57,7 +114,7 @@ pub(super) fn write_rows(
         .collect();
     crate::db::insert_module_exports(conn, &export_rows, &fresh_file_ids)?;
     crate::db::insert_module_stars(conn, &resolution.module_stars, &fresh_file_ids)?;
-    Ok(())
+    Ok(true)
 }
 
 fn carry_forward_rows(
@@ -80,9 +137,14 @@ fn carry_forward_rows(
         .collect()
 }
 
-fn split_fresh_symbols(
-    resolution: &crate::extract::Resolution,
-) -> (Vec<&crate::extract::NewSymbol>, Vec<Option<usize>>, usize) {
+/// One fresh symbol with the id to reuse, aligned with its position in the
+/// inserted batch.
+type FreshSymbol<'a> = (&'a crate::extract::NewSymbol, Option<i64>);
+
+fn split_fresh_symbols<'a>(
+    resolution: &'a crate::extract::Resolution,
+    preserved: &crate::build::diff::PreservedIdMap,
+) -> (Vec<FreshSymbol<'a>>, Vec<Option<usize>>) {
     let fresh_sym_count = resolution
         .existing_ids
         .iter()
@@ -90,15 +152,20 @@ fn split_fresh_symbols(
         .count();
     let mut fresh_symbols = Vec::with_capacity(fresh_sym_count);
     let mut fresh_pos = Vec::with_capacity(resolution.symbols.len());
-    for (sym, existing) in resolution.symbols.iter().zip(&resolution.existing_ids) {
+    for (i, (sym, existing)) in resolution
+        .symbols
+        .iter()
+        .zip(&resolution.existing_ids)
+        .enumerate()
+    {
         if existing.is_none() {
             fresh_pos.push(Some(fresh_symbols.len()));
-            fresh_symbols.push(sym);
+            fresh_symbols.push((sym, preserved.symbols.get(i).copied().flatten()));
         } else {
             fresh_pos.push(None);
         }
     }
-    (fresh_symbols, fresh_pos, fresh_sym_count)
+    (fresh_symbols, fresh_pos)
 }
 
 fn edge_rows_for<'a>(
@@ -146,12 +213,15 @@ struct MetaCounts {
     unres_total: i64,
 }
 
-pub(super) fn write_meta_counts(conn: &rusqlite::Connection, root: &Path) -> Result<MetaTotals> {
+pub(super) fn write_meta_counts(
+    conn: &rusqlite::Connection,
+    source_rev: &str,
+) -> Result<MetaTotals> {
     use crate::db::meta_keys;
     // Meta manifest; counts are authoritative SQL totals over the whole index.
     // Keys come from `db::meta_keys`, the same vocabulary the pre-counter
     // fallback registers in `db::meta_counters`.
-    write_meta_identity(conn, root)?;
+    write_meta_identity(conn, source_rev)?;
     let c = meta_counts(conn)?;
     for (key, n) in [
         (meta_keys::FILE_COUNT, c.file_total),
@@ -175,8 +245,8 @@ pub(super) fn write_meta_counts(conn: &rusqlite::Connection, root: &Path) -> Res
 }
 
 /// Identity and provenance meta: grammar/signature/metrics versions, build
-/// time, and the source revision.
-fn write_meta_identity(conn: &rusqlite::Connection, root: &Path) -> Result<()> {
+/// time, and the source revision captured before the build transaction opened.
+fn write_meta_identity(conn: &rusqlite::Connection, source_rev: &str) -> Result<()> {
     // Millisecond precision keeps consecutive sub-second rebuilds from
     // colliding on the same epoch value.
     let built_at = std::time::SystemTime::now()
@@ -201,10 +271,7 @@ fn write_meta_identity(conn: &rusqlite::Connection, root: &Path) -> Result<()> {
             crate::db::METRICS_VERSION,
         ),
         (crate::db::meta_keys::BUILT_AT, built_at.as_str()),
-        (
-            crate::db::meta_keys::SOURCE_REV,
-            crate::db::source_rev(root).as_str(),
-        ),
+        (crate::db::meta_keys::SOURCE_REV, source_rev),
     ] {
         crate::db::set_meta(conn, key, value)?;
     }

@@ -1,22 +1,19 @@
-//! Fresh extraction pipeline: batch absorption, healed re-extraction, and
-//! the parallel chunked extract workers.
+//! Fresh extraction pipeline: batch absorption and the parallel chunked
+//! extract workers.
 
 use super::*;
 
-/// Extract one healed batch and absorb it: move the files from the carried
-/// pool to fresh, subtract their old error count from the carried pool
-/// (they re-extract here, so their errors arrive via `fe.error_files`
-/// instead), and append the extraction output. Returns the batch's rels so
-/// the caller can seed the next dirty closure.
+/// Extract one batch and absorb it: move the files from the carried pool to
+/// fresh, then append the extraction output at the batch's base index. Returns
+/// the absorbed rels so the caller can track which files joined the delta. The
+/// parse gate recounts the remaining carried set at gate time, so nothing is
+/// subtracted here.
 fn absorb_batch(
     cls: &mut Classified,
-    carried_errors: &mut usize,
     fe: &mut FreshExtract,
-    c: &rusqlite::Connection,
     batch: Vec<crate::walk::WalkedFile>,
 ) -> Result<Vec<String>> {
     let healed: Vec<String> = batch.iter().map(|f| f.rel.clone()).collect();
-    *carried_errors -= crate::db::old_error_count(c, &healed)?;
     let base = cls.fresh.len();
     let mut res = extract_units(&batch, base)?;
     cls.fresh.extend(batch);
@@ -27,37 +24,21 @@ fn absorb_batch(
     Ok(healed)
 }
 
-/// Re-extract the healed batch, then re-apply the inbound closure to each
-/// newly fresh set until it is stable (ANEW1).
-pub(super) fn extract_healed(
+/// Move the named carried files into the delta and extract them. Returns how
+/// many files actually moved (zero when every name was already fresh or gone).
+pub(super) fn absorb_rels(
     prep: &mut BuildPrep,
     fe: &mut FreshExtract,
-    second: Vec<crate::walk::WalkedFile>,
-) -> Result<()> {
-    let Some(c) = prep.old.as_ref() else {
-        return Ok(());
-    };
-    let mut healed = absorb_batch(&mut prep.cls, &mut prep.carried_errors, fe, c, second)?;
-
-    // ANEW1: gap healing moves cls.carried files to cls.fresh after the
-    // initial dirty closure. Their inbound callers are still
-    // cls.carried and point at the old symbol ids, so re-apply the
-    // inbound closure to each newly cls.fresh set until it is stable.
-    while !healed.is_empty() {
-        let inbound = crate::db::dirty_closure(c, &healed)?;
-        let third = take_fresh_batch(
-            inbound,
-            &mut prep.cls.carried,
-            &prep.by_rel,
-            &prep.stats.files,
-        );
-        if third.is_empty() {
-            break;
-        }
-        healed = absorb_batch(&mut prep.cls, &mut prep.carried_errors, fe, c, third)?;
+    rels: impl IntoIterator<Item = String>,
+) -> Result<usize> {
+    let batch = take_fresh_batch(rels, &mut prep.cls.carried, &prep.by_rel, &prep.stats.files);
+    if batch.is_empty() {
+        return Ok(0);
     }
-    Ok(())
+    let absorbed = absorb_batch(&mut prep.cls, fe, batch)?;
+    Ok(absorbed.len())
 }
+
 /// Parse + extract one batch of walked files on scoped workers (Amendment 11c
 /// parallel parse; R6d Blocker 1: 64 MB stacks). Trees never cross threads (not
 /// Send); only owned extraction rows do. Files are dispatched via `AtomicUsize`

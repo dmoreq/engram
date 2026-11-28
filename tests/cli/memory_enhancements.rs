@@ -268,6 +268,37 @@ fn test_ambient_nudges_in_context_impact_and_build() {
         stderr.contains("modified file 'utils.py' is guarded by decision 'decision-utils'"),
         "build must emit memory hint: {stderr}"
     );
+
+    // 4. Repo-local hints are capped at five, with one omission count line.
+    for i in 0..6 {
+        let out = eg(&repo)
+            .args([
+                "mem",
+                "write",
+                &format!("guard-extra-{i}"),
+                "--body",
+                "extra guard note for the hint cap test",
+                "--kind",
+                "gotcha",
+                "--refs",
+                "utils.py",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    write(&repo, "utils.py", &format!("{UTILS}\n# modified again\n"));
+    let (code, _stdout, stderr) = build(&repo);
+    assert_eq!(code, 0);
+    assert_eq!(
+        stderr.matches("is guarded by").count(),
+        5,
+        "hint cap must hold: {stderr}"
+    );
+    assert!(
+        stderr.contains("(+2 more repo-local hints omitted)"),
+        "remaining hints must travel as one count line: {stderr}"
+    );
 }
 
 #[test]

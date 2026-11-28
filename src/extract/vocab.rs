@@ -382,6 +382,7 @@ impl EdgeSiteKind {
 }
 
 /// Symbols loaded from the previous index's fast-path files.
+#[derive(Debug, Clone)]
 pub struct CarriedSymbol {
     pub row_id: i64,
     pub kind: SymbolKind,
@@ -395,7 +396,7 @@ pub struct CarriedSymbol {
 pub type CarriedInherits = Vec<(String, String)>;
 
 /// Previous-index state joined into resolution (fast path).
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 pub struct CarriedIndex {
     pub symbols: Vec<CarriedSymbol>,
     pub inherits: CarriedInherits,
