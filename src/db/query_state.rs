@@ -11,7 +11,10 @@ pub fn probe_old(root: &Path) -> Result<Option<Connection>> {
     if !old_path.exists() {
         return Ok(None);
     }
-    let Ok(old) = Connection::open_with_flags(&old_path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+    // Hardened before the schema probe: the version query is the first
+    // statement against repository-controlled bytes. An unhardenable
+    // connection is no fast-path source (fresh full build instead).
+    let Ok(old) = crate::db::open_readonly_hardened(&old_path) else {
         return Ok(None);
     };
     Ok(schema_compatible(&old).then_some(old))
@@ -74,80 +77,39 @@ pub(crate) fn column_present(
     Ok(present > 0)
 }
 
-/// Stat fingerprint of one previous-index file row: (mtime, size,
-/// content_hash). Named so a column reorder in the SELECT cannot silently
-/// swap a hash for an mtime on the fast path.
+/// Stat fingerprint of one previous-index file row: (id, mtime, size,
+/// content_hash, parse_status). Named so a column reorder in the SELECT cannot
+/// silently swap a hash for an mtime on the fast path, and so stable-id and
+/// parse-gate decisions read their columns by name.
 pub struct FileStat {
+    /// Previous `files.id`; the stable-ID matcher preserves it across edits.
+    #[allow(dead_code)]
+    pub id: i64,
     pub mtime: i64,
     pub size: i64,
     pub content_hash: i64,
+    pub parse_status: String,
 }
 
 /// (rel -> stat fingerprint) of the previous index's files.
 pub fn old_files(old: &Connection) -> Result<HashMap<String, FileStat>> {
-    let mut stmt = old.prepare("SELECT path, mtime, size, content_hash FROM files")?;
+    let mut stmt =
+        old.prepare("SELECT path, id, mtime, size, content_hash, parse_status FROM files")?;
     let rows = stmt
         .query_map(rusqlite::params![], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 FileStat {
-                    mtime: r.get(1)?,
-                    size: r.get(2)?,
-                    content_hash: r.get(3)?,
+                    id: r.get(1)?,
+                    mtime: r.get(2)?,
+                    size: r.get(3)?,
+                    content_hash: r.get(4)?,
+                    parse_status: r.get(5)?,
                 },
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows.into_iter().collect())
-}
-
-/// Count parse-error files among the carried set (fast-path gate denominator).
-/// One chunked IN query instead of one query per file.
-pub fn old_error_count(old: &Connection, rels: &[String]) -> Result<usize> {
-    let mut n = 0usize;
-    for_each_chunk(old, rels, |old, placeholders, chunk| {
-        let sql = format!(
-            "SELECT COUNT(*) FROM files WHERE parse_status != 'ok' AND path IN ({placeholders})"
-        );
-        let c: i64 = old.query_row(&sql, rusqlite::params_from_iter(chunk.iter()), |r| r.get(0))?;
-        n += c as usize;
-        Ok(())
-    })?;
-    Ok(n)
-}
-
-/// Transitive dirty closure over the previous index (fast-path correctness):
-/// every file with an edge (any kind, resolved destination) into a changed
-/// file must be re-extracted, or its copied edge dies with the old destination
-/// id — and any file calling into a re-extracted file needs the same treatment.
-/// Returns changed + closure; the caller moves the carried members to `fresh`.
-pub fn dirty_closure(old: &Connection, changed: &[String]) -> Result<HashSet<String>> {
-    // Work-queue (R6f Blocker 4): each round queries only the NEWLY dirtied
-    // paths, not the whole accumulated set. The old fixed-point re-queried
-    // everything each round — O(N^2) on long dependency chains.
-    let mut dirty: HashSet<String> = changed.iter().cloned().collect();
-    let mut frontier: Vec<String> = changed.to_vec();
-    while !frontier.is_empty() {
-        frontier.sort();
-        let mut new_paths: HashSet<String> = HashSet::new();
-        for_each_chunk(old, &frontier, |old, placeholders, chunk| {
-            let sql = format!(
-                "SELECT DISTINCT f.path
-                 FROM edges e
-                 {EDGE_SRC_FILE_JOIN}
-                 JOIN symbols ds ON ds.id = e.dst_id JOIN files df ON df.id = ds.file_id
-                 WHERE df.path IN ({placeholders})"
-            );
-            collect_gap_paths(old, &sql, chunk, &mut new_paths)
-        })?;
-        // Work-queue guard: already-dirty paths never re-enter the frontier,
-        // so the BFS terminates on dependency cycles too.
-        new_paths.retain(|p| !dirty.contains(p));
-        let next: Vec<String> = new_paths.into_iter().collect();
-        dirty.extend(next.iter().cloned());
-        frontier = next;
-    }
-    Ok(dirty)
 }
 
 /// Qualnames declared by the given old-index files. Bounds candidate
@@ -176,7 +138,16 @@ pub fn gap_files_for_candidate_changes(
     if changed_qualnames.is_empty() {
         return Ok(HashSet::new());
     }
-    let names: Vec<String> = changed_qualnames.iter().cloned().collect();
+    // Callers write the name they saw: a resolved edge carries the qualified
+    // name, while an AMBIGUOUS edge or an unresolved site carries whatever the
+    // source wrote, which is often the bare last segment. Match both spellings.
+    let mut names: HashSet<String> = changed_qualnames.iter().cloned().collect();
+    names.extend(
+        changed_qualnames
+            .iter()
+            .map(|q| q.rsplit('.').next().unwrap_or(q).to_string()),
+    );
+    let names: Vec<String> = names.into_iter().collect();
     let mut out = HashSet::new();
     for_each_chunk(old, &names, |old, placeholders, chunk| {
         let edge_sql = format!(
@@ -194,6 +165,30 @@ pub fn gap_files_for_candidate_changes(
              WHERE u.dst_name IN ({placeholders})"
         );
         collect_gap_paths(old, &unresolved_sql, chunk, &mut out)?;
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// `(qualname, file_path) -> row count` over the given previous-index files.
+/// A duplicate group whose count changed (a redefinition added or removed) is
+/// a candidate-set change even when the defining file set stays the same.
+pub fn symbol_counts_for_files(
+    old: &Connection,
+    files: &[String],
+) -> Result<HashMap<(String, String), i64>> {
+    let mut out = HashMap::new();
+    for_each_chunk(old, files, |old, placeholders, chunk| {
+        let sql = format!(
+            "SELECT qualname, file_path, COUNT(*) FROM symbols
+             WHERE file_path IN ({placeholders})
+             GROUP BY qualname, file_path"
+        );
+        let mut stmt = old.prepare(&sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(chunk.iter()))?;
+        while let Some(r) = rows.next()? {
+            out.insert((r.get(0)?, r.get(1)?), r.get(2)?);
+        }
         Ok(())
     })?;
     Ok(out)
@@ -253,19 +248,15 @@ pub fn gap_files_for_new_names(
     Ok(out)
 }
 
+/// First column of a gap query is always a path; the shared collector owns the
+/// row walk so every gap query stays a one-liner.
 fn collect_gap_paths(
     conn: &Connection,
     sql: &str,
     chunk: &[String],
     out: &mut HashSet<String>,
 ) -> Result<()> {
-    let mut stmt = conn.prepare(sql)?;
-    for row in stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
-        r.get::<_, String>(0)
-    })? {
-        out.insert(row?);
-    }
-    Ok(())
+    crate::db::collect_first_column(conn, sql, chunk, out)
 }
 
 pub(crate) const EDGE_SRC_FILE_JOIN: &str =

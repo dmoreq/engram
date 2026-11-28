@@ -49,6 +49,11 @@ fn record_plain_import(
                     root.clone(),
                     ImportTarget::ModuleRoot { path: root },
                 ));
+                // A module-level module binding is re-exportable
+                // (`from this_module import root`); a function-local one is not.
+                if scope.is_empty() {
+                    fx.module_root_export = true;
+                }
                 push_module_prefix_edges(fx, line, &path);
             }
             // `import a.b as c` wraps in aliased_import; a bare
@@ -65,6 +70,9 @@ fn record_plain_import(
                         path: target_path.clone(),
                     },
                 ));
+                if scope.is_empty() {
+                    fx.module_root_export = true;
+                }
                 push_module_prefix_edges(fx, line, &target_path);
             }
             _ => {}

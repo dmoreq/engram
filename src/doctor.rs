@@ -100,6 +100,14 @@ pub fn report(root: &Path) -> Result<Vec<String>> {
         snap.files,
         snap.parse_error_rate * 100.0
     ));
+    // Working-tree state moved off the build path: probe it here, lazily, and
+    // omit the line when git cannot answer (a non-repository root).
+    if let Some(dirty) = db::source_dirty(root) {
+        out.push(format!(
+            "  working tree: {}",
+            if dirty { "dirty" } else { "clean" }
+        ));
+    }
     out.push(format!(
         "  stale ratio: {:.1}% of indexed files changed on disk",
         snap.stale_ratio * 100.0
@@ -348,6 +356,39 @@ mod tests {
         assert!(root.join(".engram/memory.db").exists());
         assert!(out[0].contains("kept primary memory.db"), "{out:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn doctor_working_tree_omitted_on_non_git() {
+        let root = crate::db::temp_root("doctor-non-git");
+        crate::db::test_support::write_file(root.join("a.py"), b"def a():\n    return 1\n")
+            .unwrap();
+        crate::build::run_build(Some(&root), false, 0.05).unwrap();
+
+        let lines = report(&root).unwrap();
+        assert!(
+            !lines.iter().any(|l| l.contains("working tree:")),
+            "a non-repository root has no working tree to report: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Positive control: a real repository reports its state.
+        let repo = crate::db::temp_root("doctor-git");
+        crate::db::test_support::stripped_git()
+            .arg("-C")
+            .arg(&repo)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        crate::db::test_support::write_file(repo.join("a.py"), b"def a():\n    return 1\n")
+            .unwrap();
+        crate::build::run_build(Some(&repo), false, 0.05).unwrap();
+        let dirty = report(&repo).unwrap();
+        assert!(
+            dirty.iter().any(|l| l == "  working tree: dirty"),
+            "an untracked file makes the tree dirty: {dirty:?}"
+        );
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[cfg(unix)]

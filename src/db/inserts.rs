@@ -1,5 +1,5 @@
-//! Build-phase inserts: files, symbols, edges, FTS population, and
-//! carry-forward of unchanged rows under the caller-owned transaction.
+//! Build-phase inserts: files, symbols, edges, FTS population, and the carried
+//! loaders' entry point under the caller-owned transaction.
 
 use super::*;
 
@@ -28,22 +28,6 @@ pub fn insert_unresolved_calls(
     Ok(())
 }
 
-/// Symbols + inherits + class_fields + reexports of the carried set, for resolution tables.
-pub fn load_carried(old: &Connection, rels: &HashSet<String>) -> Result<CarriedIndex> {
-    if rels.is_empty() {
-        return Ok(CarriedIndex::default());
-    }
-    let mut rel_params: Vec<&str> = rels.iter().map(String::as_str).collect();
-    rel_params.sort_unstable();
-    Ok(CarriedIndex {
-        symbols: load_carried_symbols(old, &rel_params)?,
-        inherits: load_carried_inherits(old, &rel_params)?,
-        class_fields: load_carried_class_fields(old, &rel_params)?,
-        reexports: load_carried_reexports(old, &rel_params)?,
-        module_stars: load_carried_stars(old, &rel_params)?,
-    })
-}
-
 /// Targeted version of `symbol_qualname_files` for incremental gap healing:
 /// only queries the qualnames touched by fresh or changed files.
 pub fn symbol_qualname_files_for(
@@ -69,161 +53,20 @@ pub fn symbol_qualname_files_for(
     Ok(out)
 }
 
-fn load_carried_symbols(old: &Connection, rel_params: &[&str]) -> Result<Vec<CarriedSymbol>> {
-    let mut symbols = Vec::new();
-    let mut mod_cache: HashMap<String, String> = HashMap::new();
-    for_each_chunk(old, rel_params, |old, placeholders, chunk| {
-        let mut stmt = old.prepare(&format!(
-            "SELECT s.id, s.kind, s.name, s.qualname, s.file_path, s.return_type
-             FROM symbols s
-             WHERE s.file_path IN ({placeholders})"
-        ))?;
-        let mut part = stmt.query(rusqlite::params_from_iter(chunk.iter().copied()))?;
-        while let Some(r) = part.next()? {
-            let kind_str: String = r.get(1)?;
-            let Some(kind) = SymbolKind::parse(&kind_str) else {
-                continue;
-            };
-            let path: String = r.get(4)?;
-            let module = mod_cache
-                .entry(path)
-                .or_insert_with_key(|p| crate::extract::module_path_for(p).0)
-                .clone();
-            symbols.push(CarriedSymbol {
-                row_id: r.get(0)?,
-                kind,
-                name: r.get(2)?,
-                qualname: r.get(3)?,
-                module,
-                return_type: r.get(5)?,
-            });
-        }
-        Ok(())
-    })?;
-    symbols.sort_by_key(|s| s.row_id);
-    Ok(symbols)
-}
-
-fn load_carried_class_fields(
-    old: &Connection,
-    rel_params: &[&str],
-) -> Result<Vec<(String, String, String)>> {
-    let mut fields = Vec::new();
-    for_each_chunk(old, rel_params, |old, placeholders, chunk| {
-        let mut stmt = old.prepare(&format!(
-            "SELECT cf.class_qualname, cf.field, cf.target_qualname
-             FROM class_fields cf JOIN files f ON f.id = cf.file_id
-             WHERE f.path IN ({placeholders})"
-        ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter().copied()), |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
-        for row in rows {
-            fields.push(row?);
-        }
-        Ok(())
-    })?;
-    Ok(fields)
-}
-
-fn load_carried_reexports(
-    old: &Connection,
-    rel_params: &[&str],
-) -> Result<Vec<(String, String, i64)>> {
-    let mut reexports = Vec::new();
-    for_each_chunk(old, rel_params, |old, placeholders, chunk| {
-        let mut stmt = old.prepare(&format!(
-            "SELECT me.module_qualname, me.exported_name, me.target_sym_id
-             FROM module_exports me
-             JOIN files f ON f.id = me.file_id
-             WHERE f.path IN ({placeholders})
-             ORDER BY me.rowid"
-        ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter().copied()), |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-            ))
-        })?;
-        for row in rows {
-            reexports.push(row?);
-        }
-        Ok(())
-    })?;
-    Ok(reexports)
-}
-
-fn load_carried_stars(old: &Connection, rel_params: &[&str]) -> Result<Vec<(String, String)>> {
-    let mut stars = Vec::new();
-    for_each_chunk(old, rel_params, |old, placeholders, chunk| {
-        let mut stmt = old.prepare(&format!(
-            "SELECT ms.module_qualname, ms.star_module
-             FROM module_stars ms
-             JOIN files f ON f.id = ms.file_id
-             WHERE f.path IN ({placeholders})
-             ORDER BY ms.rowid"
-        ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter().copied()), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            stars.push(row?);
-        }
-        Ok(())
-    })?;
-    Ok(stars)
-}
-
-fn load_carried_inherits(old: &Connection, rel_params: &[&str]) -> Result<Vec<(String, String)>> {
-    // e.id is the insertion-order anchor: sorting on it makes the carried
-    // MRO edge order identical between fresh and incremental builds, so
-    // multi-inheritance dispatch stays deterministic.
-    let mut inherits: Vec<(i64, String, String)> = Vec::new();
-    for_each_chunk(old, rel_params, |old, placeholders, chunk| {
-        let mut stmt = old.prepare(&format!(
-            "SELECT e.id, s.qualname, e.dst_name
-             FROM edges e
-             JOIN symbols s ON s.id = e.src_id
-             JOIN symbols ds ON ds.id = e.dst_id
-             JOIN files f ON f.id = s.file_id
-             WHERE e.kind = '{}'
-               AND e.dst_id IS NOT NULL
-               AND e.confidence = '{}'
-               AND NOT (s.kind = '{}' AND ds.kind IN ('{}', '{}'))
-               AND f.path IN ({placeholders})
-             ORDER BY e.id",
-            EdgeKind::Inherits.as_str(),
-            Confidence::Extracted.as_str(),
-            SymbolKind::Class.as_str(),
-            SymbolKind::Trait.as_str(),
-            SymbolKind::Interface.as_str(),
-        ))?;
-        let pairs = stmt.query_map(rusqlite::params_from_iter(chunk.iter().copied()), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
-        for p in pairs {
-            inherits.push(p?);
-        }
-        Ok(())
-    })?;
-    inherits.sort_by_key(|row| row.0);
-    Ok(inherits
-        .into_iter()
-        .map(|(_, qualname, dst)| (qualname, dst))
-        .collect())
+/// Largest primary keys in the previous index. New rows allocate above these so
+/// a preserved id and a fresh id can never collide.
+pub fn max_old_ids(old: &Connection) -> Result<(i64, i64)> {
+    let file_max: i64 =
+        old.query_row("SELECT COALESCE(MAX(id), 0) FROM files", [], |r| r.get(0))?;
+    let sym_max: i64 =
+        old.query_row("SELECT COALESCE(MAX(id), 0) FROM symbols", [], |r| r.get(0))?;
+    Ok((file_max, sym_max))
 }
 
 mod carry;
-pub use carry::{carry_forward_unchanged, CarryRow};
+pub use carry::{
+    attach_old_index, carry_forward_edges_and_exports, carry_forward_prefix, load_carried, CarryRow,
+};
 
 #[derive(Debug, Clone)]
 pub struct FilesRow {
@@ -237,16 +80,33 @@ pub struct FilesRow {
     pub unresolved: usize,
 }
 
-/// Amendment 11b: caller holds the build transaction; 500-row prepared
+/// Insert one row per extracted file, reusing `preserved` ids where the file
+/// kept its identity and allocating monotonically above `first_new` otherwise.
+/// Amendment 11b: the caller holds the build transaction; 500-row prepared
 /// batches remain (statement reuse), the per-chunk BEGIN/COMMIT fsyncs do not.
-pub fn insert_files(conn: &Connection, rows: &[FilesRow]) -> Result<Vec<i64>> {
+pub fn insert_files_with_ids(
+    conn: &Connection,
+    rows: &[FilesRow],
+    preserved: &HashMap<String, i64>,
+    first_new: i64,
+) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(rows.len());
+    let mut next = first_new;
     let mut stmt = conn.prepare(
-        "INSERT INTO files(path, size, mtime, content_hash, parse_status, error_nodes, unresolved)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO files(id, path, size, mtime, content_hash, parse_status, error_nodes, unresolved)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )?;
     for r in rows {
+        let id = match preserved.get(&r.rel) {
+            Some(&kept) => kept,
+            None => {
+                let allocated = next;
+                next += 1;
+                allocated
+            }
+        };
         stmt.execute(rusqlite::params![
+            id,
             r.rel,
             r.size,
             r.mtime,
@@ -255,24 +115,37 @@ pub fn insert_files(conn: &Connection, rows: &[FilesRow]) -> Result<Vec<i64>> {
             r.error_nodes as i64,
             r.unresolved as i64
         ])?;
-        ids.push(conn.last_insert_rowid());
+        ids.push(id);
     }
     Ok(ids)
 }
 
-pub fn insert_symbols(
+/// Insert fresh symbols, reusing each entry's preserved id when one matched and
+/// allocating above `first_new` otherwise. Returns ids in input order.
+pub fn insert_symbols_with_ids(
     conn: &Connection,
-    symbols: &[&NewSymbol],
+    symbols: &[(&NewSymbol, Option<i64>)],
     file_ids: &[i64],
     file_paths: &[String],
+    first_new: i64,
 ) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(symbols.len());
+    let mut next = first_new;
     let mut stmt = conn.prepare(
-        "INSERT INTO symbols(kind, name, qualname, file_id, file_path, line_start, line_end, signature, is_test, return_type)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, is_test, return_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?;
-    for s in symbols {
+    for (s, preserved) in symbols {
+        let id = match preserved {
+            Some(kept) => *kept,
+            None => {
+                let allocated = next;
+                next += 1;
+                allocated
+            }
+        };
         stmt.execute(rusqlite::params![
+            id,
             s.kind.as_str(),
             s.name,
             s.qualname,
@@ -284,7 +157,7 @@ pub fn insert_symbols(
             i64::from(s.is_test),
             s.return_type
         ])?;
-        ids.push(conn.last_insert_rowid());
+        ids.push(id);
     }
     Ok(ids)
 }
@@ -381,16 +254,17 @@ pub fn insert_edge_rows(conn: &Connection, rows: &[EdgeRow<'_>]) -> Result<()> {
     Ok(())
 }
 
-/// Populate the FTS5 symbol-search index from the fully-inserted symbols
-/// table (Amendment 12b): one pass covering fresh AND carried rows, called
-/// inside the build transaction after `insert_edge_rows`. Amendment 14
-/// widens the indexed text with path and signature tokens — the two
-/// haystacks grep already matches and a name-only index could not.
 /// FTS text for one symbol (Amendment 12b/14/R7): qualname and name repeat so
 /// bm25 ranks identity matches above signature-only matches now that signatures
 /// carry full parameter lists. Shared by the SELECT and in-memory paths so the
-/// indexed bytes cannot drift.
-fn write_fts_text(buf: &mut String, qualname: &str, name: &str, path: &str, signature: &str) {
+/// indexed bytes cannot drift, and by the delta writer.
+pub(crate) fn write_fts_text(
+    buf: &mut String,
+    qualname: &str,
+    name: &str,
+    path: &str,
+    signature: &str,
+) {
     use std::fmt::Write;
     buf.clear();
     let q = crate::extract::split_ident(qualname);
@@ -400,22 +274,22 @@ fn write_fts_text(buf: &mut String, qualname: &str, name: &str, path: &str, sign
     let _ = write!(buf, "{q} {q} {n} {n} {p} {s}");
 }
 
+/// Populate the FTS5 symbol-search index for every symbol that has no row yet.
+///
+/// Carried rows were copied by `carry_forward_prefix`. An edited symbol now
+/// keeps its previous `symbols.id`, which can be *below* the carried maximum, so
+/// an id-range predicate would silently skip it: the anti-join is the only
+/// correct shape.
 pub fn populate_symbols_fts(conn: &Connection) -> Result<()> {
-    // Stream fresh symbol rows straight into the FTS insert (carried rows
-    // were already copied from olddb.symbols_fts in carry_forward_unchanged).
-    let max_carried_id: i64 =
-        conn.query_row("SELECT COALESCE(MAX(rowid), 0) FROM symbols_fts", [], |r| {
-            r.get(0)
-        })?;
     let mut ins = conn.prepare("INSERT INTO symbols_fts(rowid, text) VALUES (?1, ?2)")?;
     let mut stmt = conn.prepare(
         "SELECT id, qualname, name, file_path, signature
          FROM symbols
-         WHERE id > ?1
+         WHERE NOT EXISTS (SELECT 1 FROM symbols_fts WHERE rowid = symbols.id)
          ORDER BY id",
     )?;
     let mut buf = String::new();
-    let mut rows = stmt.query([max_carried_id])?;
+    let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
         let qualname = r.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;

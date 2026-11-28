@@ -1,37 +1,86 @@
-//! Build planning and preparation: incremental classification, dirty
-//! closure propagation, gap healing plans, and fresh/changed file selection.
+//! Build planning and preparation: incremental classification, interface-diff
+//! propagation, gap healing, and the fresh/changed file selection.
 
 use super::*;
+
+mod hints;
+mod propagate;
+
+pub(in crate::build) use hints::*;
+pub(in crate::build) use propagate::*;
+
+/// One planned build: the final resolution over every delta extraction, plus
+/// the ids preserved from the previous index.
+pub(super) struct PlannedBuild {
+    pub resolution: crate::extract::Resolution,
+    pub preserved: crate::build::diff::PreservedIdMap,
+}
+
+/// Planner outcome. `NeedsFullRebuild` means the incremental plan could not
+/// converge inside the round bound; the caller reruns the whole build under the
+/// lock it already holds.
+pub(super) enum PlanOutcome {
+    Planned(Box<PlannedBuild>),
+    NeedsFullRebuild,
+}
+
+/// Writer outcome: committed totals, or a rollback that requires a full rebuild
+/// because a carried row lost its destination.
+pub(super) enum FinishOutcome {
+    Written(String, String, usize),
+    NeedsFullRebuild,
+}
 
 /// file count (the build's journaled `shown`).
 pub(super) fn finish_index(
     prep: &mut BuildPrep,
     fe: FreshExtract,
+    planned: PlannedBuild,
     parse_secs: f64,
-) -> Result<(String, String, usize)> {
+    resolve_secs: f64,
+) -> Result<FinishOutcome> {
     let FreshExtract {
         mut rows,
-        extractions,
         secs: extract_secs,
         ..
     } = fe;
+    // Repository revision right before the write phase: a no-op build never
+    // forks git, and the meta write must not fork it inside the transaction.
+    let source_rev = crate::db::read_head_sha(&prep.root);
+    for (row, unresolved) in rows.iter_mut().zip(&planned.resolution.unresolved_per_file) {
+        row.unresolved = *unresolved;
+    }
     // Own the old read connection and close it before any DB write: Windows
     // refuses the atomic rename in publish_new_index while a handle on
     // index.db is still open (ERROR_ACCESS_DENIED).
-    let old_conn = prep.old.take();
-    let is_incremental = old_conn.is_some() && !prep.opts.force;
-    let resolution = resolve_index(&old_conn, &prep.cls.carried, extractions)?;
-    for (row, unresolved) in rows.iter_mut().zip(&resolution.unresolved_per_file) {
-        row.unresolved = *unresolved;
-    }
-    drop(old_conn);
-    let (totals, db_secs) = write_index(prep, &rows, &resolution)?;
+    drop(prep.old.take());
+    let is_incremental = !prep.opts.force && !prep.old_map.is_empty();
+    let recorded = write_index(prep, &rows, &planned, &source_rev)?;
+    let (totals, db_secs) = match recorded {
+        WriteOutcome::Committed(totals, secs) => (totals, secs),
+        WriteOutcome::NeedsFullRebuild => return Ok(FinishOutcome::NeedsFullRebuild),
+    };
     let total_files = prep.stats.files.len();
     crate::journal::record_result(
         crate::journal::OutcomeCounts::uniform(total_files),
         false,
         0,
     );
+    crate::journal::set_build_stats(crate::journal::BuildJournalStats {
+        // Phase B1 writes a whole replacement database on every non-noop build.
+        mode: "full",
+        delta_files: prep.cls.fresh.len(),
+        propagated_files: prep
+            .cls
+            .fresh
+            .len()
+            .saturating_sub(prep.cls.changed_paths.len()),
+        carried_files: prep.cls.carried.len(),
+        walk_ms: prep.opts.walk_secs * 1000.0,
+        parse_ms: parse_secs * 1000.0,
+        resolve_ms: resolve_secs * 1000.0,
+        db_ms: db_secs * 1000.0,
+    });
     let stdout_line = built_index_line(
         prep,
         &totals,
@@ -41,31 +90,12 @@ pub(super) fn finish_index(
             db: db_secs,
         },
     );
-    let stderr_hints = incremental_reuse_hints(prep, &resolution, is_incremental);
+    let stderr_hints = incremental_reuse_hints(prep, &planned.resolution, is_incremental);
     let mem_hints = incremental_memory_hints(prep, is_incremental);
     let mut stderr = skipped_notice(&prep.stats);
     stderr.push_str(&stderr_hints);
     stderr.push_str(&mem_hints);
-    Ok((stdout_line, stderr, total_files))
-}
-
-fn incremental_memory_hints(prep: &BuildPrep, is_incremental: bool) -> String {
-    if !is_incremental || prep.cls.fresh.is_empty() {
-        return String::new();
-    }
-    let fresh_paths: Vec<&str> = prep.cls.fresh.iter().map(|f| f.rel.as_str()).collect();
-    let guards = crate::memory::find_guarding_notes(&prep.root, &fresh_paths, &[]);
-    if guards.is_empty() {
-        return String::new();
-    }
-    let mut out = String::new();
-    for g in guards.iter().take(3) {
-        out.push_str(&format!(
-            "eg: note: modified file '{}' is guarded by {} '{}'\n",
-            g.target, g.kind, g.key
-        ));
-    }
-    out
+    Ok(FinishOutcome::Written(stdout_line, stderr, total_files))
 }
 
 fn incremental_reuse_hints(
@@ -106,6 +136,7 @@ fn incremental_reuse_hints(
 /// Walk, probe the previous index, and compute the carried/fresh split.
 pub(super) fn prepare_build(
     root: &Path,
+    ignore_old: bool,
     force: bool,
     max_parse_error_rate: f64,
     started: Instant,
@@ -121,7 +152,7 @@ pub(super) fn prepare_build(
         started,
         walk_secs: t0.elapsed().as_secs_f64(),
     };
-    let old = if force {
+    let old = if ignore_old {
         None
     } else {
         crate::db::probe_old(root)?
@@ -130,6 +161,15 @@ pub(super) fn prepare_build(
         Some(c) => crate::db::old_files(c)?,
         None => Default::default(),
     };
+    let old_error_paths: HashSet<String> = old_map
+        .iter()
+        .filter(|(_, stat)| stat.parse_status != "ok")
+        .map(|(rel, _)| rel.clone())
+        .collect();
+    let (max_old_file_id, max_old_sym_id) = match &old {
+        Some(c) => crate::db::max_old_ids(c)?,
+        None => (0, 0),
+    };
     let cls = classify(&stats, &old_map);
     let by_rel: HashMap<String, usize> = stats
         .files
@@ -137,7 +177,7 @@ pub(super) fn prepare_build(
         .enumerate()
         .map(|(i, f)| (f.rel.clone(), i))
         .collect();
-    let mut prep = BuildPrep {
+    Ok(BuildPrep {
         opts,
         stats,
         by_rel,
@@ -145,37 +185,66 @@ pub(super) fn prepare_build(
         old,
         old_map,
         cls,
-        carried_errors: 0,
-    };
-    apply_dirty_closure(&mut prep)?;
-    if let Some(c) = &prep.old {
-        prep.carried_errors =
-            crate::db::old_error_count(c, &prep.cls.carried.iter().cloned().collect::<Vec<_>>())?;
-    }
-    Ok(prep)
+        old_error_paths,
+        max_old_file_id,
+        max_old_sym_id,
+    })
 }
 
-/// Write the new index, publish it atomically, and return its SQL totals plus
-/// the DB phase wall time.
-pub(super) fn write_index(
-    prep: &BuildPrep,
-    rows: &[crate::db::FilesRow],
-    resolution: &crate::extract::Resolution,
-) -> Result<(MetaTotals, f64)> {
-    let t0 = Instant::now();
-    let conn = crate::db::create_fresh(&prep.root)?;
-    conn.execute_batch("BEGIN")?;
-    write_rows(&conn, prep, rows, resolution)?;
-    write_fts_indexes(&conn)?;
-    crate::db::create_secondary_indexes(&conn)?;
-    let totals = write_meta_counts(&conn, &prep.root)?;
-    write_meta_universe(&conn)?;
-    conn.execute_batch("COMMIT")?;
-    conn.close()
-        .map_err(|(_, e)| crate::error::EgError::from(e))?;
-    crate::db::publish_new_index(&prep.root)?;
-    Ok((totals, t0.elapsed().as_secs_f64()))
+pub(super) fn no_op_line(prep: &BuildPrep) -> Result<Option<String>> {
+    // No-op fast path (R7 L4): when every walked file cls.carried unchanged and no
+    // indexed path disappeared, rebuilding the database would reproduce the
+    // same rows (measured 0.05-0.06 s of a 0.10 s build at 2.2k files). Skip
+    // the write entirely so a repeated build leaves index.db untouched.
+    if let Some(c) = &prep.old {
+        let deleted = !prep.deleted_paths().is_empty();
+        let rate_ok = prep.stats.files.is_empty()
+            || prep.carried_errors() as f64 / prep.stats.files.len() as f64
+                <= prep.opts.max_parse_error_rate;
+        if prep.cls.fresh.is_empty() && !deleted && prep.cls.mtime_updates.is_empty() && rate_ok {
+            let totals = old_meta_totals(c)?;
+            crate::journal::record_result(
+                crate::journal::OutcomeCounts::uniform(prep.stats.files.len()),
+                false,
+                0,
+            );
+            crate::journal::set_build_stats(crate::journal::BuildJournalStats {
+                mode: "noop",
+                delta_files: 0,
+                propagated_files: 0,
+                carried_files: prep.cls.carried.len(),
+                walk_ms: prep.opts.walk_secs * 1000.0,
+                parse_ms: 0.0,
+                resolve_ms: 0.0,
+                db_ms: 0.0,
+            });
+            return Ok(Some(built_index_line(
+                prep,
+                &totals,
+                PhaseSecs {
+                    parse: 0.0,
+                    extract: 0.0,
+                    db: 0.0,
+                },
+            )));
+        }
+    }
+    Ok(None)
 }
+
+/// Totals for the no-op stats line: the previous build's meta counters first
+/// (O(1); the same totals stats reads), COUNT only when a counter key is
+/// absent — the shared (key, fallback SQL) pairs in db (META_COUNTERS) keep
+/// this and `stats` in sync.
+fn old_meta_totals(old: &rusqlite::Connection) -> Result<MetaTotals> {
+    Ok(MetaTotals {
+        sym_total: crate::db::meta_count(old, crate::db::meta_keys::SYMBOL_COUNT)?,
+        edge_total: crate::db::meta_count(old, crate::db::meta_keys::EDGE_COUNT)?,
+        perr_total: crate::db::meta_count(old, crate::db::meta_keys::PARSE_ERROR_COUNT)?,
+        unres_total: crate::db::meta_count(old, crate::db::meta_keys::UNRESOLVED_CALLEE_COUNT)?,
+    })
+}
+
 fn classify(
     stats: &crate::walk::WalkStats,
     old_map: &HashMap<String, crate::db::FileStat>,
@@ -206,215 +275,11 @@ fn classify(
         }
     }
     Classified {
+        // Captured before propagation and gap healing append derived
+        // re-extractions: memory hints are scoped to files edited on disk.
+        changed_paths: fresh.iter().map(|f| f.rel.clone()).collect(),
         carried,
         mtime_updates,
         fresh,
     }
-}
-
-fn apply_dirty_closure(prep: &mut BuildPrep) -> Result<()> {
-    // Dirty closure (fast-path correctness): a carried file with any edge into
-    // a changed file must be re-extracted, or its copied edge dies with the old
-    // destination id (transitive: callers of re-extracted files too).
-    if let Some(c) = &prep.old {
-        let changed = changed_files(&prep.cls, &prep.old_map, &prep.by_rel);
-        if !changed.is_empty() {
-            let dirty = crate::db::dirty_closure(c, &changed)?;
-            prep.cls.fresh.extend(take_fresh_batch(
-                dirty,
-                &mut prep.cls.carried,
-                &prep.by_rel,
-                &prep.stats.files,
-            ));
-            prep.cls.fresh.sort_by(|a, b| a.rel.cmp(&b.rel));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn no_op_line(prep: &BuildPrep) -> Result<Option<String>> {
-    // No-op fast path (R7 L4): when every walked file cls.carried unchanged and no
-    // indexed path disappeared, rebuilding the database would reproduce the
-    // same rows (measured 0.05-0.06 s of a 0.10 s build at 2.2k files). Skip
-    // the write entirely so a repeated build leaves index.db untouched.
-    if let Some(c) = &prep.old {
-        let deleted = prep
-            .old_map
-            .keys()
-            .any(|rel| !prep.by_rel.contains_key(rel.as_str()));
-        let rate_ok = prep.stats.files.is_empty()
-            || prep.carried_errors as f64 / prep.stats.files.len() as f64
-                <= prep.opts.max_parse_error_rate;
-        if prep.cls.fresh.is_empty() && !deleted && prep.cls.mtime_updates.is_empty() && rate_ok {
-            let totals = old_meta_totals(c)?;
-            crate::journal::record_result(
-                crate::journal::OutcomeCounts::uniform(prep.stats.files.len()),
-                false,
-                0,
-            );
-            return Ok(Some(built_index_line(
-                prep,
-                &totals,
-                PhaseSecs {
-                    parse: 0.0,
-                    extract: 0.0,
-                    db: 0.0,
-                },
-            )));
-        }
-    }
-    Ok(None)
-}
-
-/// Totals for the no-op stats line: the previous build's meta counters first
-/// (O(1); the same totals stats reads), COUNT only when a counter key is
-/// absent — the shared (key, fallback SQL) pairs in db (META_COUNTERS) keep
-/// this and `stats` in sync.
-fn old_meta_totals(old: &rusqlite::Connection) -> Result<MetaTotals> {
-    Ok(MetaTotals {
-        sym_total: crate::db::meta_count(old, crate::db::meta_keys::SYMBOL_COUNT)?,
-        edge_total: crate::db::meta_count(old, crate::db::meta_keys::EDGE_COUNT)?,
-        perr_total: crate::db::meta_count(old, crate::db::meta_keys::PARSE_ERROR_COUNT)?,
-        unres_total: crate::db::meta_count(old, crate::db::meta_keys::UNRESOLVED_CALLEE_COUNT)?,
-    })
-}
-
-pub(super) fn heal_gaps(prep: &mut BuildPrep, fe: &mut FreshExtract) -> Result<()> {
-    let Some(c) = &prep.old else {
-        return Ok(());
-    };
-    let gap = plan_gap_files(c, prep, fe)?;
-    if gap.is_empty() {
-        return Ok(());
-    }
-    let second = take_fresh_batch(gap, &mut prep.cls.carried, &prep.by_rel, &prep.stats.files);
-    if second.is_empty() {
-        return Ok(());
-    }
-    extract_healed(prep, fe, second)
-}
-
-/// Amendment 15 (R6d A4): the fast path must heal resolution gaps. When the
-/// fresh extraction introduces symbol names that did not exist in the old
-/// index, a carried file whose unresolved call (or AMBIGUOUS edge) mentions
-/// one of those names can now resolve — re-extract exactly those files.
-/// Bounded by gap rows, not by corpus size.
-fn plan_gap_files(
-    c: &rusqlite::Connection,
-    prep: &BuildPrep,
-    fe: &FreshExtract,
-) -> Result<HashSet<String>> {
-    let changed = changed_files(&prep.cls, &prep.old_map, &prep.by_rel);
-    let old_changed_quals = crate::db::qualnames_for_files(c, &changed)?;
-    let mut query_quals: HashSet<String> = old_changed_quals.iter().cloned().collect();
-    for fx in &fe.extractions {
-        for sym in &fx.symbols {
-            query_quals.insert(sym.qualname.clone());
-        }
-    }
-    let query_list: Vec<String> = query_quals.into_iter().collect();
-    let old_qual_files = crate::db::symbol_qualname_files_for(c, &query_list)?;
-    let fresh = collect_fresh_quals(fe, &prep.cls, &old_qual_files);
-    // ANEW2: a candidate set changes when a defining file is added,
-    // removed, or renamed. A shrink leaves no resolved edge for the dirty
-    // closure to follow, so find cls.carried sites that still name the old
-    // qualname and re-extract them.
-    let mut changed_quals = fresh.duplicate_quals;
-    changed_quals.extend(changed_qualnames(
-        &old_changed_quals,
-        &prep.cls.carried,
-        &old_qual_files,
-        &fresh.files,
-    ));
-    let mut gap = std::collections::HashSet::new();
-    if !fresh.new_names.is_empty() {
-        gap.extend(crate::db::gap_files_for_new_names(c, &fresh.new_names)?);
-    }
-    if !changed_quals.is_empty() {
-        gap.extend(crate::db::gap_files_for_candidate_changes(
-            c,
-            &changed_quals,
-        )?);
-    }
-    Ok(gap)
-}
-
-#[derive(Default)]
-struct FreshQuals {
-    new_names: HashSet<String>,
-    duplicate_quals: HashSet<String>,
-    files: HashMap<String, HashSet<String>>,
-}
-
-fn collect_fresh_quals(
-    fe: &FreshExtract,
-    cls: &Classified,
-    old_qual_files: &HashMap<String, HashSet<String>>,
-) -> FreshQuals {
-    let mut out = FreshQuals::default();
-    for fx in &fe.extractions {
-        let rel = cls
-            .fresh
-            .get(fx.file_idx)
-            .map(|f| f.rel.clone())
-            .unwrap_or_default();
-        for sym in &fx.symbols {
-            if !old_qual_files.contains_key(&sym.qualname) {
-                out.new_names.insert(sym.qualname.clone());
-            } else if old_qual_files
-                .get(&sym.qualname)
-                .is_some_and(|paths| paths.iter().any(|p| p.as_str() != rel))
-            {
-                out.duplicate_quals.insert(sym.qualname.clone());
-            }
-            out.files
-                .entry(sym.qualname.clone())
-                .or_default()
-                .insert(rel.clone());
-        }
-    }
-    out
-}
-
-fn changed_files(
-    cls: &Classified,
-    old_map: &HashMap<String, crate::db::FileStat>,
-    by_rel: &HashMap<String, usize>,
-) -> Vec<String> {
-    cls.fresh
-        .iter()
-        .map(|f| f.rel.clone())
-        .chain(
-            old_map
-                .keys()
-                .filter(|rel| !by_rel.contains_key(rel.as_str()))
-                .cloned(),
-        )
-        .collect()
-}
-
-fn changed_qualnames(
-    old_changed_quals: &HashSet<String>,
-    carried: &HashSet<String>,
-    old_quals: &HashMap<String, HashSet<String>>,
-    fresh_quals: &HashMap<String, HashSet<String>>,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    for q in old_changed_quals {
-        let Some(old_files) = old_quals.get(q) else {
-            continue;
-        };
-        let mut new_files: std::collections::HashSet<&str> = old_files
-            .iter()
-            .filter(|p| carried.contains(*p))
-            .map(String::as_str)
-            .collect();
-        if let Some(files) = fresh_quals.get(q) {
-            new_files.extend(files.iter().map(String::as_str));
-        }
-        if new_files.len() != old_files.len() || new_files.iter().any(|p| !old_files.contains(*p)) {
-            out.push(q.clone());
-        }
-    }
-    out
 }

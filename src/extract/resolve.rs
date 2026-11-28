@@ -12,6 +12,10 @@ type BindingEvents = HashMap<String, HashMap<String, Vec<(usize, Vec<String>)>>>
 
 struct FileCtx {
     module: String,
+    /// Repo-relative path. Two files can share one module path (a package
+    /// `__init__` and a dotted module, or `a/b.ts` and `a.b.ts`); the planner
+    /// and the deterministic module lookup both need the concrete path.
+    rel: String,
     lang: Lang,
     /// Crate-root dir segment for Rust files (e.g. "src") — maps crate:: paths.
     crate_root: Option<String>,
@@ -248,11 +252,20 @@ fn merge_fresh(t: &mut Tables, files: &mut Vec<FileExtraction>) {
             .map(|(src, chain, line)| (src + base, chain, line))
             .collect();
         let file_idx = t.file_ctx.len();
-        // First file wins: carried symbols carry no FileCtx, so the module
-        // -> fresh-file map mirrors the old linear `position()` search.
-        t.file_by_module.entry(module.clone()).or_insert(file_idx);
+        let rel = std::mem::take(&mut fx.rel);
+        // Deterministic on a module-path collision: the lexicographically
+        // smallest repo-relative path wins, so a fresh build and an
+        // incremental build with the same file set pick the same file
+        // regardless of walk order. Carried symbols have no FileCtx.
+        match t.file_by_module.get(&module) {
+            Some(&existing) if t.file_ctx[existing].rel <= rel => {}
+            _ => {
+                t.file_by_module.insert(module.clone(), file_idx);
+            }
+        }
         t.file_ctx.push(FileCtx {
             module,
+            rel,
             lang: fx.lang,
             crate_root: fx.crate_root,
             module_sym_idx: base,

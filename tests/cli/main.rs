@@ -2,6 +2,7 @@
 //! snapshot invariant, exercised against a throwaway fixture repo.
 
 mod audit;
+mod build_incremental_parity;
 mod common;
 mod cuj;
 mod dashboard;

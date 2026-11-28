@@ -320,6 +320,24 @@ pub fn publish_new_index(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Unlink a disposable in-progress index. Used when a delta is rolled back
+/// because a carried row lost its destination; the published index is intact.
+pub(crate) fn discard_new_index(root: &Path) -> Result<()> {
+    let new = db_new_path(root);
+    match fs::symlink_metadata(&new) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(EgError::Internal(format!(
+            "refusing to unlink symlinked index: {}",
+            new.display()
+        ))),
+        Ok(_) => {
+            fs::remove_file(&new)?;
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Escape LIKE metacharacters so a ref containing `%` or `_` cannot match an
 /// arbitrary path and report itself verified. Pair with `ESCAPE '\'` on every
 /// LIKE term built from caller-controlled text.
@@ -365,6 +383,11 @@ pub(crate) mod test_support {
 
     pub(crate) fn rename_file(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
         fs::rename(from, to)
+    }
+
+    /// Unlink one fixture file (test-only; keeps the write primitive in `db.rs`).
+    pub(crate) fn unlink_fixture(path: impl AsRef<Path>) -> std::io::Result<()> {
+        fs::remove_file(path)
     }
 
     /// A git command for fixture repositories with every `GIT_*` variable
@@ -428,6 +451,7 @@ pub use open::{
     check_schema_version, evict_mcp_cache, open_cached_for_mcp, open_for_query, try_open_index,
     CachedConnection, IndexOpenError,
 };
+pub(crate) use open::{harden_connection, open_readonly_hardened}; // harden_connection: attach path
 
 pub(crate) use inserts::*;
 pub(crate) use memory_fts::*;

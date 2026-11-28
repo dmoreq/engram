@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn probe_old_sets_defensive_and_trusted_schema_off() {
+    let root = crate::db::test_support::temp_root("probe-old-hardened");
+    crate::db::test_support::write_file(root.join("a.py"), b"def a():\n    return 1\n").unwrap();
+    crate::build::run_build(Some(&root), false, 0.05).unwrap();
+
+    let old = probe_old(&root).unwrap().expect("valid index probes");
+    let trusted: i32 = old
+        .query_row("PRAGMA trusted_schema", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(trusted, 0, "schema-derived SQL must be refused");
+    // Defensive mode silently refuses the dangerous pragma: the statement does
+    // not error, but the setting never takes effect.
+    old.execute_batch("PRAGMA writable_schema = ON;").unwrap();
+    let on: i32 = old
+        .query_row("PRAGMA writable_schema", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(on, 0, "probe_old must already run in defensive mode");
+
+    // Control: an un-hardened read-only connection accepts the same pragma.
+    let plain =
+        Connection::open_with_flags(db_path(&root), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    plain.execute_batch("PRAGMA writable_schema = ON;").unwrap();
+    let plain_on: i32 = plain
+        .query_row("PRAGMA writable_schema", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        plain_on, 1,
+        "the control must observe the pragma take effect"
+    );
+    drop(plain);
+    drop(old);
+    crate::db::test_support::remove_tree(&root);
+}
+
+#[test]
 fn resolve_ref_detail_handles_lines_symbols_dirs_and_escapes() {
     let root = crate::db::test_support::temp_root("resolve-ref-detail");
     crate::db::test_support::make_dir_all(root.join("src")).unwrap();

@@ -2,6 +2,8 @@
 //! contract and the fixed-width integer row mappers used by counter queries.
 //! No filesystem access lives here.
 
+use std::collections::HashSet;
+
 use rusqlite::Connection;
 
 use crate::error::Result;
@@ -31,6 +33,23 @@ where
 {
     for chunk in values.chunks(SQL_CHUNK) {
         body(conn, &sql_placeholders(chunk.len()), chunk)?;
+    }
+    Ok(())
+}
+
+/// Run one bound query and collect its first column into `out`. Shared by the
+/// reverse-edge, interface, and propagation queries, which all select paths or
+/// names; each caller owns its placeholder construction.
+pub(crate) fn collect_first_column(
+    conn: &Connection,
+    sql: &str,
+    params: &[String],
+    out: &mut HashSet<String>,
+) -> Result<()> {
+    let mut stmt = conn.prepare(sql)?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
+    while let Some(row) = rows.next()? {
+        out.insert(row.get::<_, String>(0)?);
     }
     Ok(())
 }

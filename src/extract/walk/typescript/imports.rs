@@ -23,6 +23,7 @@ pub(crate) fn record_export_ts(node: Node<'_>, src: &[u8], fx: &mut FileExtracti
                             path: module.clone(),
                         },
                     ));
+                    fx.module_root_export = true;
                 }
                 continue;
             }

@@ -199,12 +199,6 @@ pub fn compact_summary(body: &str) -> String {
     }
 }
 
-/// Find active gotchas and decisions in local and global memory stores
-/// that reference any of the provided paths or symbols.
-pub fn find_guarding_notes(root: &Path, paths: &[&str], symbols: &[&str]) -> Vec<GuardedNote> {
-    find_guarding_notes_filtered(root, paths, symbols, &["decision", "gotcha"], usize::MAX)
-}
-
 /// Find active guarding notes filtered by `kinds` and capped at `limit`.
 pub fn find_guarding_notes_filtered(
     root: &Path,
@@ -230,6 +224,9 @@ pub fn find_guarding_notes_filtered(
 }
 
 struct GuardQuery<'a>(i64, &'a [&'a str], &'a [&'a str], &'a [&'a str], usize);
+
+mod local;
+pub use local::find_local_guarding_notes;
 
 fn collect_guards(
     conn: &rusqlite::Connection,
@@ -297,18 +294,23 @@ fn collect_guards(
     }
     matched.sort_by_key(|a| std::cmp::Reverse(a.0));
     matched.truncate(limit - out.len());
-    let id_placeholders = crate::db::sql_placeholders(matched.len());
-    let id_sql = format!("SELECT id, body FROM memories WHERE id IN ({id_placeholders})");
+    // Chunked like every other IN list: `limit` can exceed SQLite's bind
+    // ceiling, and one oversized statement would fail the whole lookup.
     let mut bodies = std::collections::HashMap::new();
-    if let Ok(mut b_stmt) = conn.prepare(&id_sql) {
-        let ids: Vec<rusqlite::types::Value> = matched
-            .iter()
-            .map(|((_, _, id), _, _, _)| (*id).into())
-            .collect();
-        if let Ok(b_rows) = b_stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
+    let ids: Vec<i64> = matched.iter().map(|((_, _, id), _, _, _)| *id).collect();
+    for chunk in ids.chunks(crate::db::SQL_CHUNK) {
+        let id_placeholders = crate::db::sql_placeholders(chunk.len());
+        let id_sql = format!("SELECT id, body FROM memories WHERE id IN ({id_placeholders})");
+        let Ok(mut b_stmt) = conn.prepare(&id_sql) else {
+            continue;
+        };
+        let rows = b_stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        }) {
-            bodies.extend(b_rows.flatten());
+        });
+        if let Ok(b_rows) = rows {
+            for pair in b_rows.flatten() {
+                bodies.insert(pair.0, pair.1);
+            }
         }
     }
     for ((_, _, id), key, kind, target) in matched {

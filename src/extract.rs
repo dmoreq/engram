@@ -115,6 +115,7 @@ enum ImportTarget {
     Symbol { module: String, name: String },
 }
 
+#[derive(Debug, Clone)]
 struct Assignment {
     var: String,
     target_dotted: Vec<String>,
@@ -126,6 +127,7 @@ struct Assignment {
 
 /// `self.field = Ctor(...)` inside a class body: receiver typing for
 /// `self.field.m()` calls in any method of that class.
+#[derive(Debug, Clone)]
 struct SelfField {
     class_qn: String,
     field: String,
@@ -133,6 +135,7 @@ struct SelfField {
     site_line: usize,
 }
 
+#[derive(Debug, Clone)]
 struct ParamType {
     var: String,
     ann_dotted: Vec<String>,
@@ -141,6 +144,7 @@ struct ParamType {
 
 /// Parameter of an anonymous arrow/function expression, scoped by source line
 /// range rather than a named symbol.
+#[derive(Debug, Clone)]
 struct ArrowParam {
     var: String,
     scope_func: String,
@@ -148,6 +152,7 @@ struct ArrowParam {
     end_line: usize,
 }
 
+#[derive(Debug, Clone)]
 struct CallSite {
     line: usize,
     scope_func: String,
@@ -157,11 +162,13 @@ struct CallSite {
     callee: Callee,
 }
 
+#[derive(Debug, Clone)]
 enum Callee {
     Name(String),
     Attr(Vec<String>),
 }
 
+#[derive(Debug, Clone)]
 struct ImportEdgeCandidate {
     line: usize,
     target: ImportTarget,
@@ -203,7 +210,7 @@ impl ImportEdgeCandidate {
 /// by `FileBindings::default`, moved by one field (`bindings`), and folded in
 /// `resolve::fold_binding_maps` — instead of per-field edits across `for_file`,
 /// `merge_fresh`, and `FileCtx` (the extraction -> resolution hand-off debt).
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 struct FileBindings {
     assignments: Vec<Assignment>,
     params: Vec<ParamType>,
@@ -230,9 +237,21 @@ struct FileBindings {
     return_types: Vec<(String, Vec<String>)>,
 }
 
+#[derive(Clone)]
 pub struct FileExtraction {
     pub file_idx: usize,
+    /// Repo-relative path; the interface-diff planner keys files by it.
+    pub rel: String,
     pub module: String,
+    /// Set by the language walkers when a module-level binding re-exports a
+    /// whole module (`import pkg.mod` in Python, `export * as ns from ...` in
+    /// TypeScript, `pub use a::b;` in Rust). Such a binding is re-exportable
+    /// and schema v12 has no `module_roots` table, so an edited file that
+    /// carries one must propagate to its importers even when its own symbol
+    /// list looks unchanged. The walkers own the decision because they know
+    /// the binding's scope and (for Rust) its visibility: a post-hoc alias
+    /// scan cannot tell `use a::b;` from `pub use a::b;`.
+    pub module_root_export: bool,
     /// Rust crate root: a directory segment such as "src", or "" for a
     /// repo-root lib.rs/main.rs.
     pub crate_root: Option<String>,
@@ -288,7 +307,9 @@ impl FileExtraction {
         };
         FileExtraction {
             file_idx,
+            rel: rel.to_string(),
             module: module.clone(),
+            module_root_export: false,
             crate_root,
             lib_root,
             crate_name: None,
