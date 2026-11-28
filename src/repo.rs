@@ -99,34 +99,15 @@ impl RepoRef {
     }
 }
 
-/// Main repository root for a linked git worktree, read from its `.git`
-/// pointer file (`gitdir: <main>/.git/worktrees/<name>`). `None` for ordinary
-/// repositories (`.git` is a directory), submodules (the pointer lands under
-/// `.git/modules/`), and dangling or malformed pointers. The dashboard folds a
-/// worktree's telemetry into its main repository with this answer, so the
-/// answer is read from the pointer file without spawning git.
-pub fn worktree_main_root(root: &Path) -> Option<PathBuf> {
+/// Read the `.git` pointer file of a linked worktree or submodule and return
+/// its canonical `gitdir`. `None` when `.git` is not a regular file, the
+/// pointer is malformed or oversized, or the target no longer exists.
+fn read_git_pointer(root: &Path) -> Option<PathBuf> {
     let pointer = root.join(".git");
-    let meta = std::fs::symlink_metadata(&pointer).ok()?;
-    if !meta.is_file() {
-        // An ordinary repository carries `.git` as a directory; anything else
-        // here is not a worktree pointer either.
-        return None;
-    }
-    // The pointer is one short line; a larger file is malformed and must not
-    // force an unbounded read.
+    // The pointer is one short line; `read_capped` refuses symlinks and
+    // non-regular files and caps the read.
     const MAX_POINTER_BYTES: u64 = 4096;
-    let mut file = std::fs::File::open(&pointer).ok()?;
-    let mut raw = Vec::new();
-    use std::io::Read as _;
-    (&mut file)
-        .take(MAX_POINTER_BYTES + 1)
-        .read_to_end(&mut raw)
-        .ok()?;
-    if raw.len() as u64 > MAX_POINTER_BYTES {
-        return None;
-    }
-    let content = String::from_utf8(raw).ok()?;
+    let content = crate::walk::read_capped(&pointer, MAX_POINTER_BYTES)?;
     let gitdir = PathBuf::from(content.strip_prefix("gitdir:")?.trim());
     let gitdir = if gitdir.is_absolute() {
         gitdir
@@ -136,23 +117,90 @@ pub fn worktree_main_root(root: &Path) -> Option<PathBuf> {
     // Canonicalize before any layout check: a spoofed pointer like
     // `<victim>/.git/worktrees/..` passes every lexical segment check but
     // canonically resolves to `<victim>/.git`, whose parent segment is not
-    // `worktrees`. A dangling gitdir is not a worktree pointer either.
-    let gitdir = std::fs::canonicalize(&gitdir).ok()?;
-    // Layout: <main>/.git/worktrees/<name>. A `modules` segment means a
-    // submodule pointer, which belongs to no worktree.
-    let name_dir = gitdir.parent()?;
-    if name_dir.file_name()? != "worktrees" {
+    // `worktrees`. A dangling gitdir is not a usable pointer either.
+    std::fs::canonicalize(&gitdir).ok()
+}
+
+/// `(git_dir, common_dir)` for one repository root, read without spawning git.
+///
+/// An ordinary repository carries `.git` as a directory, so both answers are
+/// that directory. A linked worktree carries `.git` as a `gitdir:` pointer
+/// into the main repository's `.git/worktrees/<name>`: its private directory
+/// holds `HEAD` and worktree-local refs, while the shared `refs/` storage
+/// lives in the common directory named by its `commondir` file. Submodule
+/// pointers (`.git/modules/...`), malformed pointers, and non-repositories
+/// answer `None`, so callers fall back to invoking git.
+pub fn resolve_git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let pointer = root.join(".git");
+    match std::fs::symlink_metadata(&pointer).ok()? {
+        meta if meta.is_dir() => {
+            // Canonical answers: the containment checks on ref reads compare
+            // real directories, and macOS spells temp paths /private/var.
+            let git_dir = std::fs::canonicalize(&pointer).ok()?;
+            Some((git_dir.clone(), git_dir))
+        }
+        meta if meta.is_file() => {
+            let git_dir = read_git_pointer(root)?;
+            // Layout: <main>/.git/worktrees/<name>. A `modules` segment means
+            // a submodule pointer, which this reader does not understand.
+            let worktrees = git_dir.parent()?;
+            if worktrees.file_name()? != "worktrees" || !git_dir.is_dir() {
+                return None;
+            }
+            let main_git = worktrees.parent()?;
+            if main_git.file_name()? != ".git" {
+                return None;
+            }
+            // A present `commondir` must name the main repository's `.git`;
+            // anything else is not a layout this reader understands. A missing
+            // one falls back to the layout-derived main side, which is what
+            // git itself records for `.git/worktrees/<name>` pointers.
+            let common = if git_dir.join("commondir").exists() {
+                common_dir_of(&git_dir, main_git)?
+            } else {
+                main_git.to_path_buf()
+            };
+            Some((git_dir, common))
+        }
+        _ => None,
+    }
+}
+
+/// Common directory recorded by `<git_dir>/commondir` (`../..` for a linked
+/// worktree). The commondir file is read through the shared capped reader, so
+/// a symlinked file answers `None`, and the canonicalized result must be the
+/// expected main-repository git directory.
+fn common_dir_of(git_dir: &Path, expected: &Path) -> Option<PathBuf> {
+    const MAX_COMMONDIR_BYTES: u64 = 4096;
+    let raw = crate::walk::read_capped(&git_dir.join("commondir"), MAX_COMMONDIR_BYTES)?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
         return None;
     }
-    let main_git = name_dir.parent()?;
-    if main_git.file_name()? != ".git" {
+    let canonical = std::fs::canonicalize(git_dir.join(trimmed)).ok()?;
+    canonical
+        .is_dir()
+        .then_some(canonical)
+        .filter(|c| c == expected)
+}
+
+/// Main repository root for a linked git worktree, read from its `.git`
+/// pointer (`gitdir: <main>/.git/worktrees/<name>`). `None` for ordinary
+/// repositories (`.git` is a directory), submodules (the pointer lands under
+/// `.git/modules/`), and dangling or malformed pointers. The dashboard folds a
+/// worktree's telemetry into its main repository with this answer, so the
+/// answer is read from the pointer file without spawning git.
+pub fn worktree_main_root(root: &Path) -> Option<PathBuf> {
+    let (git_dir, common_dir) = resolve_git_dirs(root)?;
+    // Ordinary repositories answer (git_dir, git_dir): not a worktree.
+    if git_dir == common_dir || common_dir.file_name()? != ".git" {
         return None;
     }
-    let main = main_git.parent()?.to_path_buf();
+    let main = common_dir.parent()?.to_path_buf();
     // Relative pointers leave `..` segments in the derived root; the journal
     // records canonical paths, so the answer must be canonical too.
     let main = std::fs::canonicalize(&main).unwrap_or(main);
-    if main == root || !main.join(".git").is_dir() || !gitdir.is_dir() {
+    if main == root || !main.join(".git").is_dir() || !git_dir.is_dir() {
         return None;
     }
     Some(main)
