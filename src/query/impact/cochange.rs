@@ -12,6 +12,16 @@ pub(crate) struct CoChangeHit {
     pub prob: f64,
 }
 
+fn update_best_hit(best: &mut HashMap<String, (f64, i64)>, dst: String, prob: f64, co_count: i64) {
+    if let Some(entry) = best.get_mut(&dst) {
+        if prob > entry.0 || (prob == entry.0 && co_count > entry.1) {
+            *entry = (prob, co_count);
+        }
+    } else {
+        best.insert(dst, (prob, co_count));
+    }
+}
+
 /// Query `co_changes` for `src_paths`, excluding any file already in
 /// `excluded` or `src_paths`, ordered by `prob DESC, co_count DESC, dst_path ASC`,
 /// capped at `limit`.
@@ -27,24 +37,14 @@ pub(crate) fn query_co_changes(
     let mut best: HashMap<String, (f64, i64)> = HashMap::new();
     crate::db::for_each_chunk(conn, src_paths, |conn, placeholders, chunk| {
         let sql = format!(
-            "SELECT dst_path, MAX(prob) AS max_prob, MAX(co_count) AS max_count
+            "SELECT dst_path, prob, co_count
              FROM co_changes
-             WHERE src_path IN ({placeholders})
-             GROUP BY dst_path"
+             WHERE src_path IN ({placeholders})"
         );
         let mut stmt = conn.prepare(&sql)?;
         let mut rows = stmt.query(rusqlite::params_from_iter(chunk.iter()))?;
         while let Some(r) = rows.next()? {
-            let dst: String = r.get(0)?;
-            let prob: f64 = r.get(1)?;
-            let co_count: i64 = r.get(2)?;
-            best.entry(dst)
-                .and_modify(|e| {
-                    if prob > e.0 || (prob == e.0 && co_count > e.1) {
-                        *e = (prob, co_count);
-                    }
-                })
-                .or_insert((prob, co_count));
+            update_best_hit(&mut best, r.get(0)?, r.get(1)?, r.get(2)?);
         }
         Ok(())
     })?;
