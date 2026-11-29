@@ -240,6 +240,9 @@ pub enum Cmd {
         /// Expose every tool instead of the core navigation set
         #[arg(long)]
         all_tools: bool,
+        /// Expose only the 9 essential agent tools (build, context, callers, impact, path, search, reuse, mem_query, mem_write)
+        #[arg(long, conflicts_with = "all_tools")]
+        compact: bool,
     },
     /// Serve interactive telemetry, anti-reinvention, and memory dashboard
     Dashboard {
