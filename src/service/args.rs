@@ -195,6 +195,8 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
         "context" => Ok(CommandRequest::Context {
             name: a.req("name")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_CONTEXT_LIMIT)?,
+            body: a.b_spec(tool, "body")?,
+            max_lines: a.n_spec(tool, "max_lines", crate::query::DEFAULT_BODY_MAX_LINES)?,
         }),
         "imports" => Ok(CommandRequest::Imports {
             file: a.req("file")?,

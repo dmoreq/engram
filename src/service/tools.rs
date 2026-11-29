@@ -164,10 +164,18 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "context",
-        description: "One-call symbol context (symbol name, qualname, or path:line pointer — not a file path): definition + signature, direct callers, and direct callees; use limit to bound per-section rows",
+        description: "One-call symbol context (symbol name, qualname, or path:line pointer — not a file path): definition + signature, optional source body, direct callers, and direct callees; use limit to bound per-section rows",
         params: &[
             NAME_PARAM,
             p_int!("limit", 1, Some(50), false, "Callers/callees shown per section (default 10)"),
+            p_bool!("body", "Include the symbol's source body from disk (bounded by max_lines)"),
+            p_int!(
+                "max_lines",
+                1,
+                Some(crate::query::MAX_BODY_LINES as i64),
+                false,
+                "Maximum source lines shown when body is true (default 80, max 200)"
+            ),
         ],
         core: true,
     },

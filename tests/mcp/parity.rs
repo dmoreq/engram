@@ -134,6 +134,11 @@ fn g10_initialize_tools_list_and_parity() {
             vec!["callees", "caller"],
         ),
         (
+            "context",
+            json!({"name": "normalize", "body": true, "max_lines": 1}),
+            vec!["context", "normalize", "--body", "--max-lines", "1"],
+        ),
+        (
             "impact",
             json!({"file": "utils.py"}),
             vec!["impact", "utils.py"],
@@ -240,7 +245,7 @@ fn g10_initialize_tools_list_and_parity() {
         .lines()
         .filter(|l| l.contains("\"surface\":\"mcp\""))
         .count();
-    assert_eq!(mcp_lines, 12, "{log}");
+    assert_eq!(mcp_lines, 13, "{log}");
 
     let _ = fs::remove_dir_all(&repo);
 }

@@ -23,6 +23,8 @@ pub enum CommandRequest {
     Context {
         name: String,
         limit: usize,
+        body: bool,
+        max_lines: usize,
     },
     Imports {
         file: String,

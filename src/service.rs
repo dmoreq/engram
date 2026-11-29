@@ -209,6 +209,8 @@ mod tests {
             CommandRequest::Context {
                 name: "x".into(),
                 limit: 10,
+                body: false,
+                max_lines: 80,
             },
             CommandRequest::Imports {
                 file: "f".into(),
