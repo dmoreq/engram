@@ -227,6 +227,22 @@ eg mem import docs/memory.md
 
 ---
 
+## Secondary, Maintenance & Memory Operations
+
+Reach for these commands when primary navigation does not answer the question:
+
+| Question / Operation | Command |
+|---|---|
+| Directory definitions | `eg symbols <dir> --outline` — definition inventory across a directory prefix |
+| Unresolved edges | `eg unresolved [--names] [--path <dir>]` — per-file counts or `[internal]` / external call sites |
+| Repository totals | `eg stats [--path <dir>]` — build-time summary of files, symbols, edges, and parse errors |
+| Telemetry & quality | `eg usage [--global] [--quality]` — query counts, latency percentiles, token savings, and reuse stats |
+| Health & effectiveness | `eg audit [--global] [--json]` — read-only check registry over telemetry, index, and memory refs |
+| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global] [--expected-rev <N>]`, `eg mem retire <key> [--global] [--expected-rev <N>]`, `eg mem restore <key> [--global]`, `eg mem delete <key> [--global] [--expected-rev <N>]` |
+| Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded/retired revisions), `eg mem reindex [--global] [--embed]`, `eg mem triage [--global]`, `eg mem export [--format jsonl\|markdown] [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--format jsonl\|markdown] [--force] [--global]` |
+
+---
+
 ## Output Interpretation and Edge Cases
 
 | Signal / Result | Meaning | Recommended Action |
