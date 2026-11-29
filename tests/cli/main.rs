@@ -9,6 +9,7 @@ mod dashboard;
 mod force_parse;
 mod global_usage;
 mod impact;
+mod impact_diff;
 mod incremental;
 mod invalidation;
 mod judge_batch;

@@ -224,6 +224,8 @@ pub struct ProposalRunArgs {
     pub judge: bool,
 }
 
+pub(crate) use finalize::reuse_hints_for_paths;
+
 /// Run `eg reuse` across the whole repository or specified paths.
 pub fn run_reuse(ctx: &QueryCtx<'_>, args: ReuseRunArgs) -> Result<crate::query::LineQuery> {
     let opts = ReuseOpts::from_run_args(args)?;

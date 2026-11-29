@@ -90,7 +90,14 @@ pub enum Cmd {
     /// Files that call into <file> (impact direction: callers of the file)
     Impact {
         /// Repo-relative path of the indexed file
-        file: String,
+        #[arg(required_unless_present = "diff")]
+        file: Option<String>,
+        /// Analyze git diff instead of a single file
+        #[arg(long, conflicts_with = "file")]
+        diff: bool,
+        /// Analyze staged git diff (requires --diff)
+        #[arg(long, requires = "diff")]
+        staged: bool,
         /// Show every call-site pointer instead of one row per caller file
         #[arg(long)]
         sites: bool,

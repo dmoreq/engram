@@ -220,7 +220,9 @@ mod tests {
                 depth: 10,
             },
             CommandRequest::Impact {
-                file: "f".into(),
+                file: Some("f".into()),
+                diff: false,
+                staged: false,
                 sites: false,
                 depth: 1,
                 edges: vec![crate::extract::EdgeKind::Calls],

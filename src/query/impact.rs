@@ -1,10 +1,13 @@
 //! Reverse-dependency impact queries and their traversal bookkeeping.
 
 mod deep;
+mod diff;
+mod diff_parse;
 mod direct;
 
 use super::*;
 use deep::impact_deep;
+pub use diff::impact_diff;
 use direct::{impact_direct_grouped, impact_direct_sites};
 
 /// `--edges` accepted kinds plus `all`. `type_ref` rows are storage-only

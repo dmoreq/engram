@@ -4,6 +4,7 @@
 //! resolution outcome on a minimal fixture.
 
 mod common;
+mod impact_diff;
 mod misc;
 mod python;
 mod python_edge;
