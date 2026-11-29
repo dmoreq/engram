@@ -256,45 +256,40 @@ fn append_type_details(
     Ok(())
 }
 
-/// Read the indexed symbol's source slice `[line_start..=line_end]` from disk,
-/// enforcing repository containment (`canonicalize` + `starts_with`), a 1 MiB
-/// read cap, and `max_lines` truncation (`1..=200`).
-fn read_symbol_body(root: &Path, def: &DefRow, max_lines: usize) -> Vec<String> {
-    let max_lines = max_lines.clamp(1, MAX_BODY_LINES);
-    let Ok(canon_root) = root.canonicalize() else {
-        return vec!["body: (unavailable)".to_string()];
-    };
-    let target = root.join(&def.path);
-    let Ok(canon_target) = target.canonicalize() else {
-        return vec!["body: (missing)".to_string()];
-    };
+/// Open and read `rel` under `root`, rejecting `..` traversal, symlink escapes,
+/// non-files, and files exceeding `crate::walk::MAX_FILE_SIZE` (1 MiB).
+fn read_contained_file(root: &Path, rel: &str) -> std::result::Result<Vec<u8>, &'static str> {
+    let canon_root = root.canonicalize().map_err(|_| "body: (unavailable)")?;
+    let canon_target = root
+        .join(rel)
+        .canonicalize()
+        .map_err(|_| "body: (missing)")?;
     if !canon_target.starts_with(&canon_root) {
-        return vec!["body: (rejected: path outside repository root)".to_string()];
+        return Err("body: (rejected: path outside repository root)");
     }
-    let Ok(file) = std::fs::File::open(&canon_target) else {
-        return vec!["body: (missing)".to_string()];
-    };
-    let Ok(meta) = file.metadata() else {
-        return vec!["body: (unavailable)".to_string()];
-    };
+    let file = std::fs::File::open(&canon_target).map_err(|_| "body: (missing)")?;
+    let meta = file.metadata().map_err(|_| "body: (unavailable)")?;
     if !meta.is_file() {
-        return vec!["body: (unavailable)".to_string()];
+        return Err("body: (unavailable)");
     }
     if meta.len() > crate::walk::MAX_FILE_SIZE {
-        return vec!["body: (skipped: file exceeds 1 MiB)".to_string()];
+        return Err("body: (skipped: file exceeds 1 MiB)");
     }
-    let mut bytes = Vec::with_capacity(meta.len().min(crate::walk::MAX_FILE_SIZE) as usize);
-    if file
-        .take(crate::walk::MAX_FILE_SIZE + 1)
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(crate::walk::MAX_FILE_SIZE + 1)
         .read_to_end(&mut bytes)
-        .is_err()
-    {
-        return vec!["body: (unavailable)".to_string()];
-    }
+        .map_err(|_| "body: (unavailable)")?;
     if bytes.len() as u64 > crate::walk::MAX_FILE_SIZE {
-        return vec!["body: (skipped: file exceeds 1 MiB)".to_string()];
+        return Err("body: (skipped: file exceeds 1 MiB)");
     }
-    let text = String::from_utf8_lossy(&bytes);
+    Ok(bytes)
+}
+
+/// Slice `[line_start..=line_end]` (1-based) from `bytes`, clamping
+/// `max_lines` to `1..=MAX_BODY_LINES` and appending `... truncated (+M lines)`.
+fn slice_symbol_body(bytes: &[u8], def: &DefRow, max_lines: usize) -> Vec<String> {
+    let max_lines = max_lines.clamp(1, MAX_BODY_LINES);
+    let text = String::from_utf8_lossy(bytes);
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() || def.line < 1 {
         return vec!["body: (empty)".to_string()];
@@ -315,6 +310,14 @@ fn read_symbol_body(root: &Path, def: &DefRow, max_lines: usize) -> Vec<String> 
         out.push(format!("... truncated (+{} lines)", slice.len() - shown));
     }
     out
+}
+
+/// Read the indexed symbol's source slice `[line_start..=line_end]` from disk.
+fn read_symbol_body(root: &Path, def: &DefRow, max_lines: usize) -> Vec<String> {
+    match read_contained_file(root, &def.path) {
+        Ok(bytes) => slice_symbol_body(&bytes, def, max_lines),
+        Err(msg) => vec![msg.to_string()],
+    }
 }
 
 #[cfg(test)]
@@ -359,6 +362,14 @@ mod tests {
         assert!(
             fn_out.contains("a.py:17-19 function a.make [3L] def make() -> a.Child"),
             "{fn_out}"
+        );
+    }
+
+    #[test]
+    fn read_contained_file_rejects_dotdot_traversal() {
+        assert_eq!(
+            read_contained_file(Path::new("src"), "../Cargo.toml"),
+            Err("body: (rejected: path outside repository root)")
         );
     }
 }

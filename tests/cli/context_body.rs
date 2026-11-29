@@ -5,10 +5,16 @@ use super::common::*;
 #[test]
 fn line_cost_tags_and_context_body_flag() {
     let repo = temp_repo("fs3-line-cost-body");
+    let mut long_body = String::from("def long_fn():\n");
+    for i in 1..=205 {
+        long_body.push_str(&format!("    x_{i} = {i}\n"));
+    }
     write(
         &repo,
         "mod.py",
-        "def multi():\n    a = 1\n    b = 2\n    c = 3\n    return a + b + c\n",
+        &format!(
+            "def multi():\n    a = 1\n    b = 2\n    c = 3\n    return a + b + c\n\n{long_body}"
+        ),
     );
     build(&repo);
 
@@ -43,16 +49,37 @@ fn line_cost_tags_and_context_body_flag() {
         "{body_out}"
     );
 
-    // Shortened file handled gracefully without panicking.
+    // --max-lines 0 clamps to 1.
+    let clamped_min = eg(&repo)
+        .args(["context", "multi", "--body", "--max-lines", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(clamped_min.status.code(), Some(0));
+    let min_out = String::from_utf8_lossy(&clamped_min.stdout);
+    assert!(
+        min_out.contains("body:\ndef multi():\n... truncated (+4 lines)"),
+        "{min_out}"
+    );
+
+    // --max-lines > 200 clamps to 200.
+    let clamped_max = eg(&repo)
+        .args(["context", "long_fn", "--body", "--max-lines", "999"])
+        .output()
+        .unwrap();
+    assert_eq!(clamped_max.status.code(), Some(0));
+    let max_out = String::from_utf8_lossy(&clamped_max.stdout);
+    assert!(max_out.contains("... truncated (+6 lines)"), "{max_out}");
+
+    // Shortened file where lines.len() < def.line handled gracefully without panicking.
     write(&repo, "mod.py", "# shortened\n");
     let shortened = eg(&repo)
-        .args(["context", "multi", "--body"])
+        .args(["context", "long_fn", "--body"])
         .output()
         .unwrap();
     assert_eq!(shortened.status.code(), Some(0));
     let shortened_out = String::from_utf8_lossy(&shortened.stdout);
     assert!(
-        shortened_out.contains("body:\n# shortened"),
+        shortened_out.contains("body: (unavailable: file shortened)"),
         "{shortened_out}"
     );
 
