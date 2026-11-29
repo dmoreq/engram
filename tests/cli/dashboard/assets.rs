@@ -123,3 +123,32 @@ fn dashboard_asset_clickable_row_class_stays_absent() {
         "the removed clickable-row class must not return"
     );
 }
+
+#[test]
+fn dashboard_asset_telemetry_filters_and_arg_explanations() {
+    let explain = fn_body("explainToolArgs");
+    assert!(
+        explain.contains("a.from || a.name"),
+        "path must accept journaled args.name: {explain}"
+    );
+    assert!(
+        explain.contains("a.file || name"),
+        "impact must accept journaled args.file: {explain}"
+    );
+
+    let render = fn_body("renderRecentQueries");
+    assert!(
+        render.contains("state.recentQueries = graphQueries;"),
+        "renderRecentQueries must retain full graph window: {render}"
+    );
+
+    let filter = fn_body("applyTelemetryFilters");
+    assert!(
+        filter.contains("const visible = filtered.slice(0, FEED_LIMIT);"),
+        "applyTelemetryFilters must filter before slicing to FEED_LIMIT: {filter}"
+    );
+    assert!(
+        filter.contains("No matching graph navigation queries"),
+        "empty filtered state must render feedback row: {filter}"
+    );
+}

@@ -268,7 +268,7 @@ fn recent_graph_window(entries: &[Value]) -> Vec<Value> {
         .iter()
         .rev()
         .filter(|e| is_graph_tool(e.get("tool").and_then(Value::as_str).unwrap_or("")))
-        .take(50)
+        .take(200)
         .map(|e| {
             let mut row = e.clone();
             crate::dashboard::data::annotate_worktree_main(&mut row);
