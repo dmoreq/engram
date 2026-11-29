@@ -107,7 +107,7 @@ By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinv
 | `callees` | `name`, `depth?`, `limit?` | Trace outgoing function calls |
 | `path` | `from`, `to`, `depth?` | Shortest call route between symbols |
 | `context` | `name`, `limit?` | 1-call definition, callers, and callees |
-| `impact` | `file`, `sites?`, `depth?`, `edges?`, `limit?` | Reverse dependency analysis for modified files |
+| `impact` | `file?`, `diff?`, `staged?`, `co_change?`, `sites?`, `depth?`, `edges?`, `limit?` | Reverse dependency analysis for modified files |
 | `imports` | `file`, `limit?` | Outbound resolved imports |
 | `symbols` | `file`, `outline?`, `limit?` | File/directory definitions and signatures |
 | `search` | `terms`, `limit?` | Discover symbols with interface cards & `[callers=N]` |

@@ -115,3 +115,57 @@ fn impact_cochange_mines_git_history_excludes_ast_and_carries_forward() {
         "AST caller must be excluded from diff co-changed section:\n{diff_stdout}"
     );
 }
+
+#[test]
+fn impact_diff_cochange_picks_winning_row_pair_without_mixing() {
+    let repo = temp_repo("impact-cochange-no-mix");
+    init_git_repo(&repo);
+
+    // init touches all 3 files (1 commit each).
+    // +3 f1+shared +1 f1-solo -> f1->shared: 4/5 = P=0.80, n=4.
+    // +6 f2+shared +3 f2-solo -> f2->shared: 7/10 = P=0.70, n=7.
+    // Modifying both f1.py and f2.py must report shared.py (P=0.80, n=4), never (P=0.80, n=7).
+    write(&repo, "f1.py", "def f1():\n    return 0\n");
+    write(&repo, "f2.py", "def f2():\n    return 0\n");
+    write(&repo, "shared.py", "def shared():\n    return 0\n");
+    commit_all(&repo, "init");
+
+    for i in 1..=3 {
+        write(&repo, "f1.py", &format!("def f1():\n    return {i}\n"));
+        write(
+            &repo,
+            "shared.py",
+            &format!("def shared():\n    return {i}\n"),
+        );
+        commit_all(&repo, &format!("f1-shared-{i}"));
+    }
+    write(&repo, "f1.py", "def f1():\n    return 99\n");
+    commit_all(&repo, "f1-solo");
+    for i in 1..=6 {
+        write(&repo, "f2.py", &format!("def f2():\n    return {i}\n"));
+        write(
+            &repo,
+            "shared.py",
+            &format!("def shared():\n    return 10{i}\n"),
+        );
+        commit_all(&repo, &format!("f2-shared-{i}"));
+    }
+    for i in 1..=3 {
+        write(&repo, "f2.py", &format!("def f2():\n    return 20{i}\n"));
+        commit_all(&repo, &format!("f2-solo-{i}"));
+    }
+
+    let (code, _, err) = build(&repo);
+    assert_eq!(code, 0, "{err}");
+
+    write(&repo, "f1.py", "def f1():\n    return 999\n");
+    write(&repo, "f2.py", "def f2():\n    return 999\n");
+    let out = eg(&repo)
+        .args(["impact", "--diff", "--co-change"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("shared.py (P=0.80, n=4)"), "{stdout}");
+    assert!(!stdout.contains("shared.py (P=0.80, n=7)"), "{stdout}");
+}
