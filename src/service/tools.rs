@@ -179,9 +179,11 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "impact",
-        description: "Files that call into <file> — one row per caller file with a site count; an empty calls-only result names import/inherit counts; sites=true lists every call site; edges/depth extend the dependency set",
+        description: "Files that call into <file> (or git diff with diff=true) — one row per caller file with a site count; an empty calls-only result names import/inherit counts; sites=true lists every call site; edges/depth extend the dependency set; diff=true classifies modified symbols and lists affected tests",
         params: &[
-            FILE_PARAM,
+            p_str!("file", false, "Repo-relative path of the indexed file (omit when diff=true)"),
+            p_bool!("diff", "Analyze git diff instead of a single file"),
+            p_bool!("staged", "Analyze staged git diff (requires diff=true)"),
             p_bool!("sites", "List every call site instead of one row per file"),
             DEPTH_PARAM,
             p_str!("edges", false, "Edge kinds: calls,imports,inherits,all (default calls,imports,inherits)"),

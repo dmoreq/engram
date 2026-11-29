@@ -205,16 +205,34 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             to: a.req("to")?,
             depth: a.n_spec(tool, "depth", crate::query::DEFAULT_PATH_DEPTH)?,
         }),
-        "impact" => Ok(CommandRequest::Impact {
-            file: a.req("file")?,
-            sites: a.b_spec(tool, "sites")?,
-            depth: a.n_spec(tool, "depth", crate::query::DEFAULT_DEPTH)?,
-            edges: crate::query::parse_edge_kinds(
-                &a.s_opt_spec(tool, "edges")?
-                    .unwrap_or_else(|| crate::query::DEFAULT_IMPACT_EDGES.to_string()),
-            )?,
-            limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
-        }),
+        "impact" => {
+            let file = a.s_opt_spec(tool, "file")?;
+            let diff = a.b_spec(tool, "diff")?;
+            let staged = a.b_spec(tool, "staged")?;
+            if diff && file.is_some() {
+                return Err(EgError::Usage("cannot pass both file and diff".to_string()));
+            }
+            if !diff && file.is_none() {
+                return Err(EgError::Usage(
+                    "impact requires file or diff=true".to_string(),
+                ));
+            }
+            if staged && !diff {
+                return Err(EgError::Usage("staged requires diff=true".to_string()));
+            }
+            Ok(CommandRequest::Impact {
+                file,
+                diff,
+                staged,
+                sites: a.b_spec(tool, "sites")?,
+                depth: a.n_spec(tool, "depth", crate::query::DEFAULT_DEPTH)?,
+                edges: crate::query::parse_edge_kinds(
+                    &a.s_opt_spec(tool, "edges")?
+                        .unwrap_or_else(|| crate::query::DEFAULT_IMPACT_EDGES.to_string()),
+                )?,
+                limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
+            })
+        }
         "symbols" => Ok(CommandRequest::Symbols {
             file: a.req("file")?,
             outline: a.b_spec(tool, "outline")?,

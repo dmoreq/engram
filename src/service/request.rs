@@ -34,7 +34,9 @@ pub enum CommandRequest {
         depth: usize,
     },
     Impact {
-        file: String,
+        file: Option<String>,
+        diff: bool,
+        staged: bool,
         sites: bool,
         depth: usize,
         /// Validated `--edges` kinds (parsed at the surface boundary, so a bad

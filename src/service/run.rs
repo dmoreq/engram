@@ -235,20 +235,29 @@ fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) ->
         )),
         CommandRequest::Impact {
             file,
+            diff,
+            staged,
             sites,
             depth,
             edges,
             limit,
-        } => emit(crate::query::impact(
-            &ctx,
-            file,
-            *limit,
-            crate::query::ImpactOpts {
+        } => {
+            let opts = crate::query::ImpactOpts {
                 sites: *sites,
                 depth: *depth,
                 kinds: edges.clone(),
-            },
-        )?),
+            };
+            if *diff {
+                Ok(ArmOut::from_line_query(crate::query::impact_diff(
+                    &ctx, *staged, *limit, opts,
+                )?))
+            } else {
+                let target = file
+                    .as_deref()
+                    .ok_or_else(|| EgError::Usage("impact requires <file> or --diff".into()))?;
+                emit(crate::query::impact(&ctx, target, *limit, opts)?)
+            }
+        }
         CommandRequest::Unresolved { names, path, limit } => {
             let out = if *names {
                 crate::query::unresolved_names(&ctx, path.as_deref(), *limit)?

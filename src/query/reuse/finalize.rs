@@ -4,6 +4,51 @@
 
 use super::*;
 
+/// Lightweight read-only reuse summary scoped to `paths` for `impact --diff`.
+/// Returns formatted hint lines without touching the usage journal.
+pub(crate) fn reuse_hints_for_paths(
+    ctx: &QueryCtx<'_>,
+    paths: &[String],
+    limit: usize,
+) -> Vec<String> {
+    if paths.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let Ok(opts) = ReuseOpts::from_run_args(ReuseRunArgs {
+        paths: paths.to_vec(),
+        limit,
+        deep_callee: false,
+        min_confidence: ReuseConfidence::Low,
+        explain: false,
+        show_suppressed: false,
+        coverage: Vec::new(),
+        judge: false,
+    }) else {
+        return Vec::new();
+    };
+    let Ok(scope) = target::resolve_scope(ctx, &opts.paths) else {
+        return Vec::new();
+    };
+    let Ok(mut report) = analyze_corpus_with(ctx, &opts, &scope) else {
+        return Vec::new();
+    };
+    super::sort_candidates(&mut report.pool);
+    report.pool.truncate(limit);
+    report
+        .pool
+        .into_iter()
+        .map(|c| {
+            format!(
+                "{}:{}-{} {}",
+                sanitize(&c.file),
+                c.line,
+                c.line_end,
+                c.hint_line()
+            )
+        })
+        .collect()
+}
+
 pub(super) fn finalize(
     mut report: ReuseReport,
     opts: &ReuseOpts,

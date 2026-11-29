@@ -5,6 +5,7 @@
 
 mod build_telemetry;
 mod common;
+mod impact_diff;
 mod memory;
 mod memory_healing;
 mod memory_import;
