@@ -179,3 +179,33 @@ fn impact_diff_flag_validation_and_clean_tree() {
     let clean = eg(&repo).args(["impact", "--diff"]).output().unwrap();
     assert_eq!(clean.status.code(), Some(1));
 }
+
+#[test]
+fn impact_diff_ignores_noprefix_git_config() {
+    let repo = temp_repo("impact-diff-noprefix");
+    init_git_repo(&repo);
+    git(&repo, &["config", "diff.noprefix", "true"]);
+
+    write(&repo, "mod_a.py", "def compute(x):\n    return x + 1\n");
+    write(
+        &repo,
+        "test_mod_a.py",
+        "from mod_a import compute\n\ndef test_compute():\n    assert compute(1) == 2\n",
+    );
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+
+    let (code, _, err) = build(&repo);
+    assert_eq!(code, 0, "{err}");
+
+    write(&repo, "mod_a.py", "def compute(x):\n    return x + 2\n");
+
+    let out = eg(&repo).args(["impact", "--diff"]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("mod_a.compute [body-only]"), "{stdout}");
+    assert!(
+        stdout.contains("test_mod_a.py:3 test_mod_a.test_compute (hop 1)"),
+        "{stdout}"
+    );
+}

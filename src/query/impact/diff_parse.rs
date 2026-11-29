@@ -21,11 +21,17 @@ pub(super) struct DiffFileHunks {
 pub(super) fn run_git_diff(root: &Path, staged: bool) -> Result<String> {
     let mut cmd = Command::new("git");
     cmd.current_dir(root);
+    cmd.args([
+        "diff",
+        "-U0",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ]);
     if staged {
-        cmd.args(["diff", "-U0", "--cached", "HEAD"]);
-    } else {
-        cmd.args(["diff", "-U0", "HEAD"]);
+        cmd.arg("--cached");
     }
+    cmd.arg("HEAD");
     let out = cmd
         .output()
         .map_err(|e| EgError::Internal(format!("failed to run git diff: {e}")))?;

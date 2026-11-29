@@ -109,17 +109,20 @@ eg path <FROM> <TO> [--depth <N>]
 ---
 
 ### 6. `eg impact`
-Reverse dependency analysis: identify files that depend on or call into a specified target file.
+Reverse dependency analysis: identify files that depend on or call into a specified target file, or analyze a git diff for modified symbols, signature changes, and affected tests.
 
 ```bash
 eg impact <FILE> [--sites] [--depth <N>] [--edges <KINDS>] [--limit <N>]
+eg impact --diff [--staged] [--depth <N>] [--edges <KINDS>] [--limit <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
-| `<FILE>` | Required | Repository-relative path of the indexed file. |
+| `<FILE>` | Required unless `--diff` | Repository-relative path of the indexed file. |
+| `--diff` | `false` | Analyze git diff instead of a single file; classifies `[body-only]` vs `[signature-changed]` and separates affected tests (`is_test = 1`), production callers, memory guards, and scoped reuse hints. |
+| `--staged` | `false` | Analyze staged git diff (requires `--diff`). |
 | `--sites` | `false` | Display individual call-site pointers instead of grouping by file. |
-| `--depth <N>` | `1` | Reverse traversal depth (1 to 10). |
+| `--depth <N>` | `1` (`3` for `--diff`) | Reverse traversal depth (1 to 10; capped at 3 for `--diff`). |
 | `--edges <KINDS>` | `calls,imports,inherits` | Comma-separated edge kinds: `calls`, `imports`, `inherits`, or `all`. |
 | `--limit <N>` | `50` | Maximum results displayed (1 to 10000). |
 
