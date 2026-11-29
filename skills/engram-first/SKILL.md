@@ -27,7 +27,7 @@ For structural code questions, **query `eg` first** before dumping entire source
 | What does this call (transitive) | `eg callees <name> --depth N` | Outgoing call closure over resolved static edges. |
 | Does A reach B, via which call sites | `eg path <from> <to>` | Shortest route over resolved call edges. Swap arguments for reverse query. |
 | Symbol surroundings & gotchas | `eg context <name>` | Definition range + signature + direct callers/callees + ambient gotchas/decisions guarding the symbol. |
-| Which files depend on a file | `eg impact <file>` | Files that call into target; add `--edges calls,imports,inherits --depth N` for extended closure; displays architectural decision guards. |
+| Which files depend on a file or diff | `eg impact <file>` / `eg impact --diff [--staged]` | Files that call into target; `--diff` classifies `[body-only]` vs `[signature-changed]` and lists affected tests, callers, decision/gotcha guards, and reuse hints. |
 | What does this file import | `eg imports <file>` | Outbound resolved imports for an indexed file. |
 | Symbols & definitions | `eg symbols <file> [--outline]` | Deterministic definition inventory and signatures of one indexed file or directory. |
 

@@ -188,6 +188,20 @@ fn query_file_symbols(
     query_module_symbol(conn, rel_path)
 }
 
+fn is_hunk_covered_by_inner(
+    outer: &SymbolRow,
+    hunk: &HunkRange,
+    overlapping: &[SymbolRow],
+) -> bool {
+    overlapping.iter().any(|inner| {
+        inner.id != outer.id
+            && outer.line_start <= inner.line_start
+            && inner.line_end <= outer.line_end
+            && inner.line_start <= hunk.start
+            && hunk.end <= inner.line_end
+    })
+}
+
 fn filter_overlapping_symbols(rows: Vec<SymbolRow>, ranges: &[HunkRange]) -> Vec<SymbolRow> {
     let overlapping: Vec<SymbolRow> = rows
         .into_iter()
@@ -201,17 +215,14 @@ fn filter_overlapping_symbols(rows: Vec<SymbolRow>, ranges: &[HunkRange]) -> Vec
     overlapping
         .iter()
         .filter(|outer| {
-            !ranges.iter().any(|r| {
-                outer.line_start <= r.end
-                    && outer.line_end >= r.start
-                    && overlapping.iter().any(|inner| {
-                        inner.id != outer.id
-                            && outer.line_start <= inner.line_start
-                            && inner.line_end <= outer.line_end
-                            && inner.line_start <= r.start
-                            && r.end <= inner.line_end
-                    })
-            })
+            let mut outer_hunks = ranges
+                .iter()
+                .filter(|r| outer.line_start <= r.end && outer.line_end >= r.start)
+                .peekable();
+            if outer_hunks.peek().is_none() {
+                return false;
+            }
+            !outer_hunks.all(|r| is_hunk_covered_by_inner(outer, r, &overlapping))
         })
         .cloned()
         .collect()
@@ -248,6 +259,12 @@ fn classify_file_symbols(
     if deleted {
         return None;
     }
+    if !Path::new(rel_path)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
     let lang = crate::parse::Lang::from_rel(rel_path)?;
     let full = root.join(rel_path);
     let src = std::fs::read(&full).ok()?;
@@ -259,6 +276,51 @@ fn classify_file_symbols(
         .map(|s| (s.qualname, s.signature))
         .collect();
     Some(map)
+}
+
+fn query_hop_callers(
+    conn: &Connection,
+    frontier: &[i64],
+    hop: usize,
+    kind_sql: &str,
+    visited: &mut HashSet<i64>,
+    hits: &mut Vec<CallerHit>,
+) -> Result<Vec<i64>> {
+    let mut next_frontier = Vec::new();
+    crate::db::for_each_chunk(conn, frontier, |conn, placeholders, chunk| {
+        let sql = format!(
+            "SELECT DISTINCT e.src_id, s.file_path, s.line_start, s.qualname, s.is_test
+             FROM edges e
+             {EDGE_SRC_JOIN}
+             WHERE e.dst_id IN ({placeholders}) AND e.kind IN ({kind_sql})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let params = id_params(chunk);
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)? != 0,
+            ))
+        })?;
+        for row in rows {
+            let (src_id, file_path, line_start, qualname, is_test) = row?;
+            if visited.insert(src_id) {
+                next_frontier.push(src_id);
+                hits.push(CallerHit {
+                    hop,
+                    file_path,
+                    line_start,
+                    qualname,
+                    is_test,
+                });
+            }
+        }
+        Ok(())
+    })?;
+    Ok(next_frontier)
 }
 
 fn traverse_reverse_callers(
@@ -275,41 +337,7 @@ fn traverse_reverse_callers(
         if frontier.is_empty() {
             break;
         }
-        let mut next_frontier = Vec::new();
-        crate::db::for_each_chunk(conn, &frontier, |conn, placeholders, chunk| {
-            let sql = format!(
-                "SELECT DISTINCT e.src_id, s.file_path, s.line_start, s.qualname, s.is_test
-                 FROM edges e
-                 {EDGE_SRC_JOIN}
-                 WHERE e.dst_id IN ({placeholders}) AND e.kind IN ({kind_sql})"
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let params = id_params(chunk);
-            let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i64>(4)? != 0,
-                ))
-            })?;
-            for row in rows {
-                let (src_id, file_path, line_start, qualname, is_test) = row?;
-                if visited.insert(src_id) {
-                    next_frontier.push(src_id);
-                    hits.push(CallerHit {
-                        hop,
-                        file_path,
-                        line_start,
-                        qualname,
-                        is_test,
-                    });
-                }
-            }
-            Ok(())
-        })?;
-        frontier = next_frontier;
+        frontier = query_hop_callers(conn, &frontier, hop, kind_sql, &mut visited, &mut hits)?;
     }
 
     hits.sort_by(|a, b| {
@@ -354,18 +382,13 @@ fn collect_indexed_modified_files(
     Ok(files)
 }
 
-fn format_diff_output(
+fn format_modified_section(
     modified: &[ModifiedSymbol],
-    callers: &[CallerHit],
-    guards: &[crate::memory::GuardedNote],
-    reuse_hints: &[String],
     limit: usize,
-) -> (Vec<String>, usize) {
-    let mut lines = vec![
-        "eg: impact --diff — resolved static edges only (depth <= 3); dynamic dispatch may hide dependents".to_string(),
-        "modified symbols:".to_string(),
-    ];
-    let mod_shown = modified.len().min(limit);
+    lines: &mut Vec<String>,
+) -> usize {
+    lines.push("modified symbols:".to_string());
+    let shown = modified.len().min(limit);
     for m in modified.iter().take(limit) {
         lines.push(format!(
             "  {}:{}-{} {} {} [{}]",
@@ -377,27 +400,17 @@ fn format_diff_output(
             m.class.label()
         ));
     }
+    shown
+}
 
-    let tests: Vec<&CallerHit> = callers.iter().filter(|c| c.is_test).collect();
-    let prod: Vec<&CallerHit> = callers.iter().filter(|c| !c.is_test).collect();
-
-    lines.push("affected tests (static candidates):".to_string());
-    let tests_shown = tests.len().min(limit);
-    if tests_shown == 0 {
-        lines.push("  (none)".to_string());
-    } else {
-        for t in tests.iter().take(limit) {
-            lines.push(format!(
-                "  {}:{} {} (hop {})",
-                sanitize(&t.file_path),
-                t.line_start,
-                sanitize(&t.qualname),
-                t.hop
-            ));
-        }
-    }
-
-    lines.push("impacted callers:".to_string());
+fn format_caller_section(
+    header: &str,
+    items: &[&CallerHit],
+    guards: &[crate::memory::GuardedNote],
+    limit: usize,
+    lines: &mut Vec<String>,
+) -> usize {
+    lines.push(header.to_string());
     for g in guards {
         lines.push(format!(
             "  memory: [{}] {}: {}",
@@ -406,20 +419,44 @@ fn format_diff_output(
             sanitize(&g.summary)
         ));
     }
-    let prod_shown = prod.len().min(limit);
-    if prod_shown == 0 && guards.is_empty() {
+    let shown = items.len().min(limit);
+    if shown == 0 && guards.is_empty() {
         lines.push("  (none)".to_string());
     } else {
-        for p in prod.iter().take(limit) {
+        for item in items.iter().take(limit) {
             lines.push(format!(
                 "  {}:{} {} (hop {})",
-                sanitize(&p.file_path),
-                p.line_start,
-                sanitize(&p.qualname),
-                p.hop
+                sanitize(&item.file_path),
+                item.line_start,
+                sanitize(&item.qualname),
+                item.hop
             ));
         }
     }
+    shown
+}
+
+fn format_diff_output(
+    modified: &[ModifiedSymbol],
+    callers: &[CallerHit],
+    guards: &[crate::memory::GuardedNote],
+    reuse_hints: &[String],
+    limit: usize,
+) -> (Vec<String>, usize) {
+    let mut lines = vec![
+        "eg: impact --diff — resolved static edges only (depth <= 3); dynamic dispatch may hide dependents".to_string(),
+    ];
+    let mod_shown = format_modified_section(modified, limit, &mut lines);
+    let tests: Vec<&CallerHit> = callers.iter().filter(|c| c.is_test).collect();
+    let prod: Vec<&CallerHit> = callers.iter().filter(|c| !c.is_test).collect();
+    let tests_shown = format_caller_section(
+        "affected tests (static candidates):",
+        &tests,
+        &[],
+        limit,
+        &mut lines,
+    );
+    let prod_shown = format_caller_section("impacted callers:", &prod, guards, limit, &mut lines);
 
     if !reuse_hints.is_empty() {
         lines.push("reuse:".to_string());

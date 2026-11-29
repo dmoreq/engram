@@ -144,7 +144,7 @@ The 10 core command surfaces cover complete code navigation, anti-reinvention, a
 | `eg callees <symbol>` | Trace outgoing function calls | Resolved call targets by depth |
 | `eg context <symbol>` | 1-call definition, callers, and callees | Consolidated symbol surroundings |
 | `eg path <from> <to>` | Find shortest call route between symbols | Exact hop sequence with call sites |
-| `eg impact <file>` | Identify files calling into target file | File grouping with caller counts |
+| `eg impact <file> \| --diff [--staged]` | Identify callers of a file or git diff | File counts, or diff signature/test/caller breakdown |
 | `eg imports <file>` | Outbound resolved imports for a file | Module import targets |
 | `eg search <terms>` | BM25 + caller-weighted symbol discovery | Interface cards with `[callers=N]` |
 | `eg symbols <path>` | File/directory outline with signatures | `path:line kind qualname (signature)` |
