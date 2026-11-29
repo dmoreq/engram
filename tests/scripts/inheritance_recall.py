@@ -25,20 +25,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from precision_recall import wilson
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--pairs", required=True)
-    ap.add_argument("--vihap-root", required=True)
-    ap.add_argument("--finguard-root", default="")
-    ap.add_argument("--min-recall", type=float, default=1.0)
-    ap.add_argument("binary")
-    args = ap.parse_args()
-    roots = {"vihap": args.vihap_root, "finguard": args.finguard_root}
-    rows = [
-        json.loads(line)
-        for line in Path(args.pairs).read_text().splitlines()
-        if line.strip()
-    ]
+def collect_hits(
+    binary: str, rows: list[dict], roots: dict[str, str]
+) -> tuple[int, set[tuple[str, str]]]:
+    """Run `implementers` per row; return the hit count and the missed pairs."""
     hits = 0
     missed: set[tuple[str, str]] = set()
     for row in rows:
@@ -48,7 +38,7 @@ def main() -> int:
             continue
         proc = subprocess.run(
             [
-                args.binary,
+                binary,
                 "implementers",
                 row["base"],
                 "--limit",
@@ -68,6 +58,24 @@ def main() -> int:
             hits += 1
         else:
             missed.add((row["base"], row["child"]))
+    return hits, missed
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pairs", required=True)
+    ap.add_argument("--vihap-root", required=True)
+    ap.add_argument("--finguard-root", default="")
+    ap.add_argument("--min-recall", type=float, default=1.0)
+    ap.add_argument("binary")
+    args = ap.parse_args()
+    roots = {"vihap": args.vihap_root, "finguard": args.finguard_root}
+    rows = [
+        json.loads(line)
+        for line in Path(args.pairs).read_text().splitlines()
+        if line.strip()
+    ]
+    hits, missed = collect_hits(args.binary, rows, roots)
 
     recall, lo, hi = wilson(hits, len(rows))
     print("| base | child | ok |")

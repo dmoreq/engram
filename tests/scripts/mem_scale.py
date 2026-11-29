@@ -96,6 +96,63 @@ def measure_writes(eg: str, root: Path, writes: int) -> list[float]:
     return times
 
 
+def repair_store(eg: str, root: Path) -> float:
+    """Drop the v2 index state and time the repair triggered by one write open."""
+    db = root / ".engram" / "memory.db"
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("DROP TABLE IF EXISTS memories_fts_v2")
+        conn.execute("UPDATE memories SET fts_version = 0")
+        conn.execute("DELETE FROM memory_meta WHERE key = 'fts_v2_complete'")
+        conn.commit()
+    finally:
+        conn.close()
+
+    start = time.perf_counter()
+    proc = run_eg(eg, root, ["mem", "write", "repair-probe", "--body", "repair probe", "--kind", "fact"])
+    elapsed = time.perf_counter() - start
+    if proc.returncode != 0:
+        raise RuntimeError(f"repair write failed ({proc.returncode}): {proc.stderr.strip()}")
+    return elapsed
+
+
+def initial_report(notes: int, seed: int, writes: int, writes_only: bool) -> dict[str, object]:
+    """Build the report skeleton; measured keys stay None until a phase fills them."""
+    return {
+        "notes": notes,
+        "seed": seed,
+        "writes": writes,
+        "writes_only": writes_only,
+        "import_seconds": None,
+        "repair_seconds": None,
+        "write_p50_ms": None,
+        "write_p95_ms": None,
+        "store_bytes": None,
+        "fts_legacy_bytes": None,
+        "fts_v2_bytes": None,
+        "sqlite_version": sqlite3.sqlite_version,
+    }
+
+
+def check_baseline(report: dict[str, object], path: Path) -> bool:
+    """Apply the --baseline gate; print the failure line and return False when it trips."""
+    baseline = json.loads(path.read_text(encoding="utf-8"))
+    base_p95 = float(baseline.get("write_p95_ms") or 0.0)
+    ok = (
+        report["import_seconds"] is None or float(report["import_seconds"]) < 1.0
+    ) and (
+        report["repair_seconds"] is None or float(report["repair_seconds"]) < 1.0
+    ) and float(report["write_p95_ms"]) <= base_p95 + 1.0
+    if not ok:
+        print(
+            f"scale gate failed: import={report['import_seconds']} "
+            f"repair={report['repair_seconds']} p95={report['write_p95_ms']} "
+            f"baseline_p95={base_p95}",
+            file=sys.stderr,
+        )
+    return ok
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--eg", required=True)
@@ -112,26 +169,12 @@ def main() -> int:
         return 2
 
     root = Path(tempfile.mkdtemp(prefix="eg-mem-scale-"))
-    report: dict[str, object] = {
-        "notes": args.notes,
-        "seed": args.seed,
-        "writes": args.writes,
-        "writes_only": args.writes_only,
-        "import_seconds": None,
-        "repair_seconds": None,
-        "write_p50_ms": None,
-        "write_p95_ms": None,
-        "store_bytes": None,
-        "fts_legacy_bytes": None,
-        "fts_v2_bytes": None,
-        "sqlite_version": sqlite3.sqlite_version,
-    }
+    report: dict[str, object] = initial_report(args.notes, args.seed, args.writes, args.writes_only)
     try:
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         notes_path = root / "notes.jsonl"
         generate_notes(notes_path, args.notes, args.seed)
-
-        import time
+        db = root / ".engram" / "memory.db"
 
         start = time.perf_counter()
         proc = run_eg(args.eg, root, ["mem", "import", str(notes_path)])
@@ -140,23 +183,7 @@ def main() -> int:
             raise RuntimeError(f"mem import failed ({proc.returncode}): {proc.stderr.strip()}")
 
         if not args.writes_only:
-            db = root / ".engram" / "memory.db"
-            conn = sqlite3.connect(db)
-            try:
-                conn.execute("DROP TABLE IF EXISTS memories_fts_v2")
-                conn.execute("UPDATE memories SET fts_version = 0")
-                conn.execute("DELETE FROM memory_meta WHERE key = 'fts_v2_complete'")
-                conn.commit()
-            finally:
-                conn.close()
-
-            start = time.perf_counter()
-            proc = run_eg(args.eg, root, ["mem", "write", "repair-probe", "--body", "repair probe", "--kind", "fact"])
-            report["repair_seconds"] = round(time.perf_counter() - start, 3)
-            if proc.returncode != 0:
-                raise RuntimeError(f"repair write failed ({proc.returncode}): {proc.stderr.strip()}")
-
-            db = root / ".engram" / "memory.db"
+            report["repair_seconds"] = round(repair_store(args.eg, root), 3)
             report.update(db_bytes(db))
         else:
             report["repair_seconds"] = None
@@ -164,7 +191,6 @@ def main() -> int:
         times = measure_writes(args.eg, root, args.writes)
         report["write_p50_ms"] = percentile(times, 50)
         report["write_p95_ms"] = percentile(times, 95)
-        db = root / ".engram" / "memory.db"
         report.update(db_bytes(db))
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -175,22 +201,8 @@ def main() -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-    if args.baseline:
-        baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
-        base_p95 = float(baseline.get("write_p95_ms") or 0.0)
-        ok = (
-            report["import_seconds"] is None or float(report["import_seconds"]) < 1.0
-        ) and (
-            report["repair_seconds"] is None or float(report["repair_seconds"]) < 1.0
-        ) and float(report["write_p95_ms"]) <= base_p95 + 1.0
-        if not ok:
-            print(
-                f"scale gate failed: import={report['import_seconds']} "
-                f"repair={report['repair_seconds']} p95={report['write_p95_ms']} "
-                f"baseline_p95={base_p95}",
-                file=sys.stderr,
-            )
-            return 1
+    if args.baseline and not check_baseline(report, Path(args.baseline)):
+        return 1
     return 0
 
 

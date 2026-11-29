@@ -44,6 +44,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HUB_COUNT = 25
@@ -182,10 +183,13 @@ def copy_engram(root: Path) -> None:
     listed = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
         capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if listed.returncode == 0:
-        names = listed.stdout.decode("utf-8", "replace").split("\0")
+        names = listed.stdout.split("\0")
     else:  # No git: walk the checkout, skipping derived directories.
         names = [
             str(path.relative_to(REPO_ROOT))
@@ -321,13 +325,20 @@ def run_build(binary: Path, root: Path) -> dict[str, float]:
     return sample
 
 
-def measure(binary: Path, root: Path, corpus: str, workload: str, runs: int, warmup: int):
-    mutator = Mutator(root, corpus, workload)
+class RunPlan(NamedTuple):
+    corpus: str
+    workload: str
+    runs: int
+    warmup: int
+
+
+def measure(binary: Path, root: Path, plan: RunPlan) -> list[dict[str, float]]:
+    mutator = Mutator(root, plan.corpus, plan.workload)
     samples: list[dict[str, float]] = []
-    for index in range(warmup + runs):
+    for index in range(plan.warmup + plan.runs):
         mutator.mutate()
         sample = run_build(binary, root)
-        if index >= warmup:
+        if index >= plan.warmup:
             samples.append(sample)
     return samples
 
@@ -407,6 +418,37 @@ def print_gate(results: dict) -> None:
         print("DECISION: stop after Phase B1")
 
 
+def run_case(binary: Path, scratch: Path, corpus: str, workload: str, args: argparse.Namespace) -> dict:
+    """Materialize, measure, and (unless `--keep`) drop one corpus tree."""
+    root = scratch / f"{corpus}-{workload}"
+    root.mkdir(parents=True)
+    if corpus == "engram":
+        copy_engram(root)
+    else:
+        generate_synthetic(root, int(corpus.rsplit("-", 1)[1]))
+    print(f"[bench] {corpus}/{workload}: {args.warmup} warmup + {args.runs} runs", flush=True)
+    samples = measure(binary, root, RunPlan(corpus, workload, args.runs, args.warmup))
+    if not args.keep:
+        shutil.rmtree(root, ignore_errors=True)
+    return summarize(samples)
+
+
+def run_matrix(binary: Path, corpora: list[str], workloads: list[str], args: argparse.Namespace) -> dict[str, dict]:
+    results: dict[str, dict] = {}
+    scratch = Path(tempfile.mkdtemp(prefix="eg-build-bench-"))
+    try:
+        for corpus in corpora:
+            results[corpus] = {}
+            for workload in workloads:
+                results[corpus][workload] = run_case(binary, scratch, corpus, workload, args)
+    finally:
+        if args.keep:
+            print(f"[bench] corpora kept under {scratch}")
+        else:
+            shutil.rmtree(scratch, ignore_errors=True)
+    return results
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bin", default="target/release/eg", help="eg binary to benchmark")
@@ -438,28 +480,7 @@ def main() -> int:
     workloads = [w.strip() for w in args.workloads.split(",") if w.strip()]
     corpora = args.corpus or ["engram", "synthetic-500", "synthetic-5000"]
 
-    results: dict[str, dict] = {}
-    scratch = Path(tempfile.mkdtemp(prefix="eg-build-bench-"))
-    try:
-        for corpus in corpora:
-            results[corpus] = {}
-            for workload in workloads:
-                root = scratch / f"{corpus}-{workload}"
-                root.mkdir(parents=True)
-                if corpus == "engram":
-                    copy_engram(root)
-                else:
-                    generate_synthetic(root, int(corpus.rsplit("-", 1)[1]))
-                print(f"[bench] {corpus}/{workload}: {args.warmup} warmup + {args.runs} runs", flush=True)
-                samples = measure(binary, root, corpus, workload, args.runs, args.warmup)
-                results[corpus][workload] = summarize(samples)
-                if not args.keep:
-                    shutil.rmtree(root, ignore_errors=True)
-    finally:
-        if args.keep:
-            print(f"[bench] corpora kept under {scratch}")
-        else:
-            shutil.rmtree(scratch, ignore_errors=True)
+    results: dict[str, dict] = run_matrix(binary, corpora, workloads, args)
 
     baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8")) if args.baseline else None
     print_report(results, baseline)

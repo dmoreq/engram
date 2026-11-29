@@ -227,14 +227,12 @@ def confusion_counts(
 def evaluate(
     labels_path: Path,
     predictions_path: Path,
-    threshold: float = 0.5,
+    *,
     baseline_path: Optional[Path] = None,
-    alpha: float = 0.05,
-    target_power: float = 0.8,
     split_name: str = "confirmation",
     config: Optional[EvalConfig] = None,
 ) -> dict:
-    cfg = config if config is not None else EvalConfig(threshold, alpha, target_power)
+    cfg = config if config is not None else EvalConfig()
     labels = read_rows(labels_path)
     predictions = {
         row["pair_id"]: float(row["confidence"]) for row in read_rows(predictions_path)
