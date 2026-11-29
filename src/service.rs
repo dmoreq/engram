@@ -228,6 +228,7 @@ mod tests {
                 sites: false,
                 depth: 1,
                 edges: vec![crate::extract::EdgeKind::Calls],
+                co_change: false,
                 limit: 50,
             },
             CommandRequest::Unresolved {

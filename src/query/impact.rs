@@ -1,5 +1,6 @@
 //! Reverse-dependency impact queries and their traversal bookkeeping.
 
+mod cochange;
 mod deep;
 mod diff;
 mod diff_parse;
@@ -79,12 +80,24 @@ fn impact_no_results(ctx: &ImpactCtx<'_>) -> EgError {
     }
 }
 
-/// Impact query options: call-site vs grouped, traversal depth, and the validated
-/// edge kinds.
+/// Impact query options: call-site vs grouped, traversal depth, validated
+/// edge kinds, and optional git co-change augmentation.
 pub struct ImpactOpts {
     pub sites: bool,
     pub depth: usize,
     pub kinds: Vec<EdgeKind>,
+    pub co_change: bool,
+}
+
+fn resolve_impact_target(qctx: &QueryCtx<'_>, file: &str) -> Result<(String, Option<String>)> {
+    let norm = normalize_repo_path(qctx.root, file);
+    match indexed_file_opt(qctx.conn, &norm)? {
+        Some(rel) => Ok((rel, None)),
+        None => match symbol_defining_file(qctx, &norm)? {
+            Some((rel, matched)) => Ok((rel, Some(matched))),
+            None => Err(EgError::not_indexed(file)),
+        },
+    }
 }
 
 pub fn impact(
@@ -97,22 +110,12 @@ pub fn impact(
         sites,
         depth,
         kinds,
+        ..
     } = opts;
     let limit = clamp_limit(limit)?;
     let depth = depth.clamp(1, crate::query::MAX_DEPTH);
     let kind_sql = db::edge_kind_sql(&kinds);
-    // Symbol input: a name that is not an indexed file resolves through the
-    // identity predicate to its defining file, so a symbol's blast radius is
-    // queryable without knowing its path. (File-level granularity: the
-    // impact of every symbol in that file is reported.)
-    let norm = normalize_repo_path(qctx.root, file);
-    let (rel, symbol_origin) = match indexed_file_opt(qctx.conn, &norm)? {
-        Some(rel) => (rel, None),
-        None => match symbol_defining_file(qctx, &norm)? {
-            Some((rel, matched)) => (rel, Some(matched)),
-            None => return Err(EgError::not_indexed(file)),
-        },
-    };
+    let (rel, symbol_origin) = resolve_impact_target(qctx, file)?;
     let extended = depth > 1 || kinds.iter().any(|k| *k != EdgeKind::Calls);
     let caveat = if extended {
         if kinds.iter().any(|k| *k != EdgeKind::Calls) {
@@ -177,6 +180,60 @@ pub fn impact(
         prepend_header(&mut out, &line);
     }
     Ok(out)
+}
+
+/// Impact query with `--co-change`: runs AST impact, excludes AST-reported
+/// files from `co_changes`, and appends the `co-changed (git history):` section.
+pub fn impact_cochange(
+    qctx: &QueryCtx<'_>,
+    file: &str,
+    limit: usize,
+    opts: ImpactOpts,
+) -> Result<LineQuery> {
+    let (rel, _) = resolve_impact_target(qctx, file)?;
+    match impact(qctx, file, limit, opts) {
+        Ok(out) => {
+            let excluded: std::collections::HashSet<String> =
+                out.pointers.iter().map(|p| p.file.clone()).collect();
+            let hits = cochange::query_co_changes(
+                qctx.conn,
+                &[rel],
+                &excluded,
+                cochange::CO_CHANGE_LIMIT,
+            )?;
+            let ambiguous = out.pointers.iter().filter(|p| !p.tag.is_empty()).count();
+            let stderr = journal_output(&out, ambiguous);
+            let mut lines: Vec<String> = render_output(&out)
+                .lines()
+                .map(ToString::to_string)
+                .collect();
+            cochange::format_co_change_section(&hits, &mut lines);
+            Ok(LineQuery::new(lines, stderr, out.shown + hits.len()))
+        }
+        Err(err @ EgError::NoResultsCaveated { caveat, .. }) => {
+            let hits = cochange::query_co_changes(
+                qctx.conn,
+                &[rel],
+                &std::collections::HashSet::new(),
+                cochange::CO_CHANGE_LIMIT,
+            )?;
+            if hits.is_empty() {
+                return Err(err);
+            }
+            let mut lines = Vec::new();
+            if !caveat.is_empty() {
+                lines.push(caveat.to_string());
+            }
+            cochange::format_co_change_section(&hits, &mut lines);
+            crate::journal::record_result(
+                crate::journal::OutcomeCounts::of(hits.len(), hits.len()),
+                false,
+                0,
+            );
+            Ok(LineQuery::new(lines, String::new(), hits.len()))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// The file defining a symbol, routed through `resolve::target_ids`.

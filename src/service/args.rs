@@ -232,6 +232,7 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
                     &a.s_opt_spec(tool, "edges")?
                         .unwrap_or_else(|| crate::query::DEFAULT_IMPACT_EDGES.to_string()),
                 )?,
+                co_change: a.b_spec(tool, "co_change")?,
                 limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
             })
         }

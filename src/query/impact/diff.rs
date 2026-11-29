@@ -91,8 +91,20 @@ pub fn impact_diff(
     let mod_files = collect_indexed_modified_files(qctx.conn, &modified)?;
     let reuse_hints =
         crate::query::reuse::reuse_hints_for_paths(qctx, &mod_files, REUSE_SUMMARY_LIMIT);
+    let co_hits = if opts.co_change {
+        let excluded: HashSet<String> = callers.iter().map(|c| c.file_path.clone()).collect();
+        super::cochange::query_co_changes(
+            qctx.conn,
+            &mod_files,
+            &excluded,
+            super::cochange::CO_CHANGE_LIMIT,
+        )?
+    } else {
+        Vec::new()
+    };
 
-    let (lines, shown) = format_diff_output(&modified, &callers, &guards, &reuse_hints, limit);
+    let (lines, shown) =
+        format_diff_output(&modified, &callers, &guards, &reuse_hints, &co_hits, limit);
     crate::journal::record_result(crate::journal::OutcomeCounts::of(shown, shown), false, 0);
     Ok(LineQuery::new(lines, String::new(), shown))
 }
@@ -441,6 +453,7 @@ fn format_diff_output(
     callers: &[CallerHit],
     guards: &[crate::memory::GuardedNote],
     reuse_hints: &[String],
+    co_hits: &[super::cochange::CoChangeHit],
     limit: usize,
 ) -> (Vec<String>, usize) {
     let mut lines = vec![
@@ -464,6 +477,7 @@ fn format_diff_output(
             lines.push(format!("  {hint}"));
         }
     }
+    super::cochange::format_co_change_section(co_hits, &mut lines);
 
-    (lines, mod_shown + tests_shown + prod_shown)
+    (lines, mod_shown + tests_shown + prod_shown + co_hits.len())
 }

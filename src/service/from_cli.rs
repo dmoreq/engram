@@ -107,6 +107,7 @@ impl CommandRequest {
                 sites,
                 depth,
                 edges,
+                co_change,
                 limit,
             } => CommandRequest::Impact {
                 file,
@@ -115,6 +116,7 @@ impl CommandRequest {
                 sites,
                 depth,
                 edges: crate::query::parse_edge_kinds(&edges)?,
+                co_change,
                 limit,
             },
             crate::cli::Cmd::Unresolved { names, path, limit } => {
@@ -249,6 +251,7 @@ impl CommandRequest {
                 sites,
                 depth,
                 edges,
+                co_change,
                 limit,
             } => vec![
                 ("file", file.clone().unwrap_or_default()),
@@ -257,6 +260,7 @@ impl CommandRequest {
                 ("sites", sites.to_string()),
                 ("depth", depth.to_string()),
                 ("edges", edge_kinds_csv(edges)),
+                ("co_change", co_change.to_string()),
                 ("limit", limit.to_string()),
             ],
             CommandRequest::Unresolved { names, path, limit } => {

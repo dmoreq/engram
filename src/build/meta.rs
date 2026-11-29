@@ -76,6 +76,7 @@ fn write_meta_identity(conn: &rusqlite::Connection, source_rev: &str) -> Result<
         ),
         (crate::db::meta_keys::BUILT_AT, built_at.as_str()),
         (crate::db::meta_keys::SOURCE_REV, source_rev),
+        (crate::db::meta_keys::CO_CHANGE_HEAD, source_rev),
     ] {
         crate::db::set_meta(conn, key, value)?;
     }

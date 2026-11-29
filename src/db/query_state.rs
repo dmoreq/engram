@@ -38,6 +38,7 @@ fn schema_compatible(old: &Connection) -> bool {
         && object_exists(old, "table", "class_fields")
         && object_exists(old, "table", "module_exports")
         && object_exists(old, "table", "module_stars")
+        && object_exists(old, "table", "co_changes")
         && meta_get(old, meta_keys::GRAMMAR_VERSION).as_deref() == Some(GRAMMAR_VERSION)
         && meta_get(old, meta_keys::SIGNATURE_VERSION).as_deref() == Some(SIGNATURE_VERSION)
         && meta_get(old, meta_keys::METRICS_VERSION).as_deref() == Some(METRICS_VERSION)

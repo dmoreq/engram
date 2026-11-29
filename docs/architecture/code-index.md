@@ -47,7 +47,12 @@ partially migrated tree.
    `AMBIGUOUS`; none stays unresolved.
 6. **Insert** (`src/db/inserts.rs`) — fixed-width batches inside one
    caller-owned transaction, then one FTS pass over the inserted symbols.
-7. **Publish** (`src/db.rs`) — create secondary indexes, write the meta
+7. **Co-change mining** (`src/build/cochange.rs`, schema v13) — when `HEAD`
+   changed since `meta.co_change_head` (or on `--force`/fresh builds), mines the
+   last 200 commits (`<= 20` files per commit) for indexed file pairs with
+   `co_count >= 3` and `P(dst | src) >= 0.35`; carries forward existing
+   `co_changes` rows when `HEAD` is unchanged.
+8. **Publish** (`src/db.rs`) — create secondary indexes, write the meta
    manifest, fsync the new file, then rename it onto `index.db`. A concurrent
    reader sees the old database or the new one, never a partial file.
 
@@ -81,7 +86,7 @@ skips the fast path and re-extracts everything.
 | Surface | Module | Mechanism |
 |---|---|---|
 | `callers`, `callees`, `path`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges, depth `1..10` |
-| `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with a file-level summary |
+| `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with a file-level summary and optional `--co-change` git history augmentation |
 | `imports`, `symbols`, `unresolved` | `src/query/analysis/` | Direct table scans with deterministic ordering |
 | `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, then caller-count ranking |
 | `reuse` | `src/query/reuse/` | Seven static duplicate detectors over the symbol corpus (D1–D4, D5, D1L, DT) |

@@ -275,6 +275,7 @@ fn parse_gate(prep: &BuildPrep, fe: &FreshExtract) -> Result<()> {
     Ok(())
 }
 
+mod cochange;
 mod diff;
 mod extract;
 mod meta;
