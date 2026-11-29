@@ -14,6 +14,16 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.2.4] - 2026-11-29
+
+### Fixed
+- Dashboard `Real-Time Graph Navigation Invocations`:
+  - Widen `recent_graph_window` from `50` to `200` entries and filter `state.recentQueries` before slicing to `FEED_LIMIT` (`10`) so `Scope`, `Agent`, `Status`, and search filters surface matching queries across the full retained window with accurate empty-state feedback.
+  - Fix `explainToolArgs` for `path` (`args.name` + `args.to`) and `impact` (`args.file`), fix `shown: 0` fallback in `createQueryRow`, and keep `state.recentQueries` consistent on live SSE events.
+- Installer (`scripts/install.sh`):
+  - Update OpenCode MCP registration to OpenCode v2 schema (`mcp.engram` directly with `environment` instead of nested `mcp.servers.engram`).
+  - Add post-install verification gate checking MCP stdio handshake (`initialize` + `tools/list`), per-agent JSON/TOML schemas, ZCode hook array shapes, `opencode mcp list` recognition, and `AGENTS.md` invariant injection.
+
 ## [1.2.3] - 2026-11-29
 
 ### Added
