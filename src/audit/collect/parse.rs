@@ -90,7 +90,7 @@ pub(super) fn parse_line(
         Ok(r) => r,
         Err(outcome) => return outcome,
     };
-    LineOutcome::Valid(Entry {
+    LineOutcome::Valid(Box::new(Entry {
         build_mode: build_mode(&v, tool_raw),
         tool: canonical_tool(tool_raw),
         exit_code,
@@ -99,7 +99,8 @@ pub(super) fn parse_line(
         latency_us,
         ts,
         repo,
-    })
+        stale: v.get("stale").and_then(|x| x.as_bool()).unwrap_or(false),
+    }))
 }
 
 /// Build shape from the optional `build` object. Only the three known modes

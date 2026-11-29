@@ -123,6 +123,16 @@ pub(super) fn summary_json(mut state: SummaryState, entries: &[Value]) -> Value 
     let graph_reliability = rel_pct(state.graph_errors, state.graph_calls);
     let saved_dollars = state.saved_tokens as f64 * crate::journal::PRICE_PER_TOKEN;
     let graph_saved_dollars = state.graph_saved_tokens as f64 * crate::journal::PRICE_PER_TOKEN;
+    let cache_low = (state.saved_tokens as f64 * crate::journal::CACHE_READ_LOW).round() as usize;
+    let cache_high = (state.saved_tokens as f64 * crate::journal::CACHE_READ_HIGH).round() as usize;
+    let cache_dollars_low = saved_dollars * crate::journal::CACHE_READ_LOW;
+    let cache_dollars_high = saved_dollars * crate::journal::CACHE_READ_HIGH;
+    let graph_cache_low =
+        (state.graph_saved_tokens as f64 * crate::journal::CACHE_READ_LOW).round() as usize;
+    let graph_cache_high =
+        (state.graph_saved_tokens as f64 * crate::journal::CACHE_READ_HIGH).round() as usize;
+    let graph_cache_dollars_low = graph_saved_dollars * crate::journal::CACHE_READ_LOW;
+    let graph_cache_dollars_high = graph_saved_dollars * crate::journal::CACHE_READ_HIGH;
     let total_sessions = state.sessions.len();
     let memory_sessions = state.memory_sessions.len();
     let session_recall_pct = if total_sessions > 0 {
@@ -141,11 +151,15 @@ pub(super) fn summary_json(mut state: SummaryState, entries: &[Value]) -> Value 
         "reliability_pct": reliability, "p50_ms": p50, "p95_ms": p95, "avg_ms": avg,
         "saved_tokens": state.saved_tokens, "saved_dollars": saved_dollars,
         "saved_tokens_estimated": true, "saved_dollars_estimated": true,
+        "cache_weighted_tokens_low": cache_low, "cache_weighted_tokens_high": cache_high,
+        "cache_weighted_dollars_low": cache_dollars_low, "cache_weighted_dollars_high": cache_dollars_high,
         "graph_calls": state.graph_calls, "graph_errors": state.graph_errors,
         "graph_reliability_pct": graph_reliability, "graph_p50_ms": graph_p50,
         "graph_p95_ms": graph_p95, "graph_avg_ms": graph_avg,
         "graph_saved_tokens": state.graph_saved_tokens, "graph_saved_dollars": graph_saved_dollars,
         "graph_saved_tokens_estimated": true, "graph_saved_dollars_estimated": true,
+        "graph_cache_weighted_tokens_low": graph_cache_low, "graph_cache_weighted_tokens_high": graph_cache_high,
+        "graph_cache_weighted_dollars_low": graph_cache_dollars_low, "graph_cache_weighted_dollars_high": graph_cache_dollars_high,
         "session_count": total_sessions,
         "memory_session_count": memory_sessions, "session_recall_pct": session_recall_pct,
         "tool_aggs": tool_aggs_json, "repo_aggs": repo_aggs_json, "agent_aggs": agent_aggs_json,
@@ -309,10 +323,14 @@ pub(super) fn empty_summary() -> Value {
         "total_calls": 0, "error_count": 0, "reliability_pct": 100.0,
         "p50_ms": Value::Null, "p95_ms": Value::Null, "avg_ms": Value::Null, "saved_tokens": 0, "saved_dollars": 0.0,
         "saved_tokens_estimated": true, "saved_dollars_estimated": true,
+        "cache_weighted_tokens_low": 0, "cache_weighted_tokens_high": 0,
+        "cache_weighted_dollars_low": 0.0, "cache_weighted_dollars_high": 0.0,
         "graph_calls": 0, "graph_errors": 0, "graph_reliability_pct": 100.0,
         "graph_p50_ms": Value::Null, "graph_p95_ms": Value::Null, "graph_avg_ms": Value::Null,
         "graph_saved_tokens": 0, "graph_saved_dollars": 0.0,
         "graph_saved_tokens_estimated": true, "graph_saved_dollars_estimated": true,
+        "graph_cache_weighted_tokens_low": 0, "graph_cache_weighted_tokens_high": 0,
+        "graph_cache_weighted_dollars_low": 0.0, "graph_cache_weighted_dollars_high": 0.0,
         "session_count": 0, "memory_session_count": 0, "session_recall_pct": 0.0,
         "tool_aggs": {}, "repo_aggs": {}, "agent_aggs": {},
         "graph_recent_queries": []

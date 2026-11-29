@@ -160,15 +160,21 @@ pub fn impact(
     }
     let guards =
         crate::memory::find_guarding_notes_filtered(qctx.root, &[&rel], &[], &["decision"], 1);
-    for g in &guards {
-        prepend_header(
-            &mut out,
-            &format!(
-                "warning: guarded by decision '{}': {}",
-                sanitize(&g.key),
-                sanitize(&g.summary)
-            ),
-        );
+    let guard_lines = crate::memory::cap_ambient_memory_lines(
+        guards
+            .iter()
+            .map(|g| {
+                format!(
+                    "warning: guarded by decision '{}': {}",
+                    sanitize(&g.key),
+                    sanitize(&g.summary)
+                )
+            })
+            .collect(),
+        crate::memory::AMBIENT_MEMORY_CAP_BYTES,
+    );
+    for line in guard_lines {
+        prepend_header(&mut out, &line);
     }
     Ok(out)
 }

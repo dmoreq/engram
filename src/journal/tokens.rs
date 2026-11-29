@@ -2,6 +2,10 @@
 //! number and percent formatting helpers for summary rows.
 
 pub(crate) const PRICE_PER_TOKEN: f64 = 0.000003;
+/// Cache-read cost multipliers applied to avoided context re-reads
+/// (Anthropic/OpenAI prompt-cache read pricing sits in the 0.05x–0.10x range).
+pub(crate) const CACHE_READ_LOW: f64 = 0.05;
+pub(crate) const CACHE_READ_HIGH: f64 = 0.10;
 
 /// Estimated tokens one rendered graph/context row replaces: a pointer the
 /// agent would otherwise re-derive by reading the callee/caller source.

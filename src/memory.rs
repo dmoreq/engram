@@ -25,6 +25,45 @@ pub const CANDIDATE_CAP: usize = 256;
 /// `mem query` result cap: default 10, clamp 1..=100.
 pub const DEFAULT_MEM_LIMIT: usize = 10;
 pub const MAX_MEM_LIMIT: usize = 100;
+/// `mem query --max-bytes` bounds (clamped at service boundary).
+pub const MIN_MEM_MAX_BYTES: usize = 128;
+pub const MAX_MEM_MAX_BYTES: usize = 32768;
+/// Hard byte cap for ambient `memory:` blocks in `eg context` and `eg impact`.
+pub const AMBIENT_MEMORY_CAP_BYTES: usize = 512;
+
+/// Cap an ambient `memory:` line block to at most `cap_bytes` total bytes
+/// (including `\n` separators between lines). Truncates the first line on a
+/// UTF-8 char boundary if it alone exceeds `cap_bytes`; drops later lines that
+/// would exceed the remaining budget.
+pub fn cap_ambient_memory_lines(lines: Vec<String>, cap_bytes: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for line in lines {
+        let sep = usize::from(!out.is_empty());
+        if used + sep + line.len() <= cap_bytes {
+            used += sep + line.len();
+            out.push(line);
+        } else if out.is_empty() {
+            if cap_bytes <= 3 {
+                let mut end = cap_bytes.min(line.len());
+                while end > 0 && !line.is_char_boundary(end) {
+                    end -= 1;
+                }
+                out.push(line[..end].to_string());
+            } else {
+                let mut end = (cap_bytes - 3).min(line.len());
+                while end > 0 && !line.is_char_boundary(end) {
+                    end -= 1;
+                }
+                out.push(format!("{}...", &line[..end]));
+            }
+            break;
+        } else {
+            break;
+        }
+    }
+    out
+}
 
 pub const MAX_KEY_BYTES: usize = 200;
 pub const MAX_BODY_BYTES: usize = 8192;

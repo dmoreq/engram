@@ -153,3 +153,136 @@ fn audit_root_resolution_follows_reporef_for_subdirectories() {
     assert_eq!(err.exit_code(), 2);
     remove_tree(&outer);
 }
+
+fn line_at(
+    root: &std::path::Path,
+    ts: i64,
+    tool: &str,
+    exit: i64,
+    results: i64,
+    stale: bool,
+) -> String {
+    serde_json::json!({
+        "ts": ts,
+        "tool": tool,
+        "exit_code": exit,
+        "result_count": results,
+        "shown": results,
+        "stale": stale,
+        "repo": root.to_string_lossy(),
+    })
+    .to_string()
+}
+
+#[test]
+fn process_checks_pass_on_clean_log_and_do_not_create_memory_db() {
+    let now = 1_800_000_000;
+    let root = temp_root("audit-proc-clean");
+    let core_tools: Vec<&str> = crate::service::TOOL_SPECS
+        .iter()
+        .filter(|t| t.core)
+        .map(|t| t.name)
+        .collect();
+    let mut lines = Vec::new();
+    for i in 0..55 {
+        let tool = core_tools[i % core_tools.len()];
+        lines.push(line_at(&root, now - 500 + i as i64 * 5, tool, 0, 2, false));
+    }
+    let root = seed("audit-proc-clean", &lines);
+    let data = collect(&Mode::Local(root.clone()), now, 7, 7).unwrap();
+    let checks = evaluate(&data);
+    assert_eq!(
+        check(&checks, "process.repeat_query_loop").status,
+        Status::Pass
+    );
+    assert_eq!(check(&checks, "process.stale_burst").status, Status::Pass);
+    assert_eq!(
+        check(&checks, "process.unused_core_tools").status,
+        Status::Pass
+    );
+    assert!(!root.join(".engram/memory.db").exists());
+    remove_tree(&root);
+}
+
+#[test]
+fn process_repeat_query_loop_detects_burst_and_ignores_spread_misses() {
+    let now = 1_800_000_000;
+    let root = temp_root("audit-proc-loop");
+    let spread = vec![
+        line_at(&root, now - 500, "search", 1, 0, false),
+        line_at(&root, now - 400, "search", 1, 0, false),
+        line_at(&root, now - 300, "search", 1, 0, false),
+        line_at(&root, now - 200, "callers", 0, 2, false),
+    ];
+    let root = seed("audit-proc-loop", &spread);
+    let data = collect(&Mode::Local(root.clone()), now, 7, 7).unwrap();
+    let checks = evaluate(&data);
+    assert_eq!(
+        check(&checks, "process.repeat_query_loop").status,
+        Status::Pass
+    );
+
+    let burst = vec![
+        line_at(&root, now - 100, "search", 1, 0, false),
+        line_at(&root, now - 85, "search", 1, 0, false),
+        line_at(&root, now - 70, "search", 1, 0, false),
+    ];
+    let root = seed("audit-proc-loop", &burst);
+    let data = collect(&Mode::Local(root.clone()), now, 7, 7).unwrap();
+    let checks = evaluate(&data);
+    let c = check(&checks, "process.repeat_query_loop");
+    assert_eq!(c.status, Status::Warn);
+    assert_eq!(c.value, Some(1.0));
+    remove_tree(&root);
+}
+
+#[test]
+fn process_stale_burst_detects_four_stale_queries_and_resets_on_build() {
+    let now = 1_800_000_000;
+    let root = temp_root("audit-proc-stale");
+    let reset_by_build = vec![
+        line_at(&root, now - 100, "callers", 0, 1, true),
+        line_at(&root, now - 90, "callees", 0, 1, true),
+        line_at(&root, now - 80, "context", 0, 1, true),
+        line_at(&root, now - 70, "build", 0, 1, false),
+        line_at(&root, now - 60, "callers", 0, 1, true),
+    ];
+    let root = seed("audit-proc-stale", &reset_by_build);
+    let data = collect(&Mode::Local(root.clone()), now, 7, 7).unwrap();
+    let checks = evaluate(&data);
+    assert_eq!(check(&checks, "process.stale_burst").status, Status::Pass);
+
+    let burst = vec![
+        line_at(&root, now - 100, "callers", 0, 1, true),
+        line_at(&root, now - 90, "callees", 0, 1, true),
+        line_at(&root, now - 80, "context", 0, 1, true),
+        line_at(&root, now - 70, "impact", 0, 1, true),
+    ];
+    let root = seed("audit-proc-stale", &burst);
+    let data = collect(&Mode::Local(root.clone()), now, 7, 7).unwrap();
+    let checks = evaluate(&data);
+    let c = check(&checks, "process.stale_burst");
+    assert_eq!(c.status, Status::Warn);
+    assert_eq!(c.value, Some(1.0));
+    remove_tree(&root);
+}
+
+#[test]
+fn process_unused_core_tools_warns_above_fifty_calls_and_guides_profile() {
+    let now = 1_800_000_000;
+    let root = temp_root("audit-proc-unused");
+    let lines: Vec<String> = (0..52)
+        .map(|i| line_at(&root, now - 500 + i, "callers", 0, 2, false))
+        .collect();
+    let root = seed("audit-proc-unused", &lines);
+    let data = collect(&Mode::Local(root.clone()), now, 7, 7).unwrap();
+    let checks = evaluate(&data);
+    let c = check(&checks, "process.unused_core_tools");
+    assert_eq!(c.status, Status::Warn);
+    assert!(
+        c.message.contains("active MCP profile"),
+        "msg: {}",
+        c.message
+    );
+    remove_tree(&root);
+}
