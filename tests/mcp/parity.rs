@@ -365,7 +365,7 @@ fn usage_default_matches_cli() {
     let _ = fs::remove_dir_all(&repo);
 }
 
-/// Default MCP profile: the 15 core navigation and memory tools.
+/// Default MCP profile: the 14 core navigation and memory tools (excluding `usage`).
 /// The full inventory/analysis surface stays available behind `--all-tools`.
 #[test]
 fn default_mcp_exposes_core_navigation_tools() {
@@ -385,7 +385,6 @@ fn default_mcp_exposes_core_navigation_tools() {
             "symbols",
             "reuse",
             "search",
-            "usage",
             "mem_write",
             "mem_query",
             "mem_touch",
@@ -394,17 +393,65 @@ fn default_mcp_exposes_core_navigation_tools() {
         .map(str::to_string)
     );
 
-    let denied = rpc(
-        &mut srv,
-        3,
-        "tools/call",
-        json!({"name": "mem_delete", "arguments": {"key": "k"}}),
+    for denied_name in ["usage", "mem_delete"] {
+        let denied = rpc(
+            &mut srv,
+            3,
+            "tools/call",
+            json!({"name": denied_name, "arguments": {"key": "k"}}),
+        );
+        assert_eq!(denied["error"]["code"], -32602);
+        assert!(denied["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("unknown tool '{denied_name}'")));
+    }
+    let _ = fs::remove_dir_all(&repo);
+}
+
+/// Compact MCP profile (`--compact`): the 9 essential agent tools only.
+#[test]
+fn compact_mcp_exposes_nine_essential_tools() {
+    let repo = fixture("compact");
+    let mut srv = super::common::spawn_compact(&repo);
+    let names = init_and_list_tools(&mut srv);
+    assert_eq!(
+        names,
+        [
+            "build",
+            "callers",
+            "path",
+            "context",
+            "impact",
+            "reuse",
+            "search",
+            "mem_write",
+            "mem_query",
+        ]
+        .map(str::to_string)
     );
-    assert_eq!(denied["error"]["code"], -32602);
-    assert!(denied["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("unknown tool 'mem_delete'"));
+
+    for denied_name in [
+        "callees",
+        "imports",
+        "symbols",
+        "usage",
+        "mem_touch",
+        "mem_get",
+    ] {
+        let denied = rpc(
+            &mut srv,
+            3,
+            "tools/call",
+            json!({"name": denied_name, "arguments": {}}),
+        );
+        assert_eq!(denied["error"]["code"], -32602);
+        assert!(denied["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("unknown tool '{denied_name}'")));
+    }
+    let _ = fs::remove_dir_all(&repo);
 }
 
 #[test]
