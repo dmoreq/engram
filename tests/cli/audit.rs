@@ -65,7 +65,7 @@ fn audit_json_is_redacted_and_does_not_journal() {
     assert_eq!(doc["standards_version"], 1);
     assert!(doc["status"].is_string());
     assert!(doc["data_status"].is_string());
-    assert_eq!(doc["checks"].as_array().unwrap().len(), 15);
+    assert_eq!(doc["checks"].as_array().unwrap().len(), 18);
     let path = repo.to_string_lossy();
     assert!(!stdout.contains(path.as_ref()), "path leaked: {stdout}");
     assert!(doc["repos"][0]["alias"]

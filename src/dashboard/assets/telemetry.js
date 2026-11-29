@@ -17,8 +17,32 @@ function renderGraphKpis(data, totalCalls, totalErrors) {
 
   const tokens = data.graph_saved_tokens !== undefined ? data.graph_saved_tokens : (data.saved_tokens || 0);
   const dollars = data.graph_saved_dollars !== undefined ? data.graph_saved_dollars : (data.saved_dollars || 0.0);
+  const cacheLow = data.graph_cache_weighted_tokens_low !== undefined
+    ? data.graph_cache_weighted_tokens_low
+    : Math.round(tokens * 0.05);
+  const cacheHigh = data.graph_cache_weighted_tokens_high !== undefined
+    ? data.graph_cache_weighted_tokens_high
+    : Math.round(tokens * 0.10);
+  const cacheDollarsLow = data.graph_cache_weighted_dollars_low !== undefined
+    ? data.graph_cache_weighted_dollars_low
+    : dollars * 0.05;
+  const cacheDollarsHigh = data.graph_cache_weighted_dollars_high !== undefined
+    ? data.graph_cache_weighted_dollars_high
+    : dollars * 0.10;
   setText('metric-tokens', '~' + tokens.toLocaleString());
-  setText('metric-dollars', '~$' + dollars.toFixed(2) + ' avoided vs full reads');
+  setText('metric-dollars', '~$' + dollars.toFixed(2) + ' raw context avoided vs full reads');
+  setText(
+    'metric-cache-equiv',
+    'Cache-weighted equiv (0.05x-0.10x): ~' +
+      cacheLow.toLocaleString() +
+      '-' +
+      cacheHigh.toLocaleString() +
+      ' (~$' +
+      cacheDollarsLow.toFixed(2) +
+      '-$' +
+      cacheDollarsHigh.toFixed(2) +
+      ')'
+  );
 }
 
 function loadSummaryData() {

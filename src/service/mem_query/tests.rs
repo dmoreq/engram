@@ -72,3 +72,48 @@ fn check_ref_status_symbol_arm_anchors_on_the_newest_file() {
     );
     assert_eq!(check_ref_status(&conn, "normalize", 11), RefStatus::Valid);
 }
+
+#[test]
+fn render_mem_list_caps_at_note_boundary_and_appends_footer() {
+    let notes = vec![
+        "note-1: first short note".to_string(),
+        "note-2: second short note".to_string(),
+        "note-3: third note that pushes past the byte budget".to_string(),
+    ];
+    let budget = 175;
+    let out = render_mem_list(&notes, 5, 3, Some(budget));
+    assert!(
+        out.stdout.len() <= budget,
+        "stdout {} exceeded budget {budget}: {}",
+        out.stdout.len(),
+        out.stdout
+    );
+    assert!(out.stdout.contains("note-1: first short note"));
+    assert!(!out.stdout.contains("note-3: third note"));
+    assert!(
+        out.stdout.contains("[budget capped: ") && out.stdout.contains(" of 5 notes]"),
+        "missing budget footer: {}",
+        out.stdout
+    );
+}
+
+#[test]
+fn cap_ambient_memory_lines_enforces_512_byte_hard_cap() {
+    let long = format!("memory: [decision] big-key: {}", "x".repeat(600));
+    let capped = crate::memory::cap_ambient_memory_lines(
+        vec![long],
+        crate::memory::AMBIENT_MEMORY_CAP_BYTES,
+    );
+    assert_eq!(capped.len(), 1);
+    assert!(capped[0].len() <= crate::memory::AMBIENT_MEMORY_CAP_BYTES);
+    assert!(capped[0].ends_with("..."));
+
+    let two = vec![
+        format!("memory: [decision] k1: {}", "a".repeat(260)),
+        format!("memory: [gotcha] k2: {}", "b".repeat(260)),
+    ];
+    let capped_two =
+        crate::memory::cap_ambient_memory_lines(two, crate::memory::AMBIENT_MEMORY_CAP_BYTES);
+    assert_eq!(capped_two.len(), 1);
+    assert!(capped_two[0].len() <= crate::memory::AMBIENT_MEMORY_CAP_BYTES);
+}

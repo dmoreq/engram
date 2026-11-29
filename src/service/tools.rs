@@ -270,6 +270,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_bool!("local", "Restrict to the project store only (mutually exclusive with global)"),
             p_bool!("explain", "Add one causal why: line per shown ranked note"),
             p_bool!("legacy", "Use legacy ASCII tokens (diagnostic; bypasses the Unicode index)"),
+            p_int!("max_bytes", 128, Some(32768), false, "Maximum output bytes for rendered notes (clamped to 128..=32768)"),
         ],
         core: true,
     },

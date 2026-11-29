@@ -216,6 +216,7 @@ pub(super) struct MemQueryArgs<'a> {
     pub(super) reference: Option<&'a str>,
     pub(super) explain: bool,
     pub(super) legacy: bool,
+    pub(super) max_bytes: Option<usize>,
 }
 
 /// Journal fields for `mem write` (key/kind/scope/ttl/supersedes/body_len —
@@ -265,6 +266,7 @@ pub(super) fn mem_query_args(req: &CommandRequest) -> JournalArgs {
         local,
         explain,
         legacy,
+        max_bytes,
     } = req
     else {
         unreachable!("mem_query_args called with a non-query request")
@@ -288,6 +290,10 @@ pub(super) fn mem_query_args(req: &CommandRequest) -> JournalArgs {
         ("local", local.to_string()),
         ("explain", explain.to_string()),
         ("legacy", legacy.to_string()),
+        (
+            "max_bytes",
+            max_bytes.map_or_else(String::new, |b| b.to_string()),
+        ),
     ]
 }
 

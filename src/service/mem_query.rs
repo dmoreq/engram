@@ -24,6 +24,7 @@ pub(super) fn run_mem_query(
         local,
         explain,
         legacy,
+        max_bytes,
     } = req
     else {
         unreachable!("run_mem_query called with a non-query request")
@@ -65,6 +66,12 @@ pub(super) fn run_mem_query(
         reference: reference.as_deref(),
         explain: *explain,
         legacy: *legacy,
+        max_bytes: max_bytes.map(|b| {
+            b.clamp(
+                crate::memory::MIN_MEM_MAX_BYTES,
+                crate::memory::MAX_MEM_MAX_BYTES,
+            )
+        }),
     };
 
     match store_scope {
@@ -205,7 +212,7 @@ fn render_mem_rows(
             line
         })
         .collect();
-    Ok(render_mem_list(&rendered, total, shown))
+    Ok(render_mem_list(&rendered, total, shown, args.max_bytes))
 }
 
 /// The ranked tail shared by the single-store and merged listings: filter
@@ -413,57 +420,9 @@ fn validate_mem_query(
     Ok(())
 }
 
-/// Shared cap, journal, and stderr contract for the two mem query modes.
-/// `rendered` holds exactly `shown` rows; `total` drives the cap footer.
-fn render_mem_list(rendered: &[String], total: usize, shown: usize) -> ArmOut {
-    let mut stdout = String::new();
-    stdout.push_str(crate::memory::MEMORY_CAVEAT);
-    stdout.push('\n');
-    for line in rendered {
-        stdout.push_str(line);
-        stdout.push('\n');
-    }
-    if total > shown {
-        stdout.push_str(&crate::query::cap_line(shown, total, "").unwrap_or_default());
-        stdout.push('\n');
-    }
-    crate::journal::record_result(crate::journal::OutcomeCounts::of(shown, total), false, 0);
-    ArmOut::plain(stdout, crate::query::cap_stderr(shown, total))
-}
-
-/// One mem get hit: journal, the caveat, the tagged row, optional per-ref
-/// status markers, and the revision count (`tag` is the store marker).
-pub(super) fn render_mem_hit(
-    row: &crate::db::MemRow,
-    tag: &str,
-    revs: i64,
-    ref_statuses: &[(String, crate::db::RefStatus)],
-) -> ArmOut {
-    crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
-    let mut refs_line = String::new();
-    if !ref_statuses.is_empty() {
-        let formatted: Vec<String> = ref_statuses
-            .iter()
-            .map(|(r, st)| match st {
-                crate::db::RefStatus::Valid => r.clone(),
-                crate::db::RefStatus::Modified => format!("{r} [modified]"),
-                crate::db::RefStatus::Broken => format!("{r} [broken]"),
-                crate::db::RefStatus::Unverified => format!("{r} [unverified]"),
-            })
-            .collect();
-        refs_line = format!("refs: {}\n", formatted.join(" "));
-    }
-    ArmOut::plain(
-        format!(
-            "{}\n{}\n{}revs: {}\n",
-            crate::memory::MEMORY_CAVEAT,
-            crate::memory::render_row_tagged(row, tag),
-            refs_line,
-            revs
-        ),
-        String::new(),
-    )
-}
+mod render;
+pub(super) use render::render_mem_hit;
+use render::render_mem_list;
 
 #[cfg(test)]
 mod tests;

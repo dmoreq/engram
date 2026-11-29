@@ -335,7 +335,7 @@ function handleLiveEvent(q) {
 const TIP = {
   'kpi.graph_queries': 'Code lookups agents ran against the index instead of reading files, including eg build index refreshes.',
   'kpi.p50': 'Half of all queries finished faster than this.',
-  'kpi.tokens_saved': 'Estimated tokens an agent avoided spending on source reads, including eg build re-runs (coefficients, not a measurement).',
+  'kpi.tokens_saved': 'Raw context tokens avoided instead of reading source files, plus cache-weighted equivalent (0.05x-0.10x prompt-cache read range on avoided re-reads; coefficients, not a measurement).',
   'kpi.candidates': 'Functions that look like near-copies of another function.',
   'kpi.prewrite': 'Pre-write searches and reuse scans run by agents to discover existing helpers before authoring new code.',
   'kpi.avg_callers': 'Average number of call sites using each canonical helper, indicating strong codebase consolidation.',

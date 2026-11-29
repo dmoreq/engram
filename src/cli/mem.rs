@@ -90,6 +90,9 @@ pub enum MemAction {
         /// Use legacy ASCII tokens (diagnostic; bypasses the Unicode index)
         #[arg(long)]
         legacy: bool,
+        /// Maximum output bytes for rendered notes (clamped to 128..=32768)
+        #[arg(long)]
+        max_bytes: Option<usize>,
     },
     /// Refresh anchored_at (last verified) on the active revision without revision churn
     Touch {

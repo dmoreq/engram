@@ -85,6 +85,15 @@ impl ToolAgg {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct ProcessEvent {
+    pub ts: i64,
+    pub tool: String,
+    pub exit_code: i64,
+    pub result_count: i64,
+    pub stale: bool,
+}
+
 #[derive(Default, Clone)]
 pub struct Metrics {
     pub entries: usize,
@@ -108,6 +117,7 @@ pub struct Metrics {
     pub repos: BTreeSet<PathBuf>,
     pub oldest_ts: Option<i64>,
     pub tools: BTreeMap<String, ToolAgg>,
+    pub events: Vec<ProcessEvent>,
 }
 
 impl Metrics {
@@ -126,6 +136,13 @@ impl Metrics {
         self.active_days.insert(e.ts.div_euclid(86400));
         self.oldest_ts = Some(self.oldest_ts.map_or(e.ts, |v| v.min(e.ts)));
         self.repos.insert(e.repo.clone());
+        self.events.push(ProcessEvent {
+            ts: e.ts,
+            tool: e.tool.clone(),
+            exit_code: e.exit_code,
+            result_count: e.result_count,
+            stale: e.stale,
+        });
         // Latency is aggregated per build shape so a no-op rebuild cannot
         // dilute (or be diluted by) a full one. Every other counter keeps the
         // plain tool name.
@@ -237,13 +254,14 @@ struct Entry {
     latency_us: Option<i64>,
     ts: i64,
     repo: PathBuf,
+    stale: bool,
     /// Build shape from the entry's optional `build.mode` field. Only `build`
     /// entries carry one; `None` covers legacy lines and every other tool.
     build_mode: Option<String>,
 }
 
 enum LineOutcome {
-    Valid(Entry),
+    Valid(Box<Entry>),
     Malformed,
     Invalid,
     Legacy,

@@ -126,14 +126,21 @@ fn format_context_lines(
         &["decision", "gotcha"],
         2,
     );
-    for g in &guards {
-        out.push(format!(
-            "memory: [{}] {}: {}",
-            sanitize(&g.kind),
-            sanitize(&g.key),
-            sanitize(&g.summary)
-        ));
-    }
+    let memory_lines = crate::memory::cap_ambient_memory_lines(
+        guards
+            .iter()
+            .map(|g| {
+                format!(
+                    "memory: [{}] {}: {}",
+                    sanitize(&g.kind),
+                    sanitize(&g.key),
+                    sanitize(&g.summary)
+                )
+            })
+            .collect(),
+        crate::memory::AMBIENT_MEMORY_CAP_BYTES,
+    );
+    out.extend(memory_lines);
 
     if matches!(
         SymbolKind::parse(&def.kind),

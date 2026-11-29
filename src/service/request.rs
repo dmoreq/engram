@@ -115,6 +115,7 @@ pub enum CommandRequest {
         local: bool,
         explain: bool,
         legacy: bool,
+        max_bytes: Option<usize>,
     },
     MemTouch {
         key: String,
