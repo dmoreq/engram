@@ -1,4 +1,4 @@
--- eg schema v12 secondary indexes.
+-- eg schema v13 secondary indexes.
 -- A fresh build creates these after the bulk insert, so each index is sorted
 -- once instead of maintained per row.
 -- Covering reverse-edge index: BFS reads src/site/confidence without table lookups.
@@ -17,3 +17,4 @@ CREATE INDEX class_fields_file ON class_fields(file_id);
 CREATE INDEX class_fields_class ON class_fields(class_qualname, field);
 CREATE INDEX module_exports_file ON module_exports(file_id);
 CREATE INDEX module_stars_file ON module_stars(file_id);
+CREATE INDEX co_changes_src ON co_changes(src_path, prob DESC, co_count DESC, dst_path ASC);

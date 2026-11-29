@@ -32,6 +32,7 @@ pub(crate) mod meta_keys {
     pub const METRICS_VERSION: &str = "metrics_version";
     pub const BUILT_AT: &str = "built_at";
     pub const SOURCE_REV: &str = "source_rev";
+    pub const CO_CHANGE_HEAD: &str = "co_change_head";
     pub const FILE_COUNT: &str = "file_count";
     pub const SYMBOL_COUNT: &str = "symbol_count";
     pub const EDGE_COUNT: &str = "edge_count";
@@ -76,7 +77,7 @@ pub(crate) fn meta_count(conn: &Connection, key: &str) -> Result<i64> {
     Ok(conn.query_row(sql, [], |r| r.get(0))?)
 }
 
-fn git_cmd(root: &Path, args: &[&str]) -> Option<std::process::Output> {
+pub(crate) fn git_cmd(root: &Path, args: &[&str]) -> Option<std::process::Output> {
     let mut command = std::process::Command::new("git");
     for (key, _) in std::env::vars() {
         if key.starts_with("GIT_") {

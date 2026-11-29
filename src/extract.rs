@@ -23,7 +23,7 @@ pub use paths::module_path_for;
 pub(crate) use paths::{is_test_name, is_test_path};
 use paths::{rust_crate_root, rust_lib_root};
 
-pub const SCHEMA_VERSION: i32 = 12;
+pub const SCHEMA_VERSION: i32 = 13;
 
 #[derive(Debug, Clone, Default)]
 pub struct NewSymbol {

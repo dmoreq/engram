@@ -48,6 +48,15 @@ pub(super) fn finish_index(
     // Repository revision right before the write phase: a no-op build never
     // forks git, and the meta write must not fork it inside the transaction.
     let source_rev = crate::db::read_head_sha(&prep.root);
+    let indexed_files: HashSet<&str> = prep.stats.files.iter().map(|f| f.rel.as_str()).collect();
+    let co_plan = cochange::plan_co_changes(
+        &prep.root,
+        prep.old.as_ref(),
+        prep.opts.force,
+        !prep.cls.carried.is_empty(),
+        &source_rev,
+        &indexed_files,
+    );
     for (row, unresolved) in rows.iter_mut().zip(&planned.resolution.unresolved_per_file) {
         row.unresolved = *unresolved;
     }
@@ -56,7 +65,7 @@ pub(super) fn finish_index(
     // index.db is still open (ERROR_ACCESS_DENIED).
     drop(prep.old.take());
     let is_incremental = !prep.opts.force && !prep.old_map.is_empty();
-    let recorded = write_index(prep, &rows, &planned, &source_rev, lock)?;
+    let recorded = write_index(prep, &rows, &planned, &source_rev, &co_plan, lock)?;
     let (totals, db_secs, mode) = match recorded {
         WriteOutcome::Committed(totals, secs, mode) => (totals, secs, mode),
         WriteOutcome::NeedsFullRebuild => return Ok(FinishOutcome::NeedsFullRebuild),
@@ -205,6 +214,12 @@ pub(super) fn no_op_line(prep: &BuildPrep) -> Result<Option<String>> {
             || prep.carried_errors() as f64 / prep.stats.files.len() as f64
                 <= prep.opts.max_parse_error_rate;
         if prep.cls.fresh.is_empty() && !deleted && prep.cls.mtime_updates.is_empty() && rate_ok {
+            let head_matches = crate::db::meta_get(c, crate::db::meta_keys::CO_CHANGE_HEAD)
+                .as_deref()
+                == Some(crate::db::read_head_sha(&prep.root).as_str());
+            if !head_matches {
+                return Ok(None);
+            }
             let totals = old_meta_totals(c)?;
             crate::journal::record_result(
                 crate::journal::OutcomeCounts::uniform(prep.stats.files.len()),

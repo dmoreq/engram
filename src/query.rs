@@ -116,7 +116,7 @@ pub use callgraph::{callees, callers, context, imports, path, ContextOpts, Graph
 /// Re-exported for the service boundary: `--edges` is validated where the
 /// request is built, not at query time.
 pub(crate) use impact::parse_edge_kinds;
-pub use impact::{impact, impact_diff, ImpactOpts};
+pub use impact::{impact, impact_cochange, impact_diff, ImpactOpts};
 pub use reuse::{run_reuse, run_reuse_proposal};
 
 /// One resolved name candidate: (path, line, qualname). Defined in `error`

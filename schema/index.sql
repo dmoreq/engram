@@ -1,5 +1,5 @@
--- eg schema v12 — v11 -> v12 adds module_exports and module_stars for
--- carried barrel/star/default re-export parity, plus upgraded covering indexes.
+-- eg schema v13 — v12 -> v13 adds co_changes and meta.co_change_head for
+-- git co-change mining.
 -- The binary opens a DB only when PRAGMA user_version equals its own
 -- compiled schema version; older AND newer both exit 5. The DB is never
 -- migrated in place.
@@ -7,8 +7,8 @@
 -- schema/indexes.sql and are created after the bulk insert of a fresh build
 -- (the final schema is unchanged).
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
--- meta rows: eg_version, grammar_version, built_at, source_rev, file_count,
--- symbol_count, edge_count, parse_error_count, unresolved_callee_count
+-- meta rows: eg_version, grammar_version, built_at, source_rev, co_change_head,
+-- file_count, symbol_count, edge_count, parse_error_count, unresolved_callee_count
 CREATE TABLE files(
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL UNIQUE,
@@ -81,4 +81,11 @@ CREATE TABLE module_stars(
     file_id INTEGER NOT NULL REFERENCES files(id),
     module_qualname TEXT NOT NULL,
     star_module TEXT NOT NULL
+);
+CREATE TABLE co_changes(
+    src_path TEXT NOT NULL,
+    dst_path TEXT NOT NULL,
+    co_count INTEGER NOT NULL,
+    src_commits INTEGER NOT NULL,
+    prob REAL NOT NULL
 );

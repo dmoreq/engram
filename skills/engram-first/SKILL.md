@@ -20,7 +20,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 | Outbound calls | `eg callees <name> --depth N` | Outgoing resolved call closure. |
 | Call route | `eg path <from> <to>` | Shortest resolved call chain; swap args for reverse. |
 | Symbol context | `eg context <name>` | Definition, signature, direct callers/callees, and guarding notes. |
-| Blast radius / diff | `eg impact <file>` / `eg impact --diff [--staged]` | Caller files; `--diff` classifies modified symbols and lists affected tests. |
+| Blast radius / diff | `eg impact <file> [--co-change]` / `eg impact --diff [--staged] [--co-change]` | Caller files; `--diff` classifies modified symbols and lists affected tests; `--co-change` appends git co-change pairs. |
 | File imports | `eg imports <file>` | Outbound resolved imports. |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
 

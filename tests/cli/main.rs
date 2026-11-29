@@ -10,6 +10,7 @@ mod dashboard;
 mod force_parse;
 mod global_usage;
 mod impact;
+mod impact_cochange;
 mod impact_diff;
 mod incremental;
 mod invalidation;

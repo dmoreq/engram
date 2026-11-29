@@ -44,6 +44,7 @@ pub enum CommandRequest {
         /// Validated `--edges` kinds (parsed at the surface boundary, so a bad
         /// spec is a usage error before dispatch).
         edges: Vec<crate::extract::EdgeKind>,
+        co_change: bool,
         limit: usize,
     },
     Unresolved {

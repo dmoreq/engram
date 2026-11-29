@@ -112,8 +112,8 @@ eg path <FROM> <TO> [--depth <N>]
 Reverse dependency analysis: identify files that depend on or call into a specified target file, or analyze a git diff for modified symbols, signature changes, and affected tests.
 
 ```bash
-eg impact <FILE> [--sites] [--depth <N>] [--edges <KINDS>] [--limit <N>]
-eg impact --diff [--staged] [--depth <N>] [--edges <KINDS>] [--limit <N>]
+eg impact <FILE> [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
+eg impact --diff [--staged] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
 ```
 
 | Option / Argument | Default | Description |
@@ -124,6 +124,7 @@ eg impact --diff [--staged] [--depth <N>] [--edges <KINDS>] [--limit <N>]
 | `--sites` | `false` | Display individual call-site pointers instead of grouping by file. |
 | `--depth <N>` | `1` (`3` for `--diff`) | Reverse traversal depth (1 to 10; capped at 3 for `--diff`). |
 | `--edges <KINDS>` | `calls,imports,inherits` | Comma-separated edge kinds: `calls`, `imports`, `inherits`, or `all`. |
+| `--co-change` | `false` | Append a `co-changed (git history):` section from mined commit history (`P(dst \| src) >= 0.35`, `n >= 3`), excluding files already in AST results (up to 10 rows). |
 | `--limit <N>` | `50` | Maximum results displayed (1 to 10000). |
 
 ---

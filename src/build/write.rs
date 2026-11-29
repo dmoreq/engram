@@ -20,10 +20,11 @@ pub(super) fn write_index(
     rows: &[crate::db::FilesRow],
     planned: &PlannedBuild,
     source_rev: &str,
+    co_plan: &cochange::CoChangePlan,
     lock: &crate::db::BuildLock,
 ) -> Result<WriteOutcome> {
     let t0 = Instant::now();
-    if let Some(outcome) = write_delta_clone(prep, rows, planned, source_rev, lock, t0)? {
+    if let Some(outcome) = write_delta_clone(prep, rows, planned, source_rev, co_plan, lock, t0)? {
         return Ok(outcome);
     }
     let conn = crate::db::create_fresh(&prep.root)?;
@@ -42,6 +43,7 @@ pub(super) fn write_index(
         crate::db::discard_new_index(&prep.root)?;
         return Ok(WriteOutcome::NeedsFullRebuild);
     }
+    write_co_changes(&conn, co_plan, has_carried)?;
     write_fts_indexes(&conn)?;
     crate::db::create_secondary_indexes(&conn)?;
     let totals = write_meta_counts(&conn, source_rev)?;
@@ -64,6 +66,7 @@ fn write_delta_clone(
     rows: &[crate::db::FilesRow],
     planned: &PlannedBuild,
     source_rev: &str,
+    co_plan: &cochange::CoChangePlan,
     lock: &crate::db::BuildLock,
     started: Instant,
 ) -> Result<Option<WriteOutcome>> {
@@ -93,6 +96,10 @@ fn write_delta_clone(
             crate::db::discard_new_index(&prep.root)?;
             return Err(err);
         }
+    }
+    if let cochange::CoChangePlan::Fresh(co_rows) = co_plan {
+        conn.execute("DELETE FROM co_changes", [])?;
+        insert_co_change_rows(&conn, co_rows)?;
     }
     // The clone already carries the secondary indexes (they came with the
     // published database); re-running CREATE INDEX would fail on the name.
@@ -342,6 +349,38 @@ fn edge_rows_for<'a>(
 
 pub(super) fn write_fts_indexes(conn: &rusqlite::Connection) -> Result<()> {
     crate::db::populate_symbols_fts(conn)
+}
+
+fn write_co_changes(
+    conn: &rusqlite::Connection,
+    co_plan: &cochange::CoChangePlan,
+    has_carried: bool,
+) -> Result<()> {
+    match co_plan {
+        cochange::CoChangePlan::CarryForward if has_carried => {
+            crate::db::carry_forward_co_changes(conn)
+        }
+        cochange::CoChangePlan::CarryForward => Ok(()),
+        cochange::CoChangePlan::Fresh(rows) => insert_co_change_rows(conn, rows),
+    }
+}
+
+fn insert_co_change_rows(
+    conn: &rusqlite::Connection,
+    rows: &[cochange::CoChangeRow],
+) -> Result<()> {
+    crate::db::insert_co_changes(
+        conn,
+        rows.iter().map(|r| {
+            (
+                r.src_path.as_str(),
+                r.dst_path.as_str(),
+                r.co_count,
+                r.src_commits,
+                r.prob,
+            )
+        }),
+    )
 }
 
 /// The `eg: built index: ...` stats line shared by the full build and the

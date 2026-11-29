@@ -201,6 +201,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_bool!("sites", "List all call sites"),
             DEPTH_PARAM,
             p_str!("edges", false, "Edges: calls,imports,inherits,all (default calls,imports,inherits)"),
+            p_bool!("co_change", "Append git co-change pairs from commit history"),
             LIMIT_PARAM,
         ],
         core: true,

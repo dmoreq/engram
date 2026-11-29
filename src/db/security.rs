@@ -233,7 +233,7 @@ pub(crate) fn validate_delta_source(conn: &Connection) -> bool {
         && indexes == DELTA_INDEXES.iter().map(|s| (*s).to_string()).collect()
 }
 
-/// The 14 tables of schema v12: 9 content tables plus the FTS5 virtual table
+/// The 15 tables of schema v13: 10 content tables plus the FTS5 virtual table
 /// and its 5 shadow tables.
 const DELTA_TABLES: &[&str] = &[
     "meta",
@@ -244,6 +244,7 @@ const DELTA_TABLES: &[&str] = &[
     "unresolved_calls",
     "module_exports",
     "module_stars",
+    "co_changes",
     "symbols_fts",
     "symbols_fts_config",
     "symbols_fts_content",
@@ -252,7 +253,7 @@ const DELTA_TABLES: &[&str] = &[
     "symbols_fts_idx",
 ];
 
-/// The 15 indexes of schema v12: the declared secondary indexes plus the two
+/// The 16 indexes of schema v13: the declared secondary indexes plus the two
 /// implicit UNIQUE indexes on `files` and `meta`.
 const DELTA_INDEXES: &[&str] = &[
     "edges_dst_cover",
@@ -268,6 +269,7 @@ const DELTA_INDEXES: &[&str] = &[
     "class_fields_class",
     "module_exports_file",
     "module_stars_file",
+    "co_changes_src",
     "sqlite_autoindex_files_1",
     "sqlite_autoindex_meta_1",
 ];

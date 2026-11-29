@@ -301,3 +301,27 @@ pub fn populate_symbols_fts(conn: &Connection) -> Result<()> {
     }
     Ok(())
 }
+
+/// Insert mined git co-change pairs inside the caller's transaction.
+pub fn insert_co_changes<'a>(
+    conn: &Connection,
+    rows: impl IntoIterator<Item = (&'a str, &'a str, i64, i64, f64)>,
+) -> Result<()> {
+    let mut stmt = conn.prepare(
+        "INSERT INTO co_changes(src_path, dst_path, co_count, src_commits, prob)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (src, dst, co_count, src_commits, prob) in rows {
+        stmt.execute(rusqlite::params![src, dst, co_count, src_commits, prob])?;
+    }
+    Ok(())
+}
+
+/// Carry forward `co_changes` rows from the attached `old_db` when `HEAD` is unchanged.
+pub fn carry_forward_co_changes(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "INSERT INTO co_changes(src_path, dst_path, co_count, src_commits, prob)
+         SELECT src_path, dst_path, co_count, src_commits, prob FROM old_db.co_changes;",
+    )?;
+    Ok(())
+}
