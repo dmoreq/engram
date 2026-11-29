@@ -298,6 +298,7 @@ mod tests {
                 local: false,
                 explain: false,
                 legacy: false,
+                max_bytes: None,
             },
             CommandRequest::MemTouch {
                 key: "k".into(),

@@ -173,6 +173,7 @@ fn entry(tool: &str) -> super::Entry {
         latency_us: Some(100),
         ts: 1_800_000_000,
         repo: std::path::PathBuf::from("/tmp/eg-audit-taxonomy"),
+        stale: false,
         build_mode: None,
     }
 }
@@ -234,6 +235,7 @@ fn exit_1_empty_tracks_counters_without_success_or_latency() {
             latency_us: latency,
             ts: 100,
             repo: PathBuf::from("/tmp/r"),
+            stale: false,
             build_mode: None,
         });
     }

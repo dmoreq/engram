@@ -3,7 +3,10 @@
 //! anti-reinvention candidate total. Split out of `render.rs` so the module
 //! stays inside the 500-line cap.
 
-use super::{format_number_with_commas, percentile, ToolAgg, PRICE_PER_TOKEN};
+use super::{
+    format_number_with_commas, percentile, ToolAgg, CACHE_READ_HIGH, CACHE_READ_LOW,
+    PRICE_PER_TOKEN,
+};
 
 /// Shared KPI section for both summaries: overall latency percentiles,
 /// reliability, and the token-savings block. `errors_note` carries the global
@@ -43,6 +46,12 @@ pub(super) fn kpi_section(
     let (saved_tokens, reuse_hits) = calculate_telemetry_totals(aggs);
     let dollars = (saved_tokens as f64) * PRICE_PER_TOKEN;
     let saved_tokens_formatted = format_number_with_commas(saved_tokens);
+    let cache_low_tokens = (saved_tokens as f64 * CACHE_READ_LOW).round() as usize;
+    let cache_high_tokens = (saved_tokens as f64 * CACHE_READ_HIGH).round() as usize;
+    let cache_low_dollars = dollars * CACHE_READ_LOW;
+    let cache_high_dollars = dollars * CACHE_READ_HIGH;
+    let cache_low_fmt = format_number_with_commas(cache_low_tokens);
+    let cache_high_fmt = format_number_with_commas(cache_high_tokens);
     let basis = savings_basis(aggs);
 
     let mut out = vec![
@@ -51,7 +60,10 @@ pub(super) fn kpi_section(
             "  ├─ Reliability: {reliability_pct:.1}% ok ({total_errors} errors{errors_note}, {total_stale} stale reads{misses_note})"
         ),
         format!(
-            "  ├─ Estimated Token Savings: ~{saved_tokens_formatted} tokens (~${dollars:.2})"
+            "  ├─ Estimated Token Savings: ~{saved_tokens_formatted} raw context tokens avoided (~${dollars:.2})"
+        ),
+        format!(
+            "  ├─ Cache-Weighted Equivalent (0.05x-0.10x): ~{cache_low_fmt}-{cache_high_fmt} tokens (~${cache_low_dollars:.2}-${cache_high_dollars:.2})"
         ),
     ];
     if !basis.is_empty() {

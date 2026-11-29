@@ -162,6 +162,7 @@ impl CommandRequest {
             local,
             explain,
             legacy,
+            max_bytes,
         } = action
         else {
             unreachable!("mem_query_request called with a non-query action")
@@ -186,6 +187,7 @@ impl CommandRequest {
             local,
             explain,
             legacy,
+            max_bytes,
         })
     }
 

@@ -292,6 +292,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_bool!("local", "Local store only (not with global)"),
             p_bool!("explain", "Add causal why: per ranked note"),
             p_bool!("legacy", "Legacy ASCII index (diagnostic)"),
+            p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
         ],
         core: true,
         compact: true,

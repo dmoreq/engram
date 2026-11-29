@@ -383,6 +383,7 @@ fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
                 local,
                 explain: a.b_spec(tool, "explain")?,
                 legacy: a.b_spec(tool, "legacy")?,
+                max_bytes: a.n_opt_spec(tool, "max_bytes")?,
             })
         }
         "mem_get" => Ok(CommandRequest::MemGet {
