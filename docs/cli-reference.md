@@ -394,11 +394,12 @@ eg monitor [--repo <NAME>] [--errors-only] [--local]
 Serve `eg` as an MCP stdio server over newline-delimited JSON-RPC 2.0.
 
 ```bash
-eg mcp [--all-tools]
+eg mcp [--all-tools | --compact]
 ```
 
-- **Default (Core Surface)**: Exposes 15 core tools (`build`, `callers`, `callees`, `path`, `context`, `imports`, `impact`, `symbols`, `reuse`, `search`, `usage`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
-- `--all-tools`: Exposes all 25 tools, adding the 10 extended tools (`mem_delete`, `mem_retire`, `mem_restore`, `mem_triage`, `mem_gc`, `mem_export`, `mem_import`, `mem_reindex`, `unresolved`, `stats`) alongside the 15 core tools.
+- **Default (Core Surface)**: Exposes 14 core tools (`build`, `callers`, `callees`, `path`, `context`, `imports`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
+- `--compact`: Exposes only the 9 essential agent tools (`build`, `context`, `callers`, `impact`, `path`, `search`, `reuse`, `mem_query`, and `mem_write`).
+- `--all-tools`: Exposes all 25 tools, adding the 11 extended tools (`usage`, `mem_delete`, `mem_retire`, `mem_restore`, `mem_triage`, `mem_gc`, `mem_export`, `mem_import`, `mem_reindex`, `unresolved`, `stats`) alongside the 14 core tools.
 
 ---
 

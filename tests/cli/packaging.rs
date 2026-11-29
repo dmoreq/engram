@@ -91,3 +91,12 @@ fn health_doc_and_cli_reference_match_cli_and_mcp_contracts() {
         "cli-reference --all-tools count drifted from TOOL_SPECS"
     );
 }
+
+#[test]
+fn mcp_compact_conflicts_with_all_tools() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_eg"))
+        .args(["mcp", "--compact", "--all-tools"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}

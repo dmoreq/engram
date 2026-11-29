@@ -67,7 +67,7 @@ fn tool_schema(spec: &ToolSpec) -> Value {
     props.entry("root").or_insert_with(|| {
         json!({
             "type": "string",
-            "description": "Optional repository root path override for this call",
+            "description": "Repo root override",
         })
     });
     json!({
@@ -81,11 +81,21 @@ fn tool_schema(spec: &ToolSpec) -> Value {
     })
 }
 
+fn tool_allowed(spec: &ToolSpec, all_tools: bool, compact: bool) -> bool {
+    if all_tools {
+        true
+    } else if compact {
+        spec.compact
+    } else {
+        spec.core
+    }
+}
+
 /// absent: `--invalidate` is reserved for the human CLI.
-fn tools(all: bool) -> Value {
+fn tools(all_tools: bool, compact: bool) -> Value {
     let list: Vec<Value> = TOOL_SPECS
         .iter()
-        .filter(|spec| all || spec.core)
+        .filter(|spec| tool_allowed(spec, all_tools, compact))
         .map(tool_schema)
         .collect();
     Value::Array(list)
@@ -98,6 +108,7 @@ pub fn serve(
     root_arg: Option<&Path>,
     no_journal: bool,
     all_tools: bool,
+    compact: bool,
 ) -> crate::error::Result<()> {
     let mut current_root = crate::walk::discover_root(root_arg).ok();
     if no_journal {
@@ -125,7 +136,9 @@ pub fn serve(
         match read_frame(&mut reader, &mut out, &mut buf)? {
             Frame::Eof => return Ok(()),
             Frame::Skip => continue,
-            Frame::Message(msg) => handle_message(msg, &mut current_root, all_tools, &mut out)?,
+            Frame::Message(msg) => {
+                handle_message(msg, &mut current_root, all_tools, compact, &mut out)?
+            }
         }
     }
 }
@@ -241,6 +254,7 @@ fn handle_message(
     msg: Value,
     root: &mut Option<PathBuf>,
     all_tools: bool,
+    compact: bool,
     out: &mut impl Write,
 ) -> std::io::Result<()> {
     let Some((id, method)) = validate_envelope(&msg, out)? else {
@@ -255,11 +269,11 @@ fn handle_message(
             write_result(out, id, json!({}))?;
         }
         "tools/list" => {
-            write_result(out, id, json!({"tools": tools(all_tools)}))?;
+            write_result(out, id, json!({"tools": tools(all_tools, compact)}))?;
         }
         "tools/call" => {
             let params = msg.get("params").cloned().unwrap_or(Value::Null);
-            handle_tools_call(&params, root, all_tools, id, out)?;
+            handle_tools_call(&params, root, all_tools, compact, id, out)?;
         }
         _ => {
             write_error(out, id, -32601, &format!("method not found: {method}"))?;
@@ -274,6 +288,7 @@ fn handle_tools_call(
     params: &Value,
     root: &mut Option<PathBuf>,
     all_tools: bool,
+    compact: bool,
     id: Option<Value>,
     out: &mut impl Write,
 ) -> std::io::Result<()> {
@@ -286,7 +301,7 @@ fn handle_tools_call(
     };
     if !TOOL_SPECS
         .iter()
-        .any(|t| (all_tools || t.core) && t.name == tool_name)
+        .any(|t| tool_allowed(t, all_tools, compact) && t.name == tool_name)
     {
         return write_error(out, id, -32602, &format!("unknown tool '{tool_name}'"));
     }
