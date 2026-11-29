@@ -268,7 +268,7 @@ fn process_stale_burst_detects_four_stale_queries_and_resets_on_build() {
 }
 
 #[test]
-fn process_unused_core_tools_warns_above_fifty_calls_and_suggests_compact() {
+fn process_unused_core_tools_warns_above_fifty_calls_and_guides_profile() {
     let now = 1_800_000_000;
     let root = temp_root("audit-proc-unused");
     let lines: Vec<String> = (0..52)
@@ -279,6 +279,10 @@ fn process_unused_core_tools_warns_above_fifty_calls_and_suggests_compact() {
     let checks = evaluate(&data);
     let c = check(&checks, "process.unused_core_tools");
     assert_eq!(c.status, Status::Warn);
-    assert!(c.message.contains("--compact"), "msg: {}", c.message);
+    assert!(
+        c.message.contains("active MCP profile"),
+        "msg: {}",
+        c.message
+    );
     remove_tree(&root);
 }
