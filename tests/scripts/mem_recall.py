@@ -86,6 +86,102 @@ def score(retrievals: list[list[str]], expectations: list[list[str]]) -> tuple[i
     return k, len(hits), hits
 
 
+def read_fixture(path: Path) -> tuple[dict, str]:
+    """Parse the frozen fixture and return it with its computed digest."""
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    return fixture, fixture_digest(fixture)
+
+
+def run_queries(eg: str, root: Path, fixture: dict, limit: int) -> list[list[str]]:
+    """Run every frozen query against the seeded store and return the retrievals."""
+    retrievals: list[list[str]] = []
+    for query in fixture["queries"]:
+        proc = run_eg(eg, root, ["mem", "query", query["terms"], "--limit", str(limit)])
+        if proc.returncode == 1:
+            # No-results is a miss, not a harness failure: the frozen
+            # oracle must be able to score a regression instead of aborting.
+            retrievals.append([])
+            continue
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"query '{query['terms']}' failed ({proc.returncode}): {proc.stderr.strip()}"
+            )
+        retrievals.append(parse_query_keys(proc.stdout))
+    return retrievals
+
+
+def negative_control(
+    expects: list[list[str]], retrievals: list[list[str]], seed: int, threshold: float
+) -> tuple[int, int, float, float, float, bool]:
+    """Score the frozen key shuffle; returns (k, n, recall, lo, hi, below_threshold)."""
+    # Negative control: the frozen shuffle reassigns expected keys to queries;
+    # the SAME retrievals scored against the wrong mapping must sit below the
+    # gate, or the store is returning everything and proves nothing.
+    shuffled = [w for w in expects]
+    random.Random(seed).shuffle(shuffled)
+    k_neg, n_neg, _ = score(retrievals, shuffled)
+    recall_neg, lo_neg, hi_neg = wilson(k_neg, n_neg)
+    return k_neg, n_neg, recall_neg, lo_neg, hi_neg, recall_neg < threshold
+
+
+def build_report(
+    fixture: dict,
+    fixture_path: str,
+    fixture_sha256: str,
+    limit: int,
+    threshold: float,
+    seed: int,
+    scored: tuple[int, int, float, float, float],
+    neg: tuple[int, int, float, float, float, bool],
+    expects: list[list[str]],
+    hits: list[bool],
+    retrievals: list[list[str]],
+    gate_pass: bool,
+    json_path: str | None,
+) -> tuple[dict, str]:
+    """Assemble the evidence report, print the summary, and write the JSON."""
+    k, n, recall, lo, hi = scored
+    k_neg, n_neg, recall_neg, lo_neg, hi_neg, below_threshold = neg
+    gate = "PASS" if gate_pass else "FAIL"
+    report = {
+        "fixture": fixture_path,
+        "fixture_sha256": fixture_sha256,
+        "limit": limit,
+        "threshold": threshold,
+        "seed": seed,
+        "queries": n,
+        "hits": k,
+        "recall": round(recall, 4),
+        "wilson95": [round(lo, 4), round(hi, 4)],
+        "negative_control": {
+            "recall": round(recall_neg, 4),
+            "wilson95": [round(lo_neg, 4), round(hi_neg, 4)],
+            "below_threshold": below_threshold,
+        },
+        "per_query": [
+            {"terms": q["terms"], "expect": e, "hit": h, "got": g[: limit]}
+            for q, e, h, g in zip(fixture["queries"], expects, hits, retrievals)
+        ],
+        "gate": gate,
+    }
+
+    print(
+        f"eg mem recall@{limit}: {k}/{n} = {recall:.3f} "
+        f"(Wilson 95% [{lo:.3f}, {hi:.3f}]), threshold {threshold:.2f}"
+    )
+    print(
+        f"negative control (seed {seed}): {k_neg}/{n_neg} = {recall_neg:.3f} "
+        f"(must stay below {threshold:.2f})"
+    )
+    print(f"gate: {gate}")
+    if json_path:
+        out = Path(json_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"evidence written: {json_path}")
+    return report, gate
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--eg", required=True, help="Path to the eg binary")
@@ -99,9 +195,8 @@ def main() -> int:
     ap.add_argument("--json", default=None, help="Write the evidence JSON to this path")
     args = ap.parse_args()
 
-    fixture = json.loads(Path(args.fixture).read_text(encoding="utf-8"))
+    fixture, actual_digest = read_fixture(Path(args.fixture))
     expected_digest = fixture.get("sha256")
-    actual_digest = fixture_digest(fixture)
     if expected_digest and expected_digest != actual_digest:
         print(
             f"fixture sha256 mismatch: expected {expected_digest}, got {actual_digest}",
@@ -115,71 +210,19 @@ def main() -> int:
     root = Path(tempfile.mkdtemp(prefix="eg-mem-recall-"))
     try:
         seed_notes(args.eg, root, fixture["notes"])
-        retrievals: list[list[str]] = []
-        for query in fixture["queries"]:
-            proc = run_eg(args.eg, root, ["mem", "query", query["terms"], "--limit", str(limit)])
-            if proc.returncode == 1:
-                # No-results is a miss, not a harness failure: the frozen
-                # oracle must be able to score a regression instead of aborting.
-                retrievals.append([])
-                continue
-            if proc.returncode != 0:
-                raise RuntimeError(
-                    f"query '{query['terms']}' failed ({proc.returncode}): {proc.stderr.strip()}"
-                )
-            retrievals.append(parse_query_keys(proc.stdout))
+        retrievals = run_queries(args.eg, root, fixture, limit)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
     expects = [[w] if isinstance(w, str) else list(w) for w in (q["expect"] for q in fixture["queries"])]
     k, n, hits = score(retrievals, expects)
     recall, lo, hi = wilson(k, n)
-
-    # Negative control: the frozen shuffle reassigns expected keys to queries;
-    # the SAME retrievals scored against the wrong mapping must sit below the
-    # gate, or the store is returning everything and proves nothing.
-    shuffled = [w for w in expects]
-    random.Random(seed).shuffle(shuffled)
-    k_neg, n_neg, _ = score(retrievals, shuffled)
-    recall_neg, lo_neg, hi_neg = wilson(k_neg, n_neg)
-
-    gate_pass = recall >= threshold and recall_neg < threshold
-    report = {
-        "fixture": str(args.fixture),
-        "fixture_sha256": actual_digest,
-        "limit": limit,
-        "threshold": threshold,
-        "seed": seed,
-        "queries": n,
-        "hits": k,
-        "recall": round(recall, 4),
-        "wilson95": [round(lo, 4), round(hi, 4)],
-        "negative_control": {
-            "recall": round(recall_neg, 4),
-            "wilson95": [round(lo_neg, 4), round(hi_neg, 4)],
-            "below_threshold": recall_neg < threshold,
-        },
-        "per_query": [
-            {"terms": q["terms"], "expect": e, "hit": h, "got": g[: limit]}
-            for q, e, h, g in zip(fixture["queries"], expects, hits, retrievals)
-        ],
-        "gate": "PASS" if gate_pass else "FAIL",
-    }
-
-    print(
-        f"eg mem recall@{limit}: {k}/{n} = {recall:.3f} "
-        f"(Wilson 95% [{lo:.3f}, {hi:.3f}]), threshold {threshold:.2f}"
+    neg = negative_control(expects, retrievals, seed, threshold)
+    gate_pass = recall >= threshold and neg[5]
+    _report, _gate = build_report(
+        fixture, args.fixture, actual_digest, limit, threshold, seed,
+        (k, n, recall, lo, hi), neg, expects, hits, retrievals, gate_pass, args.json,
     )
-    print(
-        f"negative control (seed {seed}): {k_neg}/{n_neg} = {recall_neg:.3f} "
-        f"(must stay below {threshold:.2f})"
-    )
-    print(f"gate: {report['gate']}")
-    if args.json:
-        out = Path(args.json)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        print(f"evidence written: {args.json}")
     return 0 if gate_pass else 1
 
 

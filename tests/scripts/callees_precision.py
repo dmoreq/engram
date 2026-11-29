@@ -111,6 +111,17 @@ def score_oracle_row(
     raise ValueError(f"unknown oracle row kind: {kind}")
 
 
+def score_rows(
+    eg: str, corpus: Path, oracle: list[dict], unresolved_names_text: str
+) -> dict[str, list[dict]]:
+    """Score every oracle row, grouped by kind in the report's insertion order."""
+    by_kind: dict[str, list[dict]] = {"resolved": [], "ambiguous": [], "unresolved": []}
+    for row in oracle:
+        kind, scored = score_oracle_row(eg, corpus, row, unresolved_names_text)
+        by_kind[kind].append(scored)
+    return by_kind
+
+
 def build_payload(
     engram_version: str,
     fixture: Path,
@@ -199,10 +210,7 @@ def main() -> int:
             args.eg, corpus, ["unresolved", "--names", "--limit", "10000"]
         ).stdout
 
-        by_kind: dict[str, list[dict]] = {"resolved": [], "ambiguous": [], "unresolved": []}
-        for row in oracle:
-            kind, scored = score_oracle_row(args.eg, corpus, row, unresolved_names_text)
-            by_kind[kind].append(scored)
+        by_kind = score_rows(args.eg, corpus, oracle, unresolved_names_text)
 
         payload = build_payload(
             version.stdout.strip(),
@@ -214,9 +222,7 @@ def main() -> int:
         Path(args.json).parent.mkdir(parents=True, exist_ok=True)
         Path(args.json).write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
-        res = payload["resolved"]
-        amb = payload["ambiguous"]
-        unr = payload["unresolved"]
+        res, amb, unr = payload["resolved"], payload["ambiguous"], payload["unresolved"]
         gate = payload["gate"]
         print(
             f"resolved: precision={res['precision']:.3f} recall={res['recall']:.3f} "

@@ -45,11 +45,11 @@ def ledger_rows() -> list[tuple]:
 class OracleTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
+        root = Path(self.temp.name)
         rows = ledger_rows()
-        self.labels = self.root / "labels.csv"
-        self.predictions = self.root / "predictions.csv"
-        self.baseline = self.root / "baseline.csv"
+        self.labels = root / "labels.csv"
+        self.predictions = root / "predictions.csv"
+        self.baseline = root / "baseline.csv"
         write_csv(self.labels, ["pair_id", "split", "label", "tier"], [r[:4] for r in rows])
         write_csv(self.predictions, ["pair_id", "confidence"], [(r[0], r[4]) for r in rows])
         write_csv(self.baseline, ["pair_id", "confidence"], [(r[0], r[5]) for r in rows])
@@ -62,7 +62,7 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(result["total"], 160)
         self.assertEqual(result["negative"], 30)
         evaluation = ORACLE.evaluate(
-            self.labels, self.predictions, 0.5, self.baseline
+            self.labels, self.predictions, baseline_path=self.baseline
         )
         self.assertEqual(evaluation["tp"], 60)
         self.assertEqual(evaluation["tn"], 30)
@@ -73,7 +73,7 @@ class OracleTests(unittest.TestCase):
 
     def test_holdout_split_is_scored(self):
         evaluation = ORACLE.evaluate(
-            self.labels, self.predictions, 0.5, None, 0.05, 0.8, "holdout"
+            self.labels, self.predictions, split_name="holdout"
         )
         self.assertEqual(evaluation["split"], "holdout")
         self.assertEqual(evaluation["confirmation_pairs"], 20)

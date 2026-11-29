@@ -120,6 +120,11 @@ def prepare_corpora(eg: str, records: list[dict], tmp: Path) -> dict[str, Path] 
     return roots
 
 
+def _indented(text: str) -> str:
+    """Multi-line failure output, indented under its result row."""
+    return text.strip().replace("\n", "\n            ")
+
+
 def main(argv: list[str]) -> int:
     eg = argv[1] if len(argv) > 1 else "eg"
     records = [
@@ -151,8 +156,8 @@ def main(argv: list[str]) -> int:
                 failures += 1
                 for problem in problems:
                     print(f"    {problem}")
-                stdout = result.stdout.strip().replace("\n", "\n            ")
-                stderr = result.stderr.strip().replace("\n", "\n            ")
+                stdout = _indented(result.stdout)
+                stderr = _indented(result.stderr)
                 if stdout:
                     print(f"    stdout: {stdout}")
                 if stderr:

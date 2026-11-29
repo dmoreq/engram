@@ -248,9 +248,10 @@ def main() -> int:
         if test.returncode != 0:
             print(test.stderr[-3000:])
             rc = 1
-    files = len(subprocess.run(
+    listing = subprocess.run(
         ["git", "ls-files", "--cached"], cwd=out, capture_output=True, text=True
-    ).stdout.splitlines())
+    )
+    files = len(listing.stdout.splitlines())
     print(f"exported files: {files}")
     if files < 40:
         print(f"export too small ({files} files) — expected the full source tree")
