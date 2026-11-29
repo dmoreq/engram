@@ -90,7 +90,7 @@ fn symbols_file(ctx: &QueryCtx<'_>, rel: &str, limit: usize, outline: bool) -> R
 fn file_symbol_rows(conn: &Connection, rel: &str, outline: bool) -> Result<Vec<SymbolRow>> {
     let signature_col = if outline { "s.signature" } else { "''" };
     let sql = format!(
-        "SELECT s.kind, s.qualname, s.line_start, {signature_col}
+        "SELECT s.kind, s.qualname, s.line_start, s.line_end, {signature_col}
          FROM symbols s JOIN files f ON f.id = s.file_id
          WHERE f.path = ?1
          ORDER BY s.line_start, s.qualname"
@@ -102,17 +102,19 @@ fn file_symbol_rows(conn: &Connection, rel: &str, outline: bool) -> Result<Vec<S
                 kind: r.get(0)?,
                 qualname: r.get(1)?,
                 line: r.get(2)?,
-                signature: r.get(3)?,
+                line_end: r.get(3)?,
+                signature: r.get(4)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
-/// One `path:line kind qualname` row; `--outline` appends the signature.
+/// One `path:line kind qualname [NL]` row; `--outline` appends the signature.
 fn symbol_line(path: &str, row: &SymbolRow) -> String {
+    let lines = (row.line_end - row.line + 1).max(1);
     let mut text = format!(
-        "{}:{} {} {}",
+        "{}:{} {} {} [{lines}L]",
         sanitize(path),
         row.line,
         sanitize(&row.kind),
@@ -215,14 +217,15 @@ fn dir_symbol_rows(
                 kind: r.get(1)?,
                 qualname: r.get(2)?,
                 line: r.get(3)?,
-                signature: r.get(4)?,
+                line_end: r.get(4)?,
+                signature: r.get(5)?,
             },
         ))
     };
     let rows = match range {
         Some((lower, upper)) => {
             let mut stmt = conn.prepare(&format!(
-                "SELECT s.file_path, s.kind, s.qualname, s.line_start, {sig_col}
+                "SELECT s.file_path, s.kind, s.qualname, s.line_start, s.line_end, {sig_col}
                  FROM symbols s
                  WHERE s.file_path >= ?1 AND s.file_path < ?2
                  ORDER BY s.file_path, s.line_start, s.qualname LIMIT ?3"
@@ -234,7 +237,7 @@ fn dir_symbol_rows(
         }
         None => {
             let mut stmt = conn.prepare(&format!(
-                "SELECT s.file_path, s.kind, s.qualname, s.line_start, {sig_col}
+                "SELECT s.file_path, s.kind, s.qualname, s.line_start, s.line_end, {sig_col}
                  FROM symbols s
                  ORDER BY s.file_path, s.line_start, s.qualname LIMIT ?1"
             ))?;
@@ -283,10 +286,10 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL, size INTEGER DEFAULT 0, mtime INTEGER DEFAULT 0, content_hash INTEGER DEFAULT 0);
-             CREATE TABLE symbols (id INTEGER PRIMARY KEY, file_id INTEGER, file_path TEXT, kind TEXT, qualname TEXT, line_start INTEGER, signature TEXT);
+             CREATE TABLE symbols (id INTEGER PRIMARY KEY, file_id INTEGER, file_path TEXT, kind TEXT, qualname TEXT, line_start INTEGER, line_end INTEGER, signature TEXT);
              INSERT INTO files (id, path) VALUES (1, 'ts/app.ts'), (2, 'py/mod.py');
-             INSERT INTO symbols VALUES (1, 1, 'ts/app.ts', 'function', 'ts.app.run', 1, '');
-             INSERT INTO symbols VALUES (2, 2, 'py/mod.py', 'function', 'py.mod.main', 1, '');",
+             INSERT INTO symbols VALUES (1, 1, 'ts/app.ts', 'function', 'ts.app.run', 1, 2, '');
+             INSERT INTO symbols VALUES (2, 2, 'py/mod.py', 'function', 'py.mod.main', 1, 4, '');",
         )
         .unwrap();
         let ctx = QueryCtx {

@@ -90,31 +90,34 @@ fn search_expr(conn: &Connection, terms: &str) -> Result<(Vec<String>, String, O
 }
 
 /// Columns of a search page row, in `search_pointer` order: file, line,
-/// kind, qualname, stored one-line signature, callers count. The callers
-/// subquery is `db::CALLER_COUNT_SQL` so the "number of callers" definition
-/// has one home (search ranking and reuse calibration share it).
+/// line_end, kind, qualname, stored one-line signature, callers count. The
+/// callers subquery is `db::CALLER_COUNT_SQL` so the "number of callers"
+/// definition has one home (search ranking and reuse calibration share it).
 fn search_page_columns() -> String {
     format!(
-        "s.file_path, s.line_start, s.kind, s.qualname, s.signature, {} AS callers",
+        "s.file_path, s.line_start, s.line_end, s.kind, s.qualname, s.signature, {} AS callers",
         db::CALLER_COUNT_SQL
     )
 }
 
 /// Map a search row to the interface card pointer shape:
-/// `path:line kind qualname [signature] [callers=N]`.
+/// `path:line kind qualname [signature] [NL] [callers=N]`.
 fn search_pointer(r: &rusqlite::Row<'_>) -> rusqlite::Result<Pointer> {
-    let kind: String = r.get(2)?;
-    let qualname: String = r.get(3)?;
-    let signature: String = r.get(4)?;
-    let callers: i64 = r.get(5)?;
+    let line: i64 = r.get(1)?;
+    let line_end: i64 = r.get(2)?;
+    let kind: String = r.get(3)?;
+    let qualname: String = r.get(4)?;
+    let signature: String = r.get(5)?;
+    let callers: i64 = r.get(6)?;
+    let lines = (line_end - line + 1).max(1);
     let detail = if signature.is_empty() {
-        format!("{kind} {qualname} [callers={callers}]")
+        format!("{kind} {qualname} [{lines}L] [callers={callers}]")
     } else {
-        format!("{kind} {qualname} {signature} [callers={callers}]")
+        format!("{kind} {qualname} {signature} [{lines}L] [callers={callers}]")
     };
     Ok(Pointer {
         file: r.get::<_, String>(0)?,
-        line: r.get::<_, i64>(1)?,
+        line,
         tag: "",
         detail,
     })
@@ -146,12 +149,12 @@ fn search_fts_page(conn: &Connection, expr: &str, limit: usize) -> Result<(Vec<P
     let mut candidates = stmt
         .query_map(rusqlite::params![expr, fetch_limit as i64], |r| {
             let pointer = search_pointer(r)?;
-            let bm25_score: f64 = r.get(6)?;
-            let callers: i64 = r.get(5)?;
+            let bm25_score: f64 = r.get(7)?;
+            let callers: i64 = r.get(6)?;
             let score = bm25_score - 0.3 * (1.0 + callers as f64).ln();
             let path: String = r.get(0)?;
             let line: i64 = r.get(1)?;
-            let qualname: String = r.get(3)?;
+            let qualname: String = r.get(4)?;
             Ok((pointer, score, qualname, path, line))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -288,17 +291,17 @@ mod tests {
         conn.execute_batch(
             "CREATE TABLE symbols (
                  id INTEGER PRIMARY KEY, kind TEXT, name TEXT, qualname TEXT,
-                 file_id INTEGER, file_path TEXT, line_start INTEGER,
+                 file_id INTEGER, file_path TEXT, line_start INTEGER, line_end INTEGER,
                  signature TEXT, is_test INTEGER DEFAULT 0
              );
              CREATE TABLE edges (
                  id INTEGER PRIMARY KEY, src_id INTEGER, dst_id INTEGER,
                  dst_name TEXT, kind TEXT, confidence TEXT, site_line INTEGER
              );
-             INSERT INTO symbols VALUES (1, 'function', 'run', 'a.run', 1, 'a.py', 1, '', 0);
-             INSERT INTO symbols VALUES (2, 'function', 'run', 'z.run', 2, 'z.py', 1, '', 0);
-             INSERT INTO symbols VALUES (3, 'function', 'caller1', 'c1', 3, 'c.py', 1, '', 0);
-             INSERT INTO symbols VALUES (4, 'function', 'caller2', 'c2', 3, 'c.py', 2, '', 0);
+             INSERT INTO symbols VALUES (1, 'function', 'run', 'a.run', 1, 'a.py', 1, 1, '', 0);
+             INSERT INTO symbols VALUES (2, 'function', 'run', 'z.run', 2, 'z.py', 1, 3, '', 0);
+             INSERT INTO symbols VALUES (3, 'function', 'caller1', 'c1', 3, 'c.py', 1, 1, '', 0);
+             INSERT INTO symbols VALUES (4, 'function', 'caller2', 'c2', 3, 'c.py', 2, 2, '', 0);
              INSERT INTO edges VALUES (1, 3, 2, 'run', 'calls', 'resolved', 1);
              INSERT INTO edges VALUES (2, 4, 2, 'run', 'calls', 'resolved', 2);",
         )
