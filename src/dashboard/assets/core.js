@@ -136,8 +136,9 @@ function createQueryRow(q, detailed) {
     const argsRaw = JSON.stringify(q.args || {});
     const argsShort = argsRaw.length > 85 ? argsRaw.substring(0, 82) + '...' : argsRaw;
     const argsHuman = explainToolArgs(q.tool, q.args) || argsShort;
+    const shownVal = (q.shown !== undefined && q.shown !== null) ? q.shown : (q.result_count || 0);
     tail =
-      '<td class="text-right num-col">' + (q.shown || q.result_count || 0) + '</td>' +
+      '<td class="text-right num-col">' + shownVal + '</td>' +
       '<td class="text-right num-col">' + latStr + '</td>' +
       tail +
       '<td class="args-cell" title="' + escapeHtml(argsRaw) + '"><code>' + escapeHtml(argsHuman) + '</code></td>';
@@ -294,17 +295,10 @@ function flashElement(el) {
 }
 
 function handleLiveGraphEvent(q) {
-  const recentTbody = document.getElementById('recent-tbody');
-  if (recentTbody) {
-    if (recentTbody.querySelector('.empty-cell')) recentTbody.innerHTML = '';
-    recentTbody.insertBefore(createQueryRow(q, true), recentTbody.firstChild);
-    recentQueryTotal += 1;
-    while (recentTbody.children.length > FEED_LIMIT) {
-      recentTbody.removeChild(recentTbody.lastChild);
-    }
-    updateListCount('recent-list-count', recentTbody.children.length, recentQueryTotal, 'newest first');
-    applyTelemetryFilters();
-  }
+  state.recentQueries.unshift(q);
+  if (state.recentQueries.length > 200) state.recentQueries.pop();
+  recentQueryTotal = state.recentQueries.length;
+  applyTelemetryFilters();
   flashElement(document.getElementById('metric-total-calls'));
 }
 

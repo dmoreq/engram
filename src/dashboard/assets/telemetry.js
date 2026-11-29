@@ -241,6 +241,7 @@ function renderRecentQueries(queries) {
   if (!tbody) return;
 
   const graphQueries = queries.filter(q => GRAPH_TOOLS.includes(q.tool));
+  state.recentQueries = graphQueries;
   recentQueryTotal = graphQueries.length;
   if (graphQueries.length === 0) {
     tbody.innerHTML = '<tr><td colspan="8" class="empty-cell">No graph navigation queries recorded</td></tr>';
@@ -274,9 +275,15 @@ function explainToolArgs(tool, args) {
   switch (tool) {
     case 'callers': return name ? 'Find who calls ' + name : 'Find who calls a function';
     case 'callees': return name ? 'Find what ' + name + ' calls' : 'Find what a function calls';
-    case 'path': return a.from && a.to ? 'Route from ' + a.from + ' to ' + a.to : 'Call route between two functions';
+    case 'path': {
+      const from = a.from || a.name;
+      return from && a.to ? 'Route from ' + from + ' to ' + a.to : 'Call route between two functions';
+    }
     case 'context': return name ? 'Show the code around ' + name : 'Show code around a function';
-    case 'impact': return name ? 'Show what breaks if ' + name + ' changes' : 'Show the blast radius of a change';
+    case 'impact': {
+      const target = a.file || name;
+      return target ? 'Show what breaks if ' + target + ' changes' : 'Show the blast radius of a change';
+    }
     case 'symbols': return a.file ? 'List symbols in ' + a.file : (name ? 'Find ' + name : 'Find symbols');
     case 'imports': return a.file ? 'Show imports of ' + a.file : 'Show the import map';
     case 'search': return terms ? 'Search the code for "' + terms + '"' : 'Search the code';
@@ -291,6 +298,8 @@ function explainToolArgs(tool, args) {
 }
 
 function applyTelemetryFilters() {
+  const tbody = document.getElementById('recent-tbody');
+  if (!tbody) return;
   const repoEl = document.getElementById('repo-filter');
   const selectedRepo = repoEl ? repoEl.value : 'ALL';
   const agentEl = document.getElementById('agent-filter');
@@ -300,18 +309,37 @@ function applyTelemetryFilters() {
   const searchEl = document.getElementById('query-search');
   const search = searchEl ? searchEl.value.toLowerCase().trim() : '';
 
-  document.querySelectorAll('#recent-tbody tr.query-row').forEach(row => {
-    const repo = row.getAttribute('data-repo');
-    const agent = row.getAttribute('data-agent');
-    const code = row.getAttribute('data-code');
+  const all = state.recentQueries || [];
+  if (all.length === 0) return;
+
+  const filtered = all.filter(q => {
+    const repo = q.repo_main_name || q.repo_name || UNATTRIBUTED;
+    const agent = q.agent || 'user';
+    const code = parseInt(q.exit_code || 0, 10);
     const matchesStatus = selectedStatus === 'ALL'
-      || (selectedStatus === 'ERR' ? parseInt(code, 10) >= 3 : code === selectedStatus);
-    const show = (selectedRepo === 'ALL' || repo === selectedRepo)
-      && (selectedAgent === 'ALL' || agent === selectedAgent)
-      && matchesStatus
-      && (!search || row.textContent.toLowerCase().includes(search));
-    row.style.display = show ? '' : 'none';
+      || (selectedStatus === 'ERR' ? code >= 3 : String(code) === selectedStatus);
+    if ((selectedRepo !== 'ALL' && repo !== selectedRepo)
+      || (selectedAgent !== 'ALL' && agent !== selectedAgent)
+      || !matchesStatus) {
+      return false;
+    }
+    if (!search) return true;
+    const argsRaw = JSON.stringify(q.args || {});
+    const argsHuman = explainToolArgs(q.tool, q.args) || '';
+    const hay = [q.repo_name, q.repo_main_name, agent, q.tool, argsHuman, argsRaw]
+      .filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(search);
   });
+
+  const visible = filtered.slice(0, FEED_LIMIT);
+  tbody.innerHTML = '';
+  if (visible.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" class="empty-cell">No matching graph navigation queries</td></tr>';
+  } else {
+    visible.forEach(q => tbody.appendChild(createQueryRow(q, true)));
+  }
+  const isFiltered = selectedRepo !== 'ALL' || selectedAgent !== 'ALL' || selectedStatus !== 'ALL' || Boolean(search);
+  updateListCount('recent-list-count', visible.length, filtered.length, isFiltered ? 'filtered · newest first' : 'newest first');
 }
 
 // Shared repo scope: best-effort mirror across telemetry and reuse filters.
