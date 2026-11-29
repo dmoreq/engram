@@ -67,7 +67,7 @@ fn tool_schema(spec: &ToolSpec) -> Value {
     props.entry("root").or_insert_with(|| {
         json!({
             "type": "string",
-            "description": "Optional repository root path override for this call",
+            "description": "Repo root override",
         })
     });
     json!({
