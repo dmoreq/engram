@@ -226,9 +226,20 @@ fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) ->
             name,
             graph_opts(*limit, *depth),
         )?),
-        CommandRequest::Context { name, limit } => Ok(ArmOut::from_line_query(
-            crate::query::context(&ctx, name, *limit)?,
-        )),
+        CommandRequest::Context {
+            name,
+            limit,
+            body,
+            max_lines,
+        } => Ok(ArmOut::from_line_query(crate::query::context(
+            &ctx,
+            name,
+            *limit,
+            crate::query::ContextOpts {
+                body: *body,
+                max_lines: *max_lines,
+            },
+        )?)),
         CommandRequest::Imports { file, limit } => emit(crate::query::imports(&ctx, file, *limit)?),
         CommandRequest::Path { from, to, depth } => Ok(ArmOut::from_line_query(
             crate::query::path(&ctx, from, to, *depth)?,

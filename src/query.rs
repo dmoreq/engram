@@ -19,6 +19,8 @@ pub const DEFAULT_LIMIT: usize = 50;
 /// cannot drift apart on the same flag's default.
 pub const DEFAULT_DEPTH: usize = 1;
 pub const DEFAULT_CONTEXT_LIMIT: usize = 10;
+pub const DEFAULT_BODY_MAX_LINES: usize = 80;
+pub const MAX_BODY_LINES: usize = 200;
 pub const DEFAULT_PATH_DEPTH: usize = 10;
 /// Hard ceiling on transitive traversal (`callers`/`callees`/`path`/`impact`
 /// `--depth`): one constant shared by the CLI help, the MCP ParamSpec bounds,
@@ -110,7 +112,7 @@ mod impact;
 pub mod reuse;
 
 pub use analysis::{search, symbols, unresolved, unresolved_names, SymbolsOpts};
-pub use callgraph::{callees, callers, context, imports, path, GraphQueryOpts};
+pub use callgraph::{callees, callers, context, imports, path, ContextOpts, GraphQueryOpts};
 /// Re-exported for the service boundary: `--edges` is validated where the
 /// request is built, not at query time.
 pub(crate) use impact::parse_edge_kinds;
@@ -127,6 +129,7 @@ struct SymbolRow {
     kind: String,
     qualname: String,
     line: i64,
+    line_end: i64,
     signature: String,
 }
 
