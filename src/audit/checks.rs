@@ -1,4 +1,4 @@
-//! The 15-check audit registry. Thresholds and status precedence are
+//! The 18-check audit registry. Thresholds and status precedence are
 //! normative in docs/designs/2026-11-11_engram-health-standards.md.
 
 use super::collect::{is_navigation, AuditData};
@@ -107,6 +107,9 @@ pub fn evaluate(data: &AuditData) -> Vec<CheckResult> {
         memory_reads(data),
         reuse_activity(data),
         savings_per_call(data),
+        repeat_query_loop(data),
+        stale_burst(data),
+        unused_core_tools(data),
     ]
 }
 
@@ -195,10 +198,12 @@ fn pct(v: f64) -> String {
 
 mod effectiveness;
 mod index_checks;
+mod process;
 mod runtime;
 
 use effectiveness::*;
 use index_checks::*;
+use process::*;
 use runtime::*;
 
 fn severity(s: Status) -> u8 {
