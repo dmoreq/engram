@@ -197,3 +197,74 @@ fn local_and_legacy_parity() {
     );
     assert_eq!(result_text(&mcp), cli, "legacy parity");
 }
+
+#[test]
+fn mem_query_max_bytes_clamps_and_truncates_with_cli_mcp_parity() {
+    let repo = mem_fixture("mcp-mem-max-bytes");
+    for i in 1..=5 {
+        let (code, _, err) = cli_mem(
+            &repo,
+            &[
+                "write",
+                &format!("budget/note-{i}"),
+                "--kind",
+                "fact",
+                "--body",
+                &format!("budget test note number {i} with enough padding text to exceed 128 bytes across notes"),
+            ],
+        );
+        assert_eq!(code, 0, "write {i}: {err}");
+    }
+
+    let mut srv = spawn_with(&repo, false);
+    notification(&mut srv, "notifications/initialized");
+    // Value below 128 clamps to 128, truncating cleanly at note boundary.
+    let (code, cli_low, err) = cli_mem(&repo, &["query", "--all", "--max-bytes", "32"]);
+    assert_eq!(code, 0, "{err}");
+    let mcp_low = call(
+        &mut srv,
+        1,
+        "mem_query",
+        json!({"all": true, "max_bytes": 32}),
+    );
+    assert_eq!(result_text(&mcp_low), cli_low, "clamped low parity");
+    assert!(
+        cli_low.len() <= 128,
+        "len {} > 128: {cli_low}",
+        cli_low.len()
+    );
+    assert!(cli_low.contains("[budget capped: "), "{cli_low}");
+
+    // Larger budget (256) keeps at least one note and caps before all 5.
+    let (code, cli_mid, err) = cli_mem(&repo, &["query", "--all", "--max-bytes", "256"]);
+    assert_eq!(code, 0, "{err}");
+    let mcp_mid = call(
+        &mut srv,
+        2,
+        "mem_query",
+        json!({"all": true, "max_bytes": 256}),
+    );
+    assert_eq!(result_text(&mcp_mid), cli_mid, "mid budget parity");
+    assert!(
+        cli_mid.len() <= 256,
+        "len {} > 256: {cli_mid}",
+        cli_mid.len()
+    );
+    assert!(cli_mid.contains("budget/note-"), "{cli_mid}");
+    assert!(
+        cli_mid.contains("[budget capped: ") && cli_mid.contains(" of 5 notes]"),
+        "{cli_mid}"
+    );
+
+    // Value above 32768 clamps to 32768 and returns all 5 notes uncapped.
+    let (code, cli_high, err) = cli_mem(&repo, &["query", "--all", "--max-bytes", "999999"]);
+    assert_eq!(code, 0, "{err}");
+    let mcp_high = call(
+        &mut srv,
+        3,
+        "mem_query",
+        json!({"all": true, "max_bytes": 999999}),
+    );
+    assert_eq!(result_text(&mcp_high), cli_high, "clamped high parity");
+    assert!(!cli_high.contains("[budget capped:"), "{cli_high}");
+}

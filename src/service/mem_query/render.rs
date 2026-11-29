@@ -53,7 +53,12 @@ pub(super) fn render_mem_list(
         false,
         0,
     );
-    ArmOut::plain(stdout, crate::query::cap_stderr(final_shown, total))
+    let stderr = if budget_capped {
+        String::new()
+    } else {
+        crate::query::cap_stderr(final_shown, total)
+    };
+    ArmOut::plain(stdout, stderr)
 }
 
 /// One mem get hit: journal, the caveat, the tagged row, optional per-ref

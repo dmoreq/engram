@@ -18,32 +18,14 @@ fn sorted_events(data: &AuditData) -> Vec<&ProcessEvent> {
     events
 }
 
-/// Detect >= 3 consecutive calls to the same tool with `result_count == 0`
-/// (or same non-zero error exit code >= 2) within 60 seconds.
-pub(super) fn repeat_query_loop(data: &AuditData) -> CheckResult {
-    let events = sorted_events(data);
-    if events.len() < REPEAT_MIN_CONSECUTIVE {
-        return check(
-            "process.repeat_query_loop",
-            "process",
-            Status::Insufficient,
-            None,
-            "loops",
-            lower(0.0, None, None),
-            "usage",
-            format!(
-                "only {} calls in window; need {REPEAT_MIN_CONSECUTIVE}",
-                events.len()
-            ),
-        );
-    }
-
+/// Count distinct >= 3 consecutive zero-result or same-error runs within 60s.
+fn count_repeat_loops(events: &[&ProcessEvent]) -> usize {
     let mut loops = 0usize;
     let mut run_key: Option<(&str, Option<i64>)> = None;
     let mut window: VecDeque<i64> = VecDeque::new();
     let mut in_loop = false;
 
-    for e in &events {
+    for e in events {
         if e.result_count != 0 && e.exit_code < 2 {
             run_key = None;
             window.clear();
@@ -73,7 +55,30 @@ pub(super) fn repeat_query_loop(data: &AuditData) -> CheckResult {
             in_loop = false;
         }
     }
+    loops
+}
 
+/// Detect >= 3 consecutive calls to the same tool with `result_count == 0`
+/// (or same non-zero error exit code >= 2) within 60 seconds.
+pub(super) fn repeat_query_loop(data: &AuditData) -> CheckResult {
+    let events = sorted_events(data);
+    if events.len() < REPEAT_MIN_CONSECUTIVE {
+        return check(
+            "process.repeat_query_loop",
+            "process",
+            Status::Insufficient,
+            None,
+            "loops",
+            lower(0.0, None, None),
+            "usage",
+            format!(
+                "only {} calls in window; need {REPEAT_MIN_CONSECUTIVE}",
+                events.len()
+            ),
+        );
+    }
+
+    let loops = count_repeat_loops(&events);
     let threshold = lower(0.0, None, None);
     let value = loops as f64;
     check(
@@ -173,7 +178,7 @@ pub(super) fn unused_core_tools(data: &AuditData) -> CheckResult {
         } else {
             format!("{}, ...", unused[..5].join(", "))
         };
-        format!("{count} core MCP tools had 0 calls in {total} calls ({preview}); consider `eg mcp --compact`")
+        format!("{count} core MCP tools had 0 calls in {total} calls ({preview}); consider omitting unused tools from the active MCP profile")
     };
     check(
         "process.unused_core_tools",
