@@ -66,13 +66,13 @@ fn search_outputs_interface_cards_and_callers_ranking() {
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(
         stdout.contains(
-            "util.py:1 function util.popular_helper def popular_helper(x: int) -> int [callers=1]"
+            "util.py:1 function util.popular_helper def popular_helper(x: int) -> int [2L] [callers=1]"
         ),
         "{stdout}"
     );
     assert!(
         stdout.contains(
-            "util.py:4 function util.lone_helper def lone_helper(x: int) -> int [callers=0]"
+            "util.py:4 function util.lone_helper def lone_helper(x: int) -> int [2L] [callers=0]"
         ),
         "{stdout}"
     );

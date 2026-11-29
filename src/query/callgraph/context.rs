@@ -1,8 +1,28 @@
 //! One-call symbol context: definition row plus direct caller and callee pages.
 
+use std::io::Read;
+
 use super::frame::{direct_callees, direct_callers};
 use super::*;
 
+/// Display options for `eg context`: `--body` includes the symbol's source
+/// body from disk bounded by `--max-lines` (clamped `1..=200`).
+#[derive(Debug, Clone, Copy)]
+pub struct ContextOpts {
+    pub body: bool,
+    pub max_lines: usize,
+}
+
+impl Default for ContextOpts {
+    fn default() -> Self {
+        Self {
+            body: false,
+            max_lines: DEFAULT_BODY_MAX_LINES,
+        }
+    }
+}
+
+#[derive(Clone)]
 struct DefRow {
     path: String,
     line: i64,
@@ -33,7 +53,12 @@ fn load_definition(conn: &Connection, id: i64) -> Result<DefRow> {
 /// One-call symbol context (Amendment 17): definition line with signature,
 /// direct callers, and direct callees — replaces composing callers/callees/
 /// symbols for "what does this symbol do and who uses it" questions.
-pub fn context(ctx: &QueryCtx<'_>, name: &str, limit: usize) -> Result<LineQuery> {
+pub fn context(
+    ctx: &QueryCtx<'_>,
+    name: &str,
+    limit: usize,
+    opts: ContextOpts,
+) -> Result<LineQuery> {
     let QueryCtx { conn, .. } = *ctx;
     let limit = clamp_limit(limit)?.min(50);
     let (ids, _) = resolve_targets(ctx, name, None)?;
@@ -68,6 +93,7 @@ pub fn context(ctx: &QueryCtx<'_>, name: &str, limit: usize) -> Result<LineQuery
         &def,
         header,
         limit,
+        opts,
         &callers,
         callers_total,
         &callees,
@@ -85,6 +111,7 @@ fn format_context_lines(
     def: &DefRow,
     header: Option<String>,
     limit: usize,
+    opts: ContextOpts,
     callers: &[Pointer],
     callers_total: usize,
     callees: &[Pointer],
@@ -102,8 +129,9 @@ fn format_context_lines(
     if !def.return_type.is_empty() && !def.signature.contains(&def.return_type) {
         sig.push_str(&format!(" -> {}", sanitize(&def.return_type)));
     }
+    let lines = (def.line_end - def.line + 1).max(1);
     out.push(format!(
-        "{}:{}-{} {} {}{sig}",
+        "{}:{}-{} {} {} [{lines}L]{sig}",
         sanitize(&def.path),
         def.line,
         def.line_end,
@@ -140,6 +168,10 @@ fn format_context_lines(
         Some(SymbolKind::Class | SymbolKind::Trait | SymbolKind::Interface)
     ) {
         append_type_details(ctx.conn, id, &def.qualname, limit, &mut out)?;
+    }
+
+    if opts.body {
+        out.extend(read_symbol_body(ctx.root, def, opts.max_lines));
     }
 
     out.push(format!(
@@ -224,6 +256,70 @@ fn append_type_details(
     Ok(())
 }
 
+/// Open and read `rel` under `root`, rejecting `..` traversal, symlink escapes,
+/// non-files, and files exceeding `crate::walk::MAX_FILE_SIZE` (1 MiB).
+fn read_contained_file(root: &Path, rel: &str) -> std::result::Result<Vec<u8>, &'static str> {
+    let canon_root = root.canonicalize().map_err(|_| "body: (unavailable)")?;
+    let canon_target = root
+        .join(rel)
+        .canonicalize()
+        .map_err(|_| "body: (missing)")?;
+    if !canon_target.starts_with(&canon_root) {
+        return Err("body: (rejected: path outside repository root)");
+    }
+    let file = std::fs::File::open(&canon_target).map_err(|_| "body: (missing)")?;
+    let meta = file.metadata().map_err(|_| "body: (unavailable)")?;
+    if !meta.is_file() {
+        return Err("body: (unavailable)");
+    }
+    if meta.len() > crate::walk::MAX_FILE_SIZE {
+        return Err("body: (skipped: file exceeds 1 MiB)");
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(crate::walk::MAX_FILE_SIZE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "body: (unavailable)")?;
+    if bytes.len() as u64 > crate::walk::MAX_FILE_SIZE {
+        return Err("body: (skipped: file exceeds 1 MiB)");
+    }
+    Ok(bytes)
+}
+
+/// Slice `[line_start..=line_end]` (1-based) from `bytes`, clamping
+/// `max_lines` to `1..=MAX_BODY_LINES` and appending `... truncated (+M lines)`.
+fn slice_symbol_body(bytes: &[u8], def: &DefRow, max_lines: usize) -> Vec<String> {
+    let max_lines = max_lines.clamp(1, MAX_BODY_LINES);
+    let text = String::from_utf8_lossy(bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.is_empty() || def.line < 1 {
+        return vec!["body: (empty)".to_string()];
+    }
+    let start_idx = usize::try_from(def.line - 1).unwrap_or(0);
+    if start_idx >= lines.len() {
+        return vec!["body: (unavailable: file shortened)".to_string()];
+    }
+    let end_idx = usize::try_from(def.line_end.max(def.line) - 1)
+        .unwrap_or(start_idx)
+        .min(lines.len() - 1);
+    let slice = &lines[start_idx..=end_idx];
+    let shown = slice.len().min(max_lines);
+    let mut out = Vec::with_capacity(shown + 2);
+    out.push("body:".to_string());
+    out.extend(slice[..shown].iter().map(|l| (*l).to_string()));
+    if slice.len() > shown {
+        out.push(format!("... truncated (+{} lines)", slice.len() - shown));
+    }
+    out
+}
+
+/// Read the indexed symbol's source slice `[line_start..=line_end]` from disk.
+fn read_symbol_body(root: &Path, def: &DefRow, max_lines: usize) -> Vec<String> {
+    match read_contained_file(root, &def.path) {
+        Ok(bytes) => slice_symbol_body(&bytes, def, max_lines),
+        Err(msg) => vec![msg.to_string()],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,12 +346,30 @@ mod tests {
             conn: &conn,
             root: std::path::Path::new("."),
         };
-        let out = context(&ctx, "a.Child", 10).unwrap().lines.join("\n");
+        let out = context(&ctx, "a.Child", 10, ContextOpts::default())
+            .unwrap()
+            .lines
+            .join("\n");
+        assert!(out.contains("a.py:5-10 class a.Child [6L]"), "{out}");
         assert!(out.contains("bases: a.Base"), "{out}");
         assert!(out.contains("implementors: a.Leaf"), "{out}");
         assert!(out.contains("fields: count: int"), "{out}");
 
-        let fn_out = context(&ctx, "a.make", 10).unwrap().lines.join("\n");
-        assert!(fn_out.contains("def make() -> a.Child"), "{fn_out}");
+        let fn_out = context(&ctx, "a.make", 10, ContextOpts::default())
+            .unwrap()
+            .lines
+            .join("\n");
+        assert!(
+            fn_out.contains("a.py:17-19 function a.make [3L] def make() -> a.Child"),
+            "{fn_out}"
+        );
+    }
+
+    #[test]
+    fn read_contained_file_rejects_dotdot_traversal() {
+        assert_eq!(
+            read_contained_file(Path::new("src"), "../Cargo.toml"),
+            Err("body: (rejected: path outside repository root)")
+        );
     }
 }

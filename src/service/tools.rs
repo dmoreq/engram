@@ -168,10 +168,18 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "context",
-        description: "Symbol context (name, qualname, or path:line — not file path): def, sig, callers, callees",
+        description: "Symbol context (name, qualname, or path:line — not file path): def, sig, optional body, callers, callees",
         params: &[
             NAME_PARAM,
             p_int!("limit", 1, Some(50), false, "Rows/section (default 10)"),
+            p_bool!("body", "Include bounded symbol body from disk"),
+            p_int!(
+                "max_lines",
+                1,
+                Some(crate::query::MAX_BODY_LINES as i64),
+                false,
+                "Max body lines when body=true (default 80, max 200)"
+            ),
         ],
         core: true,
         compact: true,

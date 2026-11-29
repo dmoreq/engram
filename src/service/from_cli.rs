@@ -87,7 +87,17 @@ impl CommandRequest {
             crate::cli::Cmd::Callees { name, limit, depth } => {
                 CommandRequest::Callees { name, limit, depth }
             }
-            crate::cli::Cmd::Context { name, limit } => CommandRequest::Context { name, limit },
+            crate::cli::Cmd::Context {
+                name,
+                limit,
+                body,
+                max_lines,
+            } => CommandRequest::Context {
+                name,
+                limit,
+                body,
+                max_lines,
+            },
             crate::cli::Cmd::Imports { file, limit } => CommandRequest::Imports { file, limit },
             crate::cli::Cmd::Path { from, to, depth } => CommandRequest::Path { from, to, depth },
             crate::cli::Cmd::Impact {
@@ -213,7 +223,17 @@ impl CommandRequest {
             | CommandRequest::Callees { name, limit, depth } => {
                 graph_args(name, Some(*depth), *limit)
             }
-            CommandRequest::Context { name, limit } => graph_args(name, None, *limit),
+            CommandRequest::Context {
+                name,
+                limit,
+                body,
+                max_lines,
+            } => {
+                let mut args = graph_args(name, None, *limit);
+                args.push(("body", body.to_string()));
+                args.push(("max_lines", max_lines.to_string()));
+                args
+            }
             CommandRequest::Imports { file, limit } => {
                 vec![("file", file.clone()), ("limit", limit.to_string())]
             }

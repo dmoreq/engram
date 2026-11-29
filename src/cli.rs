@@ -66,6 +66,12 @@ pub enum Cmd {
         /// Maximum callers and callees shown per section (default 10, max 50)
         #[arg(long, default_value_t = crate::query::DEFAULT_CONTEXT_LIMIT)]
         limit: usize,
+        /// Include the symbol's source body from disk (bounded by --max-lines)
+        #[arg(long)]
+        body: bool,
+        /// Maximum source lines shown when --body is set (default 80, clamped 1..=200)
+        #[arg(long, default_value_t = crate::query::DEFAULT_BODY_MAX_LINES)]
+        max_lines: usize,
     },
     /// What does this file import (outbound resolved imports)
     Imports {

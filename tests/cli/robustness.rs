@@ -295,7 +295,7 @@ fn context_shows_definition_callers_and_callees() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let expected =
         "eg: context — resolved static edges plus tagged [ambiguous] candidates; dynamic dispatch may hide callers or callees\n\
-b.py:3-4 function b.caller def caller()\n\
+b.py:3-4 function b.caller [2L] def caller()\n\
 callers (showing 1 of 1):\n\
 c.py:4 c.top\n\
 callees (showing 1 of 1):\n\

@@ -8,7 +8,7 @@ mod frame;
 mod graph;
 mod path;
 
-pub use self::context::context;
+pub use self::context::{context, ContextOpts};
 pub use self::graph::{callees, callers, GraphQueryOpts};
 pub use self::path::path;
 
