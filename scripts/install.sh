@@ -400,15 +400,24 @@ if os.path.exists(opencode_dir):
     opencode_json = os.path.join(opencode_dir, "opencode.json")
     def update_opencode(data):
         mcp = data.setdefault("mcp", {})
-        servers = mcp.setdefault("servers", {})
-        desired = mcp_stdio_entry({
+        changed = False
+        # OpenCode v2 expects mcp.<name> directly (not mcp.servers.<name>) and "environment".
+        if isinstance(mcp.get("servers"), dict):
+            legacy_servers = mcp.pop("servers")
+            for k, v in legacy_servers.items():
+                if k != "engram" and k not in mcp:
+                    mcp[k] = v
+            changed = True
+        desired = {
             "type": "local",
             "command": [eg_bin, "mcp", "--all-tools"],
-        })
-        if servers.get("engram") != desired:
-            servers["engram"] = desired
-            return True
-        return False
+        }
+        if judge_env:
+            desired["environment"] = dict(judge_env)
+        if mcp.get("engram") != desired:
+            mcp["engram"] = desired
+            changed = True
+        return changed
     if update_json_file(opencode_json, update_opencode):
         print("  ├─ Updated ~/.config/opencode/opencode.json")
     else:
@@ -523,7 +532,7 @@ def purge_legacy_json(path):
     except Exception:
         return False
     changed = False
-    for path_keys in (("mcpServers",), ("mcp", "servers"), ("context_servers",)):
+    for path_keys in (("mcpServers",), ("mcp", "servers"), ("mcp",), ("context_servers",)):
         servers = _servers_node(data, path_keys)
         if servers is None:
             continue
@@ -578,6 +587,167 @@ for cfg in (os.path.expanduser("~/.grok/config.toml"), os.path.expanduser("~/.co
     if purge_legacy_toml(cfg):
         print(f"  ├─ Purged legacy {LEGACY_MCP_NAME} entry from {cfg}")
 PYEOF
+
+# 3b. Post-Install Verification Gate
+log_info "Verifying MCP handshake and configured agent schemas..."
+python3 - <<'VERIFY_EOF'
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+eg_bin = os.path.expanduser("~/.cargo/bin/eg")
+failures = []
+checked = 0
+
+def ok(msg):
+    print(f"  [ok]   {msg}")
+
+def fail(msg):
+    failures.append(msg)
+    print(f"  [fail] {msg}", file=sys.stderr)
+
+def load_json(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def has_rule(path):
+    if not os.path.exists(path):
+        return False
+    with open(path, "r", encoding="utf-8") as f:
+        return "- **Code Navigation Invariant**:" in f.read()
+
+# 1. MCP stdio handshake smoke test
+try:
+    proc = subprocess.Popen(
+        [eg_bin, "mcp", "--all-tools"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    reqs = (
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "install-verify", "version": "1.0"}}}) + "\n"
+        + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n"
+    )
+    out, err = proc.communicate(reqs, timeout=10)
+    lines = [json.loads(l) for l in out.splitlines() if l.strip()]
+    init_res = next((l.get("result", {}) for l in lines if l.get("id") == 1), {})
+    tools_res = next((l.get("result", {}).get("tools", []) for l in lines if l.get("id") == 2), [])
+    srv_name = init_res.get("serverInfo", {}).get("name")
+    if srv_name == "engram" and len(tools_res) >= 20:
+        ok(f"MCP handshake ({srv_name}, {len(tools_res)} tools)")
+    else:
+        fail(f"MCP handshake unexpected response: server={srv_name}, tools={len(tools_res)}, err={err.strip()}")
+except Exception as e:
+    fail(f"MCP handshake failed: {e}")
+
+# 2. Antigravity
+gemini_cfg = os.path.expanduser("~/.gemini/config/mcp_config.json")
+if os.path.exists(os.path.dirname(gemini_cfg)):
+    checked += 1
+    try:
+        d = load_json(gemini_cfg)
+        entry = d.get("mcpServers", {}).get("engram", {})
+        if entry.get("command") == eg_bin and entry.get("args") == ["mcp", "--all-tools"]:
+            ok("Antigravity mcp_config.json")
+        else:
+            fail(f"Antigravity mcp_config.json missing valid engram entry: {entry}")
+    except Exception as e:
+        fail(f"Antigravity mcp_config.json invalid JSON: {e}")
+    anti_schemas = os.path.expanduser("~/.gemini/antigravity/mcp/engram")
+    if os.path.isdir(anti_schemas):
+        count = len([f for f in os.listdir(anti_schemas) if f.endswith(".json")])
+        if count >= 20:
+            ok(f"Antigravity lazy schemas ({count} tools)")
+        else:
+            fail(f"Antigravity lazy schemas incomplete ({count} < 20)")
+
+# 3. Zcode
+zcode_dir = os.path.expanduser("~/.zcode")
+if os.path.exists(zcode_dir):
+    checked += 1
+    zcode_cfg = os.path.join(zcode_dir, "cli", "config.json")
+    try:
+        d = load_json(zcode_cfg)
+        entry = d.get("mcp", {}).get("servers", {}).get("engram", {})
+        if entry.get("type") == "stdio" and entry.get("command") == eg_bin:
+            ok("Zcode mcp.servers.engram (type=stdio)")
+        else:
+            fail(f"Zcode mcp.servers.engram invalid: {entry}")
+        events = d.get("hooks", {}).get("events", {})
+        if isinstance(events, dict):
+            bad_events = [k for k, v in events.items() if not isinstance(v, list)]
+            if bad_events:
+                fail(f"Zcode hooks.events.{','.join(bad_events)} must be array")
+            elif events:
+                ok(f"Zcode hooks.events schema ({len(events)} event(s))")
+    except Exception as e:
+        fail(f"Zcode config.json invalid: {e}")
+    if os.path.exists(os.path.join(zcode_dir, "AGENTS.md")) and not has_rule(os.path.join(zcode_dir, "AGENTS.md")):
+        fail("Zcode ~/.zcode/AGENTS.md missing Code Navigation Invariant")
+
+# 4. OpenCode
+opencode_dir = os.path.expanduser("~/.config/opencode")
+if os.path.exists(opencode_dir):
+    checked += 1
+    oc_cfg = os.path.join(opencode_dir, "opencode.json")
+    try:
+        d = load_json(oc_cfg)
+        mcp = d.get("mcp", {})
+        entry = mcp.get("engram", {})
+        if "servers" in mcp and isinstance(mcp["servers"], dict) and "engram" in mcp["servers"]:
+            fail("OpenCode opencode.json still nests engram under mcp.servers")
+        elif entry.get("type") == "local" and entry.get("command") == [eg_bin, "mcp", "--all-tools"] and "env" not in entry:
+            ok("OpenCode opencode.json schema")
+        else:
+            fail(f"OpenCode opencode.json invalid engram entry: {entry}")
+    except Exception as e:
+        fail(f"OpenCode opencode.json invalid JSON: {e}")
+    if shutil.which("opencode"):
+        try:
+            res = subprocess.run(["opencode", "mcp", "list"], capture_output=True, text=True, timeout=15)
+            combined = (res.stdout + res.stderr).strip()
+            if "engram" in combined and "No MCP servers configured" not in combined:
+                ok("OpenCode CLI: engram recognized by `opencode mcp list`")
+            else:
+                fail(f"OpenCode CLI `opencode mcp list` did not recognize engram: {combined}")
+        except Exception as e:
+            fail(f"OpenCode CLI check failed: {e}")
+    if os.path.exists(os.path.join(opencode_dir, "AGENTS.md")) and not has_rule(os.path.join(opencode_dir, "AGENTS.md")):
+        fail("OpenCode ~/.config/opencode/AGENTS.md missing Code Navigation Invariant")
+
+# 5. Claude Code / Codex / Grok / Zed
+claude_json = os.path.expanduser("~/.claude.json")
+if os.path.exists(claude_json):
+    checked += 1
+    try:
+        d = load_json(claude_json)
+        if d.get("mcpServers", {}).get("engram", {}).get("command") == eg_bin:
+            ok("Claude Code ~/.claude.json")
+        else:
+            fail("Claude Code ~/.claude.json missing engram entry")
+    except Exception as e:
+        fail(f"Claude Code ~/.claude.json invalid JSON: {e}")
+
+for label, toml_path in [
+    ("Grok Build", os.path.expanduser("~/.grok/config.toml")),
+    ("OpenAI Codex", os.path.expanduser("~/.codex/config.toml")),
+]:
+    if os.path.exists(toml_path):
+        checked += 1
+        txt = open(toml_path, "r", encoding="utf-8").read()
+        if "[mcp_servers.engram]" in txt and eg_bin in txt:
+            ok(f"{label} {toml_path}")
+        else:
+            fail(f"{label} {toml_path} missing [mcp_servers.engram]")
+
+if failures:
+    print(f"\nVerification failed ({len(failures)} error(s)) across {checked} configured agent(s).", file=sys.stderr)
+    sys.exit(1)
+print(f"All verification checks passed ({checked} agent(s) checked).")
+VERIFY_EOF
 
 # 4. Local Workspace Index
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
