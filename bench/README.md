@@ -49,7 +49,7 @@ Each corpus is a separate `eg` root. The query record names its corpus:
 
 - The indexed call, import, inheritance, and test relations for a known corpus.
 - Pointer rendering for `callers`, `callees`, `context`, `path`, `impact`,
-  `imports`, `implementers`, `tests`, and `search`.
+  `imports`, and `search`.
 - Empty-result exit behavior for queries with no caller.
 
 ## What it does not check

@@ -91,36 +91,39 @@ pub fn context(
         ctx,
         id,
         &def,
-        header,
-        limit,
-        opts,
-        &callers,
-        callers_total,
-        &callees,
-        callees_total,
+        ContextRender {
+            header,
+            limit,
+            opts,
+            callers: Section {
+                items: &callers,
+                total: callers_total,
+            },
+            callees: Section {
+                items: &callees,
+                total: callees_total,
+            },
+        },
     )?;
     let mut lq = LineQuery::new(out, String::new(), shown);
     lq.truncated = shown < total;
     Ok(lq)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn format_context_lines(
-    ctx: &QueryCtx<'_>,
-    id: i64,
-    def: &DefRow,
+struct Section<'a> {
+    items: &'a [Pointer],
+    total: usize,
+}
+
+struct ContextRender<'a> {
     header: Option<String>,
     limit: usize,
     opts: ContextOpts,
-    callers: &[Pointer],
-    callers_total: usize,
-    callees: &[Pointer],
-    callees_total: usize,
-) -> Result<Vec<String>> {
-    let mut out = vec![CONTEXT_CAVEAT.to_string()];
-    if let Some(header) = header {
-        out.push(header);
-    }
+    callers: Section<'a>,
+    callees: Section<'a>,
+}
+
+fn format_def_line(def: &DefRow) -> String {
     let mut sig = if def.signature.is_empty() {
         String::new()
     } else {
@@ -130,15 +133,17 @@ fn format_context_lines(
         sig.push_str(&format!(" -> {}", sanitize(&def.return_type)));
     }
     let lines = (def.line_end - def.line + 1).max(1);
-    out.push(format!(
+    format!(
         "{}:{}-{} {} {} [{lines}L]{sig}",
         sanitize(&def.path),
         def.line,
         def.line_end,
         sanitize(&def.kind),
         sanitize(&def.qualname),
-    ));
+    )
+}
 
+fn append_memory_guards(root: &std::path::Path, def: &DefRow, out: &mut Vec<String>) {
     // Rust qualnames use '.', not '::' — the dot-rsplit works for every
     // language's dotted qualname; the old '::' split returned the whole name
     // for Rust and missed the method for memory-note guards.
@@ -148,7 +153,7 @@ fn format_context_lines(
         .map(|(_, s)| s.to_string())
         .unwrap_or_else(|| def.qualname.clone());
     let guards = crate::memory::find_guarding_notes_filtered(
-        ctx.root,
+        root,
         &[&def.path],
         &[&def.qualname, last_segment.as_str()],
         &["decision", "gotcha"],
@@ -169,30 +174,43 @@ fn format_context_lines(
         crate::memory::AMBIENT_MEMORY_CAP_BYTES,
     );
     out.extend(memory_lines);
+}
+
+fn append_section(label: &str, section: Section<'_>, out: &mut Vec<String>) {
+    out.push(format!(
+        "{label} (showing {} of {}):",
+        section.items.len(),
+        section.total
+    ));
+    out.extend(section.items.iter().map(|p| p.render()));
+}
+
+fn format_context_lines(
+    ctx: &QueryCtx<'_>,
+    id: i64,
+    def: &DefRow,
+    render: ContextRender<'_>,
+) -> Result<Vec<String>> {
+    let mut out = vec![CONTEXT_CAVEAT.to_string()];
+    if let Some(header) = render.header {
+        out.push(header);
+    }
+    out.push(format_def_line(def));
+    append_memory_guards(ctx.root, def, &mut out);
 
     if matches!(
         SymbolKind::parse(&def.kind),
         Some(SymbolKind::Class | SymbolKind::Trait | SymbolKind::Interface)
     ) {
-        append_type_details(ctx.conn, id, &def.qualname, limit, &mut out)?;
+        append_type_details(ctx.conn, id, &def.qualname, render.limit, &mut out)?;
     }
 
-    if opts.body {
-        out.extend(read_symbol_body(ctx.root, def, opts.max_lines));
+    if render.opts.body {
+        out.extend(read_symbol_body(ctx.root, def, render.opts.max_lines));
     }
 
-    out.push(format!(
-        "callers (showing {} of {}):",
-        callers.len(),
-        callers_total
-    ));
-    out.extend(callers.iter().map(|p| p.render()));
-    out.push(format!(
-        "callees (showing {} of {}):",
-        callees.len(),
-        callees_total
-    ));
-    out.extend(callees.iter().map(|p| p.render()));
+    append_section("callers", render.callers, &mut out);
+    append_section("callees", render.callees, &mut out);
     Ok(out)
 }
 

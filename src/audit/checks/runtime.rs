@@ -8,15 +8,15 @@ pub(super) fn memory_integrity(data: &AuditData) -> CheckResult {
         None if data.memory.stores_truncated => Status::Insufficient,
         None => Status::Pass,
     };
-    check(
-        "memory.integrity",
-        "correctness",
+    check(CheckSpec {
+        id: "memory.integrity",
+        dimension: "correctness",
         status,
-        Some(data.memory.stores_checked as f64),
-        "stores",
-        lower(0.0, Some(0.0), None),
-        "memory",
-        match data.memory.failure {
+        value: Some(data.memory.stores_checked as f64),
+        unit: "stores",
+        threshold: lower(0.0, Some(0.0), None),
+        action: "memory",
+        message: match data.memory.failure {
             Some(MemoryFailure::Corrupt) => "a memory store is corrupt or unreadable".into(),
             Some(MemoryFailure::Schema) => "a memory store has an incompatible schema".into(),
             Some(MemoryFailure::Symlink) => "a memory store is a symlink".into(),
@@ -25,7 +25,7 @@ pub(super) fn memory_integrity(data: &AuditData) -> CheckResult {
             Some(MemoryFailure::Unreadable) => "a memory store could not be opened".into(),
             None => format!("{} memory stores readable", data.memory.stores_checked),
         },
-    )
+    })
 }
 
 pub(super) fn ops_errors(data: &AuditData) -> CheckResult {
@@ -40,15 +40,15 @@ pub(super) fn ops_errors(data: &AuditData) -> CheckResult {
     } else {
         Status::Pass
     };
-    check(
-        "ops.errors",
-        "correctness",
+    check(CheckSpec {
+        id: "ops.errors",
+        dimension: "correctness",
         status,
-        Some(m.ops_critical as f64),
-        "calls",
-        lower(0.0, Some(0.0), None),
-        "usage",
-        if outage {
+        value: Some(m.ops_critical as f64),
+        unit: "calls",
+        threshold: lower(0.0, Some(0.0), None),
+        action: "usage",
+        message: if outage {
             format!("{} calls, none succeeded", m.entries)
         } else {
             format!(
@@ -56,54 +56,54 @@ pub(super) fn ops_errors(data: &AuditData) -> CheckResult {
                 m.ops_critical, m.lock_errors, m.mut_rejections
             )
         },
-    )
+    })
 }
 
 pub(super) fn malformed(data: &AuditData) -> CheckResult {
     let c = &data.coverage;
     if c.lines < 20 {
-        return check(
-            "telemetry.malformed",
-            "telemetry",
-            Status::Insufficient,
-            None,
-            "ratio",
-            lower(0.005, Some(0.02), None),
-            "inspect",
-            format!("only {} journal lines; need 20", c.lines),
-        );
+        return check(CheckSpec {
+            id: "telemetry.malformed",
+            dimension: "telemetry",
+            status: Status::Insufficient,
+            value: None,
+            unit: "ratio",
+            threshold: lower(0.005, Some(0.02), None),
+            action: "inspect",
+            message: format!("only {} journal lines; need 20", c.lines),
+        });
     }
     let rate = (c.malformed_lines + c.invalid_lines) as f64 / c.lines as f64;
     let threshold = lower(0.005, Some(0.02), None);
-    check(
-        "telemetry.malformed",
-        "telemetry",
-        threshold.evaluate(rate, None),
-        Some(rate),
-        "ratio",
+    check(CheckSpec {
+        id: "telemetry.malformed",
+        dimension: "telemetry",
+        status: threshold.evaluate(rate, None),
+        value: Some(rate),
+        unit: "ratio",
         threshold,
-        "inspect",
-        format!(
+        action: "inspect",
+        message: format!(
             "{} of {} journal lines are malformed or invalid",
             c.malformed_lines + c.invalid_lines,
             c.lines
         ),
-    )
+    })
 }
 
 pub(super) fn continuity(data: &AuditData) -> CheckResult {
     let c = &data.coverage;
     if c.window_entries + c.baseline_entries == 0 {
-        return check(
-            "telemetry.continuity",
-            "telemetry",
-            Status::Insufficient,
-            None,
-            "hours",
-            lower(96.0, Some(336.0), None),
-            "inspect",
-            "no journal entries in the selected windows".into(),
-        );
+        return check(CheckSpec {
+            id: "telemetry.continuity",
+            dimension: "telemetry",
+            status: Status::Insufficient,
+            value: None,
+            unit: "hours",
+            threshold: lower(96.0, Some(336.0), None),
+            action: "inspect",
+            message: "no journal entries in the selected windows".into(),
+        });
     }
     let age_h = c
         .newest_ts
@@ -124,16 +124,16 @@ pub(super) fn continuity(data: &AuditData) -> CheckResult {
     } else {
         Status::Pass
     };
-    check(
-        "telemetry.continuity",
-        "telemetry",
+    check(CheckSpec {
+        id: "telemetry.continuity",
+        dimension: "telemetry",
         status,
-        Some(age_h),
-        "hours",
-        lower(96.0, Some(336.0), None),
-        "inspect",
-        format!("newest journal entry is {:.0}h old", age_h),
-    )
+        value: Some(age_h),
+        unit: "hours",
+        threshold: lower(96.0, Some(336.0), None),
+        action: "inspect",
+        message: format!("newest journal entry is {:.0}h old", age_h),
+    })
 }
 
 pub(super) fn performance(data: &AuditData) -> CheckResult {
@@ -184,16 +184,16 @@ pub(super) fn performance(data: &AuditData) -> CheckResult {
         }
     }
     if evaluated == 0 {
-        return check(
-            "performance.p95",
-            "performance",
-            Status::Insufficient,
-            None,
-            "ms",
-            lower(50.0, Some(150.0), Some(2.0)),
-            "inspect",
-            "no tool has the 20-call minimum for p95".into(),
-        );
+        return check(CheckSpec {
+            id: "performance.p95",
+            dimension: "performance",
+            status: Status::Insufficient,
+            value: None,
+            unit: "ms",
+            threshold: lower(50.0, Some(150.0), Some(2.0)),
+            action: "inspect",
+            message: "no tool has the 20-call minimum for p95".into(),
+        });
     }
     let (worst_tool, worst_p95) = if worst == Status::Pass {
         (max_tool, max_p95)
@@ -203,16 +203,16 @@ pub(super) fn performance(data: &AuditData) -> CheckResult {
     // The evaluated tool's own budget, not a global constant: navigation
     // latency and query latency have different SLOs.
     let (warn, critical) = budget(&worst_tool).unwrap_or((50.0, 150.0));
-    let mut c = check(
-        "performance.p95",
-        "performance",
-        worst,
-        Some(worst_p95),
-        "ms",
-        lower(warn, Some(critical), Some(2.0)),
-        "usage",
-        format!("highest p95 is {:.1} ms for {}", worst_p95, worst_tool),
-    );
+    let mut c = check(CheckSpec {
+        id: "performance.p95",
+        dimension: "performance",
+        status: worst,
+        value: Some(worst_p95),
+        unit: "ms",
+        threshold: lower(warn, Some(critical), Some(2.0)),
+        action: "usage",
+        message: format!("highest p95 is {:.1} ms for {}", worst_p95, worst_tool),
+    });
     c.baseline = data
         .baseline_metrics
         .tools

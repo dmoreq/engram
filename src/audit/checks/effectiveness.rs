@@ -6,28 +6,28 @@ pub(super) fn memory_refs(data: &AuditData) -> CheckResult {
     let m = &data.memory;
     let checkable = m.broken + m.modified + m.valid;
     if checkable == 0 {
-        return check(
-            "memory.refs",
-            "memory",
-            Status::Skipped,
-            None,
-            "ratio",
-            lower(0.05, Some(0.20), Some(1.5)),
-            "memory",
-            "no checkable memory refs in the selected stores".into(),
-        );
+        return check(CheckSpec {
+            id: "memory.refs",
+            dimension: "memory",
+            status: Status::Skipped,
+            value: None,
+            unit: "ratio",
+            threshold: lower(0.05, Some(0.20), Some(1.5)),
+            action: "memory",
+            message: "no checkable memory refs in the selected stores".into(),
+        });
     }
     if checkable < 5 {
-        return check(
-            "memory.refs",
-            "memory",
-            Status::Insufficient,
-            Some(checkable as f64),
-            "refs",
-            lower(0.05, Some(0.20), Some(1.5)),
-            "memory",
-            format!("only {checkable} checkable refs; need 5"),
-        );
+        return check(CheckSpec {
+            id: "memory.refs",
+            dimension: "memory",
+            status: Status::Insufficient,
+            value: Some(checkable as f64),
+            unit: "refs",
+            threshold: lower(0.05, Some(0.20), Some(1.5)),
+            action: "memory",
+            message: format!("only {checkable} checkable refs; need 5"),
+        });
     }
     let broken = m.broken as f64 / checkable as f64;
     let modified = m.modified as f64 / checkable as f64;
@@ -38,15 +38,15 @@ pub(super) fn memory_refs(data: &AuditData) -> CheckResult {
     } else {
         Status::Pass
     };
-    check(
-        "memory.refs",
-        "memory",
+    check(CheckSpec {
+        id: "memory.refs",
+        dimension: "memory",
         status,
-        Some(broken),
-        "ratio",
-        lower(0.05, Some(0.20), Some(1.5)),
-        "memory",
-        format!(
+        value: Some(broken),
+        unit: "ratio",
+        threshold: lower(0.05, Some(0.20), Some(1.5)),
+        action: "memory",
+        message: format!(
             "{} broken and {} modified of {} checkable refs{}",
             m.broken,
             m.modified,
@@ -57,22 +57,22 @@ pub(super) fn memory_refs(data: &AuditData) -> CheckResult {
                 ""
             }
         ),
-    )
+    })
 }
 
 pub(super) fn adoption_navigation(data: &AuditData) -> CheckResult {
     let m = &data.window_metrics;
     if m.successes < 20 {
-        return check(
-            "adoption.navigation",
-            "effectiveness",
-            Status::Insufficient,
-            None,
-            "ratio",
-            higher(0.10, Some(0.5)),
-            "usage",
-            format!("only {} successful calls; need 20", m.successes),
-        );
+        return check(CheckSpec {
+            id: "adoption.navigation",
+            dimension: "effectiveness",
+            status: Status::Insufficient,
+            value: None,
+            unit: "ratio",
+            threshold: higher(0.10, Some(0.5)),
+            action: "usage",
+            message: format!("only {} successful calls; need 20", m.successes),
+        });
     }
     let value = m.nav_successes as f64 / m.successes as f64;
     let base = data.baseline_metrics.successes > 0 && data.baseline.sufficient;
@@ -81,16 +81,16 @@ pub(super) fn adoption_navigation(data: &AuditData) -> CheckResult {
     });
     let baseline = baseline_of(value, b.map(|v| (v, true)));
     let threshold = higher(0.10, Some(0.5));
-    let mut c = check(
-        "adoption.navigation",
-        "effectiveness",
-        threshold.evaluate(value, baseline.as_ref()),
-        Some(value),
-        "ratio",
+    let mut c = check(CheckSpec {
+        id: "adoption.navigation",
+        dimension: "effectiveness",
+        status: threshold.evaluate(value, baseline.as_ref()),
+        value: Some(value),
+        unit: "ratio",
         threshold,
-        "usage",
-        format!("navigation share is {}", pct(value)),
-    );
+        action: "usage",
+        message: format!("navigation share is {}", pct(value)),
+    });
     c.baseline = baseline;
     c
 }
@@ -98,16 +98,16 @@ pub(super) fn adoption_navigation(data: &AuditData) -> CheckResult {
 pub(super) fn pillars(data: &AuditData) -> CheckResult {
     let m = &data.recent7;
     if m.entries < 20 {
-        return check(
-            "adoption.pillars",
-            "effectiveness",
-            Status::Insufficient,
-            None,
-            "count",
-            higher(3.0, None),
-            "usage",
-            format!("only {} calls in 7 days; need 20", m.entries),
-        );
+        return check(CheckSpec {
+            id: "adoption.pillars",
+            dimension: "effectiveness",
+            status: Status::Insufficient,
+            value: None,
+            unit: "count",
+            threshold: higher(3.0, None),
+            action: "usage",
+            message: format!("only {} calls in 7 days; need 20", m.entries),
+        });
     }
     let graph = m.nav_successes > 0;
     let prewrite = m.prewrite_successes > 0;
@@ -127,20 +127,20 @@ pub(super) fn pillars(data: &AuditData) -> CheckResult {
     .flatten()
     .collect::<Vec<_>>()
     .join(",");
-    check(
-        "adoption.pillars",
-        "effectiveness",
+    check(CheckSpec {
+        id: "adoption.pillars",
+        dimension: "effectiveness",
         status,
-        Some(present as f64),
-        "pillars",
-        higher(3.0, None),
-        "usage",
-        if present == 3 {
+        value: Some(present as f64),
+        unit: "pillars",
+        threshold: higher(3.0, None),
+        action: "usage",
+        message: if present == 3 {
             "all three pillars used in the last 7 days".into()
         } else {
             format!("missing pillar(s): {missing}")
         },
-    )
+    })
 }
 
 pub(super) fn empty_results(data: &AuditData) -> CheckResult {
@@ -192,32 +192,32 @@ pub(super) fn empty_results(data: &AuditData) -> CheckResult {
         }
     }
     if max_family.is_empty() {
-        return check(
-            "quality.empty_results",
-            "effectiveness",
-            Status::Insufficient,
-            None,
-            "ratio",
-            lower(0.40, None, Some(1.5)),
-            "usage",
-            "no family has 10 successful calls".into(),
-        );
+        return check(CheckSpec {
+            id: "quality.empty_results",
+            dimension: "effectiveness",
+            status: Status::Insufficient,
+            value: None,
+            unit: "ratio",
+            threshold: lower(0.40, None, Some(1.5)),
+            action: "usage",
+            message: "no family has 10 successful calls".into(),
+        });
     }
     let (value, family) = if worst == Status::Pass {
         (max_value, max_family)
     } else {
         (worst_value, worst_family)
     };
-    let mut c = check(
-        "quality.empty_results",
-        "effectiveness",
-        worst,
-        Some(value),
-        "ratio",
-        lower(0.40, None, Some(1.5)),
-        "usage",
-        format!("{} empty-result share is {}", family, pct(value)),
-    );
+    let mut c = check(CheckSpec {
+        id: "quality.empty_results",
+        dimension: "effectiveness",
+        status: worst,
+        value: Some(value),
+        unit: "ratio",
+        threshold: lower(0.40, None, Some(1.5)),
+        action: "usage",
+        message: format!("{} empty-result share is {}", family, pct(value)),
+    });
     c.baseline = None;
     c
 }
@@ -225,16 +225,16 @@ pub(super) fn empty_results(data: &AuditData) -> CheckResult {
 pub(super) fn memory_reads(data: &AuditData) -> CheckResult {
     let active = data.recent7.active_days.len();
     if active < 3 {
-        return check(
-            "memory.reads",
-            "effectiveness",
-            Status::Insufficient,
-            None,
-            "per_day",
-            higher(0.5, Some(0.5)),
-            "memory",
-            format!("only {active} active days in 7 days; need 3"),
-        );
+        return check(CheckSpec {
+            id: "memory.reads",
+            dimension: "effectiveness",
+            status: Status::Insufficient,
+            value: None,
+            unit: "per_day",
+            threshold: higher(0.5, Some(0.5)),
+            action: "memory",
+            message: format!("only {active} active days in 7 days; need 3"),
+        });
     }
     let value = data.recent7.mem_reads as f64 / active as f64;
     let base = data.baseline.successful_calls.gt(&0).then(|| {
@@ -247,16 +247,16 @@ pub(super) fn memory_reads(data: &AuditData) -> CheckResult {
     if data.recent7.mem_writes > 0 && data.recent7.mem_reads == 0 {
         status = Status::Warn;
     }
-    let mut c = check(
-        "memory.reads",
-        "effectiveness",
+    let mut c = check(CheckSpec {
+        id: "memory.reads",
+        dimension: "effectiveness",
         status,
-        Some(value),
-        "per_day",
+        value: Some(value),
+        unit: "per_day",
         threshold,
-        "memory",
-        format!("{:.2} memory reads per active day", value),
-    );
+        action: "memory",
+        message: format!("{:.2} memory reads per active day", value),
+    });
     c.baseline = baseline;
     c
 }
@@ -264,16 +264,16 @@ pub(super) fn memory_reads(data: &AuditData) -> CheckResult {
 pub(super) fn reuse_activity(data: &AuditData) -> CheckResult {
     let active = data.recent7.active_days.len();
     if active < 3 {
-        return check(
-            "reuse.activity",
-            "effectiveness",
-            Status::Insufficient,
-            None,
-            "per_day",
-            higher(0.2, Some(0.5)),
-            "inspect",
-            format!("only {active} active days in 7 days; need 3"),
-        );
+        return check(CheckSpec {
+            id: "reuse.activity",
+            dimension: "effectiveness",
+            status: Status::Insufficient,
+            value: None,
+            unit: "per_day",
+            threshold: higher(0.2, Some(0.5)),
+            action: "inspect",
+            message: format!("only {active} active days in 7 days; need 3"),
+        });
     }
     let reuse = data
         .recent7
@@ -293,16 +293,16 @@ pub(super) fn reuse_activity(data: &AuditData) -> CheckResult {
     if data.recent7.nav_successes >= 50 && reuse == 0 {
         status = Status::Warn;
     }
-    let mut c = check(
-        "reuse.activity",
-        "effectiveness",
+    let mut c = check(CheckSpec {
+        id: "reuse.activity",
+        dimension: "effectiveness",
         status,
-        Some(value),
-        "per_day",
+        value: Some(value),
+        unit: "per_day",
         threshold,
-        "inspect",
-        format!("{:.2} reuse calls per active day", value),
-    );
+        action: "inspect",
+        message: format!("{:.2} reuse calls per active day", value),
+    });
     c.baseline = baseline;
     c
 }
@@ -310,19 +310,19 @@ pub(super) fn reuse_activity(data: &AuditData) -> CheckResult {
 pub(super) fn savings_per_call(data: &AuditData) -> CheckResult {
     let m = &data.window_metrics;
     if m.priced_successes < 20 {
-        return check(
-            "savings.per_call",
-            "effectiveness",
-            Status::Insufficient,
-            None,
-            "tokens",
-            higher(1000.0, Some(0.5)),
-            "usage",
-            format!(
+        return check(CheckSpec {
+            id: "savings.per_call",
+            dimension: "effectiveness",
+            status: Status::Insufficient,
+            value: None,
+            unit: "tokens",
+            threshold: higher(1000.0, Some(0.5)),
+            action: "usage",
+            message: format!(
                 "only {} priced successful calls; need 20",
                 m.priced_successes
             ),
-        );
+        });
     }
     let value = m.savings as f64 / m.priced_successes as f64;
     // A baseline under 20 priced calls is noise; comparing against it makes
@@ -332,16 +332,16 @@ pub(super) fn savings_per_call(data: &AuditData) -> CheckResult {
     });
     let baseline = baseline_of(value, base.map(|v| (v, data.baseline.sufficient)));
     let threshold = higher(1000.0, Some(0.5));
-    let mut c = check(
-        "savings.per_call",
-        "effectiveness",
-        threshold.evaluate(value, baseline.as_ref()),
-        Some(value),
-        "tokens",
+    let mut c = check(CheckSpec {
+        id: "savings.per_call",
+        dimension: "effectiveness",
+        status: threshold.evaluate(value, baseline.as_ref()),
+        value: Some(value),
+        unit: "tokens",
         threshold,
-        "usage",
-        format!("estimated savings per priced call is {:.0} tokens", value),
-    );
+        action: "usage",
+        message: format!("estimated savings per priced call is {:.0} tokens", value),
+    });
     c.baseline = baseline;
     c
 }

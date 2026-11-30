@@ -187,7 +187,18 @@ fn fixed_point(
             }
             return Ok(false);
         }
-        let Some(batch) = next_batch(prep, fe, old, plan, &rels, pending, healed)? else {
+        let Some(batch) = next_batch(
+            &mut BatchCtx {
+                prep,
+                fe,
+                old,
+                plan,
+                rels: &rels,
+            },
+            pending,
+            healed,
+        )?
+        else {
             return Ok(true);
         };
         if absorb_rels(prep, fe, batch)? == 0 {
@@ -198,20 +209,30 @@ fn fixed_point(
     }
 }
 
+struct BatchCtx<'a> {
+    prep: &'a mut BuildPrep,
+    fe: &'a mut FreshExtract,
+    old: &'a rusqlite::Connection,
+    plan: &'a mut DeltaPlan,
+    rels: &'a [String],
+}
+
 /// Build one round's absorption batch. `Ok(None)` means the propagation budget
 /// is exhausted: the caller reruns the whole build. Healing-only rounds absorb
 /// without an evaluation round — an unchanged file cannot change its own
 /// interface, and its absorbed files are evaluated by the next round.
-#[allow(clippy::too_many_arguments)]
 fn next_batch(
-    prep: &mut BuildPrep,
-    fe: &mut FreshExtract,
-    old: &rusqlite::Connection,
-    plan: &mut DeltaPlan,
-    rels: &[String],
+    bctx: &mut BatchCtx<'_>,
     pending: Vec<String>,
     healed: HashSet<String>,
 ) -> Result<Option<HashSet<String>>> {
+    let BatchCtx {
+        prep,
+        fe,
+        old,
+        plan,
+        rels,
+    } = bctx;
     let mut batch = healed;
     if pending.is_empty() {
         return Ok(Some(batch));

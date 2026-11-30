@@ -264,6 +264,48 @@ fn try_ts_module_import(
     true
 }
 
+fn bind_require_object_pattern(
+    lhs: Node<'_>,
+    module: &str,
+    line: usize,
+    src: &[u8],
+    fx: &mut FileExtraction,
+    scope: &str,
+) {
+    let mut cur = lhs.walk();
+    for child in lhs.children(&mut cur) {
+        let (orig, bound) = match child.kind() {
+            "shorthand_property_identifier_pattern" => {
+                let name = text(child, src);
+                (name.clone(), name)
+            }
+            "pair_pattern" => {
+                let (Some(k), Some(v)) = (
+                    child.child_by_field_name("key"),
+                    child.child_by_field_name("value"),
+                ) else {
+                    continue;
+                };
+                if v.kind() != "identifier" {
+                    continue;
+                }
+                (text(k, src), text(v, src))
+            }
+            _ => continue,
+        };
+        fx.bindings.aliases.push((
+            scope.to_string(),
+            bound,
+            ImportTarget::Symbol {
+                module: module.to_string(),
+                name: orig.clone(),
+            },
+        ));
+        fx.import_edges
+            .push(ImportEdgeCandidate::symbol(line, module.to_string(), orig));
+    }
+}
+
 fn bind_commonjs_require(
     call_node: Node<'_>,
     module: &str,
@@ -295,40 +337,7 @@ fn bind_commonjs_require(
                 },
             ));
         }
-        "object_pattern" => {
-            let mut cur = lhs.walk();
-            for child in lhs.children(&mut cur) {
-                let (orig, bound) = match child.kind() {
-                    "shorthand_property_identifier_pattern" => {
-                        let name = text(child, src);
-                        (name.clone(), name)
-                    }
-                    "pair_pattern" => {
-                        let (Some(k), Some(v)) = (
-                            child.child_by_field_name("key"),
-                            child.child_by_field_name("value"),
-                        ) else {
-                            continue;
-                        };
-                        if v.kind() != "identifier" {
-                            continue;
-                        }
-                        (text(k, src), text(v, src))
-                    }
-                    _ => continue,
-                };
-                fx.bindings.aliases.push((
-                    scope.to_string(),
-                    bound,
-                    ImportTarget::Symbol {
-                        module: module.to_string(),
-                        name: orig.clone(),
-                    },
-                ));
-                fx.import_edges
-                    .push(ImportEdgeCandidate::symbol(line, module.to_string(), orig));
-            }
-        }
+        "object_pattern" => bind_require_object_pattern(lhs, module, line, src, fx, scope),
         _ => {}
     }
 }

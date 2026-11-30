@@ -4,16 +4,16 @@ use super::*;
 
 pub(super) fn index_integrity(data: &AuditData) -> CheckResult {
     if data.repos.is_empty() {
-        return check(
-            "index.integrity",
-            "correctness",
-            Status::Skipped,
-            None,
-            "count",
-            lower(0.0, None, None),
-            "doctor",
-            "no repository index is in scope".into(),
-        );
+        return check(CheckSpec {
+            id: "index.integrity",
+            dimension: "correctness",
+            status: Status::Skipped,
+            value: None,
+            unit: "count",
+            threshold: lower(0.0, None, None),
+            action: "doctor",
+            message: "no repository index is in scope".into(),
+        });
     }
     let mut worst = Status::Pass;
     let mut alias = None;
@@ -71,16 +71,16 @@ pub(super) fn index_integrity(data: &AuditData) -> CheckResult {
     } else {
         format!("all {} checked indexes are readable", data.repos.len())
     };
-    let mut c = check(
-        "index.integrity",
-        "correctness",
-        worst,
-        Some(failures),
-        "repos",
-        lower(0.0, Some(0.0), None),
-        "doctor",
+    let mut c = check(CheckSpec {
+        id: "index.integrity",
+        dimension: "correctness",
+        status: worst,
+        value: Some(failures),
+        unit: "repos",
+        threshold: lower(0.0, Some(0.0), None),
+        action: "doctor",
         message,
-    );
+    });
     c.repo_alias = alias;
     c
 }
@@ -122,32 +122,32 @@ pub(super) fn parse_errors(data: &AuditData) -> CheckResult {
         }
     }
     if eligible == 0 {
-        return check(
-            "index.parse_errors",
-            "freshness",
-            Status::Skipped,
-            None,
-            "ratio",
-            lower(0.05, Some(0.10), None),
-            "doctor",
-            "no index has the 20-file minimum for parse-rate evaluation".into(),
-        );
+        return check(CheckSpec {
+            id: "index.parse_errors",
+            dimension: "freshness",
+            status: Status::Skipped,
+            value: None,
+            unit: "ratio",
+            threshold: lower(0.05, Some(0.10), None),
+            action: "doctor",
+            message: "no index has the 20-file minimum for parse-rate evaluation".into(),
+        });
     }
     let (value, alias) = if worst == Status::Pass {
         (max_value, max_alias)
     } else {
         (worst_value, worst_alias)
     };
-    let mut c = check(
-        "index.parse_errors",
-        "freshness",
-        worst,
-        Some(value),
-        "ratio",
-        lower(0.05, Some(0.10), None),
-        "doctor",
-        format!("worst parse-error rate is {}", pct(value)),
-    );
+    let mut c = check(CheckSpec {
+        id: "index.parse_errors",
+        dimension: "freshness",
+        status: worst,
+        value: Some(value),
+        unit: "ratio",
+        threshold: lower(0.05, Some(0.10), None),
+        action: "doctor",
+        message: format!("worst parse-error rate is {}", pct(value)),
+    });
     c.repo_alias = alias;
     c
 }
@@ -191,44 +191,44 @@ pub(super) fn staleness(data: &AuditData) -> CheckResult {
         }
     }
     if moving && worst == Status::Pass {
-        return check(
-            "index.staleness",
-            "freshness",
-            Status::Insufficient,
-            Some(max_value),
-            "ratio",
-            lower(0.10, Some(0.25), None),
-            "doctor",
-            "an index is building or too large to scan safely".into(),
-        );
+        return check(CheckSpec {
+            id: "index.staleness",
+            dimension: "freshness",
+            status: Status::Insufficient,
+            value: Some(max_value),
+            unit: "ratio",
+            threshold: lower(0.10, Some(0.25), None),
+            action: "doctor",
+            message: "an index is building or too large to scan safely".into(),
+        });
     }
     if eligible == 0 {
-        return check(
-            "index.staleness",
-            "freshness",
-            Status::Skipped,
-            None,
-            "ratio",
-            lower(0.10, Some(0.25), None),
-            "doctor",
-            "no index has the 20-file minimum for staleness evaluation".into(),
-        );
+        return check(CheckSpec {
+            id: "index.staleness",
+            dimension: "freshness",
+            status: Status::Skipped,
+            value: None,
+            unit: "ratio",
+            threshold: lower(0.10, Some(0.25), None),
+            action: "doctor",
+            message: "no index has the 20-file minimum for staleness evaluation".into(),
+        });
     }
     let (value, alias) = if worst == Status::Pass {
         (max_value, max_alias)
     } else {
         (worst_value, worst_alias)
     };
-    let mut c = check(
-        "index.staleness",
-        "freshness",
-        worst,
-        Some(value),
-        "ratio",
-        lower(0.10, Some(0.25), None),
-        "doctor",
-        format!("worst stale ratio is {}", pct(value)),
-    );
+    let mut c = check(CheckSpec {
+        id: "index.staleness",
+        dimension: "freshness",
+        status: worst,
+        value: Some(value),
+        unit: "ratio",
+        threshold: lower(0.10, Some(0.25), None),
+        action: "doctor",
+        message: format!("worst stale ratio is {}", pct(value)),
+    });
     c.repo_alias = alias;
     c
 }

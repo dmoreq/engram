@@ -84,7 +84,6 @@ pub(crate) fn column_present(
 /// parse-gate decisions read their columns by name.
 pub struct FileStat {
     /// Previous `files.id`; the stable-ID matcher preserves it across edits.
-    #[allow(dead_code)]
     pub id: i64,
     pub mtime: i64,
     pub size: i64,
@@ -328,6 +327,18 @@ impl RefFailureKind {
             Self::ExternalAbsPath => "external_abs_path",
             Self::MissingSymbol => "missing_symbol",
             Self::SymlinkOrEscape => "symlink_or_escape",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "missing_code_path" => Some(Self::MissingCodePath),
+            "missing_doc_or_report" => Some(Self::MissingDocOrReport),
+            "ephemeral_tmp_path" => Some(Self::EphemeralTmpPath),
+            "external_abs_path" => Some(Self::ExternalAbsPath),
+            "missing_symbol" => Some(Self::MissingSymbol),
+            "symlink_or_escape" => Some(Self::SymlinkOrEscape),
+            _ => None,
         }
     }
 }

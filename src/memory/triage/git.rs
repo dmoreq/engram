@@ -3,13 +3,14 @@
 //! disabling global/system git configs and hooks, and sanitizing all output.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
 use std::path::{Component, Path};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::{CommitContext, GitStats, TriageItem, TriageReason};
 use crate::query::sanitize;
+
+mod runner;
+use runner::{run_git_bounded, GitRunOutcome};
 
 #[derive(Debug, Clone, Copy)]
 pub struct GitBudget {
@@ -28,98 +29,6 @@ impl Default for GitBudget {
             total_budget_ms: 1500,
             max_stdout_bytes: 65_536,
             max_siblings: 5,
-        }
-    }
-}
-
-enum GitRunOutcome {
-    Ok(Vec<u8>),
-    TimedOut,
-    Failed,
-}
-
-#[cfg(unix)]
-fn set_process_group(cmd: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    cmd.process_group(0);
-}
-
-#[cfg(not(unix))]
-fn set_process_group(_cmd: &mut Command) {}
-
-#[cfg(unix)]
-fn kill_group(child: &mut std::process::Child) {
-    let pid = child.id().to_string();
-    let _ = Command::new("kill")
-        .args(["-9", &format!("-{pid}")])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let _ = child.kill();
-}
-
-#[cfg(not(unix))]
-fn kill_group(child: &mut std::process::Child) {
-    let _ = child.kill();
-}
-
-fn run_git_bounded(root: &Path, args: &[&str], timeout_ms: u64, max_bytes: usize) -> GitRunOutcome {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(root)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    for (k, _) in std::env::vars_os() {
-        if k.to_string_lossy().starts_with("GIT_") {
-            cmd.env_remove(&k);
-        }
-    }
-    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    set_process_group(&mut cmd);
-
-    let Ok(mut child) = cmd.spawn() else {
-        return GitRunOutcome::Failed;
-    };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.wait();
-        return GitRunOutcome::Failed;
-    };
-
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.take(max_bytes as u64 + 1).read_to_end(&mut buf);
-        buf
-    });
-
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let buf = reader.join().unwrap_or_default();
-                if !status.success() || buf.len() > max_bytes {
-                    return GitRunOutcome::Failed;
-                }
-                return GitRunOutcome::Ok(buf);
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    kill_group(&mut child);
-                    let _ = child.wait();
-                    let _ = reader.join();
-                    return GitRunOutcome::TimedOut;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(_) => {
-                kill_group(&mut child);
-                let _ = child.wait();
-                let _ = reader.join();
-                return GitRunOutcome::Failed;
-            }
         }
     }
 }
@@ -273,18 +182,26 @@ fn probe_deleted_or_renamed(
     let sha_full = String::from_utf8_lossy(parts[0]).trim().to_string();
     let sha: String = sha_full.chars().take(7).collect();
     let subject = sanitize_subject(parts[1]);
-    probe_commit_changes(root, &sha_full, &sha, &subject, path, budget, stats)
+    let info = CommitInfo {
+        full: &sha_full,
+        short: &sha,
+        subject: &subject,
+    };
+    probe_commit_changes(root, info, path, budget, stats)
 }
 
-fn probe_commit_changes(
+struct CommitInfo<'a> {
+    full: &'a str,
+    short: &'a str,
+    subject: &'a str,
+}
+
+fn run_git_show_changes(
     root: &Path,
     sha_full: &str,
-    sha_short: &str,
-    subject: &str,
-    deleted_path: &str,
     budget: GitBudget,
     stats: &mut GitStats,
-) -> Option<PathLineage> {
+) -> Option<Vec<u8>> {
     let out = run_git_bounded(
         root,
         &[
@@ -307,18 +224,35 @@ fn probe_commit_changes(
         budget.per_cmd_timeout_ms,
         budget.max_stdout_bytes,
     );
-    let bytes = match out {
-        GitRunOutcome::Ok(b) => b,
+    match out {
+        GitRunOutcome::Ok(b) => Some(b),
         GitRunOutcome::TimedOut => {
             stats.timeouts += 1;
             stats.degraded = true;
-            return None;
+            None
         }
         GitRunOutcome::Failed => {
             stats.failed += 1;
-            return None;
+            None
         }
-    };
+    }
+}
+
+fn is_sibling_in_dir(root: &Path, path: &str, parent_dir: &str) -> bool {
+    is_safe_git_path(path)
+        && root.join(path).exists()
+        && Path::new(path)
+            .parent()
+            .is_some_and(|d| d.to_string_lossy() == parent_dir)
+}
+
+fn parse_commit_changes(
+    root: &Path,
+    info: CommitInfo<'_>,
+    deleted_path: &str,
+    bytes: &[u8],
+    budget: GitBudget,
+) -> PathLineage {
     let parent_dir = Path::new(deleted_path)
         .parent()
         .map(|p| p.to_string_lossy().into_owned())
@@ -332,18 +266,13 @@ fn probe_commit_changes(
             let old_p = sanitize_path(parts[i + 1]);
             let new_p = sanitize_path(parts[i + 2]);
             if old_p == deleted_path && is_safe_git_path(&new_p) && root.join(&new_p).exists() {
-                return Some(PathLineage::Renamed {
-                    sha: sha_short.to_string(),
-                    subject: subject.to_string(),
+                return PathLineage::Renamed {
+                    sha: info.short.to_string(),
+                    subject: info.subject.to_string(),
                     target: new_p,
-                });
+                };
             }
-            if is_safe_git_path(&new_p)
-                && root.join(&new_p).exists()
-                && Path::new(&new_p)
-                    .parent()
-                    .is_some_and(|d| d.to_string_lossy() == parent_dir)
-            {
+            if is_sibling_in_dir(root, &new_p, &parent_dir) {
                 same_dir.push(new_p);
             }
             i += 3;
@@ -351,12 +280,7 @@ fn probe_commit_changes(
         }
         if st == "A" && i + 1 < parts.len() {
             let p = sanitize_path(parts[i + 1]);
-            if is_safe_git_path(&p)
-                && root.join(&p).exists()
-                && Path::new(&p)
-                    .parent()
-                    .is_some_and(|d| d.to_string_lossy() == parent_dir)
-            {
+            if is_sibling_in_dir(root, &p, &parent_dir) {
                 same_dir.push(p);
             }
             i += 2;
@@ -368,14 +292,143 @@ fn probe_commit_changes(
     same_dir.dedup();
     same_dir.truncate(budget.max_siblings);
     if same_dir.is_empty() {
-        Some(PathLineage::DeletedNoSiblings)
+        PathLineage::DeletedNoSiblings
     } else {
-        Some(PathLineage::Split {
-            sha: sha_short.to_string(),
-            subject: subject.to_string(),
+        PathLineage::Split {
+            sha: info.short.to_string(),
+            subject: info.subject.to_string(),
             siblings: same_dir,
-        })
+        }
     }
+}
+
+fn probe_commit_changes(
+    root: &Path,
+    info: CommitInfo<'_>,
+    deleted_path: &str,
+    budget: GitBudget,
+    stats: &mut GitStats,
+) -> Option<PathLineage> {
+    let bytes = run_git_show_changes(root, info.full, budget, stats)?;
+    Some(parse_commit_changes(
+        root,
+        info,
+        deleted_path,
+        &bytes,
+        budget,
+    ))
+}
+
+fn collect_unique_missing_paths(items: &[TriageItem]) -> Vec<String> {
+    let mut unique_paths = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for item in items {
+        for br in &item.broken_refs {
+            if !matches!(
+                br.failure_kind,
+                "missing_code_path" | "missing_doc_or_report"
+            ) {
+                continue;
+            }
+            let clean = crate::db::split_line_suffix(&br.token).to_string();
+            if is_safe_git_path(&clean) && seen.insert(clean.clone()) {
+                unique_paths.push(clean);
+            }
+        }
+    }
+    unique_paths
+}
+
+fn probe_lineage_cache(
+    repo: &Path,
+    paths: Vec<String>,
+    wt_renames: &HashMap<String, String>,
+    budget: GitBudget,
+    start: Instant,
+    stats: &mut GitStats,
+) -> BTreeMap<String, Option<PathLineage>> {
+    let mut cache = BTreeMap::new();
+    for p in paths {
+        if wt_renames.contains_key(&p) {
+            continue;
+        }
+        if cache.len() >= budget.max_refs
+            || start.elapsed() >= Duration::from_millis(budget.total_budget_ms)
+        {
+            stats.capped += 1;
+            continue;
+        }
+        let lin = probe_deleted_or_renamed(repo, &p, budget, stats);
+        cache.insert(p, lin);
+    }
+    cache
+}
+
+fn lineage_candidate(lin: &PathLineage) -> Option<(u8, TriageReason, CommitContext)> {
+    match lin {
+        PathLineage::Renamed {
+            sha,
+            subject,
+            target,
+        } => Some((
+            2,
+            TriageReason::Renamed1To1,
+            CommitContext {
+                sha: sha.clone(),
+                subject: subject.clone(),
+                sibling_files: vec![target.clone()],
+            },
+        )),
+        PathLineage::Split {
+            sha,
+            subject,
+            siblings,
+        } => Some((
+            1,
+            TriageReason::FileSplitSameCommit,
+            CommitContext {
+                sha: sha.clone(),
+                subject: subject.clone(),
+                sibling_files: siblings.clone(),
+            },
+        )),
+        PathLineage::DeletedNoSiblings => None,
+    }
+}
+
+fn update_best(
+    best: &mut Option<(u8, TriageReason, CommitContext)>,
+    cand: (u8, TriageReason, CommitContext),
+) {
+    if best.as_ref().is_none_or(|b| cand.0 > b.0) {
+        *best = Some(cand);
+    }
+}
+
+fn best_git_match(
+    item: &TriageItem,
+    wt_renames: &HashMap<String, String>,
+    cache: &BTreeMap<String, Option<PathLineage>>,
+) -> Option<(u8, TriageReason, CommitContext)> {
+    let mut best: Option<(u8, TriageReason, CommitContext)> = None;
+    for br in &item.broken_refs {
+        let clean = crate::db::split_line_suffix(&br.token);
+        if let Some(target) = wt_renames.get(clean) {
+            let ctx = CommitContext {
+                sha: "working-tree".into(),
+                subject: "uncommitted rename".into(),
+                sibling_files: vec![target.clone()],
+            };
+            return Some((3, TriageReason::UncommittedMove, ctx));
+        }
+        let Some(Some(lin)) = cache.get(clean) else {
+            continue;
+        };
+        if let Some(cand) = lineage_candidate(lin) {
+            update_best(&mut best, cand);
+        }
+    }
+    best
 }
 
 pub fn enrich_with_git(
@@ -396,94 +449,11 @@ pub fn enrich_with_git(
     }
     let start = Instant::now();
     let wt_renames = working_tree_renames(repo, budget, &mut stats);
-
-    let mut unique_paths: Vec<String> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for item in items.iter() {
-        for br in &item.broken_refs {
-            if matches!(
-                br.failure_kind,
-                "missing_code_path" | "missing_doc_or_report"
-            ) {
-                let clean = crate::db::split_line_suffix(&br.token).to_string();
-                if is_safe_git_path(&clean) && seen.insert(clean.clone()) {
-                    unique_paths.push(clean);
-                }
-            }
-        }
-    }
-
-    let mut cache: BTreeMap<String, Option<PathLineage>> = BTreeMap::new();
-    for p in unique_paths {
-        if wt_renames.contains_key(&p) {
-            continue;
-        }
-        if cache.len() >= budget.max_refs
-            || start.elapsed() >= Duration::from_millis(budget.total_budget_ms)
-        {
-            stats.capped += 1;
-            continue;
-        }
-        let lin = probe_deleted_or_renamed(repo, &p, budget, &mut stats);
-        cache.insert(p, lin);
-    }
+    let unique_paths = collect_unique_missing_paths(items);
+    let cache = probe_lineage_cache(repo, unique_paths, &wt_renames, budget, start, &mut stats);
 
     for item in items.iter_mut() {
-        let mut best: Option<(u8, TriageReason, CommitContext)> = None;
-        for br in &item.broken_refs {
-            let clean = crate::db::split_line_suffix(&br.token);
-            if let Some(target) = wt_renames.get(clean) {
-                let ctx = CommitContext {
-                    sha: "working-tree".into(),
-                    subject: "uncommitted rename".into(),
-                    sibling_files: vec![target.clone()],
-                };
-                best = Some((3, TriageReason::UncommittedMove, ctx));
-                break;
-            }
-            if let Some(Some(lin)) = cache.get(clean) {
-                match lin {
-                    PathLineage::Renamed {
-                        sha,
-                        subject,
-                        target,
-                    } => {
-                        let rank = 2;
-                        if best.as_ref().is_none_or(|b| rank > b.0) {
-                            best = Some((
-                                rank,
-                                TriageReason::Renamed1To1,
-                                CommitContext {
-                                    sha: sha.clone(),
-                                    subject: subject.clone(),
-                                    sibling_files: vec![target.clone()],
-                                },
-                            ));
-                        }
-                    }
-                    PathLineage::Split {
-                        sha,
-                        subject,
-                        siblings,
-                    } => {
-                        let rank = 1;
-                        if best.as_ref().is_none_or(|b| rank > b.0) {
-                            best = Some((
-                                rank,
-                                TriageReason::FileSplitSameCommit,
-                                CommitContext {
-                                    sha: sha.clone(),
-                                    subject: subject.clone(),
-                                    sibling_files: siblings.clone(),
-                                },
-                            ));
-                        }
-                    }
-                    PathLineage::DeletedNoSiblings => {}
-                }
-            }
-        }
-        if let Some((_, reason, ctx)) = best {
+        if let Some((_, reason, ctx)) = best_git_match(item, &wt_renames, &cache) {
             item.triage_reason = reason;
             item.triage_label = reason.label();
             item.suggested_action = reason.action();

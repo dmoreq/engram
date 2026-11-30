@@ -1,3 +1,5 @@
+use std::process::{Command, Stdio};
+
 use super::*;
 use crate::db::test_support::{make_dir_all, remove_tree, temp_root, write_file};
 use crate::memory::triage::{BrokenRefEntry, TriageAction};
