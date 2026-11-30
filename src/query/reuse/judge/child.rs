@@ -16,14 +16,10 @@ const MAX_INPUT: usize = 256 * 1024;
 pub(super) const MAX_OUTPUT: usize = 256 * 1024;
 
 /// One NDJSON line per pair, in candidate order.
-pub(super) fn build_payload(setup: &Setup, pairs: &[(String, String)]) -> Option<Vec<u8>> {
+pub(super) fn build_payload(_setup: &Setup, pairs: &[(String, String)]) -> Option<Vec<u8>> {
     let mut payload = Vec::new();
     for (left, right) in pairs {
-        let line = if setup.subcommand == "similarity" {
-            serde_json::json!({"text_a": left, "text_b": right})
-        } else {
-            serde_json::json!({"code_a": left, "code_b": right})
-        };
+        let line = serde_json::json!({"text_a": left, "text_b": right});
         serde_json::to_writer(&mut payload, &line).ok()?;
         payload.push(b'\n');
     }
@@ -38,7 +34,9 @@ pub(super) fn build_payload(setup: &Setup, pairs: &[(String, String)]) -> Option
 pub(super) fn run_child_batch(setup: &Setup, payload: &[u8]) -> Option<Vec<String>> {
     let mut command = judge_proc::base_command(&setup.binary, setup.home.as_deref());
     command
-        .arg(setup.subcommand)
+        .arg("similarity")
+        .arg("--dtype")
+        .arg("f16")
         .arg("--stdin")
         .arg("--model")
         .arg(&setup.model);
@@ -77,7 +75,6 @@ mod tests {
         let setup = Setup {
             binary: script,
             model: PathBuf::from("model"),
-            subcommand: "similarity",
             recipe: None,
             home: std::env::var("HOME").ok(),
         };

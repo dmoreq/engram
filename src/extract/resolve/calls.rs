@@ -5,7 +5,7 @@ use super::*;
 
 /// Resolve every recorded call site into an edge or an unresolved site.
 pub(super) fn resolve_call_sites(
-    ctx: EmitCtx<'_>,
+    mut ctx: EmitCtx<'_>,
     unresolved_per_file: &mut [usize],
     stats: &mut ExtractStats,
 ) {
@@ -17,46 +17,30 @@ pub(super) fn resolve_call_sites(
         .filter_map(|e| e.dst_idx.map(|d| (e.src_idx, d)))
         .collect();
     // Call sites.
-    for (fi, fctx) in ctx.t.file_ctx.iter().enumerate() {
-        for site in &fctx.calls {
-            let (outcome, receiver_class) = raw_resolve_call(ctx.t, fi, site);
-            let src_idx = source_symbol_idx(ctx.t, fctx, site);
+    for fi in 0..ctx.t.file_ctx.len() {
+        let calls_len = ctx.t.file_ctx[fi].calls.len();
+        for ci in 0..calls_len {
+            let site = ctx.t.file_ctx[fi].calls[ci].clone();
+            let (outcome, receiver_class) = raw_resolve_call(ctx.t, fi, &site);
+            let src_idx = source_symbol_idx(ctx.t, &ctx.t.file_ctx[fi], &site);
             // Type-only reference: a typed receiver `x.m()` depends on the
             // class of `x`, not just on the method the call resolves to.
-            if let Some(class_qn) = receiver_class {
-                if let Some(class_idx) = unique_class_index(ctx.t, &class_qn) {
-                    if seen_type_refs.insert((src_idx, class_idx)) {
-                        ctx.t.edges.push(NewEdge {
-                            src_idx,
-                            dst_idx: Some(class_idx),
-                            dst_name: class_qn,
-                            kind: EdgeKind::TypeRef,
-                            confidence: Confidence::Extracted,
-                            site_line: site.line,
-                        });
-                    }
-                }
-            }
-            match outcome {
-                Outcome::Extracted(dst) => {
-                    let (dst_name, ctor) = extracted_edges(ctx.t, dst);
-                    emit_extracted_call(&mut ctx.t.edges, src_idx, dst, dst_name, ctor, site.line);
-                }
-                Outcome::Ambiguous(name) => {
-                    ctx.t.edges.push(ambiguous_edge(src_idx, name, site.line));
-                }
-                Outcome::Dropped => stats.builtin_dropped += 1,
-                Outcome::Unresolved => {
-                    stats.unresolved_callees += 1;
-                    unresolved_per_file[fi] += 1;
-                    ctx.unresolved_calls.push(UnresolvedSite {
-                        file_idx: fi,
-                        name: unresolved_site_name(site),
-                        kind: EdgeSiteKind::Call,
-                        site_line: site.line,
-                    });
-                }
-            }
+            maybe_emit_receiver_type_ref(
+                ctx.t,
+                &mut seen_type_refs,
+                src_idx,
+                receiver_class,
+                site.line,
+            );
+            emit_call_outcome(
+                &mut ctx,
+                fi,
+                &site,
+                src_idx,
+                outcome,
+                unresolved_per_file,
+                stats,
+            );
         }
     }
 }

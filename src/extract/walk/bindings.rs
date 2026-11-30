@@ -174,6 +174,36 @@ fn push_arrow_binding(
     }
 }
 
+fn record_annotated_lhs(w: &mut Walker<'_, '_, '_>, left: Node<'_>, scope_func: &str, line: usize) {
+    let Some(ty) = w.node.child_by_field_name("type") else {
+        return;
+    };
+    let chain = type_dotted_chain(ty, w.src);
+    if left.kind() == "attribute" {
+        if let Some(target_dotted) = chain {
+            record_self_field_assignment(left, target_dotted, w.ctx, w.fx, w.src);
+        }
+        return;
+    }
+    if left.kind() != "identifier" {
+        return;
+    }
+    if scope_func.is_empty() {
+        if let Some(class_qn) = w.ctx.class_stack.last().cloned() {
+            if let Some(target_dotted) = chain {
+                w.fx.bindings.self_fields.push(SelfField {
+                    class_qn,
+                    field: text(left, w.src),
+                    target_dotted,
+                    site_line: line,
+                });
+            }
+            return;
+        }
+    }
+    push_param_type(w.fx, text(left, w.src), chain, scope_func);
+}
+
 /// Constructor-target scan for receiver typing. CONSERVATIVE (R1 fix): only a
 /// DIRECT call RHS types the receiver — `var = Ctor(...)`. For `a or B(...)`
 /// the last top-level OR operand is accepted (the fallback-construction idiom);
@@ -193,33 +223,7 @@ pub(super) fn record_assignment(w: &mut Walker<'_, '_, '_>) {
     // module-level `params`.
     let scope_func = w.ctx.scope_func();
     let line = node.start_position().row + 1;
-    if left.kind() == "identifier" {
-        if let Some(ty) = node.child_by_field_name("type") {
-            let chain = type_dotted_chain(ty, src);
-            if scope_func.is_empty() {
-                if let Some(class_qn) = w.ctx.class_stack.last().cloned() {
-                    if let Some(target_dotted) = chain {
-                        w.fx.bindings.self_fields.push(SelfField {
-                            class_qn,
-                            field: text(left, src),
-                            target_dotted,
-                            site_line: line,
-                        });
-                    }
-                } else {
-                    push_param_type(w.fx, text(left, src), chain, &scope_func);
-                }
-            } else {
-                push_param_type(w.fx, text(left, src), chain, &scope_func);
-            }
-        }
-    } else if left.kind() == "attribute" {
-        if let Some(ty) = node.child_by_field_name("type") {
-            if let Some(target_dotted) = type_dotted_chain(ty, src) {
-                record_self_field_assignment(left, target_dotted, w.ctx, w.fx, src);
-            }
-        }
-    }
+    record_annotated_lhs(w, left, &scope_func, line);
     if matches!(
         left.kind(),
         "pattern_list" | "tuple_pattern" | "list_pattern" | "expression_list" | "list"

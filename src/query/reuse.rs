@@ -194,14 +194,6 @@ pub fn detect_hints(ctx: &QueryCtx<'_>, new_names: &HashSet<String>) -> Result<V
         .collect())
 }
 
-/// Turn on the judge coprocess for this process: `eg mcp` calls this once at
-/// startup so gray-band reuse tool calls reuse one `eg-judge serve` child
-/// across the session instead of spawning per call. CLI one-shot runs never
-/// enable it.
-pub fn enable_judge_coprocess() {
-    judge::enable_coprocess();
-}
-
 pub struct ReuseRunArgs {
     pub paths: Vec<String>,
     pub limit: usize,

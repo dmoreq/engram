@@ -6,7 +6,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use super::*;
-use crate::db::{IndexOpenError, RefStatus, ResolvedRef};
+use crate::db::{IndexOpenError, RefFailureKind, RefStatus, ResolvedRef};
 use crate::memory::triage::{
     classify_note_pure, render_triage_json, render_triage_text, BrokenRefEntry, GitStats,
     IndexState, SymbolCandidate, TriageItem, TriagePacket, TRIAGE_MAX_LIMIT,
@@ -157,6 +157,155 @@ fn lookup_symbol_candidates(iconn: &Connection, token: &str) -> Vec<SymbolCandid
     rows.filter_map(std::result::Result::ok).collect()
 }
 
+struct TriageRefCtx<'a> {
+    index_conn: Option<&'a Connection>,
+    root: Option<&'a Path>,
+    canon_root: Option<&'a Path>,
+    now: i64,
+}
+
+fn resolve_triage_root(root_arg: Option<&Path>, global: bool) -> Option<std::path::PathBuf> {
+    if global {
+        return None;
+    }
+    root_arg
+        .and_then(|r| crate::walk::discover_root(Some(r)).ok())
+        .or_else(|| crate::walk::discover_root(None).ok())
+}
+
+fn resolve_note_refs(
+    note: &RawNote,
+    ctx: &TriageRefCtx<'_>,
+    ref_cache: &mut HashMap<String, ResolvedRef>,
+) -> Vec<(String, ResolvedRef)> {
+    let anchor = note.anchored_at.max(note.created_at);
+    let mut resolved = Vec::new();
+    for tok in note.refs.split_whitespace() {
+        let base = if let Some(cached) = ref_cache.get(tok) {
+            cached.clone()
+        } else {
+            let rr = crate::db::resolve_ref_detail_with_canon(
+                ctx.index_conn,
+                ctx.root,
+                ctx.canon_root,
+                tok,
+                anchor,
+            );
+            ref_cache.insert(tok.to_string(), rr.clone());
+            rr
+        };
+        resolved.push((tok.to_string(), base.with_anchor(anchor)));
+    }
+    resolved
+}
+
+fn classify_note_status(resolved: &[(String, ResolvedRef)]) -> Option<RefStatus> {
+    if resolved.iter().any(|(_, r)| r.status == RefStatus::Broken) {
+        Some(RefStatus::Broken)
+    } else if resolved
+        .iter()
+        .any(|(_, r)| r.status == RefStatus::Modified)
+    {
+        Some(RefStatus::Modified)
+    } else {
+        None
+    }
+}
+
+fn classify_and_build_item(
+    note: RawNote,
+    ctx: &TriageRefCtx<'_>,
+    ref_cache: &mut HashMap<String, ResolvedRef>,
+    recalls_map: &HashMap<String, usize>,
+) -> Option<TriageItem> {
+    if note.refs.trim().is_empty() {
+        return None;
+    }
+    let resolved = resolve_note_refs(&note, ctx, ref_cache);
+    let ref_status = classify_note_status(&resolved)?;
+    let reason = classify_note_pure(&note.kind, &note.scope, ref_status.as_str(), &resolved)?;
+
+    let mut valid_refs = Vec::new();
+    let mut broken_refs = Vec::new();
+    for (tok, rr) in &resolved {
+        if rr.status == RefStatus::Broken {
+            broken_refs.push(BrokenRefEntry {
+                token: tok.clone(),
+                failure_kind: rr
+                    .failure_kind
+                    .unwrap_or(RefFailureKind::MissingCodePath)
+                    .as_str(),
+            });
+        } else {
+            valid_refs.push(tok.clone());
+        }
+    }
+
+    let recall_count = recalls_map.get(&note.key).copied().unwrap_or(0);
+    Some(TriageItem {
+        key: note.key,
+        rev: note.rev,
+        kind: note.kind,
+        scope: note.scope,
+        age_days: ((ctx.now - note.created_at).max(0)) / 86_400,
+        recall_count,
+        ref_status: ref_status.as_str(),
+        triage_reason: reason,
+        triage_label: reason.label(),
+        suggested_action: reason.action(),
+        valid_refs,
+        broken_refs,
+        commit_context: None,
+        symbol_candidates: Vec::new(),
+    })
+}
+
+fn enrich_symbol_candidates(iconn: Option<&Connection>, items: &mut [TriageItem]) {
+    let Some(iconn) = iconn else {
+        return;
+    };
+    let mut lookups = 0usize;
+    for item in items {
+        for br in &item.broken_refs {
+            if lookups >= TRIAGE_MAX_SYMBOL_LOOKUPS {
+                return;
+            }
+            if !matches!(
+                RefFailureKind::parse(br.failure_kind),
+                Some(RefFailureKind::MissingSymbol | RefFailureKind::MissingCodePath)
+            ) {
+                continue;
+            }
+            lookups += 1;
+            for cand in lookup_symbol_candidates(iconn, &br.token) {
+                if !item.symbol_candidates.contains(&cand) && item.symbol_candidates.len() < 5 {
+                    item.symbol_candidates.push(cand);
+                }
+            }
+        }
+    }
+}
+
+fn enrich_git_stats(
+    root: Option<&Path>,
+    items: &mut [TriageItem],
+    global: bool,
+    no_git: bool,
+) -> GitStats {
+    if global {
+        return GitStats {
+            disabled: true,
+            ..Default::default()
+        };
+    }
+    crate::memory::triage::git::enrich_with_git(
+        root,
+        items,
+        no_git,
+        crate::memory::triage::git::GitBudget::default(),
+    )
+}
+
 pub(super) fn run_mem_triage(
     req: &CommandRequest,
     root_arg: Option<&Path>,
@@ -177,21 +326,13 @@ pub(super) fn run_mem_triage(
     let limit = (*limit).clamp(1, TRIAGE_MAX_LIMIT);
     let now = crate::db::unix_now();
     let conn = open_mem_query_conn(root_arg, *global, surface)?;
-    let root = if *global {
-        None
-    } else {
-        root_arg
-            .and_then(|r| crate::walk::discover_root(Some(r)).ok())
-            .or_else(|| crate::walk::discover_root(None).ok())
-    };
+    let root = resolve_triage_root(root_arg, *global);
     let (index_conn, index_state) = open_index_with_state(root.as_deref());
     let canon_root = root.as_deref().and_then(|r| std::fs::canonicalize(r).ok());
 
     let raw_notes = load_active_anchored_notes(&conn, key.as_deref(), after_key.as_deref(), now)?;
-    if let Some(k) = key {
-        if raw_notes.is_empty() {
-            return Err(mem_empty(&format!("unknown memory key '{k}'")));
-        }
+    if let Some(k) = key.as_deref().filter(|_| raw_notes.is_empty()) {
+        return Err(mem_empty(&format!("unknown memory key '{k}'")));
     }
 
     let recalls_map = if *global {
@@ -199,122 +340,27 @@ pub(super) fn run_mem_triage(
     } else {
         load_local_recalls(root.as_deref())
     };
-    let mut ref_cache: HashMap<String, ResolvedRef> = HashMap::new();
-    let mut all_items: Vec<TriageItem> = Vec::new();
-    for note in raw_notes {
-        if note.refs.trim().is_empty() {
-            continue;
-        }
-        let anchor = note.anchored_at.max(note.created_at);
-        let mut resolved: Vec<(String, ResolvedRef)> = Vec::new();
-        for tok in note.refs.split_whitespace() {
-            let base = if let Some(cached) = ref_cache.get(tok) {
-                cached.clone()
-            } else {
-                let rr = crate::db::resolve_ref_detail_with_canon(
-                    index_conn.as_deref(),
-                    root.as_deref(),
-                    canon_root.as_deref(),
-                    tok,
-                    anchor,
-                );
-                ref_cache.insert(tok.to_string(), rr.clone());
-                rr
-            };
-            resolved.push((tok.to_string(), base.with_anchor(anchor)));
-        }
-
-        let ref_status = if resolved.iter().any(|(_, r)| r.status == RefStatus::Broken) {
-            "broken"
-        } else if resolved
-            .iter()
-            .any(|(_, r)| r.status == RefStatus::Modified)
-        {
-            "modified"
-        } else {
-            continue;
-        };
-
-        let Some(reason) = classify_note_pure(&note.kind, &note.scope, ref_status, &resolved)
-        else {
-            continue;
-        };
-
-        let mut valid_refs = Vec::new();
-        let mut broken_refs = Vec::new();
-        for (tok, rr) in &resolved {
-            if rr.status == RefStatus::Broken {
-                broken_refs.push(BrokenRefEntry {
-                    token: tok.clone(),
-                    failure_kind: rr.failure_kind.map_or("missing_code_path", |k| k.as_str()),
-                });
-            } else {
-                valid_refs.push(tok.clone());
-            }
-        }
-
-        let recall_count = recalls_map.get(&note.key).copied().unwrap_or(0);
-        all_items.push(TriageItem {
-            key: note.key,
-            rev: note.rev,
-            kind: note.kind,
-            scope: note.scope,
-            age_days: ((now - note.created_at).max(0)) / 86_400,
-            recall_count,
-            ref_status,
-            triage_reason: reason,
-            triage_label: reason.label(),
-            suggested_action: reason.action(),
-            valid_refs,
-            broken_refs,
-            commit_context: None,
-            symbol_candidates: Vec::new(),
-        });
-    }
+    let ref_ctx = TriageRefCtx {
+        index_conn: index_conn.as_deref(),
+        root: root.as_deref(),
+        canon_root: canon_root.as_deref(),
+        now,
+    };
+    let mut ref_cache = HashMap::new();
+    let mut all_items: Vec<TriageItem> = raw_notes
+        .into_iter()
+        .filter_map(|note| classify_and_build_item(note, &ref_ctx, &mut ref_cache, &recalls_map))
+        .collect();
 
     let total_candidates = all_items.len();
     all_items.truncate(limit);
     let omitted_by_limit = total_candidates.saturating_sub(all_items.len());
-    let next_after = if omitted_by_limit > 0 {
-        all_items.last().map(|i| i.key.clone())
-    } else {
-        None
-    };
+    let next_after = (omitted_by_limit > 0)
+        .then(|| all_items.last().map(|i| i.key.clone()))
+        .flatten();
 
-    if let Some(iconn) = index_conn.as_deref() {
-        let mut lookups = 0usize;
-        for item in &mut all_items {
-            for br in &item.broken_refs {
-                if lookups >= TRIAGE_MAX_SYMBOL_LOOKUPS {
-                    break;
-                }
-                if matches!(br.failure_kind, "missing_symbol" | "missing_code_path") {
-                    lookups += 1;
-                    for cand in lookup_symbol_candidates(iconn, &br.token) {
-                        if !item.symbol_candidates.contains(&cand)
-                            && item.symbol_candidates.len() < 5
-                        {
-                            item.symbol_candidates.push(cand);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let git_stats = if *global {
-        GitStats {
-            disabled: true,
-            ..Default::default()
-        }
-    } else {
-        crate::memory::triage::git::enrich_with_git(
-            root.as_deref(),
-            &mut all_items,
-            *no_git,
-            crate::memory::triage::git::GitBudget::default(),
-        )
-    };
+    enrich_symbol_candidates(index_conn.as_deref(), &mut all_items);
+    let git_stats = enrich_git_stats(root.as_deref(), &mut all_items, *global, *no_git);
 
     let shown = all_items.len();
     let packet = TriagePacket {
@@ -336,8 +382,7 @@ pub(super) fn run_mem_triage(
         false,
         0,
     );
-    let emit_json = *json || surface == Surface::Mcp;
-    let stdout = if emit_json {
+    let stdout = if *json || surface == Surface::Mcp {
         render_triage_json(packet)
     } else {
         render_triage_text(&packet)

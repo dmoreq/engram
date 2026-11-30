@@ -123,10 +123,10 @@ pub fn serve(
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     crate::journal::set_mcp_session(&format!("mcp-{:x}-{:x}", std::process::id(), nanos));
-    // Coprocess mode: gray-band judge calls reuse one `eg-judge serve` child
-    // for this server's lifetime. Nothing spawns until a judged call happens,
-    // and any failure falls back to the one-shot batch.
-    crate::query::reuse::enable_judge_coprocess();
+    // Coprocess mode: gray-band judge, embed, and memory-hint calls reuse one
+    // `eg-judge serve` child for this server's lifetime. Nothing spawns until
+    // a judged call happens, and any failure falls back to the one-shot batch.
+    crate::memory::judge_proc::enable_coprocess();
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let stdout = std::io::stdout();

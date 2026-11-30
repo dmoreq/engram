@@ -24,7 +24,17 @@ pub(super) fn write_index(
     lock: &crate::db::BuildLock,
 ) -> Result<WriteOutcome> {
     let t0 = Instant::now();
-    if let Some(outcome) = write_delta_clone(prep, rows, planned, source_rev, co_plan, lock, t0)? {
+    if let Some(outcome) = write_delta_clone(
+        DeltaWriteCtx {
+            prep,
+            rows,
+            planned,
+            source_rev,
+            co_plan,
+            lock,
+        },
+        t0,
+    )? {
         return Ok(outcome);
     }
     let conn = crate::db::create_fresh(&prep.root)?;
@@ -59,17 +69,26 @@ pub(super) fn write_index(
     ))
 }
 
+struct DeltaWriteCtx<'a> {
+    prep: &'a BuildPrep,
+    rows: &'a [crate::db::FilesRow],
+    planned: &'a PlannedBuild,
+    source_rev: &'a str,
+    co_plan: &'a cochange::CoChangePlan,
+    lock: &'a crate::db::BuildLock,
+}
+
 /// One delta write: `None` = the clone was refused, fall back to the fresh
 /// path; `Some(outcome)` = the write is done either way.
-fn write_delta_clone(
-    prep: &BuildPrep,
-    rows: &[crate::db::FilesRow],
-    planned: &PlannedBuild,
-    source_rev: &str,
-    co_plan: &cochange::CoChangePlan,
-    lock: &crate::db::BuildLock,
-    started: Instant,
-) -> Result<Option<WriteOutcome>> {
+fn write_delta_clone(dctx: DeltaWriteCtx<'_>, started: Instant) -> Result<Option<WriteOutcome>> {
+    let DeltaWriteCtx {
+        prep,
+        rows,
+        planned,
+        source_rev,
+        co_plan,
+        lock,
+    } = dctx;
     if prep.opts.force {
         // `--force` re-extracts everything; a clone would carry stale rows.
         return Ok(None);

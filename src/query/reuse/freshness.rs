@@ -230,14 +230,14 @@ fn reason_rank(reason: UnknownReason) -> u8 {
     }
 }
 
-/// Check the pool (or the empty scope, including a new-file walk), then apply
-/// pair aggregates and reasons to each candidate.
-pub(super) fn evaluate(
+type PreloadedMap = HashMap<String, (i64, i64, i64)>;
+
+fn preload_scope_files(
     ctx: &QueryCtx<'_>,
     scope: &ResolvedScope,
-    candidates: &mut [ReuseCandidate],
-) -> Result<FreshnessReport> {
-    let (files, preloaded) = if candidates.is_empty() && scope.is_repo() {
+    candidates: &[ReuseCandidate],
+) -> Result<(Vec<String>, PreloadedMap)> {
+    if candidates.is_empty() && scope.is_repo() {
         let mut stmt = ctx
             .conn
             .prepare("SELECT path, mtime, size, content_hash FROM files ORDER BY path")?;
@@ -256,15 +256,140 @@ pub(super) fn evaluate(
             paths.push(path.clone());
             map.insert(path, (mtime, size, hash));
         }
-        (paths, map)
-    } else if candidates.is_empty() {
+        return Ok((paths, map));
+    }
+    if candidates.is_empty() {
         let map = preload_files(ctx.conn, &scope.files)?;
-        (scope.files.clone(), map)
+        return Ok((scope.files.clone(), map));
+    }
+    let paths = candidate_files(candidates);
+    let map = preload_files(ctx.conn, &paths)?;
+    Ok((paths, map))
+}
+
+fn check_files_against_walk(
+    checker: &mut Checker<'_>,
+    files: Vec<String>,
+    walked_map: &HashMap<String, &crate::walk::WalkedFile>,
+) -> Result<HashMap<String, CheckResult>> {
+    let mut results = HashMap::new();
+    let mut seen = HashSet::new();
+    for file in files {
+        // Proposal candidates have no backing file; stat-ing the sentinel
+        // path fails on Windows (InvalidInput) and misreports elsewhere.
+        if file == "<proposal>" || !seen.insert(file.clone()) {
+            continue;
+        }
+        let prepared = match (
+            walked_map.get(&file),
+            checker
+                .preloaded
+                .as_ref()
+                .and_then(|m| m.get(&file).copied()),
+        ) {
+            (Some(_), Some(_)) if !crate::query::staleness::safe_index_path(&file) => {
+                Prepared::Ready(stale(UnknownReason::UnsafePath))
+            }
+            (Some(wf), Some(stored)) => {
+                checker.check_meta(wf.abs.clone(), wf.size, Some(wf.mtime), stored)
+            }
+            _ => checker.prepare(&file)?,
+        };
+        let res = match prepared {
+            Prepared::Ready(result) => result,
+            Prepared::Hash(job) => hash_job(&job),
+        };
+        results.insert(file, res);
+    }
+    Ok(results)
+}
+
+fn update_report_reason(report: &mut FreshnessReport, reason: UnknownReason) {
+    if report
+        .unknown_reason
+        .is_none_or(|cur| reason_rank(reason) > reason_rank(cur))
+    {
+        report.unknown_reason = Some(reason);
+    }
+}
+
+fn aggregate_freshness_report(
+    ctx: &QueryCtx<'_>,
+    scope: &ResolvedScope,
+    checker: &Checker<'_>,
+    results: &HashMap<String, CheckResult>,
+    walk_stats: Option<Result<crate::walk::WalkStats>>,
+) -> Result<FreshnessReport> {
+    let mut report = FreshnessReport::default();
+    if let Some(stats_res) = walk_stats {
+        let pre = checker.preloaded.as_ref();
+        if let Some(reason) = new_file_walk(ctx, scope, pre, results, stats_res, &mut report)? {
+            update_report_reason(&mut report, reason);
+        }
+    }
+    for result in results.values() {
+        match result.state {
+            Freshness::Fresh => report.checked_files += 1,
+            Freshness::Stale => {
+                report.checked_files += 1;
+                report.changed_files += 1;
+            }
+            Freshness::Unknown => {
+                report.unknown_count += 1;
+                if let Some(r) = result.reason {
+                    update_report_reason(&mut report, r);
+                }
+            }
+        }
+    }
+    report.state = if report.unknown_count > 0 {
+        Freshness::Unknown
+    } else if report.changed_files > 0 {
+        Freshness::Stale
     } else {
-        let paths = candidate_files(candidates);
-        let map = preload_files(ctx.conn, &paths)?;
-        (paths, map)
+        Freshness::Fresh
     };
+    Ok(report)
+}
+
+fn demote_stale_candidates(
+    candidates: &mut [ReuseCandidate],
+    results: &HashMap<String, CheckResult>,
+) {
+    for candidate in candidates.iter_mut() {
+        // The CANONICAL file is the evidence: it is the implementation the
+        // agent is told to reuse, so its staleness or unknown state must
+        // demote the candidate. The target file is what the agent is editing
+        // right now — a post-edit review always finds it newer than the
+        // index, and demoting on it would sink every honest review result.
+        // Target-side changes still surface through the report header.
+        let Some(result) = results.get(&candidate.canonical_file) else {
+            continue;
+        };
+        if result.reason == Some(UnknownReason::UnsafePath) {
+            push_reason(candidate, ReasonCode::UnsafePath);
+        }
+        match result.state {
+            Freshness::Unknown => push_reason(candidate, ReasonCode::FreshnessUnknown),
+            Freshness::Stale => push_reason(candidate, ReasonCode::StaleIndex),
+            Freshness::Fresh => {}
+        }
+        if result.state != Freshness::Fresh {
+            // Stale or unknown canonical evidence never carries Medium/High
+            // authority.
+            candidate.confidence = ReuseConfidence::Low;
+        }
+    }
+}
+
+/// Check the pool (or the empty scope, including a new-file walk), then apply
+/// pair aggregates and reasons to each candidate.
+pub(super) fn evaluate(
+    ctx: &QueryCtx<'_>,
+    scope: &ResolvedScope,
+    candidates: &mut [ReuseCandidate],
+) -> Result<FreshnessReport> {
+    let (files, preloaded) = preload_scope_files(ctx, scope, candidates)?;
     let walk_stats = if candidates.is_empty()
         && matches!(scope.kind, status::ScopeKind::Repo | status::ScopeKind::Dir)
     {
@@ -277,106 +402,9 @@ pub(super) fn evaluate(
         _ => HashMap::new(),
     };
     let mut checker = Checker::new(ctx, Some(preloaded))?;
-    let mut results: HashMap<String, CheckResult> = HashMap::new();
-    let mut seen = HashSet::new();
-    for file in files {
-        // Proposal candidates have no backing file; stat-ing the sentinel
-        // path fails on Windows (InvalidInput) and misreports elsewhere.
-        if file == "<proposal>" {
-            continue;
-        }
-        if !seen.insert(file.clone()) {
-            continue;
-        }
-        let prepared = if let (Some(wf), Some(stored)) = (
-            walked_map.get(&file),
-            checker
-                .preloaded
-                .as_ref()
-                .and_then(|m| m.get(&file).copied()),
-        ) {
-            if !crate::query::staleness::safe_index_path(&file) {
-                Prepared::Ready(stale(UnknownReason::UnsafePath))
-            } else {
-                checker.check_meta(wf.abs.clone(), wf.size, Some(wf.mtime), stored)
-            }
-        } else {
-            checker.prepare(&file)?
-        };
-        let res = match prepared {
-            Prepared::Ready(result) => result,
-            Prepared::Hash(job) => hash_job(&job),
-        };
-        results.insert(file, res);
-    }
-
-    let mut report = FreshnessReport::default();
-    if let Some(stats_res) = walk_stats {
-        let pre = checker.preloaded.as_ref();
-        if let Some(reason) = new_file_walk(ctx, scope, pre, &results, stats_res, &mut report)? {
-            if report
-                .unknown_reason
-                .is_none_or(|c| reason_rank(reason) > reason_rank(c))
-            {
-                report.unknown_reason = Some(reason);
-            }
-        }
-    }
-
-    for result in results.values() {
-        match result.state {
-            Freshness::Fresh => report.checked_files += 1,
-            Freshness::Stale => {
-                report.checked_files += 1;
-                report.changed_files += 1;
-            }
-            Freshness::Unknown => {
-                report.unknown_count += 1;
-                if result.reason.is_some_and(|r| {
-                    report
-                        .unknown_reason
-                        .is_none_or(|cur| reason_rank(r) > reason_rank(cur))
-                }) {
-                    report.unknown_reason = result.reason;
-                }
-            }
-        }
-    }
-    report.state = if report.unknown_count > 0 {
-        Freshness::Unknown
-    } else if report.changed_files > 0 {
-        Freshness::Stale
-    } else {
-        Freshness::Fresh
-    };
-
-    for candidate in candidates.iter_mut() {
-        // The CANONICAL file is the evidence: it is the implementation the
-        // agent is told to reuse, so its staleness or unknown state must
-        // demote the candidate. The target file is what the agent is editing
-        // right now — a post-edit review always finds it newer than the
-        // index, and demoting on it would sink every honest review result.
-        // Target-side changes still surface through the report header.
-        let canonical_result = results.get(&candidate.canonical_file);
-        if let Some(result) = canonical_result {
-            if result.reason == Some(UnknownReason::UnsafePath) {
-                push_reason(candidate, ReasonCode::UnsafePath);
-            }
-            match result.state {
-                Freshness::Unknown => push_reason(candidate, ReasonCode::FreshnessUnknown),
-                Freshness::Stale => push_reason(candidate, ReasonCode::StaleIndex),
-                Freshness::Fresh => {}
-            }
-        }
-        let canonical_state = canonical_result
-            .map(|r| r.state)
-            .unwrap_or(Freshness::Fresh);
-        if canonical_state != Freshness::Fresh {
-            // Stale or unknown canonical evidence never carries Medium/High
-            // authority.
-            candidate.confidence = ReuseConfidence::Low;
-        }
-    }
+    let results = check_files_against_walk(&mut checker, files, &walked_map)?;
+    let report = aggregate_freshness_report(ctx, scope, &checker, &results, walk_stats)?;
+    demote_stale_candidates(candidates, &results);
     Ok(report)
 }
 
@@ -451,44 +479,4 @@ fn in_scope(path: &str, scope: &ResolvedScope) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn repo_root() -> &'static std::path::Path {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-    }
-
-    #[test]
-    fn hash_budget_returns_unknown_instead_of_stale() {
-        let root = repo_root();
-        let size = std::fs::metadata(root.join("Cargo.toml")).unwrap().len() as i64;
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (path TEXT, mtime INTEGER, size INTEGER, content_hash INTEGER);",
-        )
-        .unwrap();
-        conn.execute("INSERT INTO files VALUES ('Cargo.toml', 0, ?1, 0)", [size])
-            .unwrap();
-        let ctx = QueryCtx { conn: &conn, root };
-        let mut checker = Checker::new(&ctx, None).unwrap();
-        checker.remaining_bytes = 0;
-        let result = checker.check("Cargo.toml").unwrap();
-        assert_eq!(result.state, Freshness::Unknown);
-        assert_eq!(result.reason, Some(UnknownReason::HashBudget));
-    }
-
-    #[test]
-    fn missing_files_row_but_existing_file_is_new_file() {
-        let root = repo_root();
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (path TEXT, mtime INTEGER, size INTEGER, content_hash INTEGER);",
-        )
-        .unwrap();
-        let ctx = QueryCtx { conn: &conn, root };
-        let mut checker = Checker::new(&ctx, None).unwrap();
-        let result = checker.check("Cargo.toml").unwrap();
-        assert_eq!(result.state, Freshness::Unknown);
-        assert_eq!(result.reason, Some(UnknownReason::NewFile));
-    }
-}
+mod tests;

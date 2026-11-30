@@ -206,11 +206,18 @@ pub(crate) fn run_bounded(
 }
 
 static COPROCESS_ENABLED: AtomicBool = AtomicBool::new(false);
-static SERVE_SLOT: OnceLock<Mutex<Option<ServeState>>> = OnceLock::new();
+static SERVE_SLOT: OnceLock<Mutex<ServeSlot>> = OnceLock::new();
+
+#[derive(Default)]
+struct ServeSlot {
+    session: Option<ServeState>,
+    serve_unsupported: bool,
+}
 
 struct ServeState {
     binary: PathBuf,
     model: PathBuf,
+    recipe: Option<PathBuf>,
     child: Child,
     stdin: ChildStdin,
     responses: Receiver<String>,
@@ -224,9 +231,8 @@ impl Drop for ServeState {
     }
 }
 
-/// Enable persistent `eg-judge serve` routing for `embed_text` and `judge_hint`.
-#[allow(dead_code)]
-pub(crate) fn enable_coprocess() {
+/// Enable persistent `eg-judge serve` routing for MCP sessions.
+pub fn enable_coprocess() {
     COPROCESS_ENABLED.store(true, Ordering::SeqCst);
 }
 
@@ -234,12 +240,23 @@ pub(crate) fn is_coprocess_enabled() -> bool {
     COPROCESS_ENABLED.load(Ordering::SeqCst)
 }
 
-fn spawn_serve(binary: &Path, model: &Path, home: Option<&str>) -> Option<ServeState> {
+fn spawn_serve(
+    binary: &Path,
+    model: &Path,
+    recipe: Option<&Path>,
+    home: Option<&str>,
+) -> Option<ServeState> {
     let mut command = base_command(binary, home);
     command
         .arg("serve")
+        .arg("--dtype")
+        .arg("f16")
         .arg("--model")
-        .arg(model)
+        .arg(model);
+    if let Some(recipe_path) = recipe {
+        command.arg("--recipe").arg(recipe_path);
+    }
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -265,45 +282,80 @@ fn spawn_serve(binary: &Path, model: &Path, home: Option<&str>) -> Option<ServeS
     Some(ServeState {
         binary: binary.to_path_buf(),
         model: model.to_path_buf(),
+        recipe: recipe.map(Path::to_path_buf),
         child,
         stdin,
         responses: rx,
     })
 }
 
-/// Send one JSON request line to a persistent `eg-judge serve` coprocess.
-/// Returns `None` if coprocess mode is disabled or the session cannot answer,
-/// letting callers fall back to one-shot `run_bounded`.
+/// Send one JSON request line to the shared persistent `eg-judge serve` coprocess.
 pub(crate) fn serve_request(
     binary: &Path,
     model: &Path,
+    recipe: Option<&Path>,
     home: Option<&str>,
     request_line: &str,
     timeout: Duration,
 ) -> Option<String> {
-    if !is_coprocess_enabled() {
+    let lines = serve_lines(binary, model, recipe, home, &[request_line], timeout)?;
+    lines.into_iter().next()
+}
+
+/// Send a batch of JSON request lines to the shared persistent `eg-judge serve`
+/// coprocess, returning one response line per request.
+pub(crate) fn serve_lines(
+    binary: &Path,
+    model: &Path,
+    recipe: Option<&Path>,
+    home: Option<&str>,
+    requests: &[&str],
+    timeout: Duration,
+) -> Option<Vec<String>> {
+    if !is_coprocess_enabled() || requests.is_empty() {
         return None;
     }
-    let cell = SERVE_SLOT.get_or_init(|| Mutex::new(None));
+    let cell = SERVE_SLOT.get_or_init(|| Mutex::new(ServeSlot::default()));
     let mut guard = cell.lock().ok()?;
-    let needs_spawn = guard
-        .as_ref()
-        .is_none_or(|s| s.binary != binary || s.model != model);
-    if needs_spawn {
-        *guard = spawn_serve(binary, model, home);
-    }
-    let state = guard.as_mut()?;
-    if writeln!(state.stdin, "{request_line}").is_err() || state.stdin.flush().is_err() {
-        *guard = None;
+    if guard.serve_unsupported {
         return None;
     }
-    match state.responses.recv_timeout(timeout) {
-        Ok(line) if !line.is_empty() => Some(line),
-        Ok(_) | Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => {
-            *guard = None;
-            None
+    let recipe_buf = recipe.map(Path::to_path_buf);
+    let needs_spawn = guard
+        .session
+        .as_ref()
+        .is_none_or(|s| s.binary != binary || s.model != model || s.recipe != recipe_buf);
+    let mut fresh = false;
+    if needs_spawn {
+        guard.session = spawn_serve(binary, model, recipe, home);
+        fresh = true;
+        if guard.session.is_none() {
+            guard.serve_unsupported = true;
+            return None;
         }
     }
+    let state = guard.session.as_mut()?;
+    let mut out = Vec::with_capacity(requests.len());
+    for req in requests {
+        if writeln!(state.stdin, "{req}").is_err() || state.stdin.flush().is_err() {
+            guard.session = None;
+            if fresh && out.is_empty() {
+                guard.serve_unsupported = true;
+            }
+            return None;
+        }
+        match state.responses.recv_timeout(timeout) {
+            Ok(line) if !line.is_empty() => out.push(line),
+            Ok(_) | Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => {
+                guard.session = None;
+                if fresh && out.is_empty() {
+                    guard.serve_unsupported = true;
+                }
+                return None;
+            }
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]

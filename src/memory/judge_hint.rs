@@ -31,7 +31,7 @@ impl ConsolidationMatch {
                 &serde_json::json!({"text_a": &old_body, "text_b": &note.body}),
             ) {
                 if let Some(raw) =
-                    judge_proc::serve_request(&binary, &model, home.as_deref(), &req, timeout)
+                    judge_proc::serve_request(&binary, &model, None, home.as_deref(), &req, timeout)
                 {
                     if let Some(pct) = parse_similarity_pct(&raw) {
                         return Some(pct);
@@ -42,6 +42,8 @@ impl ConsolidationMatch {
         let mut command = judge_proc::base_command(&binary, home.as_deref());
         command
             .arg("similarity")
+            .arg("--dtype")
+            .arg("f16")
             .arg("--text-a")
             .arg(&old_body)
             .arg("--text-b")

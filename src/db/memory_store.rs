@@ -292,10 +292,6 @@ pub fn open_memory_mutation_at(db_path: &Path) -> Result<Connection> {
 pub fn open_global_memory_store() -> Result<Connection> {
     open_memory(StoreLocation::Global, StoreMode::Store)
 }
-#[allow(dead_code)]
-pub fn open_global_memory_mutation() -> Result<Connection> {
-    open_memory(StoreLocation::Global, StoreMode::Mutation)
-}
 
 fn memory_store_path(root: &Path) -> Result<PathBuf> {
     reject_symlink(&eg_dir(root), ".engram directory")?;

@@ -113,8 +113,7 @@ pub fn evaluate(data: &AuditData) -> Vec<CheckResult> {
     ]
 }
 
-#[allow(clippy::too_many_arguments)]
-fn check(
+struct CheckSpec {
     id: &'static str,
     dimension: &'static str,
     status: Status,
@@ -123,19 +122,21 @@ fn check(
     threshold: Threshold,
     action: &'static str,
     message: String,
-) -> CheckResult {
+}
+
+fn check(spec: CheckSpec) -> CheckResult {
     CheckResult {
-        id,
-        dimension,
-        status,
-        value,
-        unit,
-        floor: threshold.warn,
+        id: spec.id,
+        dimension: spec.dimension,
+        status: spec.status,
+        value: spec.value,
+        unit: spec.unit,
+        floor: spec.threshold.warn,
         baseline: None,
-        threshold,
-        action,
+        threshold: spec.threshold,
+        action: spec.action,
         repo_alias: None,
-        message,
+        message: spec.message,
     }
 }
 

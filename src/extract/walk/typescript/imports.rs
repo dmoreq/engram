@@ -3,64 +3,77 @@
 
 use super::*;
 
-pub(crate) fn record_export_ts(node: Node<'_>, src: &[u8], fx: &mut FileExtraction) {
-    if let Some(source_node) = node.child_by_field_name("source") {
-        let line = node.start_position().row + 1;
-        let module = push_ts_module_edge(fx, src, source_node, line);
-        // Barrel re-exports (`export { Base } from './types'` and `export * from './sub'`).
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            if child.kind() == "namespace_export" {
-                let mut ns_cur = child.walk();
-                if let Some(id) = child
-                    .children(&mut ns_cur)
-                    .find(|c| c.kind() == "identifier")
-                {
-                    fx.bindings.aliases.push((
-                        String::new(),
-                        text(id, src),
-                        ImportTarget::ModuleRoot {
-                            path: module.clone(),
-                        },
-                    ));
-                    fx.module_root_export = true;
-                }
-                continue;
-            }
-            if child.kind() == "*" || node_str(child, src) == "*" {
-                fx.bindings.stars.push((module.clone(), line));
-                fx.import_edges
-                    .push(ImportEdgeCandidate::module_root(line, module.clone()));
-                continue;
-            }
-            if child.kind() != "export_clause" {
-                continue;
-            }
-            let mut clause = child.walk();
-            for spec in child.children(&mut clause) {
-                if spec.kind() != "export_specifier" {
-                    continue;
-                }
-                let Some(name_node) = spec.child_by_field_name("name") else {
-                    continue;
-                };
-                let exported = text(name_node, src);
-                let bound = spec
-                    .child_by_field_name("alias")
-                    .map(|a| text(a, src))
-                    .unwrap_or_else(|| exported.clone());
+fn record_reexport_clause(
+    clause_node: Node<'_>,
+    module: &str,
+    src: &[u8],
+    fx: &mut FileExtraction,
+) {
+    let mut clause = clause_node.walk();
+    for spec in clause_node.children(&mut clause) {
+        if spec.kind() != "export_specifier" {
+            continue;
+        }
+        let Some(name_node) = spec.child_by_field_name("name") else {
+            continue;
+        };
+        let exported = text(name_node, src);
+        let bound = spec
+            .child_by_field_name("alias")
+            .map(|a| text(a, src))
+            .unwrap_or_else(|| exported.clone());
+        fx.bindings.aliases.push((
+            String::new(),
+            bound,
+            ImportTarget::Symbol {
+                module: module.to_string(),
+                name: exported,
+            },
+        ));
+    }
+}
+
+fn record_barrel_reexport(
+    node: Node<'_>,
+    source_node: Node<'_>,
+    src: &[u8],
+    fx: &mut FileExtraction,
+) {
+    let line = node.start_position().row + 1;
+    let module = push_ts_module_edge(fx, src, source_node, line);
+    // Barrel re-exports (`export { Base } from './types'` and `export * from './sub'`).
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "namespace_export" {
+            let mut ns_cur = child.walk();
+            if let Some(id) = child
+                .children(&mut ns_cur)
+                .find(|c| c.kind() == "identifier")
+            {
                 fx.bindings.aliases.push((
                     String::new(),
-                    bound,
-                    ImportTarget::Symbol {
-                        module: module.clone(),
-                        name: exported,
+                    text(id, src),
+                    ImportTarget::ModuleRoot {
+                        path: module.clone(),
                     },
                 ));
+                fx.module_root_export = true;
             }
+            continue;
         }
-        return;
+        if child.kind() == "*" || node_str(child, src) == "*" {
+            fx.bindings.stars.push((module.clone(), line));
+            fx.import_edges
+                .push(ImportEdgeCandidate::module_root(line, module.clone()));
+            continue;
+        }
+        if child.kind() == "export_clause" {
+            record_reexport_clause(child, &module, src, fx);
+        }
     }
+}
+
+fn record_local_export_aliases(node: Node<'_>, src: &[u8], fx: &mut FileExtraction) {
     // Local `export { local as renamed }`: bind `renamed` to `(fx.module, local)`.
     let mut clause_cur = node.walk();
     for child in node.children(&mut clause_cur) {
@@ -72,10 +85,10 @@ pub(crate) fn record_export_ts(node: Node<'_>, src: &[u8], fx: &mut FileExtracti
             if spec.kind() != "export_specifier" {
                 continue;
             }
-            let Some(name_node) = spec.child_by_field_name("name") else {
-                continue;
-            };
-            let Some(alias_node) = spec.child_by_field_name("alias") else {
+            let (Some(name_node), Some(alias_node)) = (
+                spec.child_by_field_name("name"),
+                spec.child_by_field_name("alias"),
+            ) else {
                 continue;
             };
             let local = text(name_node, src);
@@ -92,14 +105,16 @@ pub(crate) fn record_export_ts(node: Node<'_>, src: &[u8], fx: &mut FileExtracti
             }
         }
     }
+}
+
+fn record_default_export_alias(node: Node<'_>, src: &[u8], fx: &mut FileExtraction) {
     // `export default foo;` (identifier form): bind the file-local name
     // "default" to the referenced symbol so `import X from './this'` in
     // another file resolves through the re-export chase. Declaration forms
     // (`export default class Foo {}`) define their own symbol and need no
     // extra binding.
     let mut cursor = node.walk();
-    let has_default = node.children(&mut cursor).any(|c| c.kind() == "default");
-    if !has_default {
+    if !node.children(&mut cursor).any(|c| c.kind() == "default") {
         return;
     }
     let Some(value) = node.child_by_field_name("value").or_else(|| {
@@ -119,6 +134,15 @@ pub(crate) fn record_export_ts(node: Node<'_>, src: &[u8], fx: &mut FileExtracti
             name: text(value, src),
         },
     ));
+}
+
+pub(crate) fn record_export_ts(node: Node<'_>, src: &[u8], fx: &mut FileExtraction) {
+    if let Some(source_node) = node.child_by_field_name("source") {
+        record_barrel_reexport(node, source_node, src, fx);
+        return;
+    }
+    record_local_export_aliases(node, src, fx);
+    record_default_export_alias(node, src, fx);
 }
 
 /// Push one module edge for a TS/JS import source node and return its path.

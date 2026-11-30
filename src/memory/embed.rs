@@ -17,19 +17,9 @@ const EMBED_TIMEOUT: Duration = Duration::from_millis(20_000);
 const BATCH_MAX_INPUT: usize = 256 * 1024;
 const BATCH_MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
-fn is_encoder_only_manifest(dir: &std::path::Path) -> bool {
-    let Ok(raw) = std::fs::read_to_string(dir.join("lazy.json")) else {
-        return false;
-    };
-    serde_json::from_str::<Value>(&raw)
-        .ok()
-        .and_then(|v| v.get("head_layers").and_then(Value::as_u64))
-        == Some(0)
-}
-
 /// The configured text checkpoint: `EG_JUDGE_TEXT_MODEL`, else
-/// `~/.engram/judge/text-model`, else `~/.engram/judge/model` when its
-/// `lazy.json` declares `head_layers == 0`. Unset/invalid -> None.
+/// `~/.engram/judge/text-model`. Unset/invalid -> None (never falls back to
+/// the code-clone `model` checkpoint).
 pub fn text_model_dir() -> Option<PathBuf> {
     text_model_dir_with(
         std::env::var("EG_JUDGE_TEXT_MODEL").ok().as_deref(),
@@ -45,16 +35,11 @@ fn text_model_dir_with(env_val: Option<&str>, home: Option<&str>) -> Option<Path
         }
     }
     let home = home?;
-    let judge_dir = PathBuf::from(home).join(".engram").join("judge");
-    let text_model = judge_dir.join("text-model");
-    if text_model.join("lazy.json").is_file() {
-        return Some(text_model);
-    }
-    let model = judge_dir.join("model");
-    if model.join("lazy.json").is_file() && is_encoder_only_manifest(&model) {
-        return Some(model);
-    }
-    None
+    let text_model = PathBuf::from(home)
+        .join(".engram")
+        .join("judge")
+        .join("text-model");
+    text_model.join("lazy.json").is_file().then_some(text_model)
 }
 
 fn parse_embedding_line(raw: &str) -> Option<Vec<f32>> {
@@ -78,9 +63,14 @@ pub fn embed_text(text: &str) -> Option<Vec<f32>> {
     let home = std::env::var("HOME").ok();
     if judge_proc::is_coprocess_enabled() {
         if let Ok(req) = serde_json::to_string(&serde_json::json!({"text": text})) {
-            if let Some(raw) =
-                judge_proc::serve_request(&binary, &model, home.as_deref(), &req, EMBED_TIMEOUT)
-            {
+            if let Some(raw) = judge_proc::serve_request(
+                &binary,
+                &model,
+                None,
+                home.as_deref(),
+                &req,
+                EMBED_TIMEOUT,
+            ) {
                 if let Some(vec) = parse_embedding_line(&raw) {
                     return Some(vec);
                 }
@@ -90,6 +80,8 @@ pub fn embed_text(text: &str) -> Option<Vec<f32>> {
     let mut command = judge_proc::base_command(&binary, home.as_deref());
     command
         .arg("embed")
+        .arg("--dtype")
+        .arg("f16")
         .arg("--text")
         .arg(text)
         .arg("--model")
@@ -130,6 +122,8 @@ pub fn embed_batch(texts: &[&str]) -> crate::error::Result<Vec<Option<Vec<f32>>>
         let mut command = judge_proc::base_command(&binary, home.as_deref());
         command
             .arg("embed")
+            .arg("--dtype")
+            .arg("f16")
             .arg("--stdin")
             .arg("--model")
             .arg(&model);
@@ -183,24 +177,16 @@ mod tests {
     }
 
     #[test]
-    fn text_model_dir_falls_back_to_text_model_and_zero_head_model() {
+    fn text_model_dir_ignores_code_model_fallback_and_uses_text_model() {
         let root = crate::db::test_support::temp_root("embed-model-fallback");
         let model_dir = root.join(".engram/judge/model");
         crate::db::test_support::make_dir_all(&model_dir).unwrap();
-        crate::db::test_support::write_file(model_dir.join("lazy.json"), b"{\"head_layers\":1}")
-            .unwrap();
-        // head_layers != 0 is rejected as a text model fallback.
-        assert!(text_model_dir_with(None, root.to_str()).is_none());
-
-        // head_layers == 0 is accepted as fallback.
         crate::db::test_support::write_file(model_dir.join("lazy.json"), b"{\"head_layers\":0}")
             .unwrap();
-        assert_eq!(
-            text_model_dir_with(None, root.to_str()).as_deref(),
-            Some(model_dir.as_path())
-        );
+        // Code-clone `model` must not be used for prose notes even when head_layers == 0.
+        assert!(text_model_dir_with(None, root.to_str()).is_none());
 
-        // text-model takes precedence over model.
+        // Explicit `text-model` is accepted.
         let text_dir = root.join(".engram/judge/text-model");
         crate::db::test_support::make_dir_all(&text_dir).unwrap();
         crate::db::test_support::write_file(text_dir.join("lazy.json"), b"{}").unwrap();

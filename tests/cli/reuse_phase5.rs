@@ -17,7 +17,7 @@ fn judge_reviews_proposal_candidates() {
     let bin = repo.join("judge.sh");
     std::fs::write(
         &bin,
-        "#!/bin/sh\nbody=$(cat)\ncase \"$body\" in *'\"code_a\"'*) printf '%s\\n' '{\"decision\":\"distinct\",\"probability\":0.2}' ;; *) printf '%s\\n' '{\"decision\":\"duplicate\",\"probability\":0.9}' ;; esac\n",
+        "#!/bin/sh\nbody=$(cat)\ncase \"$body\" in *'\"text_a\"'*) printf '%s\\n' '{\"decision\":\"distinct\",\"probability\":0.2}' ;; *) printf '%s\\n' '{\"decision\":\"duplicate\",\"probability\":0.9}' ;; esac\n",
     )
     .unwrap();
     let mut perms = std::fs::metadata(&bin).unwrap().permissions();
@@ -80,7 +80,7 @@ fn judge_receives_source_on_stdin_and_filters_distinct() {
     let bin = repo.join("judge.sh");
     std::fs::write(
         &bin,
-        "#!/bin/sh\nbody=$(cat)\ncase \"$body\" in *'\"code_a\"'*) printf '%s\\n' '{\"decision\":\"distinct\",\"probability\":0.4}' ;; *) printf '%s\\n' '{\"decision\":\"duplicate\",\"probability\":0.9}' ;; esac\n",
+        "#!/bin/sh\nbody=$(cat)\ncase \"$body\" in *'\"text_a\"'*) printf '%s\\n' '{\"decision\":\"distinct\",\"probability\":0.4}' ;; *) printf '%s\\n' '{\"decision\":\"duplicate\",\"probability\":0.9}' ;; esac\n",
     )
     .unwrap();
     let mut perms = std::fs::metadata(&bin).unwrap().permissions();

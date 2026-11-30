@@ -63,53 +63,44 @@ fn count_repeat_loops(events: &[&ProcessEvent]) -> usize {
 pub(super) fn repeat_query_loop(data: &AuditData) -> CheckResult {
     let events = sorted_events(data);
     if events.len() < REPEAT_MIN_CONSECUTIVE {
-        return check(
-            "process.repeat_query_loop",
-            "process",
-            Status::Insufficient,
-            None,
-            "loops",
-            lower(0.0, None, None),
-            "usage",
-            format!(
+        return check(CheckSpec {
+            id: "process.repeat_query_loop",
+            dimension: "process",
+            status: Status::Insufficient,
+            value: None,
+            unit: "loops",
+            threshold: lower(0.0, None, None),
+            action: "usage",
+            message: format!(
                 "only {} calls in window; need {REPEAT_MIN_CONSECUTIVE}",
                 events.len()
             ),
-        );
+        });
     }
 
     let loops = count_repeat_loops(&events);
     let threshold = lower(0.0, None, None);
     let value = loops as f64;
-    check(
-        "process.repeat_query_loop",
-        "process",
-        threshold.evaluate(value, None),
-        Some(value),
-        "loops",
-        threshold,
-        "usage",
-        format!("{loops} repeat zero-result/error loops (>= {REPEAT_MIN_CONSECUTIVE} within {REPEAT_WINDOW_SECS}s)"),
-    )
+    check(CheckSpec { id: "process.repeat_query_loop", dimension: "process", status: threshold.evaluate(value, None), value: Some(value), unit: "loops", threshold, action: "usage", message: format!("{loops} repeat zero-result/error loops (>= {REPEAT_MIN_CONSECUTIVE} within {REPEAT_WINDOW_SECS}s)") })
 }
 
 /// Detect >= 4 consecutive queries reporting `stale` without an intervening `build`.
 pub(super) fn stale_burst(data: &AuditData) -> CheckResult {
     let events = sorted_events(data);
     if events.len() < STALE_MIN_CONSECUTIVE {
-        return check(
-            "process.stale_burst",
-            "process",
-            Status::Insufficient,
-            None,
-            "bursts",
-            lower(0.0, None, None),
-            "usage",
-            format!(
+        return check(CheckSpec {
+            id: "process.stale_burst",
+            dimension: "process",
+            status: Status::Insufficient,
+            value: None,
+            unit: "bursts",
+            threshold: lower(0.0, None, None),
+            action: "usage",
+            message: format!(
                 "only {} calls in window; need {STALE_MIN_CONSECUTIVE}",
                 events.len()
             ),
-        );
+        });
     }
 
     let mut bursts = 0usize;
@@ -127,16 +118,7 @@ pub(super) fn stale_burst(data: &AuditData) -> CheckResult {
 
     let threshold = lower(0.0, None, None);
     let value = bursts as f64;
-    check(
-        "process.stale_burst",
-        "process",
-        threshold.evaluate(value, None),
-        Some(value),
-        "bursts",
-        threshold,
-        "usage",
-        format!("{bursts} stale bursts (>= {STALE_MIN_CONSECUTIVE} consecutive stale queries without build)"),
-    )
+    check(CheckSpec { id: "process.stale_burst", dimension: "process", status: threshold.evaluate(value, None), value: Some(value), unit: "bursts", threshold, action: "usage", message: format!("{bursts} stale bursts (>= {STALE_MIN_CONSECUTIVE} consecutive stale queries without build)") })
 }
 
 /// When total calls >= 50 in window, report core MCP tools with 0 calls
@@ -144,16 +126,16 @@ pub(super) fn stale_burst(data: &AuditData) -> CheckResult {
 pub(super) fn unused_core_tools(data: &AuditData) -> CheckResult {
     let total = data.window_metrics.entries;
     if total < UNUSED_CORE_MIN_CALLS {
-        return check(
-            "process.unused_core_tools",
-            "process",
-            Status::Insufficient,
-            None,
-            "tools",
-            lower(0.0, None, None),
-            "usage",
-            format!("only {total} calls in window; need {UNUSED_CORE_MIN_CALLS}"),
-        );
+        return check(CheckSpec {
+            id: "process.unused_core_tools",
+            dimension: "process",
+            status: Status::Insufficient,
+            value: None,
+            unit: "tools",
+            threshold: lower(0.0, None, None),
+            action: "usage",
+            message: format!("only {total} calls in window; need {UNUSED_CORE_MIN_CALLS}"),
+        });
     }
 
     let seen: HashSet<&str> = data
@@ -180,14 +162,14 @@ pub(super) fn unused_core_tools(data: &AuditData) -> CheckResult {
         };
         format!("{count} core MCP tools had 0 calls in {total} calls ({preview}); consider omitting unused tools from the active MCP profile")
     };
-    check(
-        "process.unused_core_tools",
-        "process",
-        threshold.evaluate(count as f64, None),
-        Some(count as f64),
-        "tools",
+    check(CheckSpec {
+        id: "process.unused_core_tools",
+        dimension: "process",
+        status: threshold.evaluate(count as f64, None),
+        value: Some(count as f64),
+        unit: "tools",
         threshold,
-        "usage",
-        msg,
-    )
+        action: "usage",
+        message: msg,
+    })
 }

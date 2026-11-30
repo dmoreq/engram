@@ -9,8 +9,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
-
 use super::*;
 use crate::memory::judge_proc;
 
@@ -33,7 +31,6 @@ pub(super) enum VerdictDecision {
 pub(super) struct Setup {
     binary: PathBuf,
     model: PathBuf,
-    subcommand: &'static str,
     recipe: Option<PathBuf>,
     /// Preserved across the judge child's `env_clear()` so checkpoint and
     /// cache lookups that rely on `$HOME` keep working.
@@ -214,12 +211,6 @@ fn apply_verdicts(
     outcome
 }
 
-/// Process-lifetime switch for the MCP coprocess session; see
-/// [`crate::query::reuse::enable_judge_coprocess`].
-pub(super) fn enable_coprocess() {
-    coprocess::enable();
-}
-
 pub(super) fn is_available() -> bool {
     judge_proc::find_bin().is_some() && judge_proc::resolve_model_dir().is_ok()
 }
@@ -238,14 +229,6 @@ fn detect_setup() -> std::result::Result<Setup, String> {
     let binary = judge_proc::find_bin()
         .ok_or_else(|| "eg-judge binary not found; set EG_JUDGE_BIN".to_string())?;
     let model = judge_proc::resolve_model_dir()?;
-    let subcommand = match std::fs::read_to_string(model.join("lazy.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.get("head_layers").and_then(Value::as_u64))
-    {
-        Some(0) => "similarity",
-        _ => "judge-duplicate",
-    };
     // A calibration recipe next to the checkpoint is picked up automatically;
     // the caller never edits the command to use it.
     let recipe = model
@@ -255,7 +238,6 @@ fn detect_setup() -> std::result::Result<Setup, String> {
     Ok(Setup {
         binary,
         model,
-        subcommand,
         recipe,
         home: std::env::var("HOME").ok(),
     })
@@ -445,20 +427,16 @@ mod tests {
     }
 
     #[test]
-    fn batch_payload_uses_the_kind_specific_shape() {
-        let setup = |subcommand: &'static str| Setup {
+    fn batch_payload_uses_similarity_shape() {
+        let setup = Setup {
             binary: PathBuf::from("eg-judge"),
             model: PathBuf::from("model"),
-            subcommand,
             recipe: None,
             home: None,
         };
         let pairs = vec![("left".to_string(), "right".to_string())];
-        let payload = build_payload(&setup("similarity"), &pairs).unwrap();
+        let payload = build_payload(&setup, &pairs).unwrap();
         let text = String::from_utf8(payload).unwrap();
         assert!(text.contains("\"text_a\":\"left\""), "{text}");
-        let payload = build_payload(&setup("judge-duplicate"), &pairs).unwrap();
-        let text = String::from_utf8(payload).unwrap();
-        assert!(text.contains("\"code_a\":\"left\""), "{text}");
     }
 }

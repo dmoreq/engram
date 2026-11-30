@@ -410,6 +410,31 @@ pub(super) fn module_chain_outcome(
     chain_from_module(t, lang, start_module, &chain[1..])
 }
 
+fn resolve_reexported_chain(t: &Tables, lang: Lang, m: &str, r: &[String]) -> Option<Outcome> {
+    let class_qn = format!("{}.{}", m, r[..r.len() - 1].join("."));
+    if class_exists(t, &class_qn) {
+        return Some(mro_outcome(t, &class_qn, r.last().unwrap()));
+    }
+    // Re-exported class or submodule via `__init__.py`: `pkg.ReExportedCls.m()`.
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let Some(Outcome::Extracted(idx)) = follow_binding(t, (m, r[0].as_str()), 0, &mut seen, &r[0])
+    else {
+        return None;
+    };
+    if is_class_kind(t.symbols[idx].kind) {
+        let mut cur_class = t.symbols[idx].qualname.clone();
+        for field in &r[1..r.len() - 1] {
+            let Some(next) = resolve_self_attr_type(t, &cur_class, field) else {
+                return Some(Outcome::Unresolved);
+            };
+            cur_class = next;
+        }
+        return Some(mro_outcome(t, &cur_class, r.last().unwrap()));
+    }
+    (t.symbols[idx].kind == SymbolKind::Module)
+        .then(|| chain_from_module(t, lang, t.symbols[idx].qualname.clone(), &r[1..]))
+}
+
 pub(super) fn chain_from_module(
     t: &Tables,
     lang: Lang,
@@ -419,78 +444,54 @@ pub(super) fn chain_from_module(
     if rest.is_empty() {
         return Outcome::Unresolved; // calling a bare module
     }
-    if let Some((m, r)) = longest_module_prefix(t, &module, rest) {
-        if r.is_empty() {
-            // If a submodule name shadows a same-named callable or re-export in
-            // its parent (e.g. `pkg/foo.py` vs `pkg/__init__.py`'s `from .foo import foo`),
-            // fall back to `(parent_module, last_segment)` via non-module binding.
-            if let Some((parent_mod, _)) = m.rsplit_once('.') {
-                let last_seg = rest.last().unwrap();
-                let mut seen: HashSet<(&str, &str)> = HashSet::new();
-                if let Some(out) = follow_callable_binding(
-                    t,
-                    (parent_mod, last_seg.as_str()),
-                    0,
-                    &mut seen,
-                    last_seg,
-                ) {
-                    return out;
-                }
-            }
-            return Outcome::Unresolved;
-        }
-        if r.len() == 1 {
-            if let Some(out) = bare_candidates(t, t.mod_child(&m, &r[0]), &r[0], false) {
-                return out;
-            }
-            // Module-qualified re-exports (`pub use inner::helper` in m's
-            // mod file): chase the binding chain when the direct child
-            // lookup misses, so the call resolves to the re-exported symbol.
-            let mut seen: HashSet<(&str, &str)> = HashSet::new();
-            if let Some(out) =
-                follow_callable_binding(t, (m.as_str(), r[0].as_str()), 0, &mut seen, &r[0])
-            {
-                return out;
-            }
-        }
-        // Dotted path into the module: module.func or module.Class.method.
-        let full = format!("{}.{}", m, r.join("."));
-        let out = qualname_outcome(t, &full);
-        if !matches!(out, Outcome::Unresolved) {
-            return out;
-        }
-        if r.len() >= 2 {
-            let class_qn = format!("{}.{}", m, r[..r.len() - 1].join("."));
-            if class_exists(t, &class_qn) {
-                return mro_outcome(t, &class_qn, r.last().unwrap());
-            }
-            // Re-exported class or submodule via `__init__.py`: `pkg.ReExportedCls.m()`.
-            let mut seen: HashSet<(&str, &str)> = HashSet::new();
-            if let Some(Outcome::Extracted(idx)) =
-                follow_binding(t, (m.as_str(), r[0].as_str()), 0, &mut seen, &r[0])
-            {
-                if is_class_kind(t.symbols[idx].kind) {
-                    let mut cur_class = t.symbols[idx].qualname.clone();
-                    for field in &r[1..r.len() - 1] {
-                        let Some(next) = resolve_self_attr_type(t, &cur_class, field) else {
-                            return Outcome::Unresolved;
-                        };
-                        cur_class = next;
-                    }
-                    return mro_outcome(t, &cur_class, r.last().unwrap());
-                }
-                if t.symbols[idx].kind == SymbolKind::Module {
-                    return chain_from_module(t, lang, t.symbols[idx].qualname.clone(), &r[1..]);
-                }
-            }
-        }
-        if is_stdlib_module(lang, &m) {
+    let Some((m, r)) = longest_module_prefix(t, &module, rest) else {
+        // Start module itself is external (import os; os.path.join(...)).
+        if is_stdlib_module(lang, &module) {
             return Outcome::Dropped;
         }
         return Outcome::Unresolved;
+    };
+    if r.is_empty() {
+        // If a submodule name shadows a same-named callable or re-export in
+        // its parent (e.g. `pkg/foo.py` vs `pkg/__init__.py`'s `from .foo import foo`),
+        // fall back to `(parent_module, last_segment)` via non-module binding.
+        if let Some((parent_mod, _)) = m.rsplit_once('.') {
+            let last_seg = rest.last().unwrap();
+            let mut seen: HashSet<(&str, &str)> = HashSet::new();
+            if let Some(out) =
+                follow_callable_binding(t, (parent_mod, last_seg.as_str()), 0, &mut seen, last_seg)
+            {
+                return out;
+            }
+        }
+        return Outcome::Unresolved;
     }
-    // Start module itself is external (import os; os.path.join(...)).
-    if is_stdlib_module(lang, &module) {
+    if r.len() == 1 {
+        if let Some(out) = bare_candidates(t, t.mod_child(&m, &r[0]), &r[0], false) {
+            return out;
+        }
+        // Module-qualified re-exports (`pub use inner::helper` in m's
+        // mod file): chase the binding chain when the direct child
+        // lookup misses, so the call resolves to the re-exported symbol.
+        let mut seen: HashSet<(&str, &str)> = HashSet::new();
+        if let Some(out) =
+            follow_callable_binding(t, (m.as_str(), r[0].as_str()), 0, &mut seen, &r[0])
+        {
+            return out;
+        }
+    }
+    // Dotted path into the module: module.func or module.Class.method.
+    let full = format!("{}.{}", m, r.join("."));
+    let out = qualname_outcome(t, &full);
+    if !matches!(out, Outcome::Unresolved) {
+        return out;
+    }
+    if r.len() >= 2 {
+        if let Some(out) = resolve_reexported_chain(t, lang, &m, &r) {
+            return out;
+        }
+    }
+    if is_stdlib_module(lang, &m) {
         return Outcome::Dropped;
     }
     Outcome::Unresolved
