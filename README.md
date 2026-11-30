@@ -241,6 +241,8 @@ See [Security Policy](SECURITY.md) for full audit parameters.
 - [CLI Reference](docs/cli-reference.md): Full flag specifications, exit codes, and output contracts.
 - [Agent Integration](docs/agent-integration.md): MCP setup and routing rules.
 - [Concepts](docs/concepts.md): Graph data model, confidence tiers, and resolution boundaries.
+- [Health & Audit](docs/health.md): Read-only health check registry, baselines, and redaction contract.
+- [Feature Value Evaluation](docs/feature-value-evaluation.md): Post-release adoption rubric and sunset criteria.
 - [Documentation Index](docs/README.md): Complete repository documentation map.
 
 ---
@@ -256,6 +258,7 @@ See [Security Policy](SECURITY.md) for full audit parameters.
 | **Agent Zero Memory** ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606))<br>*M. Wu & P. Zhu, 2026* | Memory hallucinations stem from lossy summarization and ungrounded statements. Enforces immutable provenance triples $\pi(x)$ and **Citation-Locked Answers**. | `eg mem write --refs <symbols\|paths>` binds notes directly to AST entities. `eg mem query` and `eg context` cross-reference the live code index to emit `[stale-ref]`, `[broken-ref]`, or `[modified-ref]` alerts. |
 | **Agent-Native Memory Systems** ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775))<br>*W. Zhou et al., 2026* | Benchmarking 12 memory systems shows raw interaction preservation preserves 2× more information than LLM summaries, and local deterministic maintenance sits on the Pareto frontier ($30\text{--}40\times$ faster than global LLM re-indexing). | Dual SQLite store (`.engram/memory.db`, `~/.engram/memory.db`) with content-hash deduplication, revision chains (`--supersedes`), advisory Jaccard consolidation, and offline Markdown/JSONL import/export. |
 | **Agent-as-a-Judge** ([arXiv:2601.05111](https://arxiv.org/abs/2601.05111))<br>*R. You et al., 2026* | Passive LLM judges judge by superficial linguistic plausibility. Reliable verification requires tool-executing, AST-grounded agents. | Deterministic `path:line` pointers, `eg doctor` integrity checks, and the `engram-first` 3-pillar verification gate. |
+| **Termination Lag** ([arXiv:2611.14960](https://arxiv.org/abs/2611.14960))<br>*M. Cim, B. Topcu, M. T. Kandemir, 2026* | Coding agents frequently produce a valid patch early yet burn extra steps, tokens, and compute in post-solution lag, risking regressions. | `eg impact --diff [--staged]` for targeted test scoping, `eg mcp --compact` + `Verify-Once-and-Stop` routing, `eg context --body` + `[NL]` scouting, and `eg audit` process-waste checks (`process.repeat_query_loop`, `process.stale_burst`). |
 
 ---
 
