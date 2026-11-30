@@ -16,7 +16,7 @@ Read the governing specifications before changing schemas, resolution semantics,
   - Never introduce runtime Python dependencies for operational features. Python is restricted strictly to offline evaluation and invariant checks in `tests/scripts/` and `bench/`.
 - **Strict `.engram/` and `~/.engram/` Write Confinement**:
   - Runtime filesystem writes and deletes are confined to `<repo>/.engram/` (index, local memory, local journal) and `~/.engram/` / `$ENGRAM_GLOBAL_DIR` (global memory, global journal).
-  - Write/delete primitives may live **only** in top-level [`src/db.rs`](src/db.rs), [`src/doctor.rs`](src/doctor.rs), and [`src/journal.rs`](src/journal.rs) (plus `db_new_path` handling in [`src/build.rs`](src/build.rs)).
+  - Write/delete primitives may live **only** in top-level [`src/db.rs`](src/db.rs), [`src/doctor.rs`](src/doctor.rs), and [`src/journal.rs`](src/journal.rs) (plus `db_new_path` handling in [`src/build.rs`](src/build.rs); SQLite write/create opens are also permitted in [`src/db/memory_store.rs`](src/db/memory_store.rs)).
   - Files under `src/` must **never** mention agent-configuration tokens (`AGENTS.md`, `CLAUDE.md`, `.claude`, `.codex`, `settings.json`, `keychain`, `credentials`, `hook_file`, `pre-commit`). [`tests/scripts/write_path_check.sh`](tests/scripts/write_path_check.sh) scans `src.rglob("*.rs")` and rejects any match or unauthorized write primitive.
 - **Rust & Dependency Discipline**:
   - Maintain MSRV `1.90` (`edition = "2021"`). Avoid `std::env::set_var` / `remove_var` in production code to preserve Rust Edition 2024 compatibility.
@@ -35,14 +35,14 @@ Read the governing specifications before changing schemas, resolution semantics,
 | Extraction & Resolution | [`src/extract.rs`](src/extract.rs), [`src/extract/walk/`](src/extract/walk/), [`src/extract/resolve.rs`](src/extract/resolve.rs) | Language-specific AST extraction (`python`, `ts_js`, `rust`) and static call, import, and inheritance resolution |
 | Storage & Schemas | [`src/build.rs`](src/build.rs), [`src/db.rs`](src/db.rs), [`schema/index.sql`](schema/index.sql), [`schema/indexes.sql`](schema/indexes.sql), [`schema/memory.sql`](schema/memory.sql) | Advisory `flock` (`build.lock`), incremental carry-forward, atomic `.engram/index.db.new` swap, local/global `memory.db` |
 | Query, Reuse & Memory | [`src/query.rs`](src/query.rs), [`src/query/callgraph.rs`](src/query/callgraph.rs), [`src/query/impact.rs`](src/query/impact.rs), [`src/query/analysis.rs`](src/query/analysis.rs), [`src/query/reuse.rs`](src/query/reuse.rs), [`src/query/scope.rs`](src/query/scope.rs), [`src/insights.rs`](src/insights.rs), [`src/memory.rs`](src/memory.rs) | Graph traversal, FTS5 symbol search, D1–D4 anti-reinvention detectors, layered local/global memory retrieval |
-| Diagnostics & Telemetry | [`src/doctor.rs`](src/doctor.rs), [`src/journal.rs`](src/journal.rs) | Integrity/staleness checks, `--invalidate`, dual-write usage/payload JSONL journals (`.engram/usage.log` & `~/.engram/usage.log`) |
+| Diagnostics & Telemetry | [`src/doctor.rs`](src/doctor.rs), [`src/audit.rs`](src/audit.rs), [`src/audit/`](src/audit/), [`src/journal.rs`](src/journal.rs), [`src/repo.rs`](src/repo.rs) | Integrity/staleness checks, `--invalidate`, 18-check health audit, dual-write usage/payload JSONL journals, canonical worktree/repo identity |
 | Native Dashboard & Monitor | [`src/dashboard.rs`](src/dashboard.rs), [`src/dashboard/server.rs`](src/dashboard/server.rs), [`src/dashboard/data.rs`](src/dashboard/data.rs), [`src/dashboard/monitor/`](src/dashboard/monitor/mod.rs), [`src/dashboard/assets/`](src/dashboard/assets/) | Zero-dependency HTTP 1.1 + SSE web server (`eg dashboard`), embedded UI assets, ANSI live stream (`eg monitor`) |
 | Agent Surfaces & Setup | [`src/mcp.rs`](src/mcp.rs), [`skills/engram-first/SKILL.md`](skills/engram-first/SKILL.md), [`scripts/install.sh`](scripts/install.sh) | Newline-delimited JSON-RPC 2.0 MCP stdio server, 3-pillar agent routing policy, multi-agent installer |
 
 ## 3. Storage, SQL & Output Contracts
 
 - **Dual-Database Schema Evolution**:
-  - **Code Index (`.engram/index.db`, `SCHEMA_VERSION = 10`)**: Evolve [`schema/index.sql`](schema/index.sql) and [`schema/indexes.sql`](schema/indexes.sql) additively. Never migrate `.engram/index.db` in place. Any schema mismatch (`PRAGMA user_version != SCHEMA_VERSION`) must exit `5`; `eg build` replaces the database atomically after `fsync`. Keep secondary indexes in [`schema/indexes.sql`](schema/indexes.sql) so fresh builds create them after bulk inserts.
+  - **Code Index (`.engram/index.db`, `SCHEMA_VERSION = 13`)**: Evolve [`schema/index.sql`](schema/index.sql) and [`schema/indexes.sql`](schema/indexes.sql) additively. Never migrate `.engram/index.db` in place. Any schema mismatch (`PRAGMA user_version != SCHEMA_VERSION`) must exit `5`; `eg build` replaces the database atomically after `fsync`. Keep secondary indexes in [`schema/indexes.sql`](schema/indexes.sql) so fresh builds create them after bulk inserts.
   - **Memory Store (`.engram/memory.db` & `~/.engram/memory.db`, `MEMORY_SCHEMA_VERSION = 3`)**: Defined in [`schema/memory.sql`](schema/memory.sql). Preserves primary agent-authored notes across index rebuilds with dual FTS5 indexes (legacy ASCII + Unicode), revision chains, soft-retire (`RETIRED_SENTINEL = -1`), content-hash deduplication, and JSONL backup (`eg mem export`).
 - **CLI & MCP Parity**:
   - Route all shared query, analysis, and memory operations through [`src/service.rs`](src/service.rs) so CLI and MCP outputs remain byte-identical.
@@ -55,7 +55,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 
 ## 4. Dashboard & UI Hygiene
 
-- **Embedded Offline-First Assets**: Web dashboard assets under [`src/dashboard/assets/`](src/dashboard/assets/) (`index.html`, `style.css`, `app.js`) are compiled into the binary via `include_str!`. Keep them vanilla HTML/CSS/JS with zero external CDNs, zero external web fonts, and zero frontend build steps.
+- **Embedded Offline-First Assets**: Web dashboard assets under [`src/dashboard/assets/`](src/dashboard/assets/) (`index.html`, `style.css`, `core.js`, `memory.js`, `overview.js`, `reuse.js`, `telemetry.js`, SVGs) are compiled into the binary via `include_str!`. Keep them vanilla HTML/CSS/JS with zero external CDNs, zero external web fonts, and zero frontend build steps.
 - **Visual & Terminal Discipline**: Follow Zen Minimalism (Shibumi Utilitarian light/dark design tokens). Maintain zero emojis and zero Unicode sparkline/bar characters across the web UI, CLI output, and ANSI monitor.
 
 ## 5. Cross-Surface Synchronization Gate
@@ -63,7 +63,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 When adding, removing, or modifying any subcommand, flag, MCP tool, output format, or crate name, update **every** affected surface in the same commit:
 
 1. **CLI & Service Dispatch**: [`src/cli.rs`](src/cli.rs), [`src/main.rs`](src/main.rs), and [`src/service.rs`](src/service.rs) (write clean `--help` descriptions; never leak internal spec labels like `Amendment N`, `P4`, `P8`, or `CUJ*`).
-2. **MCP**: [`src/mcp.rs`](src/mcp.rs), [`src/service.rs`](src/service.rs) (`tool_specs` / `from_tool_args`), and [`tests/mcp/`](tests/mcp/main.rs).
+2. **MCP**: [`src/mcp.rs`](src/mcp.rs), [`src/service/tools.rs`](src/service/tools.rs) (`TOOL_SPECS`), [`src/service/args.rs`](src/service/args.rs) (`from_tool_args`), and [`tests/mcp/`](tests/mcp/main.rs).
 3. **Agent Skill**: [`skills/engram-first/SKILL.md`](skills/engram-first/SKILL.md) and [`scripts/install.sh`](scripts/install.sh) — enforce the 3-pillar agent workflow:
    - *Pillar 1 (Graph Navigation)*: `build`, `callers`, `callees`, `path`, `context`, `impact`, `imports`, `symbols`.
    - *Pillar 2 (Anti-Reinvention)*: Pre-write `search` (prioritizing `[callers=N]`) and post-edit `reuse`.

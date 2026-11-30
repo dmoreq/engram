@@ -106,14 +106,14 @@ By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinv
 | `callers` | `name`, `depth?`, `limit?` | Find incoming caller sites |
 | `callees` | `name`, `depth?`, `limit?` | Trace outgoing function calls |
 | `path` | `from`, `to`, `depth?` | Shortest call route between symbols |
-| `context` | `name`, `limit?` | 1-call definition, callers, and callees |
+| `context` | `name`, `limit?`, `body?`, `max_lines?` | 1-call definition, optional bounded body, callers, and callees |
 | `impact` | `file?`, `diff?`, `staged?`, `co_change?`, `sites?`, `depth?`, `edges?`, `limit?` | Reverse dependency analysis for modified files |
 | `imports` | `file`, `limit?` | Outbound resolved imports |
-| `symbols` | `file`, `outline?`, `limit?` | File/directory definitions and signatures |
-| `search` | `terms`, `limit?` | Discover symbols with interface cards & `[callers=N]` |
+| `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
+| `search` | `terms`, `limit?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
 | `reuse` | `paths?`, `limit?`, `deep_callee?`, `min_confidence?`, `propose?`, `callees?`, `explain?`, `show_suppressed?`, `coverage?`, `judge?` | Anti-reinvention scan, pre-write proposal, allowlist visibility, opt-in coverage, and optional judge |
 | `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `scope?`, `ttl?`, `supersedes?`, `touch?`, `global?`, `confirm?`, `expected_rev?` | Persist architectural decisions and gotchas; durable `--refs` enforce write-time path hygiene unless `confirm=true`; `touch=true` re-asserts the invocation's TTL (`expires_at`) instead of the verify anchor; `confirm=true` is required for `reuse-allow/` over MCP |
-| `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `legacy?` | Zero-token layered memory search; uses the code index for call-graph expansion when available; Unicode-aware with a legacy fallback |
+| `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `legacy?`, `max_bytes?` | Zero-token layered memory search; uses the code index for call-graph expansion when available; Unicode-aware with a legacy fallback and optional `--max-bytes` budget |
 | `mem_touch` | `key`, `global?`, `expected_rev?` | Refresh `anchored_at` (last verified) without revision churn |
 | `mem_get` | `key`, `global?`, `include_superseded?` | Show current note (or latest superseded/retired revision with `include_superseded=true`) for one exact key plus revision count |
 
@@ -194,8 +194,7 @@ endpoint on loopback only. Payload shape is versioned in-band:
 - `GET /api/summary` — `schema_version: 2`, `generated_at` (unix),
   `window: "retained_journal"` (current log + one rotated generation),
   `total_calls`, `error_count`, `reliability_pct`, `p50_ms/p95_ms/avg_ms` (`null` when there are no latency samples),
-  `saved_tokens`/`saved_dollars` with `saved_tokens_estimated: true` (and the
-  `graph_*` variants), `session_count`/`memory_session_count`/
+  `saved_tokens`/`saved_dollars` with `saved_tokens_estimated: true`, `cache_weighted_tokens_low/high`, `cache_weighted_dollars_low/high` (and the `graph_*` variants including `graph_cache_weighted_*`), `session_count`/`memory_session_count`/
   `session_recall_pct` (tagged sessions only), `tool_aggs` (per tool: `calls`,
   `errors`, `shown`, `p50`, `p95`, `saved_tokens`), `repo_aggs`, `agent_aggs`
   (keyed by canonical repository path / agent slug; `display` carries the
