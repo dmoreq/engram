@@ -78,7 +78,6 @@ PRIVATE_SCRIPTS = {
     "public_export.py",
     "test_public_export.py",
     "import_recall.py",
-    "inheritance_recall.py",
     "path_recall.py",
     "search_gap_recall.py",
     "search_recall.py",
