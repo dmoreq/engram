@@ -14,7 +14,7 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
-## [Unreleased]
+## [1.3.0] - 2026-11-30
 
 ### Added
 - Post-edit diff impact (`eg impact --diff [--staged]`): maps `git diff -U0` hunks to indexed symbols, classifies `[body-only]` vs `[signature-changed]`, separates statically affected tests (`is_test = 1`) from production callers, and surfaces guarding memory notes and scoped reuse hints.
@@ -22,6 +22,11 @@ changes bump the minor while 0.x is unstable.
 - Compact MCP mode (`eg mcp --compact`): exposes 9 essential agent tools (`tools/list` `-44.7%` bytes), moves `usage` out of default core tools, and compresses `skills/engram-first/SKILL.md` with a `Verify-Once-and-Stop` rule.
 - Line-cost scouting tags (`[<N>L]`) in `search`, `symbols`, and `context`, plus bounded AST body retrieval (`eg context --body [--max-lines 80..200]`) with repo-root containment.
 - Cache-aware token accounting (`Raw Context Tokens Avoided` + `Cache-Weighted Equivalent` at `0.05x–0.10x`) in `eg usage` and Dashboard, 3 read-only process-waste checks in `eg audit` (`process.repeat_query_loop`, `process.stale_burst`, `process.unused_core_tools`), and `--max-bytes` / `512`-byte ambient memory caps.
+
+### Changed
+- Unified `eg-judge` coprocess management (`serve --dtype f16` in `src/memory/judge_proc.rs`) across memory embedding, consolidation hints, and `eg reuse --judge` (`MCP`), removing legacy `owl-int4` fallback in `mem reindex --embed`.
+- Updated `scripts/install.sh` to deploy default 14-tool MCP schemas for Antigravity and `--compact` (9-tool) profiles for Claude Code, Claude Desktop, OpenCode, Codex, Grok, Zcode, and Zed.
+- Synchronized CLI, MCP, and architecture documentation (`cli-reference.md`, `usage.md`, `agent-integration.md`, `health.md`, `getting-started.md`, `concepts.md`, `evaluation.md`, `code-index.md`, `memory-store.md`).
 
 ## [1.2.4] - 2026-11-29
 

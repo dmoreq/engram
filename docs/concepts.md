@@ -62,9 +62,9 @@ shop/models.py:20 [ambiguous] shop.models.DiscountedOrder.discount
   displayed files changed on disk after the index was built. Rebuild before
   relying on those rows.
 
-`eg context` prints a definition range, a caller section, and a callee section.
+`eg context` prints a definition range (and optional bounded source lines via `--body`), a caller section, and a callee section.
 `eg path` prints hop call sites and a final `eg: chain ...` line. `eg impact`
-groups rows by caller file by default; `--sites` lists each site.
+groups rows by caller file by default; `--sites` lists each site, `--diff` maps uncommitted git hunks to affected callers and tests, and `--co-change` surfaces files historically edited together.
 
 `--explain` is supported on `eg reuse` (appending detector and reason codes to each
 candidate) and `eg mem query` (appending one causal `why:` line per shown
