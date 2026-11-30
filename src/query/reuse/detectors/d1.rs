@@ -33,11 +33,6 @@ fn score_d1_confidence(reasons: &[ReasonCode], weak: f64, ratio: f64, bal: f64) 
     }
 }
 
-/// A two-hop closure this broad describes a hub, not a wrapper. Skipping it
-/// keeps `--deep-callee` linear on generated hub corpora instead of comparing
-/// every worker against every other worker's thousands of leaf callees.
-const MAX_DEEP_FOOTPRINT: usize = 512;
-
 fn shared_names(corpus: &Corpus<'_>, shared_ids: &[i64]) -> Vec<String> {
     let mut shared: Vec<String> = shared_ids
         .iter()
@@ -86,70 +81,7 @@ fn score_d1_match(
     )
 }
 
-/// Weighted deep scan. Stops after the per-invocation pair budget.
-fn find_best_d1_deep(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> {
-    if corpus.deep_budget.get() == 0 {
-        corpus.guard();
-        return None;
-    }
-    best_by_overlap(
-        DetectorId::D1,
-        target,
-        corpus,
-        PostingKind::DeepCallee,
-        2,
-        |candidate| {
-            if target.callee_ids.contains(&candidate.id)
-                || candidate.callee_ids.contains(&target.id)
-                || target.deep_weights.contains_key(&candidate.id)
-                || candidate.deep_weights.contains_key(&target.id)
-            {
-                corpus.guard();
-                return ControlFlow::Continue(None);
-            }
-            if candidate.deep_weights.len() < 3 || candidate.deep_weights.len() > MAX_DEEP_FOOTPRINT
-            {
-                return ControlFlow::Continue(None);
-            }
-            if corpus.deep_budget.get() == 0 {
-                corpus.guard();
-                return ControlFlow::Break(());
-            }
-            corpus.deep_budget.set(corpus.deep_budget.get() - 1);
-            let ratio = weighted_containment(target, candidate);
-            if ratio < 0.85 {
-                return ControlFlow::Continue(None);
-            }
-            let bal = weighted_balance(target, candidate);
-            if bal < 0.30 {
-                corpus.guard();
-                return ControlFlow::Continue(None);
-            }
-            let shared_ids: Vec<i64> = target
-                .deep_weights
-                .keys()
-                // A cycle can place each pair member in the other's closure;
-                // the pair itself is never evidence of its own duplication.
-                .filter(|id| **id != target.id && **id != candidate.id)
-                .filter(|id| candidate.deep_weights.contains_key(*id))
-                .copied()
-                .collect();
-            ControlFlow::Continue(Some(score_d1_match(
-                target, candidate, corpus, shared_ids, ratio, bal,
-            )))
-        },
-        |ids| shared_names(corpus, &ids),
-    )
-}
-
 pub(crate) fn find_best_d1(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> {
-    if corpus.deep_callee {
-        if target.deep_weights.len() < 3 || target.deep_weights.len() > MAX_DEEP_FOOTPRINT {
-            corpus.guard();
-            return None;
-        }
-        return find_best_d1_deep(target, corpus);
-    }
     let target_ids = &target.d1_callee_ids;
     if target_ids.len() < 3 {
         return None;
@@ -196,36 +128,4 @@ pub(crate) fn find_best_d1(target: &SymbolData, corpus: &Corpus<'_>) -> Option<R
         },
         |ids| shared_names(corpus, &ids),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tests::deep_symbol;
-    use super::*;
-    use std::cell::Cell;
-
-    #[test]
-    fn deep_callee_budget_is_deterministic() {
-        let picked: Vec<String> = (0..8)
-            .map(|_| {
-                let mut symbols = HashMap::new();
-                symbols.insert(
-                    10,
-                    deep_symbol(10, "m.target", &["a", "b", "c"], &[], 10, 0),
-                );
-                symbols.insert(1, deep_symbol(1, "m.alpha", &["a", "b", "c"], &[], 1, 3));
-                symbols.insert(2, deep_symbol(2, "m.beta", &["a", "b", "c"], &[], 2, 3));
-                let corpus = Corpus {
-                    symbols: &symbols,
-                    index: None,
-                    df_all_excl: None,
-                    deep_callee: true,
-                    guarded_out: Cell::new(0),
-                    deep_budget: Cell::new(1),
-                };
-                find_best_d1(&symbols[&10], &corpus).unwrap().canonical
-            })
-            .collect();
-        assert!(picked.iter().all(|c| c == "m.alpha"), "{picked:?}");
-    }
 }

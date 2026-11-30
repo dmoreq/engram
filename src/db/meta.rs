@@ -77,17 +77,24 @@ pub(crate) fn meta_count(conn: &Connection, key: &str) -> Result<i64> {
     Ok(conn.query_row(sql, [], |r| r.get(0))?)
 }
 
-pub(crate) fn git_cmd(root: &Path, args: &[&str]) -> Option<std::process::Output> {
+/// Build a `git` command with every `GIT_*` environment variable stripped so a
+/// caller running inside a git hook or nested worktree cannot hijack `root`.
+pub(crate) fn clean_git_command(root: Option<&Path>, args: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new("git");
-    for (key, _) in std::env::vars() {
-        if key.starts_with("GIT_") {
-            command.env_remove(key);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(&key);
         }
     }
+    command.env("GIT_OPTIONAL_LOCKS", "0").args(args);
+    if let Some(dir) = root {
+        command.current_dir(dir);
+    }
     command
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(args)
-        .current_dir(root)
+}
+
+pub(crate) fn git_cmd(root: &Path, args: &[&str]) -> Option<std::process::Output> {
+    clean_git_command(Some(root), args)
         .output()
         .ok()
         .filter(|o| o.status.success())

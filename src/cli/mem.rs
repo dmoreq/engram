@@ -87,9 +87,6 @@ pub enum MemAction {
         /// Add one causal why: line per shown ranked note
         #[arg(long)]
         explain: bool,
-        /// Use legacy ASCII tokens (diagnostic; bypasses the Unicode index)
-        #[arg(long)]
-        legacy: bool,
         /// Maximum output bytes for rendered notes (clamped to 128..=32768)
         #[arg(long)]
         max_bytes: Option<usize>,
@@ -208,10 +205,5 @@ pub enum MemAction {
         /// Rebuild the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Compute note embeddings through the eg-judge text model
-        /// ($EG_JUDGE_TEXT_MODEL) for every current note; notes stay NULL
-        /// when the model is not configured
-        #[arg(long)]
-        embed: bool,
     },
 }

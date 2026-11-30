@@ -13,36 +13,26 @@ pub(super) fn build(
     query_terms: &str,
     now: i64,
     index_present: bool,
-    legacy: bool,
 ) -> HashMap<(bool, i64), String> {
-    let query: BTreeSet<String> = if legacy {
-        crate::memory::mem_tokens_legacy(query_terms)
-    } else {
-        crate::memory::mem_tokens(query_terms)
-    }
-    .into_iter()
-    .collect();
+    let query: BTreeSet<String> = crate::memory::mem_tokens(query_terms).into_iter().collect();
     let mut map = HashMap::new();
     for candidate in candidates {
         let mut labels: Vec<String> = Vec::new();
         if candidate.from_fts {
             labels.push("lexical match".to_string());
         }
-        if let Some(reference) = matching_ref(candidate, &query, legacy) {
+        if let Some(reference) = matching_ref(candidate, &query) {
             if crate::memory::secret::suspected_secret(&reference).is_some() {
                 labels.push("ref <redacted>".to_string());
             } else {
                 labels.push(format!("ref {}", truncate(&reference, 60)));
             }
-        } else if let Some(tag) = matching_tag(candidate, &query, legacy) {
+        } else if let Some(tag) = matching_tag(candidate, &query) {
             labels.push(format!("tag {}", truncate(&tag, 40)));
         }
         if index_present && candidate.graph_raw > 0.0 {
             let depth = (-candidate.graph_raw.log2()).round().clamp(0.0, 3.0) as i32;
             labels.push(format!("graph depth {depth}"));
-        }
-        if candidate.sem_raw.is_some() {
-            labels.push("semantic match".to_string());
         }
         let age_days = (now - candidate.row.anchor()).max(0) / 86_400;
         labels.push(format!("age {age_days}d"));
@@ -51,28 +41,18 @@ pub(super) fn build(
     map
 }
 
-fn matching_ref(candidate: &Candidate, query: &BTreeSet<String>, legacy: bool) -> Option<String> {
+fn matching_ref(candidate: &Candidate, query: &BTreeSet<String>) -> Option<String> {
     candidate.row.refs.split_whitespace().find_map(|reference| {
-        let tokens: BTreeSet<String> = if legacy {
-            crate::memory::mem_ref_tag_tokens_legacy(reference, "")
-        } else {
-            crate::memory::mem_ref_tokens(reference)
-                .into_iter()
-                .collect()
-        };
+        let tokens: BTreeSet<String> = crate::memory::mem_ref_tokens(reference)
+            .into_iter()
+            .collect();
         (!tokens.is_disjoint(query)).then(|| reference.to_string())
     })
 }
 
-fn matching_tag(candidate: &Candidate, query: &BTreeSet<String>, legacy: bool) -> Option<String> {
+fn matching_tag(candidate: &Candidate, query: &BTreeSet<String>) -> Option<String> {
     candidate.row.tags.split_whitespace().find_map(|tag| {
-        let tokens: BTreeSet<String> = if legacy {
-            crate::memory::mem_tokens_legacy(tag)
-        } else {
-            crate::memory::mem_tokens(tag)
-        }
-        .into_iter()
-        .collect();
+        let tokens: BTreeSet<String> = crate::memory::mem_tokens(tag).into_iter().collect();
         (!tokens.is_disjoint(query)).then(|| tag.to_string())
     })
 }
@@ -125,7 +105,6 @@ mod tests {
             "resolver rank",
             1_000,
             true,
-            false,
         );
         assert_eq!(
             map[&(false, 7)],
@@ -135,26 +114,14 @@ mod tests {
 
     #[test]
     fn graph_label_requires_an_index() {
-        let map = build(
-            &[candidate(true, 0.5, "", "")],
-            "resolver",
-            1_000,
-            false,
-            false,
-        );
+        let map = build(&[candidate(true, 0.5, "", "")], "resolver", 1_000, false);
         assert!(!map[&(false, 7)].contains("graph"));
     }
 
     #[test]
     fn secret_ref_is_redacted() {
         let secret = format!("src/sk-{}", "a".repeat(24));
-        let map = build(
-            &[candidate(false, 0.0, &secret, "")],
-            "sk",
-            1_000,
-            false,
-            false,
-        );
+        let map = build(&[candidate(false, 0.0, &secret, "")], "sk", 1_000, false);
         assert!(map[&(false, 7)].contains("ref <redacted>"));
     }
 }

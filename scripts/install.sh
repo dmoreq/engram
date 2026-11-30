@@ -183,13 +183,79 @@ def mcp_stdio_entry(base):
 rule_marker = "- **Code Navigation Invariant**:"
 rule_text = (
     "- **Code Navigation Invariant**:\n"
-    "  When locating callers, callees, the impact of a change, the call route between two symbols, "
-    "a symbol's surroundings, a file's imports, or searching existing helpers, query `eg` (prefer MCP `engram` tools when configured, else CLI `eg`) "
-    "first before reading entire source files or running broad greps. Use `context` (`body: true`, `max_lines: 80`) or `path:line` slices instead of full-file reads.\n"
+    "  When locating callers, callees, the impact of a change, a symbol's surroundings, "
+    "a file's imports, or searching existing helpers, query `eg` (prefer MCP `engram` tools when configured, else CLI `eg`) "
+    "first before reading entire source files or running broad greps. Pass `root` (repo path) on MCP calls if the host did not initialize `rootUri` or `roots/list`. "
+    "Use `context` (`body: true`, `max_lines: 80`) or `path:line` slices instead of full-file reads. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` when needed.\n"
     "  - **Pre-Task**: Call `mem_query` (`{\"terms\": \"...\", \"limit\": 5}`, `{\"ref\": \"...\"}`, or `{\"all\": true, \"limit\": 10, \"max_bytes\": 2048}`; CLI: `eg mem query \"<terms>\" --limit 5 --max-bytes 2048`) first; cite matching decisions/gotchas, and verify + `mem_touch` (`{\"key\": \"...\"}`; CLI: `eg mem touch <key>`) any `[stale-ref]` note before relying on it.\n"
     "  - **Pre-Write / Post-Edit**: Call `search` (`{\"terms\": \"...\"}`; CLI: `eg search '<terms>'`) and `reuse` (`{\"propose\": \"<signature>\", \"callees\": [...]}`; CLI: `eg reuse --propose \"<signature>\"`) before authoring helpers; after edits, call `reuse` (`{\"paths\": [\"<edited_files>\"], \"judge\": true}`; CLI: `eg reuse <edited_files> --judge`), record `reuse-allow/<target>-><canonical>` via `mem_write` (`confirm: true`) for intentional exceptions, and run `impact` (`{\"diff\": true, \"co_change\": true}`; CLI: `eg impact --diff --co-change`) to select affected tests and verify once before stopping.\n"
     "  - **Staleness & Post-Fix**: Call `build` (`{}`; CLI: `eg build`) immediately when a query warns about stale files; call `mem_write` (`{\"key\": \"...\", \"kind\": \"gotcha\", \"refs\": \"<code_path>\", \"body\": \"...\"}`; CLI: `eg mem write <key> --kind gotcha --refs \"<code_path>\" --body ...`) before the task ends; reuse the same key to supersede.\n"
 )
+
+def strip_jsonc_comments(text):
+    out = []
+    i = 0
+    in_str = False
+    esc = False
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    cleaned = "".join(out)
+    # Strip JSONC trailing commas before `}` or `]` outside string literals.
+    final, j, in_s, esc2, m = [], 0, False, False, len(cleaned)
+    while j < m:
+        c = cleaned[j]
+        if in_s:
+            final.append(c)
+            if esc2:
+                esc2 = False
+            elif c == "\\":
+                esc2 = True
+            elif c == '"':
+                in_s = False
+            j += 1
+        elif c == '"':
+            in_s = True
+            final.append(c)
+            j += 1
+        elif c == ",":
+            k = j + 1
+            while k < m and cleaned[k] in " \t\r\n":
+                k += 1
+            if k < m and cleaned[k] in "}]":
+                j += 1
+                continue
+            final.append(c)
+            j += 1
+        else:
+            final.append(c)
+            j += 1
+    return "".join(final)
 
 def update_json_file(path, updater_fn):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -197,7 +263,8 @@ def update_json_file(path, updater_fn):
     if os.path.exists(path) and os.path.getsize(path) > 0:
         try:
             with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+                raw = f.read()
+            data = json.loads(strip_jsonc_comments(raw))
         except Exception as e:
             print(f"  [warn] Could not parse JSON at {path}: {e}")
             return False
@@ -312,9 +379,9 @@ try:
         with open(os.path.join(anti_mcp_schemas, "instructions.md"), "w", encoding="utf-8") as f:
             f.write(
                 "# engram (eg) Best Practices\n\n"
-                "Prefer MCP `engram` tools over shell CLI calls:\n"
+                "Prefer MCP `engram` tools over shell CLI calls (pass `root` with the repo path if the host did not initialize `rootUri` or `roots/list`):\n"
                 "- **Pre-Task**: `mem_query` with `terms` or `ref` (`limit: 5`, `max_bytes: 2048`); `mem_touch` verified `[modified-ref]` notes.\n"
-                "- **Navigation**: `context` (`body: true`, `max_lines: 80`), `callers`, and `callees` take exact symbol names; `symbols` takes a repo-relative path; `search` handles keywords.\n"
+                "- **Navigation**: `context` (`body: true`, `max_lines: 80`), `callers`, and `callees` take exact symbol names; `symbols` and `imports` take repo-relative paths; `search` handles keywords.\n"
                 "- **Post-Edit**: `reuse` scoped to edited `paths` with `judge: true`; `impact` with `diff: true, co_change: true` to select affected tests; run `build` when stale.\n"
             )
         print(f"  ├─ Generated {len(tools_data)} MCP tool schemas in ~/.gemini/antigravity/mcp/engram/")
@@ -399,10 +466,21 @@ if os.path.exists(zcode_dir):
             "command": eg_bin,
             "args": ["mcp", "--compact"],
         })
+        changed = False
         if servers.get("engram") != desired:
             servers["engram"] = desired
-            return True
-        return False
+            changed = True
+        hooks = data.setdefault("hooks", {}).setdefault("events", {})
+        zcode_hook_cmd = (
+            f"test -f .engram/index.db && "
+            f"test -n \"$(git status --porcelain 2>/dev/null)\" && "
+            f"{eg_bin} build >/dev/null 2>&1 || true"
+        )
+        desired_hook = [{"command": zcode_hook_cmd}]
+        if hooks.get("UserPromptSubmit") != desired_hook:
+            hooks["UserPromptSubmit"] = desired_hook
+            changed = True
+        return changed
     if os.path.exists(os.path.dirname(zcode_cfg)):
         update_json_file(zcode_cfg, update_zcode)
         print("  ├─ Updated ~/.zcode/cli/config.json")
@@ -480,7 +558,11 @@ if os.path.exists(claude_json):
     claude_dir = os.path.expanduser("~/.claude")
     deploy_skill(os.path.join(claude_dir, "skills", "engram-first"))
     print("  ├─ Deployed engram-first skill to ~/.claude/skills/engram-first/")
-    inject_rule(os.path.join(claude_dir, "CLAUDE.md"))
+    claude_md = os.path.join(claude_dir, "CLAUDE.md")
+    if not os.path.exists(claude_md):
+        with open(claude_md, "w", encoding="utf-8") as cf:
+            cf.write("# Claude Code Global Rules\n")
+    inject_rule(claude_md)
     print("  └─ Injected Code Navigation Invariant into ~/.claude/CLAUDE.md")
 
 claude_desktop_dir = os.path.expanduser("~/Library/Application Support/Claude")
@@ -527,7 +609,7 @@ def purge_legacy_json(path):
         return False
     try:
         with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+            data = json.loads(strip_jsonc_comments(f.read()))
     except Exception:
         return False
     changed = False
@@ -607,9 +689,70 @@ def fail(msg):
     failures.append(msg)
     print(f"  [fail] {msg}", file=sys.stderr)
 
+def strip_jsonc(text):
+    out, i, in_str, esc, n = [], 0, False, False, len(text)
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    cleaned = "".join(out)
+    # Strip JSONC trailing commas before `}` or `]` outside string literals.
+    final, j, in_s, esc2, m = [], 0, False, False, len(cleaned)
+    while j < m:
+        c = cleaned[j]
+        if in_s:
+            final.append(c)
+            if esc2:
+                esc2 = False
+            elif c == "\\":
+                esc2 = True
+            elif c == '"':
+                in_s = False
+            j += 1
+        elif c == '"':
+            in_s = True
+            final.append(c)
+            j += 1
+        elif c == ",":
+            k = j + 1
+            while k < m and cleaned[k] in " \t\r\n":
+                k += 1
+            if k < m and cleaned[k] in "}]":
+                j += 1
+                continue
+            final.append(c)
+            j += 1
+        else:
+            final.append(c)
+            j += 1
+    return "".join(final)
+
 def load_json(path):
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        return json.loads(strip_jsonc(f.read()))
 
 def has_rule(path):
     if not os.path.exists(path):
@@ -617,8 +760,8 @@ def has_rule(path):
     with open(path, "r", encoding="utf-8") as f:
         return "- **Code Navigation Invariant**:" in f.read()
 
-# 1. MCP stdio handshake smoke test (default 14 core + --compact 9 tools)
-for mode_label, mcp_args, expected_count in [("default", ["mcp"], 14), ("compact", ["mcp", "--compact"], 9)]:
+# 1. MCP stdio handshake smoke test (default 13 core + --compact 10 tools)
+for mode_label, mcp_args, expected_count in [("default", ["mcp"], 13), ("compact", ["mcp", "--compact"], 10)]:
     try:
         proc = subprocess.Popen(
             [eg_bin, *mcp_args],
@@ -659,10 +802,10 @@ if os.path.exists(os.path.dirname(gemini_cfg)):
     anti_schemas = os.path.expanduser("~/.gemini/antigravity/mcp/engram")
     if os.path.isdir(anti_schemas):
         count = len([f for f in os.listdir(anti_schemas) if f.endswith(".json")])
-        if count == 14:
+        if count == 13:
             ok(f"Antigravity lazy schemas ({count} core tools)")
         else:
-            fail(f"Antigravity lazy schemas unexpected count ({count} != 14)")
+            fail(f"Antigravity lazy schemas unexpected count ({count} != 13)")
 
 # 3. Zcode
 zcode_dir = os.path.expanduser("~/.zcode")
@@ -743,6 +886,19 @@ for label, toml_path in [
         else:
             fail(f"{label} {toml_path} missing [mcp_servers.engram]")
 
+zed_cfg = os.path.expanduser("~/.config/zed/settings.json")
+if os.path.exists(zed_cfg):
+    checked += 1
+    try:
+        d = load_json(zed_cfg)
+        entry = d.get("context_servers", {}).get("engram", {})
+        if entry.get("command") == eg_bin and entry.get("args") == ["mcp", "--compact"]:
+            ok("Zed ~/.config/zed/settings.json")
+        else:
+            fail(f"Zed ~/.config/zed/settings.json invalid engram entry: {entry}")
+    except Exception as e:
+        fail(f"Zed ~/.config/zed/settings.json invalid JSON/JSONC: {e}")
+
 if failures:
     print(f"\nVerification failed ({len(failures)} error(s)) across {checked} configured agent(s).", file=sys.stderr)
     sys.exit(1)
@@ -758,6 +914,14 @@ fi
 # 5. Global Telemetry Sanity Check
 log_info "Verifying global telemetry (~/.engram/usage.log)..."
 "$HOME/.cargo/bin/eg" usage --global
+
+# 6. Warn on stale running `eg mcp` processes
+if command -v pgrep >/dev/null 2>&1; then
+  STALE_PIDS=$(pgrep -f "eg mcp" 2>/dev/null || true)
+  if [ -n "$STALE_PIDS" ]; then
+    log_warn "Detected running 'eg mcp' process(es): $(echo "$STALE_PIDS" | tr '\n' ' '). Restart your IDE/agent host to load the updated binary and schemas."
+  fi
+fi
 
 echo ""
 log_ok "Installation and agent configuration completed successfully!"

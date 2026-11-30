@@ -12,25 +12,17 @@ use std::ops::ControlFlow;
 mod d1;
 pub(super) use d1::find_best_d1;
 
-/// Immutable corpus view: symbols, optional index, and deep-callee switch.
+/// Immutable corpus view: symbols and optional index.
 pub(super) struct Corpus<'a> {
     pub(super) symbols: &'a HashMap<i64, SymbolData>,
     pub(super) index: Option<&'a CorpusIndex>,
     /// Distinct callers per resolved destination. `None` in detector unit
     /// tests, where every resolved shared callee counts as distinctive.
     pub(super) df_all_excl: Option<&'a HashMap<i64, i64>>,
-    pub(super) deep_callee: bool,
     /// Explicit guard rejections seen while matching pairs. The scan reports
     /// this as `guarded_out`; it is not part of the candidate pool.
     pub(super) guarded_out: Cell<usize>,
-    /// Remaining deep-pair evaluations for this invocation. A shared hub can
-    /// otherwise make `--deep-callee` quadratic in workers × keys.
-    pub(super) deep_budget: Cell<usize>,
 }
-
-/// Hard per-invocation bound for `--deep-callee` candidate-pair evaluations.
-/// Normal wrapper corpora stay far below this; broad shared hubs stop early.
-pub(super) const MAX_DEEP_PAIRS: usize = 30_000;
 
 impl Corpus<'_> {
     fn guard(&self) {
@@ -135,17 +127,7 @@ fn best_by_overlap<S>(
     materialize: impl FnOnce(S) -> Vec<String>,
 ) -> Option<ReuseCandidate> {
     type BestMatch<'a, S> = (u64, &'a SymbolData, S, ReuseConfidence, Vec<ReasonCode>);
-    let mut candidates = candidate_symbols(corpus, target, kind, min_shared);
-    if matches!(kind, PostingKind::DeepCallee) {
-        // Deterministic order before budget-bounded loops so hitting
-        // MAX_DEEP_PAIRS never depends on HashMap iteration order.
-        candidates.sort_unstable_by(|a, b| {
-            a.file_path
-                .cmp(&b.file_path)
-                .then_with(|| a.line_start.cmp(&b.line_start))
-                .then_with(|| a.qualname.cmp(&b.qualname))
-        });
-    }
+    let candidates = candidate_symbols(corpus, target, kind, min_shared);
     let mut best: Option<BestMatch<'_, S>> = None;
     for candidate in candidates {
         if candidate.id == target.id {
@@ -205,6 +187,83 @@ fn best_by_overlap<S>(
     })
 }
 
+fn d2_accept(
+    target: &SymbolData,
+    candidate: &SymbolData,
+    corpus: &Corpus<'_>,
+) -> Option<(u64, Vec<String>, ReuseConfidence, Vec<ReasonCode>)> {
+    if candidate.name_tokens.len() < 2 || target.name_tokens.is_empty() {
+        return None;
+    }
+    // GUARD-COMP: resolved caller/callee edges reject. A bare-name-only
+    // overlap is still a composition hint, so keep it at Low.
+    if target.callee_ids.contains(&candidate.id) || candidate.callee_ids.contains(&target.id) {
+        corpus.guard();
+        return None;
+    }
+    let unresolved_composition = target.unresolved_callees.contains(&candidate.name)
+        || candidate.unresolved_callees.contains(&target.name);
+    let shared: Vec<String> = target
+        .name_tokens
+        .intersection(&candidate.name_tokens)
+        .cloned()
+        .collect();
+    let union_len = target.name_tokens.union(&candidate.name_tokens).count();
+    if shared.len() < 2 {
+        return None;
+    }
+    let strict_subset = target.name_tokens.len() != candidate.name_tokens.len()
+        && (target.name_tokens.is_subset(&candidate.name_tokens)
+            || candidate.name_tokens.is_subset(&target.name_tokens));
+    let shared_callees = target
+        .resolved_callees
+        .intersection(&candidate.resolved_callees)
+        .count();
+    if strict_subset && shared_callees == 0 {
+        corpus.guard();
+        return None;
+    }
+    // Numbered siblings in one file (`find_best_d1` / `find_best_d2`,
+    // `check_d3` / `check_d4`) are a family by design, not twins.
+    if candidate.file_id == target.file_id
+        && strip_trailing_digits(&target.name) == strip_trailing_digits(&candidate.name)
+    {
+        corpus.guard();
+        return None;
+    }
+    let jac = jaccard(shared.len(), union_len);
+    let type_jac = if !target.type_tokens.is_empty() && !candidate.type_tokens.is_empty() {
+        let shared_types = target
+            .type_tokens
+            .intersection(&candidate.type_tokens)
+            .count();
+        let union_types = target.type_tokens.union(&candidate.type_tokens).count();
+        jaccard(shared_types, union_types)
+    } else {
+        0.0
+    };
+    if jac < 0.60 && !(jac >= 0.40 && type_jac >= 0.50) {
+        return None;
+    }
+    let mut reasons = Vec::new();
+    if unresolved_composition {
+        reasons.push(ReasonCode::CallerCallee);
+    }
+    if strict_subset {
+        reasons.push(ReasonCode::SameNameSubset);
+    }
+    let confidence = if !reasons.is_empty() || shared.len() < 3 {
+        ReuseConfidence::Low
+    } else if shared.len() >= 4 && jac >= 0.80 && type_jac >= 0.50 {
+        ReuseConfidence::High
+    } else if jac >= 0.75 {
+        ReuseConfidence::Medium
+    } else {
+        ReuseConfidence::Provisional
+    };
+    Some(((jac * 100.0).round() as u64, shared, confidence, reasons))
+}
+
 /// Detector D2: Interface & Signature Token Overlap.
 fn find_best_d2(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> {
     if target.name_tokens.len() < 2 {
@@ -216,85 +275,7 @@ fn find_best_d2(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandida
         corpus,
         PostingKind::TokenPair,
         1,
-        |candidate| {
-            if candidate.name_tokens.len() < 2 || target.name_tokens.is_empty() {
-                return ControlFlow::Continue(None);
-            }
-            // GUARD-COMP: resolved caller/callee edges reject. A bare-name-only
-            // overlap is still a composition hint, so keep it at Low.
-            if target.callee_ids.contains(&candidate.id)
-                || candidate.callee_ids.contains(&target.id)
-            {
-                corpus.guard();
-                return ControlFlow::Continue(None);
-            }
-            let unresolved_composition = target.unresolved_callees.contains(&candidate.name)
-                || candidate.unresolved_callees.contains(&target.name);
-            let shared: Vec<String> = target
-                .name_tokens
-                .intersection(&candidate.name_tokens)
-                .cloned()
-                .collect();
-            let union_len = target.name_tokens.union(&candidate.name_tokens).count();
-            if shared.len() < 2 {
-                return ControlFlow::Continue(None);
-            }
-            let strict_subset = target.name_tokens.len() != candidate.name_tokens.len()
-                && (target.name_tokens.is_subset(&candidate.name_tokens)
-                    || candidate.name_tokens.is_subset(&target.name_tokens));
-            let shared_callees = target
-                .resolved_callees
-                .intersection(&candidate.resolved_callees)
-                .count();
-            if strict_subset && shared_callees == 0 {
-                corpus.guard();
-                return ControlFlow::Continue(None);
-            }
-            // Numbered siblings in one file (`find_best_d1` / `find_best_d2`,
-            // `check_d3` / `check_d4`) are a family by design, not twins.
-            if candidate.file_id == target.file_id
-                && strip_trailing_digits(&target.name) == strip_trailing_digits(&candidate.name)
-            {
-                corpus.guard();
-                return ControlFlow::Continue(None);
-            }
-            let jac = jaccard(shared.len(), union_len);
-            let type_jac = if !target.type_tokens.is_empty() && !candidate.type_tokens.is_empty() {
-                let shared_types = target
-                    .type_tokens
-                    .intersection(&candidate.type_tokens)
-                    .count();
-                let union_types = target.type_tokens.union(&candidate.type_tokens).count();
-                jaccard(shared_types, union_types)
-            } else {
-                0.0
-            };
-            if jac < 0.60 && !(jac >= 0.40 && type_jac >= 0.50) {
-                return ControlFlow::Continue(None);
-            }
-            let mut reasons = Vec::new();
-            if unresolved_composition {
-                reasons.push(ReasonCode::CallerCallee);
-            }
-            if strict_subset {
-                reasons.push(ReasonCode::SameNameSubset);
-            }
-            let confidence = if !reasons.is_empty() || shared.len() < 3 {
-                ReuseConfidence::Low
-            } else if shared.len() >= 4 && jac >= 0.80 && type_jac >= 0.50 {
-                ReuseConfidence::High
-            } else if jac >= 0.75 {
-                ReuseConfidence::Medium
-            } else {
-                ReuseConfidence::Provisional
-            };
-            ControlFlow::Continue(Some((
-                (jac * 100.0).round() as u64,
-                shared,
-                confidence,
-                reasons,
-            )))
-        },
+        |candidate| ControlFlow::Continue(d2_accept(target, candidate, corpus)),
         |shared| shared,
     )
 }

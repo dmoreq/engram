@@ -116,22 +116,6 @@ fn measure(eg: &Path, root: &Path, extra: &[&str]) -> (Duration, Duration) {
     percentile(samples, 0.95)
 }
 
-/// Alternate baseline and deep samples so host-load drift cannot masquerade as
-/// a deep-callee regression.
-fn measure_pair(eg: &Path, root: &Path) -> ((Duration, Duration), (Duration, Duration)) {
-    for _ in 0..WARMUP_RUNS {
-        run(eg, root, &[]);
-        run(eg, root, &["--deep-callee"]);
-    }
-    let mut baseline = Vec::with_capacity(MEASURED_RUNS);
-    let mut deep = Vec::with_capacity(MEASURED_RUNS);
-    for _ in 0..MEASURED_RUNS {
-        baseline.push(run(eg, root, &[]));
-        deep.push(run(eg, root, &["--deep-callee"]));
-    }
-    (percentile(baseline, 0.95), percentile(deep, 0.95))
-}
-
 #[test]
 #[ignore = "gate benchmark: generates a 5,000-symbol repo and needs the release binary"]
 fn bench_scan_5k_p95() {
@@ -165,14 +149,11 @@ fn scan_gate(name: &str, files: usize, filler: usize, budget: Duration) {
         "benchmark corpus produced no candidates: {probe_stdout}"
     );
 
-    let ((baseline_median, baseline_p95), (deep_median, deep_p95)) = measure_pair(&eg, &root);
+    let (baseline_median, baseline_p95) = measure(&eg, &root, &[]);
     println!(
-        "{name} reuse p50: baseline={:.2}ms deep-callee={:.2}ms (+{:.1}%); p95: baseline={:.2}ms deep-callee={:.2}ms",
+        "{name} reuse p50={:.2}ms p95={:.2}ms",
         baseline_median.as_secs_f64() * 1e3,
-        deep_median.as_secs_f64() * 1e3,
-        (deep_median.as_secs_f64() / baseline_median.as_secs_f64() - 1.0) * 100.0,
         baseline_p95.as_secs_f64() * 1e3,
-        deep_p95.as_secs_f64() * 1e3,
     );
 
     assert!(
@@ -180,10 +161,6 @@ fn scan_gate(name: &str, files: usize, filler: usize, budget: Duration) {
         "{name} end-to-end regression: p95 {:.2}ms >= {:?}",
         baseline_p95.as_secs_f64() * 1e3,
         budget
-    );
-    assert!(
-        deep_median <= baseline_median.mul_f64(1.25),
-        "{name} --deep-callee median regression exceeds 25%"
     );
     let _ = fs::remove_dir_all(&root);
 }
@@ -316,63 +293,6 @@ fn bench_d3_raw_5k_p95() {
     assert!(
         p95 < Duration::from_millis(300),
         "d3 raw 5k regression: p95 {:.2}ms >= 300ms",
-        p95.as_secs_f64() * 1e3
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-/// 511 leaves under one central hub, 400 workers, and filler. Every worker has
-/// a 512-key deep closure, just under the hub cap; the per-invocation pair
-/// budget must bound the otherwise quadratic worker×leaf comparison.
-fn write_deep_hub_corpus(root: &Path) {
-    let mut source = String::new();
-    for leaf in 0..511 {
-        source.push_str(&format!("def leaf_{leaf}():\n    return {leaf}\n"));
-    }
-    let leaves = (0..511)
-        .map(|leaf| format!("leaf_{leaf}()"))
-        .collect::<Vec<_>>()
-        .join(" + ");
-    source.push_str(&format!("def central():\n    return {leaves}\n"));
-    for worker in 0..400 {
-        source.push_str(&format!("def worker_{worker}():\n    return central()\n"));
-    }
-    for filler in 0..9_088 {
-        source.push_str(&format!("def filler_{filler}():\n    return {filler}\n"));
-    }
-    fs::write(root.join("deep.py"), source).unwrap();
-}
-
-#[test]
-#[ignore = "gate benchmark: generates a 10,000-symbol shared deep footprint"]
-fn bench_deep_shared_10k_p95() {
-    let _guard = BENCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let root = bench_root("deepshared10k");
-    write_deep_hub_corpus(&root);
-    let eg = binary();
-    build(&eg, &root);
-    let probe = Command::new(&eg)
-        .arg("--root")
-        .arg(&root)
-        .arg("--no-journal")
-        .args(["reuse", "--deep-callee", "--limit", "1"])
-        .output()
-        .unwrap();
-    let probe_stdout = String::from_utf8_lossy(&probe.stdout);
-    assert!(
-        probe.status.success() && !probe_stdout.contains(" — 0 duplication candidate(s) found"),
-        "deep benchmark corpus produced no candidates: {probe_stdout}"
-    );
-    let (_, p95) = measure(&eg, &root, &["--deep-callee"]);
-    println!("deep shared 10k p95={:.2}ms", p95.as_secs_f64() * 1e3);
-    // The hosted fleet drifts: unchanged code measured 770 ms on both
-    // platforms at 02:14 and 1385-1483 ms (macOS) / 871-1044 ms (Ubuntu) on
-    // two consecutive runs at 02:22-02:28 the same day. 2.5 s keeps headroom
-    // above that fleet reality while still catching multi-x regressions
-    // against the ~197 ms local Apple Silicon baseline.
-    assert!(
-        p95 < Duration::from_millis(2500),
-        "deep shared 10k regression: p95 {:.2}ms >= 2500ms",
         p95.as_secs_f64() * 1e3
     );
     let _ = fs::remove_dir_all(&root);

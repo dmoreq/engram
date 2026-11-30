@@ -198,3 +198,37 @@ fn tail_poll_oversized_line_yields_reset_free_skip() {
     assert_eq!(resets, 0, "no reset after the skip");
     remove_tree(&dir);
 }
+
+#[test]
+fn arc_incremental_tail_cache_appends_on_growth_and_resets_on_truncate() {
+    let dir = crate::db::temp_root("ingest-arc-cache");
+    make_dir_all(&dir).unwrap();
+    let repo = env!("CARGO_MANIFEST_DIR");
+    let log = dir.join("usage.log");
+    let rot = dir.join("usage.log.1");
+    let rot_line = format!(r#"{{"tool":"callers","repo":"{repo}","exit_code":0}}"#) + "\n";
+    let line1 = format!(r#"{{"tool":"search","repo":"{repo}","exit_code":0}}"#) + "\n";
+    let line2 = format!(r#"{{"tool":"reuse","repo":"{repo}","exit_code":0}}"#) + "\n";
+    write_file(&rot, rot_line.as_bytes()).unwrap();
+    write_file(&log, line1.as_bytes()).unwrap();
+
+    let first = super::ingest::read_entries_cached(&log);
+    assert_eq!(first.len(), 2);
+    let second = super::ingest::read_entries_cached(&log);
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+
+    // Grow on the same inode: incremental tail picks up the new line.
+    write_file(&log, format!("{line1}{line2}").as_bytes()).unwrap();
+    let third = super::ingest::read_entries_cached(&log);
+    assert_eq!(third.len(), 3);
+    assert_eq!(third[2]["tool"], "reuse");
+
+    // Shrink/replace resets current cache cleanly.
+    let short = format!(r#"{{"tool":"build","repo":"{repo}","exit_code":0}}"#) + "\n";
+    write_file(&log, short.as_bytes()).unwrap();
+    let fourth = super::ingest::read_entries_cached(&log);
+    assert_eq!(fourth.len(), 2);
+    assert_eq!(fourth[1]["tool"], "build");
+
+    remove_tree(&dir);
+}

@@ -132,16 +132,7 @@ impl Drop for RawModeGuard {
     }
 }
 
-fn run_interactive(cfg: &MonitorConfig<'_>, _guard: RawModeGuard) -> Result<()> {
-    let repo_filter_owned = cfg.filter.repo_filter.map(str::to_string);
-    let mut state = TuiState::new(
-        cfg.root,
-        cfg.log_path.to_path_buf(),
-        repo_filter_owned,
-        cfg.filter.errors_only,
-        cfg.filter.exclude_ephemeral,
-    );
-
+fn spawn_input_reader() -> mpsc::Receiver<InputEvent> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut stdin = io::stdin();
@@ -164,11 +155,49 @@ fn run_interactive(cfg: &MonitorConfig<'_>, _guard: RawModeGuard) -> Result<()> 
             }
         }
     });
+    rx
+}
 
+fn drain_input_events(
+    rx: &mpsc::Receiver<InputEvent>,
+    state: &mut TuiState,
+    root_path: Option<&Path>,
+) -> Option<bool> {
+    let mut need_render = false;
+    while let Ok(evt) = rx.try_recv() {
+        match evt {
+            InputEvent::Quit => return None,
+            InputEvent::Tab(tab) if state.active_tab != tab => {
+                state.active_tab = tab;
+                need_render = true;
+            }
+            InputEvent::Tab(_) => {}
+            InputEvent::NextTab => {
+                state.active_tab = state.active_tab.next();
+                need_render = true;
+            }
+            InputEvent::Refresh => {
+                state.refresh(root_path);
+                need_render = true;
+            }
+        }
+    }
+    Some(need_render)
+}
+
+fn run_interactive(cfg: &MonitorConfig<'_>, _guard: RawModeGuard) -> Result<()> {
+    let repo_filter_owned = cfg.filter.repo_filter.map(str::to_string);
+    let mut state = TuiState::new(
+        cfg.root,
+        cfg.log_path.to_path_buf(),
+        repo_filter_owned,
+        cfg.filter.errors_only,
+        cfg.filter.exclude_ephemeral,
+    );
+    let rx = spawn_input_reader();
     let mut tail = data::Tail::new(cfg.log_path);
-    let mut last_refresh = std::time::Instant::now();
+    let mut last_refresh = Instant::now();
     let root_path = cfg.root.map(Path::to_path_buf);
-
     let (mut cols, mut rows) = get_terminal_size();
     let mut stdout = io::stdout();
     let _ = render_screen(&mut stdout, &state, cols, rows);
@@ -179,37 +208,18 @@ fn run_interactive(cfg: &MonitorConfig<'_>, _guard: RawModeGuard) -> Result<()> 
             monitor_gate(cfg.root, cfg.local)?;
             last_gate = Instant::now();
         }
-        let mut need_render = false;
-
-        while let Ok(evt) = rx.try_recv() {
-            match evt {
-                InputEvent::Quit => return Ok(()),
-                InputEvent::Tab(tab) => {
-                    if state.active_tab != tab {
-                        state.active_tab = tab;
-                        need_render = true;
-                    }
-                }
-                InputEvent::NextTab => {
-                    state.active_tab = state.active_tab.next();
-                    need_render = true;
-                }
-                InputEvent::Refresh => {
-                    state.refresh(root_path.as_deref());
-                    need_render = true;
-                }
-            }
-        }
-
+        let Some(mut need_render) = drain_input_events(&rx, &mut state, root_path.as_deref())
+        else {
+            return Ok(());
+        };
         if poll_log_new_events(&mut tail, cfg.log_path, &mut state, root_path.as_deref()) {
             need_render = true;
         }
-
         if last_refresh.elapsed() >= Duration::from_secs(5) {
             if state.refresh_if_changed(root_path.as_deref()) {
                 need_render = true;
             }
-            last_refresh = std::time::Instant::now();
+            last_refresh = Instant::now();
         }
 
         if need_render {

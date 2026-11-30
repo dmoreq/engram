@@ -300,3 +300,178 @@ fn mcp_root_override_targets_other_repo_without_sticking() {
     let _ = fs::remove_dir_all(&repo_a);
     let _ = fs::remove_dir_all(&repo_b);
 }
+
+fn spawn_no_root(global_dir: &std::path::Path) -> super::common::Server {
+    use std::io::BufReader;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_eg"))
+        .current_dir(std::env::temp_dir())
+        .env("ENGRAM_GLOBAL_DIR", global_dir)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let reader = BufReader::new(child.stdout.take().unwrap());
+    super::common::Server {
+        child,
+        stdin,
+        reader,
+    }
+}
+
+#[test]
+fn mcp_roots_list_fallback_resolves_workspace_root() {
+    use std::io::{BufRead, Write};
+
+    let repo = fixture("mcp-roots-list");
+    assert_eq!(
+        eg_cmd(&repo).arg("build").output().unwrap().status.code(),
+        Some(0)
+    );
+    let global_dir = std::env::temp_dir().join(format!("eg-roots-global-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&global_dir);
+    fs::create_dir_all(&global_dir).unwrap();
+
+    let mut srv = spawn_no_root(&global_dir);
+    let _ = rpc(
+        &mut srv,
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"roots": {"listChanged": true}},
+            "clientInfo": {"name": "test-roots", "version": "1"}
+        }),
+    );
+    super::common::notification(&mut srv, "notifications/initialized");
+
+    // Send tools/call; server must emit a roots/list request first.
+    let call_req = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "search", "arguments": {"terms": "normalize"}}
+    });
+    writeln!(srv.stdin, "{call_req}").unwrap();
+    srv.stdin.flush().unwrap();
+
+    let mut line = String::new();
+    srv.reader.read_line(&mut line).unwrap();
+    let roots_req: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(roots_req["method"], "roots/list", "{roots_req}");
+
+    let uri = format!("file://{}", repo.display());
+    let roots_resp = json!({
+        "jsonrpc": "2.0",
+        "id": roots_req["id"],
+        "result": {"roots": [{"uri": uri, "name": "repo"}]}
+    });
+    writeln!(srv.stdin, "{roots_resp}").unwrap();
+    srv.stdin.flush().unwrap();
+
+    line.clear();
+    srv.reader.read_line(&mut line).unwrap();
+    let tool_resp: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(tool_resp["id"], 2);
+    assert_eq!(tool_resp["result"]["isError"], false, "{tool_resp}");
+    assert!(tool_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("normalize"));
+
+    let _ = fs::remove_dir_all(&repo);
+    let _ = fs::remove_dir_all(&global_dir);
+}
+
+#[test]
+fn mcp_infers_root_from_paths_and_refs_and_journals_missing_root() {
+    let repo = fixture("mcp-infer-paths");
+    assert_eq!(
+        eg_cmd(&repo).arg("build").output().unwrap().status.code(),
+        Some(0)
+    );
+    let global_dir = std::env::temp_dir().join(format!("eg-infer-global-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&global_dir);
+    fs::create_dir_all(&global_dir).unwrap();
+
+    // 1. Missing root without capabilities.roots or path args -> isError + global journal.
+    {
+        let mut srv = spawn_no_root(&global_dir);
+        let _ = rpc(
+            &mut srv,
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}),
+        );
+        let err = rpc(
+            &mut srv,
+            2,
+            "tools/call",
+            json!({"name": "search", "arguments": {"terms": "normalize"}}),
+        );
+        assert_eq!(err["result"]["isError"], true, "{err}");
+        assert!(err["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("no git root ancestor found"));
+    }
+    let global_log = fs::read_to_string(global_dir.join("usage.log")).unwrap();
+    assert!(
+        global_log.contains("\"tool\":\"search\"") && global_log.contains("\"exit_code\":2"),
+        "missing root must be journaled globally: {global_log}"
+    );
+
+    // 2. Infer root from `paths[]` on `reuse`.
+    {
+        let mut srv = spawn_no_root(&global_dir);
+        let _ = rpc(
+            &mut srv,
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}),
+        );
+        let ok = rpc(
+            &mut srv,
+            2,
+            "tools/call",
+            json!({
+                "name": "reuse",
+                "arguments": {"paths": [repo.join("utils.py").to_string_lossy()]}
+            }),
+        );
+        assert_eq!(ok["result"]["isError"], false, "{ok}");
+    }
+
+    // 3. Infer root from `refs` on `mem_write`.
+    {
+        let mut srv = spawn_no_root(&global_dir);
+        let _ = rpc(
+            &mut srv,
+            1,
+            "initialize",
+            json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}),
+        );
+        let ok = rpc(
+            &mut srv,
+            2,
+            "tools/call",
+            json!({
+                "name": "mem_write",
+                "arguments": {
+                    "key": "inferred-ref",
+                    "body": "inferred via refs",
+                    "kind": "fact",
+                    "refs": repo.join("utils.py").to_string_lossy()
+                }
+            }),
+        );
+        assert_eq!(ok["result"]["isError"], false, "{ok}");
+    }
+
+    let _ = fs::remove_dir_all(&repo);
+    let _ = fs::remove_dir_all(&global_dir);
+}

@@ -357,7 +357,7 @@ pub(super) fn define_function<'a>(w: &mut Walker<'a, '_, '_>, kind: SymbolKind) 
         return;
     };
     let name = text(name_node, w.src);
-    let qualname = parent_qualname(w.ctx, w.fx, &name);
+    let qualname = format!("{}.{name}", w.ctx.enclosing_scope(&w.fx.module));
     let mut spec = w.callable_spec(kind, &name, &qualname);
     if w.fx.lang == Lang::Rust && rust::has_test_attr(w.node, w.src) {
         spec.is_test = true;
@@ -380,11 +380,6 @@ pub(super) fn define_function<'a>(w: &mut Walker<'a, '_, '_>, kind: SymbolKind) 
 pub(super) fn define_callable<'a>(w: &mut Walker<'a, '_, '_>, spec: &CallableSpec<'_>) {
     w.push_callable(spec);
     w.finish_callable(spec);
-}
-
-fn parent_qualname(ctx: &WalkCtx, fx: &FileExtraction, name: &str) -> String {
-    let parent = ctx.enclosing_scope(&fx.module);
-    format!("{parent}.{name}")
 }
 
 fn bind_default_export<'a>(w: &mut Walker<'a, '_, '_>, name: &str) {

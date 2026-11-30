@@ -40,28 +40,16 @@ fn g10_initialize_tools_list_and_parity() {
             "build",
             "callers",
             "callees",
-            "path",
             "context",
             "imports",
             "impact",
             "symbols",
             "reuse",
             "search",
-            "usage",
             "mem_write",
             "mem_query",
             "mem_touch",
             "mem_get",
-            "mem_delete",
-            "mem_retire",
-            "mem_restore",
-            "mem_gc",
-            "mem_export",
-            "mem_import",
-            "mem_reindex",
-            "mem_triage",
-            "unresolved",
-            "stats"
         ]
         .map(str::to_string)
     );
@@ -205,30 +193,6 @@ fn g10_initialize_tools_list_and_parity() {
     );
     assert!(result_text(&context_call).contains("eg:"));
 
-    // G10 parity extends to path (Amendment 13): hop pointers + chain line
-    // byte-equal between the surfaces.
-    let cli_path = eg_cmd(&repo)
-        .args(["path", "caller", "normalize"])
-        .output()
-        .unwrap();
-    assert_eq!(cli_path.status.code(), Some(0));
-    let path_call = rpc(
-        &mut srv,
-        12,
-        "tools/call",
-        json!({"name": "path", "arguments": {"from": "caller", "to": "normalize"}}),
-    );
-    assert_eq!(
-        strip_footer(&result_text(&path_call)),
-        String::from_utf8_lossy(&cli_path.stdout).into_owned()
-    );
-    assert!(result_text(&path_call).contains("eg:"));
-    assert!(
-        result_text(&path_call).starts_with("eg: path — resolved static edges only;"),
-        "path caveat first: {}",
-        result_text(&path_call)
-    );
-
     let unknown = rpc(
         &mut srv,
         7,
@@ -245,7 +209,7 @@ fn g10_initialize_tools_list_and_parity() {
         .lines()
         .filter(|l| l.contains("\"surface\":\"mcp\""))
         .count();
-    assert_eq!(mcp_lines, 13, "{log}");
+    assert_eq!(mcp_lines, 12, "{log}");
 
     let _ = fs::remove_dir_all(&repo);
 }
@@ -313,14 +277,6 @@ fn reuse_arguments_via_mcp() {
     );
     assert_eq!(ok["result"]["isError"], false, "{ok}");
 
-    let deep = rpc(
-        &mut srv,
-        3,
-        "tools/call",
-        json!({"name": "reuse", "arguments": {"paths": ["utils.py"], "deep_callee": true}}),
-    );
-    assert_eq!(deep["result"]["isError"], false, "{deep}");
-
     let explain = rpc(
         &mut srv,
         4,
@@ -337,41 +293,7 @@ fn reuse_arguments_via_mcp() {
 }
 
 /// `usage` must default to the CLI's non-quality summary on both surfaces.
-#[test]
-fn usage_default_matches_cli() {
-    let repo = fixture("mcp-usage");
-    let build = eg_cmd(&repo).arg("build").output().unwrap();
-    assert_eq!(build.status.code(), Some(0));
-    let mut srv = spawn(&repo);
-    let mcp = rpc(
-        &mut srv,
-        1,
-        "tools/call",
-        json!({"name": "usage", "arguments": {}}),
-    );
-    let cli = eg_cmd(&repo).args(["usage"]).output().unwrap();
-    assert_eq!(cli.status.code(), Some(0));
-    assert_eq!(
-        strip_footer(&result_text(&mcp)),
-        String::from_utf8_lossy(&cli.stdout).into_owned()
-    );
-    let mcp_quality = rpc(
-        &mut srv,
-        2,
-        "tools/call",
-        json!({"name": "usage", "arguments": {"quality": true}}),
-    );
-    let cli_quality = eg_cmd(&repo).args(["usage", "--quality"]).output().unwrap();
-    assert_eq!(cli_quality.status.code(), Some(0));
-    assert_eq!(
-        strip_footer(&result_text(&mcp_quality)),
-        String::from_utf8_lossy(&cli_quality.stdout).into_owned()
-    );
-    let _ = fs::remove_dir_all(&repo);
-}
-
-/// Default MCP profile: the 14 core navigation and memory tools (excluding `usage`).
-/// The full inventory/analysis surface stays available behind `--all-tools`.
+/// Default MCP profile: the 13 core navigation and memory tools.
 #[test]
 fn default_mcp_exposes_core_navigation_tools() {
     let repo = fixture("core");
@@ -383,7 +305,6 @@ fn default_mcp_exposes_core_navigation_tools() {
             "build",
             "callers",
             "callees",
-            "path",
             "context",
             "imports",
             "impact",
@@ -398,7 +319,7 @@ fn default_mcp_exposes_core_navigation_tools() {
         .map(str::to_string)
     );
 
-    for denied_name in ["usage", "mem_delete"] {
+    for denied_name in ["usage", "mem_delete", "path"] {
         let denied = rpc(
             &mut srv,
             3,
@@ -414,9 +335,9 @@ fn default_mcp_exposes_core_navigation_tools() {
     let _ = fs::remove_dir_all(&repo);
 }
 
-/// Compact MCP profile (`--compact`): the 9 essential agent tools only.
+/// Compact MCP profile (`--compact`): the 10 essential agent tools only.
 #[test]
-fn compact_mcp_exposes_nine_essential_tools() {
+fn compact_mcp_exposes_ten_essential_tools() {
     let repo = fixture("compact");
     let mut srv = super::common::spawn_compact(&repo);
     let names = init_and_list_tools(&mut srv);
@@ -425,25 +346,19 @@ fn compact_mcp_exposes_nine_essential_tools() {
         [
             "build",
             "callers",
-            "path",
             "context",
             "impact",
+            "symbols",
             "reuse",
             "search",
             "mem_write",
             "mem_query",
+            "mem_touch",
         ]
         .map(str::to_string)
     );
 
-    for denied_name in [
-        "callees",
-        "imports",
-        "symbols",
-        "usage",
-        "mem_touch",
-        "mem_get",
-    ] {
+    for denied_name in ["callees", "imports", "usage", "mem_get", "path"] {
         let denied = rpc(
             &mut srv,
             3,

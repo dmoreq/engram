@@ -27,10 +27,6 @@ pub(super) struct SymbolData {
     /// Precomputed `C_in(s)`: resolved project callees in the same language
     /// family whose names survived the stoplist.
     pub(super) d1_callee_ids: HashSet<i64>,
-    /// Weighted 1-hop (1.0) and 2-hop (0.5) project callee IDs, populated only
-    /// when `reuse --deep-callee` asks for the transitive signal.
-    pub(super) deep_weights: HashMap<i64, f64>,
-    pub(super) deep_total: f64,
     pub(super) inbound_callers: i64,
     pub(super) tokens: HashSet<String>,
     pub(super) type_tokens: HashSet<String>,
@@ -75,8 +71,6 @@ pub(super) fn load_symbols(
             unresolved_callees: HashSet::new(),
             callee_ids: HashSet::new(),
             d1_callee_ids: HashSet::new(),
-            deep_weights: HashMap::new(),
-            deep_total: 0.0,
             inbound_callers: 0,
             tokens,
             type_tokens,
@@ -121,56 +115,6 @@ pub(super) fn precompute_d1_callee_ids(symbols: &mut HashMap<i64, SymbolData>) {
     for (id, ids) in computed {
         if let Some(sym) = symbols.get_mut(&id) {
             sym.d1_callee_ids = ids;
-        }
-    }
-}
-
-/// Build the weighted two-hop footprint after the stoplist filter: direct
-/// resolved callees weigh 1.0, callees of those callees weigh 0.5. A callee
-/// reachable both ways keeps the direct 1.0 weight.
-pub(super) fn load_deep_weights(symbols: &mut HashMap<i64, SymbolData>) {
-    let computed: HashMap<i64, HashMap<i64, f64>> = symbols
-        .iter()
-        .map(|(&id, sym)| {
-            let direct: Vec<i64> = sym
-                .callee_ids
-                .iter()
-                .copied()
-                .filter(|callee_id| {
-                    // A self-call must not enter the symbol's own closure; a
-                    // call cycle would otherwise list the pair as evidence of
-                    // its own duplication.
-                    *callee_id != id
-                        && symbols.get(callee_id).is_some_and(|callee| {
-                            !super::guards::cross_language(sym, callee)
-                                && sym.resolved_callees.contains(&callee.name)
-                        })
-                })
-                .collect();
-            let mut weights: HashMap<i64, f64> =
-                direct.iter().map(|callee_id| (*callee_id, 1.0)).collect();
-            for callee_id in &direct {
-                let Some(callee) = symbols.get(callee_id) else {
-                    continue;
-                };
-                for second in &callee.callee_ids {
-                    if *second != id
-                        && symbols.get(second).is_some_and(|second_sym| {
-                            !super::guards::cross_language(sym, second_sym)
-                                && callee.resolved_callees.contains(&second_sym.name)
-                        })
-                    {
-                        weights.entry(*second).or_insert(0.5);
-                    }
-                }
-            }
-            (id, weights)
-        })
-        .collect();
-    for (id, weights) in computed {
-        if let Some(sym) = symbols.get_mut(&id) {
-            sym.deep_total = weights.values().sum();
-            sym.deep_weights = weights;
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Call-graph queries: imports, callers, callees, path, context.
+//! Call-graph queries: imports, callers, callees, context.
 
 use super::*;
 use crate::db::EDGE_SRC_FILE_JOIN;
@@ -6,11 +6,9 @@ use crate::db::EDGE_SRC_FILE_JOIN;
 mod context;
 mod frame;
 mod graph;
-mod path;
 
 pub use self::context::{context, ContextOpts};
 pub use self::graph::{callees, callers, GraphQueryOpts};
-pub use self::path::path;
 
 pub fn imports(ctx: &QueryCtx<'_>, file: &str, limit: usize) -> Result<QueryOutput> {
     let QueryCtx { conn, root } = *ctx;

@@ -13,7 +13,6 @@ fn note<'a>(key: &'a str, body: &'a str, expected_rev: Option<i64>) -> MemNoteIn
         source: "cli",
         expires_at: 0,
         created_at: None,
-        embedding: None,
         supersedes: None,
         touch: false,
         expected_rev,

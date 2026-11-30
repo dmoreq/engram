@@ -16,27 +16,79 @@ struct ScopeAcc {
     has_dir: bool,
 }
 
+enum TargetOutcome {
+    RepoRoot,
+    Resolved,
+}
+
+fn resolve_one_target(
+    ctx: &QueryCtx<'_>,
+    input: &str,
+    total_inputs: usize,
+    acc: &mut ScopeAcc,
+) -> Result<TargetOutcome> {
+    if input.is_empty() {
+        return Err(EgError::Usage("path must be non-empty".to_string()));
+    }
+    // Relativize contained workspace paths before validation; external
+    // absolute paths stay absolute and are rejected by `validate_input`.
+    let relativized = crate::query::relativize_path(ctx.root, input);
+    // Validate the raw input before lexical normalization: dropping empty
+    // components would otherwise turn `/etc` into a relative path.
+    validate_input(&relativized)?;
+    let normalized = normalize_target(&relativized);
+    validate_input(&normalized)?;
+    if normalized == "." {
+        if total_inputs > 1 {
+            return Err(EgError::Usage(
+                "repository root cannot be combined with other targets".to_string(),
+            ));
+        }
+        return Ok(TargetOutcome::RepoRoot);
+    }
+    if let Some((file, line)) = split_file_line(ctx, &normalized) {
+        let meta = std::fs::symlink_metadata(ctx.root.join(&file))
+            .map_err(|err| EgError::Internal(format!("stat {file}: {err}")))?;
+        if meta.file_type().is_symlink() {
+            return Err(unsafe_path(&normalized));
+        }
+        resolve_file_line(ctx, &normalized, &file, line, acc)?;
+        return Ok(TargetOutcome::Resolved);
+    }
+    let abs = ctx.root.join(&normalized);
+    match std::fs::symlink_metadata(&abs) {
+        Ok(meta) if meta.file_type().is_symlink() => return Err(unsafe_path(&normalized)),
+        Ok(meta) if meta.is_file() => resolve_file(ctx, &normalized, acc)?,
+        Ok(meta) if meta.is_dir() => {
+            acc.has_dir = true;
+            resolve_dir(ctx, &normalized, acc)?;
+        }
+        Ok(_) => {
+            return Err(EgError::Usage(format!(
+                "path must be a file or directory: {}",
+                super::sanitize(&normalized)
+            )));
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            resolve_symbol(ctx, &normalized, acc)?;
+        }
+        Err(err) => {
+            return Err(EgError::Internal(format!(
+                "stat {}: {err}",
+                super::sanitize(&normalized)
+            )));
+        }
+    }
+    Ok(TargetOutcome::Resolved)
+}
+
 pub(super) fn resolve_scope(ctx: &QueryCtx<'_>, inputs: &[String]) -> Result<ResolvedScope> {
     let mut acc = ScopeAcc::default();
-
     for input in inputs {
-        if input.is_empty() {
-            return Err(EgError::Usage("path must be non-empty".to_string()));
-        }
-        // Relativize contained workspace paths before validation; external
-        // absolute paths stay absolute and are rejected by `validate_input`.
-        let relativized = crate::query::relativize_path(ctx.root, input);
-        // Validate the raw input before lexical normalization: dropping empty
-        // components would otherwise turn `/etc` into a relative path.
-        validate_input(&relativized)?;
-        let normalized = normalize_target(&relativized);
-        validate_input(&normalized)?;
-        if normalized == "." {
-            if inputs.len() > 1 {
-                return Err(EgError::Usage(
-                    "repository root cannot be combined with other targets".to_string(),
-                ));
-            }
+        if matches!(
+            resolve_one_target(ctx, input, inputs.len(), &mut acc)?,
+            TargetOutcome::RepoRoot
+        ) {
             return Ok(ResolvedScope {
                 kind: ScopeKind::Repo,
                 paths: Vec::new(),
@@ -44,41 +96,6 @@ pub(super) fn resolve_scope(ctx: &QueryCtx<'_>, inputs: &[String]) -> Result<Res
                 files: Vec::new(),
                 path_matches: 0,
             });
-        }
-        if let Some((file, line)) = split_file_line(ctx, &normalized) {
-            let meta = std::fs::symlink_metadata(ctx.root.join(&file))
-                .map_err(|err| EgError::Internal(format!("stat {file}: {err}")))?;
-            if meta.file_type().is_symlink() {
-                return Err(unsafe_path(&normalized));
-            }
-            resolve_file_line(ctx, &normalized, &file, line, &mut acc)?;
-            continue;
-        }
-        let abs = ctx.root.join(&normalized);
-        match std::fs::symlink_metadata(&abs) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(unsafe_path(&normalized));
-            }
-            Ok(meta) if meta.is_file() => resolve_file(ctx, &normalized, &mut acc)?,
-            Ok(meta) if meta.is_dir() => {
-                acc.has_dir = true;
-                resolve_dir(ctx, &normalized, &mut acc)?
-            }
-            Ok(_) => {
-                return Err(EgError::Usage(format!(
-                    "path must be a file or directory: {}",
-                    super::sanitize(&normalized)
-                )));
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                resolve_symbol(ctx, &normalized, &mut acc)?;
-            }
-            Err(err) => {
-                return Err(EgError::Internal(format!(
-                    "stat {}: {err}",
-                    super::sanitize(&normalized)
-                )));
-            }
         }
     }
 

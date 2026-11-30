@@ -131,69 +131,15 @@ impl Metrics {
         }
     }
 
-    fn add(&mut self, e: &Entry) {
-        self.entries += 1;
-        self.active_days.insert(e.ts.div_euclid(86400));
-        self.oldest_ts = Some(self.oldest_ts.map_or(e.ts, |v| v.min(e.ts)));
-        self.repos.insert(e.repo.clone());
-        self.events.push(ProcessEvent {
-            ts: e.ts,
-            tool: e.tool.clone(),
-            exit_code: e.exit_code,
-            result_count: e.result_count,
-            stale: e.stale,
-        });
-        // Latency is aggregated per build shape so a no-op rebuild cannot
-        // dilute (or be diluted by) a full one. Every other counter keeps the
-        // plain tool name.
-        let latency_key = match (e.tool.as_str(), e.build_mode.as_deref()) {
-            ("build", Some(mode)) => format!("build:{mode}"),
-            _ => e.tool.clone(),
-        };
-        let tool = self.tools.entry(latency_key).or_default();
-        tool.calls += 1;
-        if matches!(
-            e.tool.as_str(),
+    fn is_mem_mutation(tool: &str) -> bool {
+        matches!(
+            tool,
             "mem_write" | "mem_touch" | "mem_delete" | "mem_retire" | "mem_restore" | "mem_import"
-        ) {
-            self.mut_attempts += 1;
-        }
-        match ExitClass::of(e.exit_code) {
-            ExitClass::Error => {
-                match e.exit_code {
-                    4 => self.lock_errors += 1,
-                    3 | 5 | 6 | 7 => self.ops_critical += 1,
-                    _ => {}
-                }
-                return;
-            }
-            ExitClass::Ambiguous => {
-                if matches!(
-                    e.tool.as_str(),
-                    "mem_write"
-                        | "mem_touch"
-                        | "mem_delete"
-                        | "mem_retire"
-                        | "mem_restore"
-                        | "mem_import"
-                ) {
-                    self.mut_rejections += 1;
-                }
-                return;
-            }
-            ExitClass::Empty => {
-                tool.empty += 1;
-                self.record_empty(&e.tool);
-                if matches!(
-                    e.tool.as_str(),
-                    "mem_query" | "mem_get" | "mem_export" | "mem_triage"
-                ) {
-                    self.mem_reads += 1;
-                }
-                return;
-            }
-            ExitClass::Ok => {}
-        }
+        )
+    }
+
+    fn record_success(&mut self, e: &Entry, latency_key: &str) {
+        let tool = self.tools.entry(latency_key.to_string()).or_default();
         if let Some(us) = e.latency_us {
             tool.latencies_ms.push(us as f64 / 1000.0);
         }
@@ -229,6 +175,55 @@ impl Metrics {
                 e.result_count.max(0) as usize,
                 1,
             );
+        }
+    }
+
+    fn add(&mut self, e: &Entry) {
+        self.entries += 1;
+        self.active_days.insert(e.ts.div_euclid(86400));
+        self.oldest_ts = Some(self.oldest_ts.map_or(e.ts, |v| v.min(e.ts)));
+        self.repos.insert(e.repo.clone());
+        self.events.push(ProcessEvent {
+            ts: e.ts,
+            tool: e.tool.clone(),
+            exit_code: e.exit_code,
+            result_count: e.result_count,
+            stale: e.stale,
+        });
+        // Latency is aggregated per build shape so a no-op rebuild cannot
+        // dilute (or be diluted by) a full one. Every other counter keeps the
+        // plain tool name.
+        let latency_key = match (e.tool.as_str(), e.build_mode.as_deref()) {
+            ("build", Some(mode)) => format!("build:{mode}"),
+            _ => e.tool.clone(),
+        };
+        let tool = self.tools.entry(latency_key.clone()).or_default();
+        tool.calls += 1;
+        if Self::is_mem_mutation(&e.tool) {
+            self.mut_attempts += 1;
+        }
+        match ExitClass::of(e.exit_code) {
+            ExitClass::Error => match e.exit_code {
+                4 => self.lock_errors += 1,
+                3 | 5 | 6 | 7 => self.ops_critical += 1,
+                _ => {}
+            },
+            ExitClass::Ambiguous => {
+                if Self::is_mem_mutation(&e.tool) {
+                    self.mut_rejections += 1;
+                }
+            }
+            ExitClass::Empty => {
+                tool.empty += 1;
+                self.record_empty(&e.tool);
+                if matches!(
+                    e.tool.as_str(),
+                    "mem_query" | "mem_get" | "mem_export" | "mem_triage"
+                ) {
+                    self.mem_reads += 1;
+                }
+            }
+            ExitClass::Ok => self.record_success(e, &latency_key),
         }
     }
 }

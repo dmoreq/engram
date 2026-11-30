@@ -2,7 +2,6 @@
 
 use crate::error::{EgError, Result};
 use std::path::Path;
-use std::process::Command;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct HunkRange {
@@ -19,20 +18,18 @@ pub(super) struct DiffFileHunks {
 }
 
 pub(super) fn run_git_diff(root: &Path, staged: bool) -> Result<String> {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(root);
-    cmd.args([
+    let mut args = vec![
         "diff",
         "-U0",
         "--no-ext-diff",
         "--src-prefix=a/",
         "--dst-prefix=b/",
-    ]);
+    ];
     if staged {
-        cmd.arg("--cached");
+        args.push("--cached");
     }
-    cmd.arg("HEAD");
-    let out = cmd
+    args.push("HEAD");
+    let out = crate::db::clean_git_command(Some(root), &args)
         .output()
         .map_err(|e| EgError::Internal(format!("failed to run git diff: {e}")))?;
     if !out.status.success() {

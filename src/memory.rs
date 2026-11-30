@@ -180,12 +180,10 @@ pub const MAX_SESSION_TTL_SECS: u64 = 10 * 365 * 86_400;
 pub const RETENTION_DAYS: i64 = 30;
 
 // ---------------------------------------------------------------------------
-// Two tokenizer contracts coexist during the dual-index migration: the frozen
-// legacy ASCII contract for `memories_fts` and the Unicode contract for
-// `memories_fts_v2`. The secret detector and time grammar are standalone.
+// Unicode FTS tokenizer contract for `memories_fts_v2`, secret detector,
+// and time grammar.
 // ---------------------------------------------------------------------------
 
-pub mod embed;
 pub mod hygiene;
 pub mod secret;
 pub mod time;
@@ -193,7 +191,6 @@ pub mod triage;
 pub use time::{parse_time_bound, validate_window, TimeWindow};
 mod graph;
 mod guard;
-mod judge_hint;
 pub(crate) mod judge_proc;
 mod note;
 mod rank;

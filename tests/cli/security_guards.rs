@@ -176,33 +176,6 @@ fn index_derived_control_bytes_are_escaped_in_output() {
         assert!(!stdout.contains('\u{7}'), "{args:?}: raw BEL: {stdout}");
         assert!(stdout.contains("\\x1b[31m"), "{args:?}: {stdout}");
     }
-    let out = eg(&repo)
-        .args([
-            "path",
-            "unique_control_marker",
-            "unique_control_other",
-            "--depth",
-            "1",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !stderr.contains('\u{1b}'),
-        "raw ESC in path error: {stderr}"
-    );
-    assert!(!stderr.contains('\u{7}'), "raw BEL in path error: {stderr}");
-    assert!(stderr.contains("\\x1b[31m"), "{stderr}");
-    let same = eg(&repo)
-        .args(["path", "unique_control_marker", "unique_control_marker"])
-        .output()
-        .unwrap();
-    assert_eq!(same.status.code(), Some(1));
-    let same_stderr = String::from_utf8_lossy(&same.stderr);
-    assert!(!same_stderr.contains('\u{1b}'), "{same_stderr}");
-    assert!(!same_stderr.contains('\u{7}'), "{same_stderr}");
-    assert!(same_stderr.contains("\\x1b[31m"), "{same_stderr}");
 }
 
 /// `eg` invoked from a git hook inherits `GIT_DIR`; the tracked-engram probe

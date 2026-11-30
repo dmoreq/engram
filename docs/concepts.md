@@ -62,8 +62,7 @@ shop/models.py:20 [ambiguous] shop.models.DiscountedOrder.discount
   displayed files changed on disk after the index was built. Rebuild before
   relying on those rows.
 
-`eg context` prints a definition range (and optional bounded source lines via `--body`), a caller section, and a callee section.
-`eg path` prints hop call sites and a final `eg: chain ...` line. `eg impact`
+`eg context` prints a definition range (and optional bounded source lines via `--body`), a caller section, and a callee section. `eg impact`
 groups rows by caller file by default; `--sites` lists each site, `--diff` maps uncommitted git hunks to affected callers and tests, and `--co-change` surfaces files historically edited together.
 
 `--explain` is supported on `eg reuse` (appending detector and reason codes to each
@@ -131,7 +130,7 @@ record file contents. Pass `--no-journal` or set `ENGRAM_NO_JOURNAL=1` to disabl
 In [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*), empirical auditing of 3,000 multi-turn agent sessions revealed two structural breakdowns:
 - **Exploration Gap vs. Execution Gap**: As task turns progress, an agent's repository exploration recall ($\text{recall}_{\text{repo}}$) collapses from 83.6% down to 35.4%. Even when agents inspect their own previous code ($\text{recall}_{\text{self}} \approx 99.6\%$), actual reuse ($\text{reuse}_{\text{self}}$) still declines from 83.9% to 69.1%, resulting in duplicate code in **50.8% of multi-turn task chains** by Turn 5.
 - **The Historical Memory Paradox**: Feeding raw source code into prompts (**Source Memory**) severely exacerbates duplication: $C_{dup}$ reaches **70.7%** (and **94.7%** at Turn 5) because models copy-paste and alter code in-context rather than importing existing modules. In contrast, providing **Interface Memory** (signatures, types, and caller counts) lowers $C_{dup}$ to **46.7%** while doubling reuse.
-- **`eg` Implementation**: `eg search` generates zero-body Concise Interface Cards ranked by caller centrality (`BM25 + log(1 + callers)`), solving the exploration gap without triggering the copy-paste paradox. Post-edit `eg reuse` guards against $C_{dup} \ge 80\%$ duplication across both direct (1-hop) and indirect (`--deep-callee` 2-hop) call graphs.
+- **`eg` Implementation**: `eg search` generates zero-body Concise Interface Cards ranked by caller centrality (`BM25 + log(1 + callers)`), solving the exploration gap without triggering the copy-paste paradox. Post-edit `eg reuse` guards against $C_{dup} \ge 80\%$ duplication across call graphs.
 
 ### 2. Zero-Token Memory & Provenance Citation Locks (Zero-Mem & Agent Zero Memory)
 Traditional agent memory systems introduce latency and hallucination by placing LLMs on memory operations:

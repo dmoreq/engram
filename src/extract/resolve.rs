@@ -192,45 +192,6 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
     }
 }
 
-fn collect_module_exports(t: &Tables) -> (Vec<ResolvedModuleExport>, Vec<ResolvedModuleStar>) {
-    let mut exports = Vec::new();
-    let mut stars = Vec::new();
-    for fctx in &t.file_ctx {
-        let file_idx = t.symbols[fctx.module_sym_idx].file_idx;
-        for (star_mod, line) in &fctx.bindings.stars {
-            let scope = fctx.bindings.star_scope(star_mod, *line);
-            if (scope.is_empty() || scope == fctx.module) && star_mod != &fctx.module {
-                stars.push(ResolvedModuleStar {
-                    file_idx,
-                    module_qualname: fctx.module.clone(),
-                    star_module: star_mod.clone(),
-                });
-            }
-        }
-        for (alias, entries) in &fctx.bindings.aliases {
-            for (scope, target) in entries {
-                if !scope.is_empty() && scope != &fctx.module {
-                    continue;
-                }
-                if let ImportTarget::Symbol { module, name } = target {
-                    let mut seen: HashSet<(&str, &str)> = HashSet::new();
-                    if let Some(Outcome::Extracted(dst_idx)) =
-                        follow_binding(t, (module, name), 0, &mut seen, alias)
-                    {
-                        exports.push(ResolvedModuleExport {
-                            file_idx,
-                            module_qualname: fctx.module.clone(),
-                            exported_name: alias.clone(),
-                            target_sym_idx: dst_idx,
-                        });
-                    }
-                }
-            }
-        }
-    }
-    (exports, stars)
-}
-
 /// Merge fresh extractions: register symbols and build each file's
 /// resolution context in one pass.
 fn merge_fresh(t: &mut Tables, files: &mut Vec<FileExtraction>) {

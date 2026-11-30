@@ -146,7 +146,7 @@ pub(super) fn unused_core_tools(data: &AuditData) -> CheckResult {
         .collect();
     let unused: Vec<&str> = crate::service::TOOL_SPECS
         .iter()
-        .filter(|spec| spec.core && !seen.contains(spec.name))
+        .filter(|spec| !seen.contains(spec.name))
         .map(|spec| spec.name)
         .collect();
 

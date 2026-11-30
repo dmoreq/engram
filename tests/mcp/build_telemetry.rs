@@ -131,56 +131,6 @@ fn mcp_response_includes_kpi_footer() {
 }
 
 #[test]
-fn mcp_usage_tool_returns_telemetry() {
-    let repo = fixture("mcp-usage");
-    let build = eg_cmd(&repo).arg("build").output().unwrap();
-    assert_eq!(build.status.code(), Some(0));
-
-    let mut srv = spawn(&repo);
-    init_and_list_tools(&mut srv);
-
-    // Call a couple of tools first to populate the journal
-    let _ = rpc(
-        &mut srv,
-        10,
-        "tools/call",
-        json!({"name": "callers", "arguments": {"name": "normalize"}}),
-    );
-    let _ = rpc(
-        &mut srv,
-        11,
-        "tools/call",
-        json!({"name": "search", "arguments": {"terms": "normalize"}}),
-    );
-
-    // Now call usage tool via MCP
-    let usage = rpc(
-        &mut srv,
-        12,
-        "tools/call",
-        json!({"name": "usage", "arguments": {}}),
-    );
-    assert_eq!(usage["result"]["isError"], false, "{usage}");
-    let text = result_text(&usage);
-    assert!(text.contains("eg usage:"), "header: {text}");
-    assert!(text.contains("Speed: p50 ="), "speed: {text}");
-    assert!(text.contains("Reliability:"), "reliability: {text}");
-    assert!(text.contains("Estimated Token Savings:"), "savings: {text}");
-    assert!(
-        text.contains("Anti-Reinvention:"),
-        "anti-reinvention: {text}"
-    );
-    assert!(text.contains("callers:"), "callers: {text}");
-    // usage is an on-demand telemetry card; it must not append a redundant footer
-    assert!(
-        !text.contains("eg:"),
-        "usage has no redundant footer: {text}"
-    );
-
-    let _ = fs::remove_dir_all(&repo);
-}
-
-#[test]
 fn mcp_build_emits_incremental_reuse_hints() {
     let repo = fixture("build-hint");
     fs::write(

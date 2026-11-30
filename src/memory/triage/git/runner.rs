@@ -40,20 +40,12 @@ pub(super) fn run_git_bounded(
     timeout_ms: u64,
     max_bytes: usize,
 ) -> GitRunOutcome {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(root)
-        .args(args)
-        .stdin(Stdio::null())
+    let mut cmd = crate::db::clean_git_command(Some(root), args);
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    for (k, _) in std::env::vars_os() {
-        if k.to_string_lossy().starts_with("GIT_") {
-            cmd.env_remove(&k);
-        }
-    }
-    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .stderr(Stdio::null())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
     set_process_group(&mut cmd);
 

@@ -91,7 +91,7 @@ fn savings_basis(aggs: &std::collections::BTreeMap<String, ToolAgg>) -> String {
     };
     add(
         "graph",
-        &["context", "callers", "callees", "path", "impact", "imports"],
+        &["context", "callers", "callees", "impact", "imports"],
     );
     add("search", &["search"]);
     add("reuse", &["reuse"]);

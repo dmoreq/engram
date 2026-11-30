@@ -111,24 +111,6 @@ fn explain_requires_terms_and_all_rejects_it() {
 }
 
 #[test]
-fn read_only_unmigrated_store_uses_legacy_terms() {
-    let repo = temp_repo("mem-unmigrated");
-    mem_write(&repo, "viet", "Bộ nhớ dự án lưu quyết định", "fact");
-    sql(
-        &repo,
-        "DROP TABLE memories_fts_v2; DELETE FROM memory_meta;",
-    );
-
-    // The legacy table keeps accented queries working, and the unaccented
-    // query must not invent a match before a write-open repair.
-    let (code, out, err) = mem_out(&repo, &["query", "bộ nhớ"]);
-    assert_eq!(code, 0, "stderr: {err}");
-    assert!(out.contains("viet r"), "{out}");
-    let (code, _, _) = mem_out(&repo, &["query", "bo nho"]);
-    assert_eq!(code, 1);
-}
-
-#[test]
 fn window_applies_to_merged_shadow_probe() {
     let repo = temp_repo("mem-window-shadow");
     mem_write(&repo, "shared", "deploy local", "fact");

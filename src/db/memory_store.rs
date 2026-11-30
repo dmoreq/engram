@@ -12,7 +12,7 @@ pub use mcp_cache::{evict_memory_mcp_cache, open_cached_memory_for_mcp, CachedMe
 /// gates the index, with a diverging policy: older-but-structurally-complete
 /// stores open read-write (memory cannot be rebuilt), only newer-than-binary
 /// or missing-required-structure exits 5.
-pub const MEMORY_SCHEMA_VERSION: i32 = 3;
+pub const MEMORY_SCHEMA_VERSION: i32 = 4;
 const MEMORY_BUSY_TIMEOUT_MS: u64 = 5000;
 /// Recovery hint shared by every memory-store failure message (corruption
 /// and both schema-gate shapes) so the wording cannot drift apart.
@@ -116,7 +116,7 @@ impl MemoryDbProbe {
         MEMORY_REQUIRED
             .iter()
             .all(|(_, col)| self.columns.contains(*col))
-            && self.tables.contains("memories_fts")
+            && (self.tables.contains("memories_fts_v2") || self.tables.contains("memories_fts"))
     }
 }
 
@@ -261,11 +261,11 @@ pub fn open_memory(loc: StoreLocation<'_>, mode: StoreMode) -> Result<Connection
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn open_memory_store(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Store)
 }
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn open_memory_mutation(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Mutation)
 }
@@ -288,7 +288,7 @@ pub fn open_memory_mutation_at(db_path: &Path) -> Result<Connection> {
     })
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn open_global_memory_store() -> Result<Connection> {
     open_memory(StoreLocation::Global, StoreMode::Store)
 }
@@ -374,19 +374,17 @@ fn create_memory_schema(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Additive schema migration: v1 stores gain `anchored_at`, `fts_version`, the
-/// meta table, and the time/pending/active-refs indexes. Each step is
-/// independent; a duplicate-column race is tolerated, every other error rolls
-/// back.
+/// Additive schema migration to v4: ensures `anchored_at`, `memory_meta`,
+/// `memories_fts_v2`, and active indexes exist, and drops legacy `memories_fts`
+/// and `memories_pending`.
 fn migrate_memory_schema(conn: &Connection, probe: &MemoryDbProbe) -> Result<()> {
-    // Read-only fast path: a fully migrated store must not pay a write
-    // transaction on every `mem write` open.
-    let ready = probe.columns.contains("anchored_at")
-        && probe.columns.contains("fts_version")
-        && probe.columns.contains("embedding")
+    let ready = probe.version >= MEMORY_SCHEMA_VERSION
+        && probe.columns.contains("anchored_at")
         && probe.tables.contains("memory_meta")
+        && probe.tables.contains("memories_fts_v2")
+        && !probe.tables.contains("memories_fts")
         && probe.indexes.contains("memories_created")
-        && probe.indexes.contains("memories_pending")
+        && !probe.indexes.contains("memories_pending")
         && probe.indexes.contains("memories_active_refs");
     if ready {
         return Ok(());
@@ -394,29 +392,21 @@ fn migrate_memory_schema(conn: &Connection, probe: &MemoryDbProbe) -> Result<()>
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(map_memory_err)?;
     let step = (|| -> Result<()> {
-        for (col, ddl) in [
-            (
+        if !probe.columns.contains("anchored_at") {
+            add_column_if_missing(
+                conn,
+                "memories",
                 "anchored_at",
                 "ALTER TABLE memories ADD COLUMN anchored_at INTEGER NOT NULL DEFAULT 0",
-            ),
-            (
-                "fts_version",
-                "ALTER TABLE memories ADD COLUMN fts_version INTEGER NOT NULL DEFAULT 0",
-            ),
-            (
-                "embedding",
-                "ALTER TABLE memories ADD COLUMN embedding BLOB",
-            ),
-        ] {
-            if !probe.columns.contains(col) {
-                add_column_if_missing(conn, "memories", col, ddl)?;
-            }
+            )?;
         }
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS memory_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS memories_created ON memories(created_at);
-             CREATE INDEX IF NOT EXISTS memories_pending ON memories(id) WHERE fts_version < 2;
-             CREATE INDEX IF NOT EXISTS memories_active_refs ON memories(kind, created_at DESC) WHERE superseded_by IS NULL AND refs != '';",
+             CREATE INDEX IF NOT EXISTS memories_active_refs ON memories(kind, created_at DESC) WHERE superseded_by IS NULL AND refs != '';
+             CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts_v2 USING fts5(text, tokenize='unicode61 remove_diacritics 2');
+             DROP INDEX IF EXISTS memories_pending;
+             DROP TABLE IF EXISTS memories_fts;",
         )
         .map_err(map_memory_err)?;
         conn.pragma_update(None, "user_version", MEMORY_SCHEMA_VERSION)
@@ -455,6 +445,14 @@ fn open_memory_query_path(
     memory_pragmas(&conn, true)?;
     let probe = MemoryDbProbe::read(&conn)?;
     memory_version_gate_with_probe(&probe)?;
+    if !probe.tables.contains("memories_fts_v2") {
+        return Err(EgError::MemorySchema {
+            detail: format!(
+                "memory.db schema v{} is missing memories_fts_v2 — run `eg mem reindex` or {MEMORY_RESTORE_HINT}",
+                probe.version
+            ),
+        });
+    }
     Ok(conn)
 }
 

@@ -164,27 +164,7 @@ fn mem_hint_appends_judge_similarity_when_opted_in() {
         String::from_utf8_lossy(&first.stderr)
     );
 
-    let opted_in = eg(&repo)
-        .env("EG_JUDGE_BIN", &bin)
-        .env("EG_JUDGE_MODEL", repo.join("model"))
-        .env("EG_JUDGE_MEM_HINT", "1")
-        .args([
-            "mem",
-            "write",
-            "hints/b",
-            "--body",
-            "the resolver keeps confidence tiers; ambiguous edges keep dst_id null the",
-            "--kind",
-            "fact",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(opted_in.status.code(), Some(0));
-    let stdout = String::from_utf8_lossy(&opted_in.stdout);
-    assert!(stdout.contains("eg: mem hint:"), "{stdout}");
-    assert!(stdout.contains("(similarity=86%)"), "{stdout}");
-
-    // Control: without the opt-in the hint keeps token-overlap wording only.
+    // Token-overlap consolidation hint still fires without judge similarity.
     let control = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_JUDGE_MODEL", repo.join("model"))

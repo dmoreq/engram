@@ -216,11 +216,6 @@ mod tests {
                 file: "f".into(),
                 limit: 50,
             },
-            CommandRequest::Path {
-                from: "a".into(),
-                to: "b".into(),
-                depth: 10,
-            },
             CommandRequest::Impact {
                 file: Some("f".into()),
                 diff: false,
@@ -244,13 +239,11 @@ mod tests {
             CommandRequest::Reuse {
                 paths: vec!["f".into()],
                 limit: 10,
-                deep_callee: false,
                 min_confidence: "low".into(),
                 propose: None,
                 callees: Vec::new(),
                 explain: false,
                 show_suppressed: false,
-                coverage: Vec::new(),
                 judge: false,
             },
             CommandRequest::Search {
@@ -298,7 +291,6 @@ mod tests {
                 until: None,
                 local: false,
                 explain: false,
-                legacy: false,
                 max_bytes: None,
             },
             CommandRequest::MemTouch {
@@ -348,10 +340,7 @@ mod tests {
                 force: false,
                 global: false,
             },
-            CommandRequest::MemReindex {
-                global: false,
-                embed: false,
-            },
+            CommandRequest::MemReindex { global: false },
         ]
     }
 
@@ -359,7 +348,23 @@ mod tests {
     fn tool_specs_cover_every_request_shape() {
         let dispatchable: Vec<&str> = all_requests()
             .iter()
-            .filter(|r| !matches!(r, CommandRequest::Audit { .. }))
+            .filter(|r| {
+                !matches!(
+                    r,
+                    CommandRequest::Audit { .. }
+                        | CommandRequest::Stats { .. }
+                        | CommandRequest::Usage { .. }
+                        | CommandRequest::Unresolved { .. }
+                        | CommandRequest::MemDelete { .. }
+                        | CommandRequest::MemRetire { .. }
+                        | CommandRequest::MemRestore { .. }
+                        | CommandRequest::MemTriage { .. }
+                        | CommandRequest::MemGc { .. }
+                        | CommandRequest::MemExport { .. }
+                        | CommandRequest::MemImport { .. }
+                        | CommandRequest::MemReindex { .. }
+                )
+            })
             .map(CommandRequest::tool_name)
             .collect();
         for name in dispatchable {

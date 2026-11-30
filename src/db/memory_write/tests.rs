@@ -21,7 +21,6 @@ fn note<'a>(key: &'a str, body: &'a str, expires_at: i64) -> MemNoteInput<'a> {
         source: "cli",
         expires_at,
         created_at: None,
-        embedding: None,
         supersedes: None,
         touch: false,
         expected_rev: None,
@@ -58,16 +57,14 @@ fn cross_key_superseded_note_rejects_touch_and_can_be_rewritten_with_same_body()
             |r| r.get(0),
         )
         .unwrap();
-    for table in ["memories_fts", "memories_fts_v2"] {
-        let hits: i64 = conn
-            .query_row(
-                &format!("SELECT COUNT(*) FROM {table} WHERE rowid = ?1"),
-                rusqlite::params![new_id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(hits, 1, "{table} must carry the restored row");
-    }
+    let hits: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM memories_fts_v2 WHERE rowid = ?1",
+            rusqlite::params![new_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(hits, 1, "memories_fts_v2 must carry the restored row");
 
     // Chain preservation: the dead rev-1 row still points at k2's revision id,
     // never at the re-stamped same-key revision.

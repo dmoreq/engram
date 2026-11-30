@@ -376,10 +376,11 @@ impl ResolvedRef {
 }
 
 mod refs;
+#[cfg(test)]
+pub(crate) use refs::check_disk_ref;
 #[allow(unused_imports)]
 pub(crate) use refs::{
-    check_disk_ref, check_ref_status, check_ref_status_with_root, lookup_symbol_ref,
-    split_line_suffix,
+    check_ref_status, check_ref_status_with_root, lookup_symbol_ref, split_line_suffix,
 };
 pub use refs::{resolve_ref_detail, resolve_ref_detail_with_canon};
 

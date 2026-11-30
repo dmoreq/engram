@@ -289,19 +289,6 @@ fn spawn_serve(
     })
 }
 
-/// Send one JSON request line to the shared persistent `eg-judge serve` coprocess.
-pub(crate) fn serve_request(
-    binary: &Path,
-    model: &Path,
-    recipe: Option<&Path>,
-    home: Option<&str>,
-    request_line: &str,
-    timeout: Duration,
-) -> Option<String> {
-    let lines = serve_lines(binary, model, recipe, home, &[request_line], timeout)?;
-    lines.into_iter().next()
-}
-
 /// Send a batch of JSON request lines to the shared persistent `eg-judge serve`
 /// coprocess, returning one response line per request.
 pub(crate) fn serve_lines(

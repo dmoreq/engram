@@ -133,34 +133,8 @@ fn typed_rejections_for_new_params() {
 }
 
 #[test]
-fn export_window_and_reindex_are_exposed() {
-    let repo = mem_fixture("window-export");
-    let (code, _, err) = cli_mem(
-        &repo,
-        &["write", "note", "--body", "export body", "--kind", "fact"],
-    );
-    assert_eq!(code, 0, "{err}");
-
-    let mut srv = spawn_with(&repo, true);
-    notification(&mut srv, "notifications/initialized");
-
-    let (code, cli, _) = cli_mem(&repo, &["export", "--since", "@0"]);
-    assert_eq!(code, 0);
-    let mcp = call(&mut srv, 1, "mem_export", json!({"since": "@0"}));
-    assert_eq!(result_text(&mcp), cli, "export window parity");
-
-    let reindex = call(&mut srv, 2, "mem_reindex", json!({}));
-    assert_eq!(reindex["result"]["isError"], false, "{reindex}");
-    assert!(
-        result_text(&reindex).starts_with("reindexed "),
-        "{}",
-        result_text(&reindex)
-    );
-}
-
-#[test]
-fn local_and_legacy_parity() {
-    let repo = mem_fixture("window-local-legacy");
+fn local_parity() {
+    let repo = mem_fixture("window-local");
     let (code, _, err) = cli_mem(
         &repo,
         &[
@@ -186,16 +160,6 @@ fn local_and_legacy_parity() {
         json!({"terms": "bộ nhớ", "local": true}),
     );
     assert_eq!(result_text(&mcp), cli, "local parity");
-
-    let (code, cli, _) = cli_mem(&repo, &["query", "bộ nhớ", "--legacy"]);
-    assert_eq!(code, 0);
-    let mcp = call(
-        &mut srv,
-        2,
-        "mem_query",
-        json!({"terms": "bộ nhớ", "legacy": true}),
-    );
-    assert_eq!(result_text(&mcp), cli, "legacy parity");
 }
 
 #[test]

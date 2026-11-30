@@ -21,8 +21,7 @@ pub const DEFAULT_DEPTH: usize = 1;
 pub const DEFAULT_CONTEXT_LIMIT: usize = 10;
 pub const DEFAULT_BODY_MAX_LINES: usize = 80;
 pub const MAX_BODY_LINES: usize = 200;
-pub const DEFAULT_PATH_DEPTH: usize = 10;
-/// Hard ceiling on transitive traversal (`callers`/`callees`/`path`/`impact`
+/// Hard ceiling on transitive traversal (`callers`/`callees`/`impact`
 /// `--depth`): one constant shared by the CLI help, the MCP ParamSpec bounds,
 /// and every clamp, so the surfaces cannot disagree.
 pub const MAX_DEPTH: usize = 10;
@@ -66,10 +65,6 @@ pub(crate) fn sanitize(value: &str) -> String {
     out
 }
 
-/// Permanent honesty caveat for `eg path` (Amendment 13): resolved static
-/// edges only; dynamic dispatch may hide paths.
-const PATH_CAVEAT: &str = "eg: path — resolved static edges only; dynamic dispatch may hide paths";
-
 /// Permanent honesty caveat for `eg context` (Amendment 17).
 const CONTEXT_CAVEAT: &str =
     "eg: context — resolved static edges plus tagged [ambiguous] candidates; dynamic dispatch may hide callers or callees";
@@ -112,7 +107,7 @@ mod impact;
 pub mod reuse;
 
 pub use analysis::{search, symbols, unresolved, unresolved_names, SymbolsOpts};
-pub use callgraph::{callees, callers, context, imports, path, ContextOpts, GraphQueryOpts};
+pub use callgraph::{callees, callers, context, imports, ContextOpts, GraphQueryOpts};
 /// Re-exported for the service boundary: `--edges` is validated where the
 /// request is built, not at query time.
 pub(crate) use impact::parse_edge_kinds;
@@ -132,10 +127,6 @@ struct SymbolRow {
     line_end: i64,
     signature: String,
 }
-
-/// One BFS level's out-edges grouped per source: `(site_line, dst_id)`
-/// sorted by the pinned neighbor key `(dst qualname, dst path, site_line)` in SQL.
-type LevelEdges = std::collections::HashMap<i64, Vec<(i64, i64)>>;
 
 /// Row tag for an AMBIGUOUS-confidence edge (one spelling everywhere).
 pub const AMBIGUOUS_TAG: &str = " [ambiguous]";

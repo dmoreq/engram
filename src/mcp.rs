@@ -1,8 +1,7 @@
-//! MCP stdio server (Amendment 8): newline-delimited JSON-RPC 2.0 over
-//! stdin/stdout, spawned by the agent host — eg still spawns no daemons.
-//! Tools correspond to CLI subcommands and return the CLI's byte-identical
-//! stdout text; `--all-tools` controls the exposed set. Tool schemas and the
-//! required-argument contract are rendered from the single `service::TOOL_SPECS`
+//! MCP stdio server: newline-delimited JSON-RPC 2.0 over stdin/stdout,
+//! spawned by the agent host — eg still spawns no daemons. Tools correspond
+//! to CLI subcommands and return the CLI's byte-identical stdout text;
+//! `--compact` trims the exposed set. Tool schemas and the required-argument contract are rendered from the single `service::TOOL_SPECS`
 //! table, and every call dispatches through `service::execute`, so the MCP
 //! surface cannot drift from the CLI.
 
@@ -22,8 +21,7 @@ use format::*;
 
 mod handshake;
 
-use handshake::handle_initialize;
-use handshake::root_from_path;
+use handshake::{handle_initialize, infer_active_root, request_client_roots, root_from_path};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -81,36 +79,35 @@ fn tool_schema(spec: &ToolSpec) -> Value {
     })
 }
 
-fn tool_allowed(spec: &ToolSpec, all_tools: bool, compact: bool) -> bool {
-    if all_tools {
-        true
-    } else if compact {
-        spec.compact
-    } else {
-        spec.core
-    }
+fn tool_allowed(spec: &ToolSpec, compact: bool) -> bool {
+    !compact || spec.compact
 }
 
 /// absent: `--invalidate` is reserved for the human CLI.
-fn tools(all_tools: bool, compact: bool) -> Value {
+fn tools(compact: bool) -> Value {
     let list: Vec<Value> = TOOL_SPECS
         .iter()
-        .filter(|spec| tool_allowed(spec, all_tools, compact))
+        .filter(|spec| tool_allowed(spec, compact))
         .map(tool_schema)
         .collect();
     Value::Array(list)
 }
 
+struct McpState {
+    root: Option<PathBuf>,
+    client_supports_roots: bool,
+    roots_queried: bool,
+}
+
 /// Serve until stdin closes. All protocol output goes to stdout; the only
 /// stdout bytes ever written are complete JSON-RPC messages. One loop owns
 /// the protocol state; tool dispatch is the only extraction boundary.
-pub fn serve(
-    root_arg: Option<&Path>,
-    no_journal: bool,
-    all_tools: bool,
-    compact: bool,
-) -> crate::error::Result<()> {
-    let mut current_root = crate::walk::discover_root(root_arg).ok();
+pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate::error::Result<()> {
+    let mut state = McpState {
+        root: crate::walk::discover_root(root_arg).ok(),
+        client_supports_roots: false,
+        roots_queried: false,
+    };
     if no_journal {
         // Amendment 6 opt-out must hold on the MCP surface too (R6d A7).
         crate::journal::disable();
@@ -136,9 +133,7 @@ pub fn serve(
         match read_frame(&mut reader, &mut out, &mut buf)? {
             Frame::Eof => return Ok(()),
             Frame::Skip => continue,
-            Frame::Message(msg) => {
-                handle_message(msg, &mut current_root, all_tools, compact, &mut out)?
-            }
+            Frame::Message(msg) => handle_message(msg, &mut state, compact, &mut reader, &mut out)?,
         }
     }
 }
@@ -252,9 +247,9 @@ fn validate_envelope(
 /// `validate_envelope` and already wrote any error reply.
 fn handle_message(
     msg: Value,
-    root: &mut Option<PathBuf>,
-    all_tools: bool,
+    state: &mut McpState,
     compact: bool,
+    reader: &mut impl BufRead,
     out: &mut impl Write,
 ) -> std::io::Result<()> {
     let Some((id, method)) = validate_envelope(&msg, out)? else {
@@ -262,18 +257,19 @@ fn handle_message(
     };
     match method.as_str() {
         "initialize" => {
-            handle_initialize(msg.get("params"), root, id, out)?;
+            state.client_supports_roots =
+                handle_initialize(msg.get("params"), &mut state.root, id, out)?;
         }
         "initialized" | "notifications/initialized" => {}
         "ping" => {
             write_result(out, id, json!({}))?;
         }
         "tools/list" => {
-            write_result(out, id, json!({"tools": tools(all_tools, compact)}))?;
+            write_result(out, id, json!({"tools": tools(compact)}))?;
         }
         "tools/call" => {
             let params = msg.get("params").cloned().unwrap_or(Value::Null);
-            handle_tools_call(&params, root, all_tools, compact, id, out)?;
+            handle_tools_call(&params, state, compact, id, reader, out)?;
         }
         _ => {
             write_error(out, id, -32601, &format!("method not found: {method}"))?;
@@ -286,10 +282,10 @@ fn handle_message(
 /// behind a panic boundary, and write the result.
 fn handle_tools_call(
     params: &Value,
-    root: &mut Option<PathBuf>,
-    all_tools: bool,
+    state: &mut McpState,
     compact: bool,
     id: Option<Value>,
+    reader: &mut impl BufRead,
     out: &mut impl Write,
 ) -> std::io::Result<()> {
     let tool_name = params
@@ -301,7 +297,7 @@ fn handle_tools_call(
     };
     if !TOOL_SPECS
         .iter()
-        .any(|t| tool_allowed(t, all_tools, compact) && t.name == tool_name)
+        .any(|t| tool_allowed(t, compact) && t.name == tool_name)
     {
         return write_error(out, id, -32602, &format!("unknown tool '{tool_name}'"));
     }
@@ -334,13 +330,17 @@ fn handle_tools_call(
     let active_root = if let Some(ref r) = override_root {
         r.as_path()
     } else {
-        infer_active_root(root, &arguments);
-        let Some(active_root) = root.as_deref() else {
+        if state.root.is_none() && state.client_supports_roots && !state.roots_queried {
+            request_client_roots(&mut state.root, &mut state.roots_queried, reader, out)?;
+        }
+        infer_active_root(&mut state.root, &arguments);
+        let Some(active_root) = state.root.as_deref() else {
+            crate::journal::record_global_error("mcp", &tool_name, 2);
             return write_result(
                 out,
                 id,
                 json!({
-                    "content": [{"type": "text", "text": "eg: usage: no git root ancestor found — initialize MCP with rootUri or run inside a git repository\n"}],
+                    "content": [{"type": "text", "text": "eg: usage: no git root ancestor found — initialize MCP with rootUri, pass root, or run inside a git repository\n"}],
                     "isError": true
                 }),
             );
@@ -355,40 +355,6 @@ fn handle_tools_call(
         id,
         json!({"content": [{"type": "text", "text": text}], "isError": is_error}),
     )
-}
-
-fn infer_active_root(root: &mut Option<PathBuf>, arguments: &Value) {
-    if root.is_some() {
-        return;
-    }
-    if let Some(file_val) = arguments
-        .get("file")
-        .or_else(|| arguments.get("path"))
-        .and_then(|v| v.as_str())
-    {
-        let p = Path::new(file_val);
-        let dir = if p.is_dir() {
-            p
-        } else {
-            p.parent().unwrap_or(p)
-        };
-        let start = if dir.is_absolute() {
-            dir.to_path_buf()
-        } else {
-            std::env::current_dir()
-                .map(|c| c.join(dir))
-                .unwrap_or_else(|_| dir.to_path_buf())
-        };
-        if let Some(r) = root_from_path(&start) {
-            *root = Some(r);
-            return;
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Some(r) = root_from_path(&cwd) {
-            *root = Some(r);
-        }
-    }
 }
 
 /// Panic boundary + journal tail of one `tools/call`: one tool must not kill

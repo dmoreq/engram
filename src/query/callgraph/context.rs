@@ -1,7 +1,5 @@
 //! One-call symbol context: definition row plus direct caller and callee pages.
 
-use std::io::Read;
-
 use super::frame::{direct_callees, direct_callers};
 use super::*;
 
@@ -292,22 +290,13 @@ fn read_contained_file(root: &Path, rel: &str) -> std::result::Result<Vec<u8>, &
     if !canon_target.starts_with(&canon_root) {
         return Err("body: (rejected: path outside repository root)");
     }
-    let file = std::fs::File::open(&canon_target).map_err(|_| "body: (missing)")?;
-    let meta = file.metadata().map_err(|_| "body: (unavailable)")?;
-    if !meta.is_file() {
-        return Err("body: (unavailable)");
-    }
-    if meta.len() > crate::walk::MAX_FILE_SIZE {
-        return Err("body: (skipped: file exceeds 1 MiB)");
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(crate::walk::MAX_FILE_SIZE + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "body: (unavailable)")?;
-    if bytes.len() as u64 > crate::walk::MAX_FILE_SIZE {
-        return Err("body: (skipped: file exceeds 1 MiB)");
-    }
-    Ok(bytes)
+    crate::walk::read_bounded(&canon_target).map_err(|e| {
+        if e.to_string().contains("1 MiB") {
+            "body: (skipped: file exceeds 1 MiB)"
+        } else {
+            "body: (unavailable)"
+        }
+    })
 }
 
 /// Slice `[line_start..=line_end]` (1-based) from `bytes`, clamping

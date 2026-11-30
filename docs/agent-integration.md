@@ -58,7 +58,7 @@ Add to `claude_desktop_config.json` (located at `~/Library/Application Support/C
   "mcpServers": {
     "engram": {
       "command": "eg",
-      "args": ["--root", "/path/to/your/repository", "mcp", "--all-tools"]
+      "args": ["--root", "/path/to/your/repository", "mcp"]
     }
   }
 }
@@ -96,31 +96,27 @@ Add to `antigravity.json` in your project or global configuration directory:
 
 ## MCP Tools Reference
 
-### Default Core Surface (14 Tools) & Compact Surface (`--compact`, 9 Tools)
+### Default Core Surface (13 Tools) & Compact Surface (`--compact`, 10 Tools)
 
-By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call). Pass `--compact` to expose only the 9 essential agent tools (`build`, `context`, `callers`, `impact`, `path`, `search`, `reuse`, `mem_query`, `mem_write`):
+By default, `eg mcp` exposes 13 high-ROI tools focused on navigation, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call; if `rootUri` was omitted, `eg mcp` falls back to `roots/list` or infers the root from `file`/`path`/`paths[]`/`refs`). Pass `--compact` to expose only the 10 essential agent tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`):
 
 | Tool Name | Parameters | Responsibility |
 |---|---|---|
 | `build` | `force?`, `max_parse_error_rate?` | Rebuild local AST index (~0.02s incremental) |
 | `callers` | `name`, `depth?`, `limit?` | Find incoming caller sites |
 | `callees` | `name`, `depth?`, `limit?` | Trace outgoing function calls |
-| `path` | `from`, `to`, `depth?` | Shortest call route between symbols |
 | `context` | `name`, `limit?`, `body?`, `max_lines?` | 1-call definition, optional bounded body, callers, and callees |
 | `impact` | `file?`, `diff?`, `staged?`, `co_change?`, `sites?`, `depth?`, `edges?`, `limit?` | Reverse dependency analysis for modified files |
 | `imports` | `file`, `limit?` | Outbound resolved imports |
 | `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
 | `search` | `terms`, `limit?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
-| `reuse` | `paths?`, `limit?`, `deep_callee?`, `min_confidence?`, `propose?`, `callees?`, `explain?`, `show_suppressed?`, `coverage?`, `judge?` | Anti-reinvention scan, pre-write proposal, allowlist visibility, opt-in coverage, and optional judge |
+| `reuse` | `paths?`, `limit?`, `min_confidence?`, `propose?`, `callees?`, `explain?`, `show_suppressed?`, `judge?` | Anti-reinvention scan, pre-write proposal, allowlist visibility, and optional judge |
 | `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `scope?`, `ttl?`, `supersedes?`, `touch?`, `global?`, `confirm?`, `expected_rev?` | Persist architectural decisions and gotchas; durable `--refs` enforce write-time path hygiene unless `confirm=true`; `touch=true` re-asserts the invocation's TTL (`expires_at`) instead of the verify anchor; `confirm=true` is required for `reuse-allow/` over MCP |
-| `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `legacy?`, `max_bytes?` | Zero-token layered memory search; uses the code index for call-graph expansion when available; Unicode-aware with a legacy fallback and optional `--max-bytes` budget |
+| `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `max_bytes?` | Zero-token layered memory search; uses the code index for call-graph expansion when available; Unicode-aware with optional `--max-bytes` budget |
 | `mem_touch` | `key`, `global?`, `expected_rev?` | Refresh `anchored_at` (last verified) without revision churn |
 | `mem_get` | `key`, `global?`, `include_superseded?` | Show current note (or latest superseded/retired revision with `include_superseded=true`) for one exact key plus revision count |
 
-### Extended Surface (`--all-tools`)
-Passing `--all-tools` exposes 11 additional tools (25 total): `usage` (`quality?`, `global?`), `mem_delete` (hard-delete; requires `confirm: true`), `mem_retire` (reversible soft-retire; requires `confirm: true`), `mem_restore` (restore a soft-retired note), `mem_triage` (classify broken/modified anchors with bounded git and index evidence), `mem_gc`, `mem_export` (JSONL or Markdown, optional `since`/`until` and `scan` for suspected-secret notices), `mem_import` (reject-on-conflict restore; project store by default, `global: true` targets the global store), `mem_reindex` (rebuild the derived Unicode index, optional `embed`), `unresolved` (`names?`, `path?`, `limit?`), and `stats` (`path?`).
-
-*Note*: `doctor` and `audit` are intentionally reserved for human CLI inspection and omitted from MCP stdio dispatch. `eg audit --json` is the machine-readable health surface; it is read-only and redacted by default.
+*Note*: `doctor`, `audit`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem restore`, `mem triage`, `mem gc`, `mem export`, `mem import`, `mem reindex`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
 ---
 
@@ -264,8 +260,8 @@ Empirical research in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al.,
 To ensure AI models take full advantage of `eg` rather than falling back to slow whole-file reads and reinventing logic, `eg` configures a **3-pillar routing scaffold**:
 1. Load the repository agent skill from [`skills/engram-first/SKILL.md`](../skills/engram-first/SKILL.md).
 2. The skill enforces **query-first routing** across three non-overlapping pillars:
-   - **Pillar 1: Graph Navigation**: Locating callers (`callers`), tracing call chains (`path`), and assessing blast radius (`impact`) before modifying code.
-   - **Pillar 2: Anti-Reinvention**: Running `search` before writing new helpers to close the exploration gap via interface cards; running `reuse` (`--deep-callee`) post-edit to prevent duplicate logic.
+   - **Pillar 1: Graph Navigation**: Locating callers (`callers`), inspecting symbol surroundings (`context`), and assessing blast radius (`impact`) before modifying code.
+   - **Pillar 2: Anti-Reinvention**: Running `search` before writing new helpers to close the exploration gap via interface cards; running `reuse` post-edit to prevent duplicate logic.
    - **Pillar 3: Zero-Token Memory**: Querying prior architectural decisions (`mem_query`) before starting tasks; persisting durable learnings and gotchas with AST anchors (`mem_write --refs`) upon completion.
 
 ---

@@ -90,11 +90,6 @@ pub fn memory_retire(
     };
     for rid in unretired_ids {
         tx.execute(
-            "DELETE FROM memories_fts WHERE rowid = ?1",
-            rusqlite::params![rid],
-        )
-        .map_err(map_memory_err)?;
-        tx.execute(
             "DELETE FROM memories_fts_v2 WHERE rowid = ?1",
             rusqlite::params![rid],
         )
@@ -112,31 +107,43 @@ pub fn memory_restore(conn: &mut Connection, key: &str, now: i64) -> Result<Opti
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(map_memory_err)?;
+    struct RetiredNote {
+        rev: i64,
+        kind: String,
+        scope: String,
+        session: String,
+        body: String,
+        tags: String,
+        refs: String,
+        content_hash: i64,
+        source: String,
+        expires_at: i64,
+        superseded_by: Option<i64>,
+    }
     let row = tx
         .query_row(
-            "SELECT rev, kind, scope, session, body, tags, refs, content_hash, source, expires_at, superseded_by, embedding
+            "SELECT rev, kind, scope, session, body, tags, refs, content_hash, source, expires_at, superseded_by
              FROM memories WHERE key = ?1 ORDER BY rev DESC LIMIT 1",
             rusqlite::params![key],
             |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, i64>(7)?,
-                    r.get::<_, String>(8)?,
-                    r.get::<_, i64>(9)?,
-                    r.get::<_, Option<i64>>(10)?,
-                    r.get::<_, Option<Vec<u8>>>(11)?,
-                ))
+                Ok(RetiredNote {
+                    rev: r.get(0)?,
+                    kind: r.get(1)?,
+                    scope: r.get(2)?,
+                    session: r.get(3)?,
+                    body: r.get(4)?,
+                    tags: r.get(5)?,
+                    refs: r.get(6)?,
+                    content_hash: r.get(7)?,
+                    source: r.get(8)?,
+                    expires_at: r.get(9)?,
+                    superseded_by: r.get(10)?,
+                })
             },
         )
         .optional()
         .map_err(map_memory_err)?;
-    let Some((
+    let Some(RetiredNote {
         rev,
         kind,
         scope,
@@ -148,8 +155,7 @@ pub fn memory_restore(conn: &mut Connection, key: &str, now: i64) -> Result<Opti
         source,
         expires_at,
         superseded_by,
-        embedding,
-    )) = row
+    }) = row
     else {
         return Ok(None);
     };
@@ -168,8 +174,8 @@ pub fn memory_restore(conn: &mut Connection, key: &str, now: i64) -> Result<Opti
         0
     };
     tx.execute(
-        "INSERT INTO memories(key, rev, kind, scope, session, body, tags, refs, content_hash, source, created_at, expires_at, fts_version, embedding)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 2, ?13)",
+        "INSERT INTO memories(key, rev, kind, scope, session, body, tags, refs, content_hash, source, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         rusqlite::params![
             key,
             new_rev,
@@ -183,18 +189,11 @@ pub fn memory_restore(conn: &mut Connection, key: &str, now: i64) -> Result<Opti
             source,
             now,
             new_expires_at,
-            embedding,
         ],
     )
     .map_err(map_memory_err)?;
     let new_id = tx.last_insert_rowid();
-    let fts_legacy = crate::memory::mem_fts_text_legacy(key, &tags, &body);
     let fts_unicode = crate::memory::mem_fts_text(key, &tags, &body);
-    tx.execute(
-        "INSERT INTO memories_fts(rowid, text) VALUES (?1, ?2)",
-        rusqlite::params![new_id, fts_legacy],
-    )
-    .map_err(map_memory_err)?;
     tx.execute(
         "INSERT INTO memories_fts_v2(rowid, text) VALUES (?1, ?2)",
         rusqlite::params![new_id, fts_unicode],
@@ -259,11 +258,6 @@ pub fn memory_delete_if_rev(
             .map_err(map_memory_err)?
     };
     for id in &ids {
-        tx.execute(
-            "DELETE FROM memories_fts WHERE rowid = ?1",
-            rusqlite::params![id],
-        )
-        .map_err(map_memory_err)?;
         tx.execute(
             "DELETE FROM memories_fts_v2 WHERE rowid = ?1",
             rusqlite::params![id],

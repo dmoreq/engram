@@ -97,8 +97,8 @@ fn exit_code_of(
 /// panic boundary) so a closed downstream pipe exits 0, not 6 (R6 finding).
 fn run(cli: cli::Cli, no_journal: bool, journaled: bool) -> Result<i32, EgError> {
     let (root, cmd) = (cli.root, cli.cmd);
-    if let cli::Cmd::Mcp { all_tools, compact } = cmd {
-        mcp::serve(root.as_deref(), no_journal, all_tools, compact)?;
+    if let cli::Cmd::Mcp { compact } = cmd {
+        mcp::serve(root.as_deref(), no_journal, compact)?;
         return Ok(0);
     }
     if let cli::Cmd::Dashboard {

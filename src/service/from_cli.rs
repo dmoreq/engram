@@ -99,7 +99,6 @@ impl CommandRequest {
                 max_lines,
             },
             crate::cli::Cmd::Imports { file, limit } => CommandRequest::Imports { file, limit },
-            crate::cli::Cmd::Path { from, to, depth } => CommandRequest::Path { from, to, depth },
             crate::cli::Cmd::Impact {
                 file,
                 diff,
@@ -134,24 +133,20 @@ impl CommandRequest {
             crate::cli::Cmd::Reuse {
                 paths,
                 limit,
-                deep_callee,
                 min_confidence,
                 propose,
                 callees,
                 explain,
                 show_suppressed,
-                coverage,
                 judge,
             } => CommandRequest::Reuse {
                 paths,
                 limit,
-                deep_callee,
                 min_confidence,
                 propose,
                 callees,
                 explain,
                 show_suppressed,
-                coverage,
                 judge,
             },
             crate::cli::Cmd::Search { terms, limit } => CommandRequest::Search { terms, limit },
@@ -168,7 +163,6 @@ impl CommandRequest {
             CommandRequest::Callees { .. } => "callees",
             CommandRequest::Context { .. } => "context",
             CommandRequest::Imports { .. } => "imports",
-            CommandRequest::Path { .. } => "path",
             CommandRequest::Impact { .. } => "impact",
             CommandRequest::Unresolved { .. } => "unresolved",
             CommandRequest::Symbols { .. } => "symbols",
@@ -239,11 +233,6 @@ impl CommandRequest {
             CommandRequest::Imports { file, limit } => {
                 vec![("file", file.clone()), ("limit", limit.to_string())]
             }
-            CommandRequest::Path { from, to, depth } => vec![
-                ("name", from.clone()),
-                ("to", to.clone()),
-                ("depth", depth.to_string()),
-            ],
             CommandRequest::Impact {
                 file,
                 diff,
@@ -278,24 +267,20 @@ impl CommandRequest {
             CommandRequest::Reuse {
                 paths,
                 limit,
-                deep_callee,
                 min_confidence,
                 propose,
                 callees,
                 explain,
                 show_suppressed,
-                coverage,
                 judge,
             } => vec![
                 ("paths", paths.join(",")),
                 ("limit", limit.to_string()),
-                ("deep_callee", deep_callee.to_string()),
                 ("min_confidence", min_confidence.clone()),
                 ("propose", propose.clone().unwrap_or_default()),
                 ("callees", callees.join(",")),
                 ("explain", explain.to_string()),
                 ("show_suppressed", show_suppressed.to_string()),
-                ("coverage", coverage.join(",")),
                 ("judge", judge.to_string()),
             ],
             CommandRequest::Search { terms, limit } => {

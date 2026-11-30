@@ -54,7 +54,7 @@ pub(super) fn write_index(
         return Ok(WriteOutcome::NeedsFullRebuild);
     }
     write_co_changes(&conn, co_plan, has_carried)?;
-    write_fts_indexes(&conn)?;
+    crate::db::populate_symbols_fts(&conn)?;
     crate::db::create_secondary_indexes(&conn)?;
     let totals = write_meta_counts(&conn, source_rev)?;
     write_meta_universe(&conn)?;
@@ -364,10 +364,6 @@ fn edge_rows_for<'a>(
         });
     }
     edge_rows
-}
-
-pub(super) fn write_fts_indexes(conn: &rusqlite::Connection) -> Result<()> {
-    crate::db::populate_symbols_fts(conn)
 }
 
 fn write_co_changes(

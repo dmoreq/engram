@@ -16,7 +16,6 @@ pub enum FreshnessMode {
 pub enum ReuseMode {
     Scan,
     Propose,
-    Coverage,
 }
 
 impl ReuseMode {
@@ -24,7 +23,6 @@ impl ReuseMode {
         match self {
             Self::Scan => "scan",
             Self::Propose => "propose",
-            Self::Coverage => "coverage",
         }
     }
 }
@@ -125,9 +123,6 @@ pub enum ReasonCode {
     UnsafePath,
     ProposalPartial,
     ProposalTokenOnly,
-    CoverageClass,
-    CoverageUnresolved,
-    CoverageTests,
 }
 
 impl ReasonCode {
@@ -142,9 +137,6 @@ impl ReasonCode {
             Self::UnsafePath => "unsafe-path",
             Self::ProposalPartial => "proposal-partial",
             Self::ProposalTokenOnly => "proposal-token-only",
-            Self::CoverageClass => "coverage-class",
-            Self::CoverageUnresolved => "coverage-unresolved",
-            Self::CoverageTests => "coverage-tests",
         }
     }
 }

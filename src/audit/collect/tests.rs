@@ -139,7 +139,6 @@ fn canonical_tool_recognizes_audit_and_mem_reindex() {
         "callers",
         "callees",
         "context",
-        "path",
         "impact",
         "imports",
         "search",

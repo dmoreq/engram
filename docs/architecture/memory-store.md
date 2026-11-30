@@ -47,20 +47,11 @@ FTS5 tables, and one internal state table:
 - `content_hash` — FNV-1a 64 over kind, body, tags, refs, and scope, so an
   identical replay is idempotent instead of a new revision.
 - `superseded_by`, `superseded_at` — cross-key and same-key replacement chain (`RETIRED_SENTINEL = -1` marks an explicitly soft-retired revision, recoverable via `eg mem restore` until GC retention expires).
-- `fts_version` — `0` when an older binary wrote the row, `2` when this binary
-  indexed it in both FTS tables.
-- `embedding` — optional L2-normalised f32 LE vector (`eg-judge` text model when configured via `EG_JUDGE_TEXT_MODEL` or `~/.engram/judge/text-model`); `NULL` when absent.
-- `memories_fts` — legacy `unicode61` FTS5 over the frozen ASCII tokenizer.
-- `memories_fts_v2` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens,
-  so Vietnamese tones fold and `đ` maps to `d`.
-- `memory_meta` — `fts_epoch` (tokenizer contract) and `fts_v2_complete`
-  (safe-to-read marker). Both are internal; missing rows mean "use legacy".
+- `memories_fts_v2` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens, so Vietnamese tones fold and `đ` maps to `d`.
+- `memory_meta` — `fts_epoch` (tokenizer contract) and `fts_v2_complete` (reconcile marker).
 
-`refs` stay out of both FTS texts; the reference signal covers them separately.
-A v2 read happens only when the table exists, the epoch matches, and the
-completeness marker is `1`. A write open reconciles missing or old-binary rows
-in 5,000-row chunks; a crash leaves the marker at `0`, so reads stay on the
-legacy table instead of silently omitting notes.
+`refs` stay out of the FTS text; the reference signal covers them separately.
+A write open reconciles missing FTS rows in 5,000-row chunks and upgrades v1/v2/v3 stores cleanly to `MEMORY_SCHEMA_VERSION = 4` by dropping legacy `memories_fts` and `memories_pending`.
 
 `PRAGMA user_version` carries `MEMORY_SCHEMA_VERSION` and a compiled
 required-structure manifest is checked at open. An older store that still has
@@ -131,14 +122,10 @@ areas.
 - **Supersede** — `--supersedes <key>` marks the older key's current row and
   records the replacement without deleting history.
 - **GC** — `eg mem gc` purges expired session notes and superseded revisions
-  older than the 30-day retention window, including both FTS rows.
+  older than the 30-day retention window, including `memories_fts_v2` rows.
 - **Query & Budget** — `eg mem query --max-bytes <N>` (clamped `128..=32768`) truncates rendered notes at note boundaries with `[budget capped: N of M notes]`. Ambient `memory:` blocks in `eg context` and `eg impact` are capped at 512 bytes.
 - **Triage & Retire/Restore** — `eg mem triage` classifies `[stale-ref]` notes with optional git rename hints; `eg mem delete <key> --retire` soft-retires a key (`RETIRED_SENTINEL = -1`), recoverable via `eg mem restore <key>` until GC retention expires.
-- **Reindex** — `eg mem reindex [--embed]` rebuilds the derived Unicode index and `fts_version` markers (and populates missing `embedding` vectors when `--embed` is passed with an explicit text model). Notes are primary data and are never touched; a read-only store can be upgraded with `eg mem reindex` without a write.
-- **Rollback** — an older binary ignores `memories_fts_v2` and `memory_meta`
-  and keeps using the legacy table. A repair runs on the next write open or
-  through `eg mem reindex` after re-upgrading. `--legacy` forces legacy terms
-  for diagnosis without changing the binary.
+- **Reindex** — `eg mem reindex` rebuilds `memories_fts_v2` from primary note rows. Notes are primary data and are never touched.
 - **Export** — `eg mem export` writes JSONL (default) or fenced Markdown
   (`--format markdown`) for the current notes. Both formats read the same
   expiry-filtered current-row query.
