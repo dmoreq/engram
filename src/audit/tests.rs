@@ -178,11 +178,7 @@ fn line_at(
 fn process_checks_pass_on_clean_log_and_do_not_create_memory_db() {
     let now = 1_800_000_000;
     let root = temp_root("audit-proc-clean");
-    let core_tools: Vec<&str> = crate::service::TOOL_SPECS
-        .iter()
-        .filter(|t| t.core)
-        .map(|t| t.name)
-        .collect();
+    let core_tools: Vec<&str> = crate::service::TOOL_SPECS.iter().map(|t| t.name).collect();
     let mut lines = Vec::new();
     for i in 0..55 {
         let tool = core_tools[i % core_tools.len()];

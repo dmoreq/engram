@@ -30,11 +30,6 @@ pub enum CommandRequest {
         file: String,
         limit: usize,
     },
-    Path {
-        from: String,
-        to: String,
-        depth: usize,
-    },
     Impact {
         file: Option<String>,
         diff: bool,
@@ -60,13 +55,11 @@ pub enum CommandRequest {
     Reuse {
         paths: Vec<String>,
         limit: usize,
-        deep_callee: bool,
         min_confidence: String,
         propose: Option<String>,
         callees: Vec<String>,
         explain: bool,
         show_suppressed: bool,
-        coverage: Vec<String>,
         judge: bool,
     },
     Search {
@@ -119,7 +112,6 @@ pub enum CommandRequest {
         until: Option<i64>,
         local: bool,
         explain: bool,
-        legacy: bool,
         max_bytes: Option<usize>,
     },
     MemTouch {
@@ -173,6 +165,5 @@ pub enum CommandRequest {
     },
     MemReindex {
         global: bool,
-        embed: bool,
     },
 }

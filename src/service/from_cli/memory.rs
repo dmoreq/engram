@@ -86,9 +86,7 @@ impl CommandRequest {
                 global,
             }),
             MemAction::Gc { global } => Ok(CommandRequest::MemGc { global }),
-            MemAction::Reindex { global, embed } => {
-                Ok(CommandRequest::MemReindex { global, embed })
-            }
+            MemAction::Reindex { global } => Ok(CommandRequest::MemReindex { global }),
         }
     }
 
@@ -161,7 +159,6 @@ impl CommandRequest {
             until,
             local,
             explain,
-            legacy,
             max_bytes,
         } = action
         else {
@@ -186,7 +183,6 @@ impl CommandRequest {
             until: window.until,
             local,
             explain,
-            legacy,
             max_bytes,
         })
     }
@@ -273,9 +269,7 @@ impl CommandRequest {
                 ("json", json.to_string()),
             ],
             CommandRequest::MemGc { global } => vec![("global", global.to_string())],
-            CommandRequest::MemReindex { global, embed } => {
-                vec![("global", global.to_string()), ("embed", embed.to_string())]
-            }
+            CommandRequest::MemReindex { global } => vec![("global", global.to_string())],
             CommandRequest::MemExport {
                 format,
                 limit,

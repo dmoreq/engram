@@ -33,22 +33,13 @@ pub(super) fn write_fts_and_supersede(
     current: &Option<Revision>,
     new_id: i64,
     now: i64,
-    fts_legacy: &str,
     fts_unicode: &str,
 ) -> Result<()> {
     if let Some(row) = current {
-        // Supersede every current row that nothing replaced yet, including
-        // expired ones: the revision chain must show the replacement even
-        // when the old revision's TTL already passed.
         if row.superseded_by.is_none() {
             supersede_current(tx, new_id, now, row.id)?;
         }
     }
-    tx.execute(
-        "INSERT INTO memories_fts(rowid, text) VALUES (?1, ?2)",
-        rusqlite::params![new_id, fts_legacy],
-    )
-    .map_err(map_memory_err)?;
     tx.execute(
         "INSERT INTO memories_fts_v2(rowid, text) VALUES (?1, ?2)",
         rusqlite::params![new_id, fts_unicode],
@@ -66,8 +57,8 @@ pub(super) fn insert_revision(
 ) -> rusqlite::Result<usize> {
     let created_at = note.created_at.unwrap_or(now);
     tx.execute(
-        "INSERT INTO memories(key, rev, kind, scope, session, body, tags, refs, content_hash, source, created_at, expires_at, fts_version, embedding)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 2, ?13)",
+        "INSERT INTO memories(key, rev, kind, scope, session, body, tags, refs, content_hash, source, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         rusqlite::params![
             note.key,
             rev,
@@ -81,7 +72,6 @@ pub(super) fn insert_revision(
             note.source,
             created_at,
             note.expires_at,
-            note.embedding,
         ],
     )
 }
@@ -149,11 +139,6 @@ pub(super) fn supersede_current(
     tx.execute(
         "UPDATE memories SET superseded_by = ?1, superseded_at = ?2 WHERE id = ?3",
         rusqlite::params![new_id, now, old_id],
-    )
-    .map_err(map_memory_err)?;
-    tx.execute(
-        "DELETE FROM memories_fts WHERE rowid = ?1",
-        rusqlite::params![old_id],
     )
     .map_err(map_memory_err)?;
     tx.execute(

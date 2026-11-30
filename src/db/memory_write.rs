@@ -2,6 +2,7 @@
 //! supersession (same-key and cross-key), and the unix clock.
 
 use super::*;
+use revision::Revision;
 
 /// Unix seconds (writes stamp created_at/superseded_at).
 pub fn unix_now() -> i64 {
@@ -79,9 +80,6 @@ pub struct MemNoteInput<'a> {
     /// Preserve the exported row's authorship date on import; `None` stamps
     /// the write time.
     pub created_at: Option<i64>,
-    /// Precomputed L2-normalised embedding bytes (eg-judge text model);
-    /// `None` stores NULL and ranking falls back to the lexical features.
-    pub embedding: Option<&'a [u8]>,
     pub supersedes: Option<&'a str>,
     pub touch: bool,
     /// Optional optimistic concurrency precondition (`--expected-rev`).
@@ -217,7 +215,6 @@ pub fn memory_write_batch(
         let hash =
             crate::memory::mem_content_hash(note.kind, note.body, note.tags, note.refs, note.scope)
                 as i64;
-        let fts_legacy = crate::memory::mem_fts_text_legacy(note.key, note.tags, note.body);
         let fts_unicode = crate::memory::mem_fts_text(note.key, note.tags, note.body);
         let current = current_revision(&tx, note.key)?;
         if let Some(row) = &current {
@@ -239,12 +236,22 @@ pub fn memory_write_batch(
         }
         let rev = current.as_ref().map_or(1, |row| row.rev + 1);
         insert_revision(&tx, note, now, hash, rev).map_err(map_memory_err)?;
-        let new_id = tx.last_insert_rowid();
-        write_fts_and_supersede(&tx, &current, new_id, now, &fts_legacy, &fts_unicode)?;
+        index_new_revision(&tx, &current, now, &fts_unicode)?;
         stats.imported += 1;
     }
     tx.commit().map_err(map_memory_err)?;
     Ok(stats)
+}
+
+fn index_new_revision(
+    tx: &rusqlite::Transaction<'_>,
+    current: &Option<Revision>,
+    now: i64,
+    fts_unicode: &str,
+) -> Result<i64> {
+    let new_id = tx.last_insert_rowid();
+    write_fts_and_supersede(tx, current, new_id, now, fts_unicode)?;
+    Ok(new_id)
 }
 
 enum WriteAttempt {
@@ -260,7 +267,6 @@ fn try_write_revision(
     let hash =
         crate::memory::mem_content_hash(note.kind, note.body, note.tags, note.refs, note.scope)
             as i64;
-    let fts_legacy = crate::memory::mem_fts_text_legacy(note.key, note.tags, note.body);
     let fts_unicode = crate::memory::mem_fts_text(note.key, note.tags, note.body);
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -320,8 +326,7 @@ fn try_write_revision(
         }
         return Err(map_memory_err(e));
     }
-    let new_id = tx.last_insert_rowid();
-    write_fts_and_supersede(&tx, &current, new_id, now, &fts_legacy, &fts_unicode)?;
+    let new_id = index_new_revision(&tx, &current, now, &fts_unicode)?;
     if let Some(target) = note.supersedes {
         supersede_cross_key(&tx, new_id, now, target)?;
     }

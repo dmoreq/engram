@@ -290,22 +290,6 @@ fn doctor_does_not_warn_about_a_released_build_lock() {
     assert!(!stdout.contains("lock file:"), "{stdout}");
 }
 
-#[test]
-fn path_endpoints_accept_class_method_suffixes() {
-    let repo = temp_repo("path-suffix");
-    write(
-        &repo,
-        "a.py",
-        "class A:\n    def m(self):\n        return done()\n\ndef done():\n    return 1\n\ndef start(a: A):\n    return a.m()\n",
-    );
-    build(&repo);
-    let out = eg(&repo).args(["path", "start", "A.m"]).output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
-    assert!(stdout.contains("a.A.m"), "{stdout}");
-}
-
 #[cfg(unix)]
 fn external_symlink_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("eg-ext-{}-{}", name, std::process::id()));

@@ -202,11 +202,6 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             file: a.req("file")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
         }),
-        "path" => Ok(CommandRequest::Path {
-            from: a.req("from")?,
-            to: a.req("to")?,
-            depth: a.n_spec(tool, "depth", crate::query::DEFAULT_PATH_DEPTH)?,
-        }),
         "impact" => {
             let file = a.s_opt_spec(tool, "file")?;
             let diff = a.b_spec(tool, "diff")?;
@@ -273,7 +268,6 @@ fn parse_reuse_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
     Ok(CommandRequest::Reuse {
         paths: a.str_array("paths")?,
         limit: a.n_spec(tool, "limit", crate::query::DEFAULT_REUSE_LIMIT)?,
-        deep_callee: a.b_spec(tool, "deep_callee")?,
         min_confidence: a
             .s_opt_spec(tool, "min_confidence")?
             .unwrap_or_else(|| "low".to_string()),
@@ -281,7 +275,6 @@ fn parse_reuse_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
         callees: a.str_array("callees")?,
         explain: a.b_spec(tool, "explain")?,
         show_suppressed: a.b_spec(tool, "show_suppressed")?,
-        coverage: a.str_array("coverage")?,
         judge: a.b_spec(tool, "judge")?,
     })
 }
@@ -340,53 +333,7 @@ fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             global: a.b_spec(tool, "global")?,
             expected_rev: read_expected_rev(a, tool)?,
         }),
-        "mem_query" => {
-            let local = a.b_spec(tool, "local")?;
-            let global = a.b_spec(tool, "global")?;
-            super::scope::StoreScope::from_flags(local, global)?;
-            let since = a.s_opt_spec(tool, "since")?;
-            let until = a.s_opt_spec(tool, "until")?;
-            let window = crate::memory::time::parse_time_window(
-                since.as_deref(),
-                until.as_deref(),
-                "mem query",
-            )?;
-            let terms = a
-                .s_opt_spec(tool, "terms")?
-                .map(|t| {
-                    if t.trim().is_empty() {
-                        vec![t]
-                    } else {
-                        t.split_whitespace().map(str::to_string).collect()
-                    }
-                })
-                .unwrap_or_default();
-            Ok(CommandRequest::MemQuery {
-                terms,
-                all: a.b_spec(tool, "all")?,
-                kind: crate::memory::parse_kind_filter(
-                    "mem query",
-                    a.s_opt_spec(tool, "kind")?.as_deref(),
-                )?,
-                scope: crate::memory::parse_scope_filter(
-                    "mem query",
-                    a.s_opt_spec(tool, "scope")?.as_deref(),
-                )?,
-                limit: a.n_spec(tool, "limit", crate::memory::DEFAULT_MEM_LIMIT)?,
-                include_superseded: a.b_spec(tool, "include_superseded")?,
-                global,
-                reference: match a.s_opt_spec(tool, "ref")? {
-                    Some(v) => Some(v),
-                    None => a.s("reference"),
-                },
-                since: window.since,
-                until: window.until,
-                local,
-                explain: a.b_spec(tool, "explain")?,
-                legacy: a.b_spec(tool, "legacy")?,
-                max_bytes: a.n_opt_spec(tool, "max_bytes")?,
-            })
-        }
+        "mem_query" => from_mem_query(tool, a),
         "mem_get" => Ok(CommandRequest::MemGet {
             key: a.req("key")?,
             global: a.b_spec(tool, "global")?,
@@ -448,7 +395,6 @@ fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
         }),
         "mem_reindex" => Ok(CommandRequest::MemReindex {
             global: a.b_spec(tool, "global")?,
-            embed: a.b_spec(tool, "embed")?,
         }),
         "mem_triage" => Ok(CommandRequest::MemTriage {
             key: a.s_opt_spec(tool, "key")?,
@@ -460,4 +406,48 @@ fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
         }),
         _ => Err(unknown_tool(tool)),
     }
+}
+
+fn from_mem_query(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
+    let local = a.b_spec(tool, "local")?;
+    let global = a.b_spec(tool, "global")?;
+    super::scope::StoreScope::from_flags(local, global)?;
+    let since = a.s_opt_spec(tool, "since")?;
+    let until = a.s_opt_spec(tool, "until")?;
+    let window =
+        crate::memory::time::parse_time_window(since.as_deref(), until.as_deref(), "mem query")?;
+    let terms = a
+        .s_opt_spec(tool, "terms")?
+        .map(|t| {
+            if t.trim().is_empty() {
+                vec![t]
+            } else {
+                t.split_whitespace().map(str::to_string).collect()
+            }
+        })
+        .unwrap_or_default();
+    Ok(CommandRequest::MemQuery {
+        terms,
+        all: a.b_spec(tool, "all")?,
+        kind: crate::memory::parse_kind_filter(
+            "mem query",
+            a.s_opt_spec(tool, "kind")?.as_deref(),
+        )?,
+        scope: crate::memory::parse_scope_filter(
+            "mem query",
+            a.s_opt_spec(tool, "scope")?.as_deref(),
+        )?,
+        limit: a.n_spec(tool, "limit", crate::memory::DEFAULT_MEM_LIMIT)?,
+        include_superseded: a.b_spec(tool, "include_superseded")?,
+        global,
+        reference: match a.s_opt_spec(tool, "ref")? {
+            Some(v) => Some(v),
+            None => a.s("reference"),
+        },
+        since: window.since,
+        until: window.until,
+        local,
+        explain: a.b_spec(tool, "explain")?,
+        max_bytes: a.n_opt_spec(tool, "max_bytes")?,
+    })
 }

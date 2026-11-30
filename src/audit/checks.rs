@@ -1,5 +1,4 @@
-//! The 18-check audit registry. Thresholds and status precedence are
-//! normative in docs/designs/2026-11-11_engram-health-standards.md.
+//! The 18-check audit registry and status precedence.
 
 use super::collect::{is_navigation, AuditData};
 use super::index::IndexState;

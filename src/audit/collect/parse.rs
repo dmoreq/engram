@@ -139,6 +139,6 @@ pub fn is_priced(tool: &str) -> bool {
 pub fn is_navigation(tool: &str) -> bool {
     matches!(
         tool,
-        "callers" | "callees" | "context" | "path" | "impact" | "imports"
+        "callers" | "callees" | "context" | "impact" | "imports"
     )
 }

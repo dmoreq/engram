@@ -67,14 +67,3 @@ fn memory_ref_candidate_rows_matches_line_suffix_substring_and_orders_by_id_desc
     let keys: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
     assert_eq!(keys, vec!["k2", "k1"]);
 }
-
-#[test]
-fn memory_embeddings_returns_empty_without_embedding_column() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(
-        "CREATE TABLE memories (id INTEGER PRIMARY KEY, key TEXT NOT NULL, body TEXT NOT NULL);
-         INSERT INTO memories (id, key, body) VALUES (1, 'k1', 'hello');",
-    )
-    .unwrap();
-    assert!(memory_embeddings(&conn, &[1]).unwrap().is_empty());
-}

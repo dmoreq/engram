@@ -1,13 +1,8 @@
 //! Tokenization for memory FTS text, query terms, and ref/tag overlap
 //! sets (the pure text side of the memory pipeline).
 //!
-//! Two contracts coexist during the dual-index migration:
-//! - `*_legacy` keeps the exact 1.0.4 ASCII behavior for `memories_fts`, so an
-//!   older binary and a not-yet-migrated store keep working.
-//! - the Unicode functions preserve Vietnamese words for `memories_fts_v2`.
-//!
-//! `mem_tokens` and the public text/query helpers use the Unicode contract;
-//! the legacy table is written through the explicit `*_legacy` functions.
+//! Uses the Unicode contract (`memories_fts_v2`), preserving Vietnamese words
+//! and splitting camelCase / digit runs.
 
 /// Strip one trailing file extension from a ref before tokenizing: ref
 /// `src/foo.rs` yields tokens `src foo` — the bare token `rs` must not match
@@ -34,69 +29,32 @@ fn strip_ref_extension(ref_text: &str) -> &str {
     }
 }
 
-fn split_run_generic(run: &str, unicode: bool) -> Vec<String> {
+fn is_camel_boundary(prev: Option<char>, cur: char, next: Option<char>) -> bool {
+    match (prev, cur, next) {
+        (Some(p), u, _) if u.is_uppercase() && (p.is_lowercase() || p.is_numeric()) => true,
+        (Some(p), u, Some(n)) if u.is_uppercase() && p.is_uppercase() && n.is_lowercase() => true,
+        (Some(p), d, _) if d.is_numeric() && p.is_alphabetic() => true,
+        _ => false,
+    }
+}
+
+/// Split one Unicode word run at camelCase and letter/digit boundaries.
+fn split_run_unicode(run: &str) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     let chars: Vec<char> = run.chars().collect();
     let mut cur = String::new();
     for (i, &c) in chars.iter().enumerate() {
-        let prev = if i == 0 { None } else { chars.get(i - 1) };
-        let next = chars.get(i + 1);
-        let boundary = if unicode {
-            match (prev, c, next) {
-                (Some(p), u, _) if u.is_uppercase() && (p.is_lowercase() || p.is_numeric()) => true,
-                (Some(p), u, Some(n))
-                    if u.is_uppercase() && p.is_uppercase() && n.is_lowercase() =>
-                {
-                    true
-                }
-                (Some(p), d, _) if d.is_numeric() && p.is_alphabetic() => true,
-                _ => false,
-            }
-        } else {
-            match (prev, c, next) {
-                (Some(p), u, _)
-                    if u.is_ascii_uppercase() && (p.is_ascii_lowercase() || p.is_ascii_digit()) =>
-                {
-                    true
-                }
-                (Some(p), u, Some(n))
-                    if u.is_ascii_uppercase()
-                        && p.is_ascii_uppercase()
-                        && n.is_ascii_lowercase() =>
-                {
-                    true
-                }
-                (Some(p), d, _) if d.is_ascii_digit() && p.is_ascii_alphabetic() => true,
-                _ => false,
-            }
-        };
-        if boundary && !cur.is_empty() {
-            if unicode {
-                push_clean(&mut parts, &std::mem::take(&mut cur));
-            } else {
-                parts.push(std::mem::take(&mut cur).to_ascii_lowercase());
-            }
+        let prev = i.checked_sub(1).and_then(|idx| chars.get(idx).copied());
+        let next = chars.get(i + 1).copied();
+        if is_camel_boundary(prev, c, next) && !cur.is_empty() {
+            push_clean(&mut parts, &std::mem::take(&mut cur));
         }
         cur.push(c);
     }
     if !cur.is_empty() {
-        if unicode {
-            push_clean(&mut parts, &cur);
-        } else {
-            parts.push(cur.to_ascii_lowercase());
-        }
+        push_clean(&mut parts, &cur);
     }
     parts
-}
-
-/// Split one ASCII alphanumeric run at camelCase boundaries.
-fn split_run(run: &str) -> Vec<String> {
-    split_run_generic(run, false)
-}
-
-/// Unicode variant of [`split_run`]. Case boundaries use Unicode predicates.
-fn split_run_unicode(run: &str) -> Vec<String> {
-    split_run_generic(run, true)
 }
 
 /// A character that stays inside one Unicode word token: alphanumeric letters
@@ -127,25 +85,6 @@ fn push_clean(parts: &mut Vec<String>, raw: &str) {
     }
 }
 
-/// The 1.0.4 tokenizer: ASCII alphanumerics only, ASCII camelCase split,
-/// ASCII lowercase. Frozen so the legacy index cannot drift.
-pub fn mem_tokens_legacy(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut run = String::new();
-    for c in text.chars() {
-        if c.is_ascii_alphanumeric() {
-            run.push(c);
-        } else if !run.is_empty() {
-            out.extend(split_run(&run));
-            run.clear();
-        }
-    }
-    if !run.is_empty() {
-        out.extend(split_run(&run));
-    }
-    out
-}
-
 /// The Unicode tokenizer: keeps Vietnamese letters, maps `đ`/`Đ` to `d`
 /// (SQLite's `remove_diacritics 2` does not fold the stroke), splits ASCII
 /// camelCase and digit runs, and lowercases.
@@ -169,8 +108,7 @@ pub fn mem_tokens_unicode(text: &str) -> Vec<String> {
     out
 }
 
-/// Active tokenizer: the Unicode contract for `memories_fts_v2`. Legacy
-/// callers use `mem_tokens_legacy` explicitly.
+/// Active tokenizer: the Unicode contract for `memories_fts_v2`.
 pub fn mem_tokens(text: &str) -> Vec<String> {
     mem_tokens_unicode(text)
 }
@@ -178,14 +116,6 @@ pub fn mem_tokens(text: &str) -> Vec<String> {
 /// Tokenize one ref (extension stripped first) — the ref-overlap signal.
 pub(crate) fn mem_ref_tokens(ref_text: &str) -> Vec<String> {
     mem_tokens(strip_ref_extension(ref_text))
-}
-
-/// FTS text for one note under the legacy tokenizer.
-pub fn mem_fts_text_legacy(key: &str, tags: &str, body: &str) -> String {
-    let mut tokens = mem_tokens_legacy(key);
-    tokens.extend(mem_tokens_legacy(tags));
-    tokens.extend(mem_tokens_legacy(body));
-    tokens.join(" ")
 }
 
 /// FTS text for one note under the Unicode tokenizer.
@@ -201,11 +131,6 @@ pub fn mem_fts_text(key: &str, tags: &str, body: &str) -> String {
     mem_fts_text_unicode(key, tags, body)
 }
 
-/// FTS MATCH query under the legacy tokenizer.
-pub fn mem_query_terms_legacy(terms: &str) -> String {
-    mem_tokens_legacy(terms).join(" ")
-}
-
 /// FTS MATCH query under the Unicode tokenizer.
 pub fn mem_query_terms_unicode(terms: &str) -> String {
     mem_tokens_unicode(terms).join(" ")
@@ -214,18 +139,6 @@ pub fn mem_query_terms_unicode(terms: &str) -> String {
 /// Active query terms for the Unicode index.
 pub fn mem_query_terms(terms: &str) -> String {
     mem_query_terms_unicode(terms)
-}
-
-/// Ref/tag token set under the legacy tokenizer.
-pub fn mem_ref_tag_tokens_legacy(refs: &str, tags: &str) -> std::collections::BTreeSet<String> {
-    let mut set = std::collections::BTreeSet::new();
-    for r in refs.split_whitespace() {
-        set.extend(mem_tokens_legacy(strip_ref_extension(r)));
-    }
-    for t in tags.split_whitespace() {
-        set.extend(mem_tokens_legacy(t));
-    }
-    set
 }
 
 /// Ref/tag token set of a row for the ref-overlap signal: refs first
@@ -256,23 +169,6 @@ mod tests {
             strings(&["bộ", "nhớ", "dự", "án"])
         );
         assert_eq!(mem_tokens_unicode("đường"), strings(&["dường"]));
-    }
-
-    #[test]
-    fn legacy_vietnamese_skeleton() {
-        assert_eq!(mem_tokens_legacy("Bộ nhớ"), strings(&["b", "nh"]));
-    }
-
-    #[test]
-    fn legacy_ascii_equivalent() {
-        for text in [
-            "calleeEmptyReason",
-            "HTTPServer v2Fix",
-            "src/memory/rank.rs",
-            "snake_case resolver tiers",
-        ] {
-            assert_eq!(mem_tokens_legacy(text), mem_tokens_unicode(text), "{text}");
-        }
     }
 
     #[test]

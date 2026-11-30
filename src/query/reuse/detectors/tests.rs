@@ -24,8 +24,6 @@ fn make_test_symbol(
         unresolved_callees: HashSet::new(),
         callee_ids: HashSet::new(),
         d1_callee_ids: HashSet::new(),
-        deep_weights: HashMap::new(),
-        deep_total: 0.0,
         inbound_callers: callers,
         tokens: HashSet::new(),
         type_tokens: HashSet::new(),
@@ -50,9 +48,7 @@ fn d2_rejects_signature_only_twins() {
         symbols: &symbols,
         index: None,
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
     assert!(
         find_best_d2(&symbols[&2], &corpus).is_none(),
@@ -85,9 +81,7 @@ fn d2_accepts_twins_that_share_name_tokens() {
         symbols: &symbols,
         index: None,
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
     let candidate = find_best_d2(&symbols[&2], &corpus).expect("shared name tokens match");
     assert_eq!(candidate.canonical, "ui.render_memory_list");
@@ -124,9 +118,7 @@ fn d2_rejects_numbered_siblings() {
         symbols: &symbols,
         index: None,
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
     assert!(
         find_best_d2(&symbols[&2], &corpus).is_none(),
@@ -146,9 +138,7 @@ fn d3_matches_raw_client_across_rust_path_styles() {
         symbols: &symbols,
         index: None,
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
 
     let candidate = check_d3(&target_rust, &corpus);
@@ -175,9 +165,7 @@ fn d3_matches_exact_client_only() {
         symbols: &symbols,
         index: None,
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
     assert!(check_d3(&target_post, &corpus).is_none());
 
@@ -197,81 +185,6 @@ fn resolved_symbol(
     sym.resolved_callees = sym.all_callees.clone();
     sym.tokens = tokens.iter().map(|t| t.to_string()).collect();
     sym
-}
-
-fn probe_id(name: &str) -> i64 {
-    match name {
-        "a" => 1001,
-        "b" => 1002,
-        "c" => 1003,
-        "x" => 1004,
-        "y" => 1005,
-        "z" => 1006,
-        "mid" => 1007,
-        other => 2000 + other.len() as i64,
-    }
-}
-
-pub(super) fn deep_symbol(
-    id: i64,
-    qualname: &str,
-    direct: &[&str],
-    second_hop: &[&str],
-    file_id: i64,
-    callers: i64,
-) -> SymbolData {
-    let mut sym = make_test_symbol(id, qualname, file_id, callers, direct);
-    sym.resolved_callees = sym.all_callees.clone();
-    for name in direct {
-        sym.callee_ids.insert(probe_id(name));
-        sym.deep_weights.insert(probe_id(name), 1.0);
-    }
-    for name in second_hop {
-        sym.deep_weights.entry(probe_id(name)).or_insert(0.5);
-    }
-    sym.deep_total = sym.deep_weights.values().sum();
-    sym
-}
-
-#[test]
-fn deep_callee_precision_meets_the_gate() {
-    // 20 two-hop wrappers (target -> mid -> canonical callees) and 20
-    // disjoint controls. Precision must stay >= 85%.
-    let mut detected = 0;
-    let mut false_positives = 0;
-    for case in 0..40 {
-        let positive = case < 20;
-        let (candidate_direct, target_second) = if positive {
-            (&["a", "b", "c"][..], &["a", "b", "c"][..])
-        } else {
-            (&["x", "y", "z"][..], &["a", "b", "c"][..])
-        };
-        let mut symbols = HashMap::new();
-        symbols.insert(1, deep_symbol(1, "t.target", &["mid"], target_second, 1, 0));
-        symbols.insert(
-            2,
-            deep_symbol(2, "t.canonical", candidate_direct, &[], 2, 5),
-        );
-        let index = CorpusIndex::build(&symbols, true);
-        let corpus = Corpus {
-            symbols: &symbols,
-            index: Some(&index),
-            df_all_excl: None,
-            deep_callee: true,
-            guarded_out: Cell::new(0),
-            deep_budget: Cell::new(MAX_DEEP_PAIRS),
-        };
-        let matched = find_best_d1(&symbols[&1], &corpus).is_some();
-        if positive && matched {
-            detected += 1;
-        }
-        if !positive && matched {
-            false_positives += 1;
-        }
-    }
-    let precision = detected as f64 / (detected + false_positives) as f64;
-    assert!(detected >= 20, "positive detection {detected}/20");
-    assert!(precision >= 0.85, "precision {precision:.2} below gate");
 }
 
 #[test]
@@ -332,14 +245,12 @@ fn detector_scan_gate_on_5000_symbols() {
         }
     }
     corpus::precompute_d1_callee_ids(&mut symbols);
-    let index = CorpusIndex::build(&symbols, false);
+    let index = CorpusIndex::build(&symbols);
     let corpus = Corpus {
         symbols: &symbols,
         index: Some(&index),
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
     let targets: Vec<&SymbolData> = symbols.values().collect();
     let start = Instant::now();
@@ -412,22 +323,18 @@ fn inverted_index_preserves_detector_results() {
         }
     }
     corpus::precompute_d1_callee_ids(&mut symbols);
-    let index = CorpusIndex::build(&symbols, false);
+    let index = CorpusIndex::build(&symbols);
     let flat = Corpus {
         symbols: &symbols,
         index: None,
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
     let indexed = Corpus {
         symbols: &symbols,
         index: Some(&index),
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
     for target in symbols.values() {
         let flat_d1 = find_best_d1(target, &flat).map(|c| c.format_text(false));
@@ -457,9 +364,7 @@ fn d4_emits_no_measured_overlap_and_keeps_its_rank() {
         symbols: &symbols,
         index: None,
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
     let cand = check_d4(&symbols[&2], &corpus).expect("D4 wrapper");
     assert!(
@@ -489,9 +394,7 @@ fn d3_emits_no_measured_overlap() {
         symbols: &symbols,
         index: None,
         df_all_excl: None,
-        deep_callee: false,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(MAX_DEEP_PAIRS),
     };
     if let Some(cand) = check_d3(&symbols[&2], &corpus) {
         assert!(cand.overlap_pct.is_none(), "D3 carries no percentage");

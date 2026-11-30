@@ -136,16 +136,3 @@ fn local_global_conflict_is_exit_two_with_one_message() {
         "{err}"
     );
 }
-
-#[test]
-fn legacy_flag_uses_the_ascii_contract() {
-    let repo = temp_repo("mem-legacy");
-    mem_write(&repo, "viet", "Bộ nhớ dự án lưu quyết định", "fact");
-
-    let (code, _, _) = mem_out(&repo, &["query", "bo nho", "--legacy"]);
-    assert_eq!(code, 1, "legacy tokens must not match an unaccented query");
-
-    let (code, out, err) = mem_out(&repo, &["query", "bộ nhớ", "--legacy"]);
-    assert_eq!(code, 0, "stderr: {err}");
-    assert!(out.contains("viet r"), "{out}");
-}

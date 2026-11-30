@@ -64,7 +64,7 @@ pub fn estimated_tokens_saved(
     calls: usize,
 ) -> usize {
     match tool {
-        "context" | "callers" | "callees" | "path" | "impact" | "imports" => {
+        "context" | "callers" | "callees" | "impact" | "imports" => {
             shown * GRAPH_ROW_TOKENS + calls * QUERY_CALL_TOKENS
         }
         "search" => shown * SEARCH_ROW_TOKENS + calls * QUERY_CALL_TOKENS,

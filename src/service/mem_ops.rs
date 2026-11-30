@@ -136,7 +136,6 @@ struct RankCtx<'a> {
     query_tokens: &'a std::collections::BTreeSet<String>,
     filter: &'a crate::db::MemFilter,
     is_global: bool,
-    legacy: bool,
 }
 
 /// The resolver: FTS candidates capped at CANDIDATE_CAP, ref/tag token
@@ -151,26 +150,14 @@ pub(super) fn mem_ranked(
     filter: &crate::db::MemFilter,
     is_global: bool,
     index_conn: Option<&rusqlite::Connection>,
-    legacy: bool,
-    query_vec: Option<&[f32]>,
 ) -> Result<Vec<crate::memory::Candidate>> {
-    let v2 = !legacy && crate::db::memory_fts_v2_usable(conn)?;
-    let query = if v2 {
-        crate::memory::mem_query_terms(joined_terms)
-    } else {
-        crate::memory::mem_query_terms_legacy(joined_terms)
-    };
-    let query_tokens_vec = if v2 {
-        crate::memory::mem_tokens(joined_terms)
-    } else {
-        crate::memory::mem_tokens_legacy(joined_terms)
-    };
+    let query = crate::memory::mem_query_terms(joined_terms);
+    let query_tokens_vec = crate::memory::mem_tokens(joined_terms);
     let hits = crate::db::memory_fts_candidates(
         conn,
         &query,
         &filter.window,
         filter.now,
-        v2,
         crate::memory::CANDIDATE_CAP,
     )?;
     let query_tokens: std::collections::BTreeSet<String> =
@@ -221,7 +208,6 @@ pub(super) fn mem_ranked(
         query_tokens: &query_tokens,
         filter,
         is_global,
-        legacy,
     };
     let mut candidates: Vec<crate::memory::Candidate> = hit_map
         .into_iter()
@@ -232,9 +218,6 @@ pub(super) fn mem_ranked(
 
     if let Some(index) = index_conn {
         apply_graph_expansion(index, conn, &ctx, &mut candidates);
-    }
-    if let Some(query_vector) = query_vec {
-        apply_semantic_scores(conn, query_vector, &mut candidates)?;
     }
     Ok(candidates)
 }
@@ -272,26 +255,6 @@ fn apply_graph_expansion(
     }
 }
 
-/// Semantic feature (best-effort): populates `sem_raw` for every embedded
-/// candidate; `fuse()` assigns neutral 0.5 to unembedded ones.
-fn apply_semantic_scores(
-    conn: &rusqlite::Connection,
-    query_vector: &[f32],
-    candidates: &mut [crate::memory::Candidate],
-) -> Result<()> {
-    let ids: Vec<i64> = candidates.iter().map(|c| c.row.id).collect();
-    let embeddings = crate::db::memory_embeddings(conn, &ids)?;
-    for candidate in candidates {
-        if let Some(vector) = embeddings.get(&candidate.row.id) {
-            candidate.sem_raw = Some(f64::from(crate::memory::embed::cosine(
-                query_vector,
-                vector,
-            )));
-        }
-    }
-    Ok(())
-}
-
 /// One ranked candidate: the current-row filter (same rules as the `--all`
 /// SQL filter via `db::memory_row_is_current`) plus the ref/tag overlap and
 /// recency signals. `None` when the row is not current or its FTS entry
@@ -308,11 +271,7 @@ fn mem_candidate(
     if !crate::db::memory_row_is_current(row, ctx.filter) {
         return None;
     }
-    let set = if ctx.legacy {
-        crate::memory::mem_ref_tag_tokens_legacy(&row.refs, &row.tags)
-    } else {
-        crate::memory::mem_ref_tag_tokens(&row.refs, &row.tags)
-    };
+    let set = crate::memory::mem_ref_tag_tokens(&row.refs, &row.tags);
     let ref_raw = if set.is_empty() {
         0.0
     } else {

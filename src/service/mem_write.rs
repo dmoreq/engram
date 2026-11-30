@@ -5,6 +5,39 @@ use super::*;
 use crate::journal::JournalArgs;
 
 /// Persist one note (validation, normalization, and the write outcome line).
+fn validate_write_preconditions(
+    key: &str,
+    scope: &str,
+    supersedes: Option<&str>,
+    global: bool,
+    confirm: bool,
+    surface: Surface,
+) -> Result<crate::memory::MemScope> {
+    if key.trim_start().starts_with("reuse-allow/") && global {
+        return Err(EgError::Usage(
+            "mem write: reuse-allow notes must be local, not --global".to_string(),
+        ));
+    }
+    if key.trim_start().starts_with("reuse-allow/") && surface == Surface::Mcp && !confirm {
+        return Err(EgError::Usage(
+            "mem write: MCP allowlist writes require confirm=true".to_string(),
+        ));
+    }
+    if let Some(target) = supersedes {
+        if target.trim() == key.trim() {
+            return Err(EgError::Usage(
+                "mem write: --supersedes must name a different key (same-key updates go through the revision chain)"
+                    .to_string(),
+            ));
+        }
+    }
+    crate::memory::MemScope::parse(scope).ok_or_else(|| {
+        EgError::Usage(format!(
+            "mem write: scope must be 'durable' or 'session' (got '{scope}')"
+        ))
+    })
+}
+
 pub(super) fn run_mem_write(
     req: &CommandRequest,
     root_arg: Option<&Path>,
@@ -27,29 +60,14 @@ pub(super) fn run_mem_write(
     else {
         unreachable!("run_mem_write called with a non-write request")
     };
-    if key.trim_start().starts_with("reuse-allow/") && *global {
-        return Err(EgError::Usage(
-            "mem write: reuse-allow notes must be local, not --global".to_string(),
-        ));
-    }
-    if key.trim_start().starts_with("reuse-allow/") && surface == Surface::Mcp && !confirm {
-        return Err(EgError::Usage(
-            "mem write: MCP allowlist writes require confirm=true".to_string(),
-        ));
-    }
-    if let Some(target) = supersedes {
-        if target.trim() == key.trim() {
-            return Err(EgError::Usage(
-                "mem write: --supersedes must name a different key (same-key updates go through the revision chain)"
-                    .to_string(),
-            ));
-        }
-    }
-    let parsed_scope = crate::memory::MemScope::parse(scope).ok_or_else(|| {
-        EgError::Usage(format!(
-            "mem write: scope must be 'durable' or 'session' (got '{scope}')"
-        ))
-    })?;
+    let parsed_scope = validate_write_preconditions(
+        key,
+        scope,
+        supersedes.as_deref(),
+        *global,
+        *confirm,
+        surface,
+    )?;
     let (root, index_conn) = if !*global {
         stale_ref_root_and_conn(root_arg, surface)
     } else {
@@ -95,11 +113,7 @@ pub(super) fn run_mem_write(
         stdout.push_str(&format!("normalized refs: {}\n", note.refs));
     }
     if let Some(m) = consolidation {
-        let mut hint = m.hint_line(&note.key);
-        if let Some(pct) = m.semantic_similarity_pct(&conn, &note) {
-            hint.push_str(&format!(" (similarity={pct}%)"));
-        }
-        stdout.push_str(&hint);
+        stdout.push_str(&m.hint_line(&note.key));
         stdout.push('\n');
     }
     let mut stderr = String::new();
@@ -134,31 +148,6 @@ fn write_note(
     // Skip embedding when the active revision already has the same content
     // hash: `memory_write` will return `Duplicate` or `Touched` without
     // inserting a new row.
-    let hash = crate::memory::mem_content_hash(
-        note.kind.as_str(),
-        &note.body,
-        &note.tags,
-        &note.refs,
-        note.scope.as_str(),
-    ) as i64;
-    let skip_embed = conn
-        .query_row(
-            "SELECT content_hash, expires_at FROM memories
-             WHERE key = ?1 AND superseded_by IS NULL
-             ORDER BY rev DESC LIMIT 1",
-            rusqlite::params![&note.key],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-        )
-        .ok()
-        .is_some_and(|(existing_hash, expires_at)| {
-            (expires_at == 0 || expires_at > now) && existing_hash == hash
-        });
-    let embedding = if skip_embed {
-        None
-    } else {
-        crate::memory::embed::embed_text(&note.body)
-            .map(|v| crate::memory::embed::embedding_blob(&v))
-    };
     crate::db::memory_write(
         conn,
         &crate::db::MemNoteInput {
@@ -176,7 +165,6 @@ fn write_note(
                 now + note.ttl_secs
             },
             created_at: None,
-            embedding: embedding.as_deref(),
             supersedes,
             touch,
             expected_rev,
@@ -215,7 +203,6 @@ pub(super) struct MemQueryArgs<'a> {
     pub(super) root: Option<&'a Path>,
     pub(super) reference: Option<&'a str>,
     pub(super) explain: bool,
-    pub(super) legacy: bool,
     pub(super) max_bytes: Option<usize>,
 }
 
@@ -265,7 +252,6 @@ pub(super) fn mem_query_args(req: &CommandRequest) -> JournalArgs {
         until,
         local,
         explain,
-        legacy,
         max_bytes,
     } = req
     else {
@@ -289,7 +275,6 @@ pub(super) fn mem_query_args(req: &CommandRequest) -> JournalArgs {
         ("until", until.map_or_else(String::new, |n| n.to_string())),
         ("local", local.to_string()),
         ("explain", explain.to_string()),
-        ("legacy", legacy.to_string()),
         (
             "max_bytes",
             max_bytes.map_or_else(String::new, |b| b.to_string()),

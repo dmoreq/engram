@@ -20,51 +20,36 @@ const MAX_HEADERS: usize = 64;
 /// larger is either abuse or a client bug, and both are refused.
 const MAX_BODY_BYTES: usize = 4096;
 
-pub(super) fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequest>> {
-    let mut reader = BufReader::new(stream);
-    // The request line is bounded like the header block below: a first line
-    // over the cap aborts parsing instead of growing the buffer without limit.
-    let mut request_line = Vec::new();
-    let read = (&mut reader)
-        .take(MAX_HEADER_BYTES as u64)
-        .read_until(b'\n', &mut request_line)?;
-    if read == 0 || request_line.last() != Some(&b'\n') {
-        // Empty stream, or a first line over the cap (or torn mid-line):
-        // refuse the request.
-        return Ok(None);
-    }
-    let request_line = String::from_utf8(request_line)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+struct ParsedHeaders {
+    content_length: usize,
+    content_type: String,
+    origin: Option<String>,
+    host: Option<String>,
+}
 
-    let parts: Vec<&str> = request_line.split_whitespace().collect();
-    if parts.len() < 2 {
-        return Ok(None);
-    }
-
-    let mut content_length = 0usize;
-    let mut content_type = String::new();
-    let mut origin = None;
-    let mut host = None;
+fn read_headers(
+    reader: &mut BufReader<&mut TcpStream>,
+    initial_bytes: usize,
+) -> std::io::Result<Option<ParsedHeaders>> {
+    let mut parsed = ParsedHeaders {
+        content_length: 0,
+        content_type: String::new(),
+        origin: None,
+        host: None,
+    };
     let mut line = String::new();
-    let mut header_bytes = request_line.len();
+    let mut header_bytes = initial_bytes;
     let mut header_count = 0usize;
-    // Duplicate routing headers are a request-smuggling primitive: the first
-    // value decides the parse here, a proxy may forward the last, so any
-    // second Host or Content-Length refuses the request outright.
     let mut saw_host = false;
     let mut saw_content_length = false;
     loop {
         line.clear();
-        // Bound each header line read like the request line above: take()
-        // stops at the remaining budget so a no-newline header cannot grow
-        // the buffer without limit before the byte cap is checked.
         let remaining = (MAX_HEADER_BYTES + 1).saturating_sub(header_bytes) as u64;
-        let read = (&mut reader).take(remaining).read_line(&mut line)?;
+        let read = reader.take(remaining).read_line(&mut line)?;
         if read == 0 || line.trim().is_empty() {
-            break;
+            return Ok(Some(parsed));
         }
         if !line.ends_with('\n') {
-            // The take() budget ran out mid-line: over the cap, refuse.
             return Ok(None);
         }
         header_bytes += read;
@@ -80,27 +65,46 @@ pub(super) fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Optio
                     return Ok(None);
                 }
                 saw_content_length = true;
-                content_length = val.parse().unwrap_or(0);
+                parsed.content_length = val.parse().unwrap_or(0);
             } else if name.eq_ignore_ascii_case("content-type") {
-                content_type = val.to_ascii_lowercase();
+                parsed.content_type = val.to_ascii_lowercase();
             } else if name.eq_ignore_ascii_case("origin") {
-                origin = Some(val.to_string());
+                parsed.origin = Some(val.to_string());
             } else if name.eq_ignore_ascii_case("host") {
                 if saw_host {
                     return Ok(None);
                 }
                 saw_host = true;
-                host = Some(val.to_string());
+                parsed.host = Some(val.to_string());
             }
         }
     }
+}
 
-    let mut body = Vec::new();
-    if content_length > MAX_BODY_BYTES {
+pub(super) fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequest>> {
+    let mut reader = BufReader::new(stream);
+    let mut request_line = Vec::new();
+    let read = (&mut reader)
+        .take(MAX_HEADER_BYTES as u64)
+        .read_until(b'\n', &mut request_line)?;
+    if read == 0 || request_line.last() != Some(&b'\n') {
         return Ok(None);
     }
-    if content_length > 0 {
-        body.resize(content_length, 0);
+    let request_line = String::from_utf8(request_line)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let parts: Vec<&str> = request_line.split_whitespace().collect();
+    if parts.len() < 2 {
+        return Ok(None);
+    }
+    let Some(headers) = read_headers(&mut reader, request_line.len())? else {
+        return Ok(None);
+    };
+    let mut body = Vec::new();
+    if headers.content_length > MAX_BODY_BYTES {
+        return Ok(None);
+    }
+    if headers.content_length > 0 {
+        body.resize(headers.content_length, 0);
         reader.read_exact(&mut body)?;
     }
 
@@ -108,9 +112,9 @@ pub(super) fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Optio
         method: parts[0].to_string(),
         path: parts[1].to_string(),
         body,
-        content_type,
-        origin,
-        host,
+        content_type: headers.content_type,
+        origin: headers.origin,
+        host: headers.host,
     }))
 }
 
