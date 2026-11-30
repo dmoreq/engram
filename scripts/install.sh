@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # install.sh — Production build, symlink installation, and 5-agent configuration for engram (eg)
-# Supports: Antigravity, Grok Build, Zcode, OpenCode, Zed, Claude Desktop, Cursor.
+# Supports: Antigravity, Grok Build, Zcode, OpenCode, Zed, Claude Code CLI, Claude Desktop, Codex.
 set -euo pipefail
 
 SOURCE="${BASH_SOURCE[0]}"
@@ -185,9 +185,9 @@ rule_text = (
     "- **Code Navigation Invariant**:\n"
     "  When locating callers, callees, the impact of a change, the call route between two symbols, "
     "a symbol's surroundings, a file's imports, or searching existing helpers, query `eg` (prefer MCP `engram` tools when configured, else CLI `eg`) "
-    "first before reading entire source files or running broad greps. Verify pointed lines directly.\n"
-    "  - **Pre-Task**: Call `mem_query` (`{\"terms\": \"...\", \"limit\": 5}`, `{\"ref\": \"...\"}`, or `{\"all\": true, \"limit\": 10}`; CLI: `eg mem query \"<terms>\" --limit 5`) first; cite matching decisions/gotchas, and verify + `mem_touch` (`{\"key\": \"...\"}`; CLI: `eg mem touch <key>`) any `[stale-ref]` note before relying on it.\n"
-    "  - **Pre-Write / Post-Edit**: Call `search` (`{\"terms\": \"...\"}`; CLI: `eg search '<terms>'`) and `reuse` (`{\"propose\": \"<signature>\", \"callees\": [...]} `; CLI: `eg reuse --propose \"<signature>\"`) before authoring helpers; after edits, call `reuse` (`{\"paths\": [\"<edited_files>\"], \"judge\": true}`; CLI: `eg reuse <edited_files> --judge`) and record `reuse-allow/<target>-><canonical>` via `mem_write` (`confirm: true`) for intentional exceptions.\n"
+    "first before reading entire source files or running broad greps. Use `context` (`body: true`, `max_lines: 80`) or `path:line` slices instead of full-file reads.\n"
+    "  - **Pre-Task**: Call `mem_query` (`{\"terms\": \"...\", \"limit\": 5}`, `{\"ref\": \"...\"}`, or `{\"all\": true, \"limit\": 10, \"max_bytes\": 2048}`; CLI: `eg mem query \"<terms>\" --limit 5 --max-bytes 2048`) first; cite matching decisions/gotchas, and verify + `mem_touch` (`{\"key\": \"...\"}`; CLI: `eg mem touch <key>`) any `[stale-ref]` note before relying on it.\n"
+    "  - **Pre-Write / Post-Edit**: Call `search` (`{\"terms\": \"...\"}`; CLI: `eg search '<terms>'`) and `reuse` (`{\"propose\": \"<signature>\", \"callees\": [...]}`; CLI: `eg reuse --propose \"<signature>\"`) before authoring helpers; after edits, call `reuse` (`{\"paths\": [\"<edited_files>\"], \"judge\": true}`; CLI: `eg reuse <edited_files> --judge`), record `reuse-allow/<target>-><canonical>` via `mem_write` (`confirm: true`) for intentional exceptions, and run `impact` (`{\"diff\": true, \"co_change\": true}`; CLI: `eg impact --diff --co-change`) to select affected tests and verify once before stopping.\n"
     "  - **Staleness & Post-Fix**: Call `build` (`{}`; CLI: `eg build`) immediately when a query warns about stale files; call `mem_write` (`{\"key\": \"...\", \"kind\": \"gotcha\", \"refs\": \"<code_path>\", \"body\": \"...\"}`; CLI: `eg mem write <key> --kind gotcha --refs \"<code_path>\" --body ...`) before the task ends; reuse the same key to supersede.\n"
 )
 
@@ -261,7 +261,7 @@ print("1. Antigravity:")
 gemini_config = os.path.expanduser("~/.gemini/config/mcp_config.json")
 def update_gemini(data):
     servers = data.setdefault("mcpServers", {})
-    desired = mcp_stdio_entry({"command": eg_bin, "args": ["mcp", "--all-tools"]})
+    desired = mcp_stdio_entry({"command": eg_bin, "args": ["mcp"]})
     if servers.get("engram") != desired:
         servers["engram"] = desired
         return True
@@ -282,7 +282,7 @@ anti_mcp_schemas = os.path.expanduser("~/.gemini/antigravity/mcp/engram")
 try:
     import subprocess
     proc = subprocess.Popen(
-        [eg_bin, "mcp", "--all-tools"],
+        [eg_bin, "mcp"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -299,6 +299,10 @@ try:
     tools_data = json.loads(list_line).get("result", {}).get("tools", [])
     if tools_data:
         os.makedirs(anti_mcp_schemas, exist_ok=True)
+        expected_files = {f"{t['name']}.json" for t in tools_data}
+        for existing in os.listdir(anti_mcp_schemas):
+            if existing.endswith(".json") and existing not in expected_files:
+                os.remove(os.path.join(anti_mcp_schemas, existing))
         for t in tools_data:
             params = t.get("inputSchema", {})
             if "$schema" not in params:
@@ -309,9 +313,9 @@ try:
             f.write(
                 "# engram (eg) Best Practices\n\n"
                 "Prefer MCP `engram` tools over shell CLI calls:\n"
-                "- **Pre-Task**: `mem_query` with `terms` or `ref` (`limit: 5`, or `10` for broad recall); `mem_touch` verified `[modified-ref]` notes.\n"
-                "- **Navigation**: `context`/`callers`/`callees` take exact symbol names (not file paths or sentences); `symbols` takes a repo-relative file or directory path; `search` handles natural-language keywords.\n"
-                "- **Anti-Reinvention**: `reuse` scoped to edited `paths` with `judge: true`; run `build` immediately when stale warnings appear.\n"
+                "- **Pre-Task**: `mem_query` with `terms` or `ref` (`limit: 5`, `max_bytes: 2048`); `mem_touch` verified `[modified-ref]` notes.\n"
+                "- **Navigation**: `context` (`body: true`, `max_lines: 80`), `callers`, and `callees` take exact symbol names; `symbols` takes a repo-relative path; `search` handles keywords.\n"
+                "- **Post-Edit**: `reuse` scoped to edited `paths` with `judge: true`; `impact` with `diff: true, co_change: true` to select affected tests; run `build` when stale.\n"
             )
         print(f"  ├─ Generated {len(tools_data)} MCP tool schemas in ~/.gemini/antigravity/mcp/engram/")
 
@@ -338,29 +342,44 @@ if deploy_skill(os.path.expanduser("~/.gemini/config/skills/engram-first")):
 if inject_rule(os.path.expanduser("~/.gemini/GEMINI.md")):
     print("  └─ Injected Code Navigation Invariant into ~/.gemini/GEMINI.md")
 
+def upsert_toml_engram(toml_path):
+    content = open(toml_path, "r", encoding="utf-8").read()
+    out_lines = []
+    skip = False
+    for line in content.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            skip = stripped in ("[mcp_servers.engram]", "[mcp_servers.engram.env]")
+        if not skip:
+            out_lines.append(line)
+    new_content = "".join(out_lines).rstrip()
+    mcp_block = (
+        "\n\n[mcp_servers.engram]\n"
+        f'command = "{eg_bin}"\n'
+        'args = ["mcp", "--compact"]\n'
+        "enabled = true\n"
+    )
+    if judge_env:
+        mcp_block += "[mcp_servers.engram.env]\n"
+        for k, v in judge_env.items():
+            mcp_block += f'{k} = "{v}"\n'
+    updated = (new_content + mcp_block) if new_content else mcp_block.lstrip("\n")
+    if updated != content:
+        with open(toml_path, "w", encoding="utf-8") as f:
+            f.write(updated)
+        return True
+    return False
+
 # --- 2. Grok Build ---
 grok_dir = os.path.expanduser("~/.grok")
 if os.path.exists(grok_dir):
     print("2. Grok Build:")
     grok_toml = os.path.join(grok_dir, "config.toml")
     if os.path.exists(grok_toml):
-        toml_content = open(grok_toml, "r", encoding="utf-8").read()
-        if "[mcp_servers.engram]" not in toml_content:
-            mcp_block = (
-                "\n[mcp_servers.engram]\n"
-                f'command = "{eg_bin}"\n'
-                'args = ["mcp", "--all-tools"]\n'
-                "enabled = true\n"
-            )
-            if judge_env:
-                mcp_block += "[mcp_servers.engram.env]\n"
-                for k, v in judge_env.items():
-                    mcp_block += f'{k} = "{v}"\n'
-            with open(grok_toml, "a", encoding="utf-8") as f:
-                f.write(mcp_block)
-            print("  ├─ Added engram to ~/.grok/config.toml")
+        if upsert_toml_engram(grok_toml):
+            print("  ├─ Updated engram in ~/.grok/config.toml")
         else:
-            print("  ├─ ~/.grok/config.toml already configured")
+            print("  ├─ ~/.grok/config.toml already up-to-date")
     if os.path.exists(os.path.join(grok_dir, "skills")):
         deploy_skill(os.path.join(grok_dir, "skills", "engram-first"))
         print("  ├─ Deployed engram-first skill to ~/.grok/skills/engram-first/")
@@ -378,7 +397,7 @@ if os.path.exists(zcode_dir):
         desired = mcp_stdio_entry({
             "type": "stdio",
             "command": eg_bin,
-            "args": ["mcp", "--all-tools"],
+            "args": ["mcp", "--compact"],
         })
         if servers.get("engram") != desired:
             servers["engram"] = desired
@@ -410,7 +429,7 @@ if os.path.exists(opencode_dir):
             changed = True
         desired = {
             "type": "local",
-            "command": [eg_bin, "mcp", "--all-tools"],
+            "command": [eg_bin, "mcp", "--compact"],
         }
         if judge_env:
             desired["environment"] = dict(judge_env)
@@ -431,24 +450,17 @@ if os.path.exists(zed_dir):
     print("5. Zed:")
     zed_settings = os.path.join(zed_dir, "settings.json")
     if os.path.exists(zed_settings):
-        content = open(zed_settings, "r", encoding="utf-8").read()
-        if '"engram"' not in content:
-            if '"context_servers": {' in content:
-                replacement = (
-                    '"context_servers": {\n'
-                    '    "engram": {\n'
-                    f'      "command": "{eg_bin}",\n'
-                    '      "args": ["mcp", "--all-tools"],\n'
-                    '    },'
-                )
-                content = content.replace('"context_servers": {', replacement, 1)
-                with open(zed_settings, "w", encoding="utf-8") as f:
-                    f.write(content)
-                print("  └─ Added engram context_server to ~/.config/zed/settings.json")
-            else:
-                print("  └─ Note: Add engram to context_servers in ~/.config/zed/settings.json")
+        def update_zed(data):
+            ctx = data.setdefault("context_servers", {})
+            desired = mcp_stdio_entry({"command": eg_bin, "args": ["mcp", "--compact"]})
+            if ctx.get("engram") != desired:
+                ctx["engram"] = desired
+                return True
+            return False
+        if update_json_file(zed_settings, update_zed):
+            print("  └─ Updated engram context_server in ~/.config/zed/settings.json")
         else:
-            print("  └─ ~/.config/zed/settings.json already configured")
+            print("  └─ ~/.config/zed/settings.json already up-to-date")
 
 # --- 6. Claude Code (CLI) & Claude Desktop ---
 claude_json = os.path.expanduser("~/.claude.json")
@@ -456,7 +468,7 @@ if os.path.exists(claude_json):
     print("6. Claude Code (CLI):")
     def update_claude_cli(data):
         servers = data.setdefault("mcpServers", {})
-        desired = mcp_stdio_entry({"command": eg_bin, "args": ["mcp", "--all-tools"]})
+        desired = mcp_stdio_entry({"command": eg_bin, "args": ["mcp", "--compact"]})
         if servers.get("engram") != desired:
             servers["engram"] = desired
             return True
@@ -476,7 +488,7 @@ if os.path.exists(claude_desktop_dir):
     claude_cfg = os.path.join(claude_desktop_dir, "claude_desktop_config.json")
     def update_claude_desktop(data):
         servers = data.setdefault("mcpServers", {})
-        desired = mcp_stdio_entry({"command": eg_bin, "args": ["mcp", "--all-tools"]})
+        desired = mcp_stdio_entry({"command": eg_bin, "args": ["mcp", "--compact"]})
         if servers.get("engram") != desired:
             servers["engram"] = desired
             return True
@@ -490,23 +502,10 @@ if os.path.exists(codex_dir):
     print("7. OpenAI Codex:")
     codex_toml = os.path.join(codex_dir, "config.toml")
     if os.path.exists(codex_toml):
-        content = open(codex_toml, "r", encoding="utf-8").read()
-        if "[mcp_servers.engram]" not in content:
-            mcp_block = (
-                "\n[mcp_servers.engram]\n"
-                f'command = "{eg_bin}"\n'
-                'args = ["mcp", "--all-tools"]\n'
-                "enabled = true\n"
-            )
-            if judge_env:
-                mcp_block += "[mcp_servers.engram.env]\n"
-                for k, v in judge_env.items():
-                    mcp_block += f'{k} = "{v}"\n'
-            with open(codex_toml, "a", encoding="utf-8") as f:
-                f.write(mcp_block)
-            print("  ├─ Added engram to ~/.codex/config.toml")
+        if upsert_toml_engram(codex_toml):
+            print("  ├─ Updated engram in ~/.codex/config.toml")
         else:
-            print("  ├─ ~/.codex/config.toml already configured")
+            print("  ├─ ~/.codex/config.toml already up-to-date")
     deploy_skill(os.path.join(codex_dir, "skills", "engram-first"))
     print("  ├─ Deployed engram-first skill to ~/.codex/skills/engram-first/")
     inject_rule(os.path.join(codex_dir, "AGENTS.md"))
@@ -618,30 +617,31 @@ def has_rule(path):
     with open(path, "r", encoding="utf-8") as f:
         return "- **Code Navigation Invariant**:" in f.read()
 
-# 1. MCP stdio handshake smoke test
-try:
-    proc = subprocess.Popen(
-        [eg_bin, "mcp", "--all-tools"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    reqs = (
-        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "install-verify", "version": "1.0"}}}) + "\n"
-        + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n"
-    )
-    out, err = proc.communicate(reqs, timeout=10)
-    lines = [json.loads(l) for l in out.splitlines() if l.strip()]
-    init_res = next((l.get("result", {}) for l in lines if l.get("id") == 1), {})
-    tools_res = next((l.get("result", {}).get("tools", []) for l in lines if l.get("id") == 2), [])
-    srv_name = init_res.get("serverInfo", {}).get("name")
-    if srv_name == "engram" and len(tools_res) >= 20:
-        ok(f"MCP handshake ({srv_name}, {len(tools_res)} tools)")
-    else:
-        fail(f"MCP handshake unexpected response: server={srv_name}, tools={len(tools_res)}, err={err.strip()}")
-except Exception as e:
-    fail(f"MCP handshake failed: {e}")
+# 1. MCP stdio handshake smoke test (default 14 core + --compact 9 tools)
+for mode_label, mcp_args, expected_count in [("default", ["mcp"], 14), ("compact", ["mcp", "--compact"], 9)]:
+    try:
+        proc = subprocess.Popen(
+            [eg_bin, *mcp_args],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        reqs = (
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "install-verify", "version": "1.0"}}}) + "\n"
+            + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n"
+        )
+        out, err = proc.communicate(reqs, timeout=10)
+        lines = [json.loads(l) for l in out.splitlines() if l.strip()]
+        init_res = next((l.get("result", {}) for l in lines if l.get("id") == 1), {})
+        tools_res = next((l.get("result", {}).get("tools", []) for l in lines if l.get("id") == 2), [])
+        srv_name = init_res.get("serverInfo", {}).get("name")
+        if srv_name == "engram" and len(tools_res) == expected_count:
+            ok(f"MCP handshake {mode_label} ({srv_name}, {len(tools_res)} tools)")
+        else:
+            fail(f"MCP handshake {mode_label} unexpected response: server={srv_name}, tools={len(tools_res)}, err={err.strip()}")
+    except Exception as e:
+        fail(f"MCP handshake {mode_label} failed: {e}")
 
 # 2. Antigravity
 gemini_cfg = os.path.expanduser("~/.gemini/config/mcp_config.json")
@@ -650,7 +650,7 @@ if os.path.exists(os.path.dirname(gemini_cfg)):
     try:
         d = load_json(gemini_cfg)
         entry = d.get("mcpServers", {}).get("engram", {})
-        if entry.get("command") == eg_bin and entry.get("args") == ["mcp", "--all-tools"]:
+        if entry.get("command") == eg_bin and entry.get("args") == ["mcp"]:
             ok("Antigravity mcp_config.json")
         else:
             fail(f"Antigravity mcp_config.json missing valid engram entry: {entry}")
@@ -659,10 +659,10 @@ if os.path.exists(os.path.dirname(gemini_cfg)):
     anti_schemas = os.path.expanduser("~/.gemini/antigravity/mcp/engram")
     if os.path.isdir(anti_schemas):
         count = len([f for f in os.listdir(anti_schemas) if f.endswith(".json")])
-        if count >= 20:
-            ok(f"Antigravity lazy schemas ({count} tools)")
+        if count == 14:
+            ok(f"Antigravity lazy schemas ({count} core tools)")
         else:
-            fail(f"Antigravity lazy schemas incomplete ({count} < 20)")
+            fail(f"Antigravity lazy schemas unexpected count ({count} != 14)")
 
 # 3. Zcode
 zcode_dir = os.path.expanduser("~/.zcode")
@@ -699,7 +699,7 @@ if os.path.exists(opencode_dir):
         entry = mcp.get("engram", {})
         if "servers" in mcp and isinstance(mcp["servers"], dict) and "engram" in mcp["servers"]:
             fail("OpenCode opencode.json still nests engram under mcp.servers")
-        elif entry.get("type") == "local" and entry.get("command") == [eg_bin, "mcp", "--all-tools"] and "env" not in entry:
+        elif entry.get("type") == "local" and entry.get("command") == [eg_bin, "mcp", "--compact"] and "env" not in entry:
             ok("OpenCode opencode.json schema")
         else:
             fail(f"OpenCode opencode.json invalid engram entry: {entry}")

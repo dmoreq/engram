@@ -85,11 +85,11 @@ skips the fast path and re-extracts everything.
 
 | Surface | Module | Mechanism |
 |---|---|---|
-| `callers`, `callees`, `path`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges, depth `1..10` |
-| `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with a file-level summary and optional `--co-change` git history augmentation |
-| `imports`, `symbols`, `unresolved` | `src/query/analysis/` | Direct table scans with deterministic ordering |
-| `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, then caller-count ranking |
-| `reuse` | `src/query/reuse/` | Seven static duplicate detectors over the symbol corpus (D1–D4, D5, D1L, DT) |
+| `callers`, `callees`, `path`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges, depth `1..10`; `context --body [--max-lines N]` slices bounded AST bodies |
+| `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with `--diff [--staged]` test/caller separation and optional `--co-change` git history augmentation |
+| `imports`, `symbols`, `unresolved` | `src/query/analysis/` | Direct table scans with deterministic ordering (`symbols` emits `[NL]` line counts) |
+| `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, and caller-count ranking |
+| `reuse` | `src/query/reuse/` | Seven static duplicate detectors over the symbol corpus (D1–D4, D5, D1L, DT) plus opt-in `--judge` gray-band arbitration |
 | `stats`, `doctor` | `src/insights.rs`, `src/doctor.rs` | Meta counters and integrity/staleness probes |
 
 Every ordering ends with deterministic tie-breakers (`qualname`, `file_path`,
@@ -116,10 +116,7 @@ percentage, the shared items, and the canonical symbol with its caller count.
 
 ## Staleness
 
-`file_changed` compares the stored size and mtime against disk. The first line
-of pointer output carries `[stale]` when any file in the result set changed
-after the build, so a stale answer announces itself instead of looking current.
-`eg doctor` reports the repository-wide stale ratio.
+`file_changed` compares the stored mtime and size against disk, and re-hashes FNV-1a on mismatch. The first line of pointer output carries `eg: N of M result files changed since build — run eg build` when any file in the result set changed after the build, so a stale answer announces itself instead of looking current. `eg doctor` reports the repository-wide stale ratio.
 
 ## Exit codes
 

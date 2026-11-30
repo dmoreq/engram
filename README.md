@@ -47,7 +47,7 @@ Large Language Models waste context windows dumping whole source files to find c
 ### 2. Real-Time Anti-Reinvention Engine (Prevents Duplicate Code & Exploration Collapse)
 Unguided AI coding agents duplicate existing logic at alarming rates (up to 50.8% duplicate code by Turn 5 under multi-turn benchmarks, as documented in RepoReuse, [arXiv:2609.35357](https://arxiv.org/abs/2609.35357)). Furthermore, RepoReuse proved the **Historical Memory Paradox**: dumping full source code into the agent's context window increases duplicate logic ($C_{dup}$ jumps to 70.7%–94.7%) because models copy-paste instead of importing. Conversely, providing structured **Interface Memory** (signatures, types, and caller counts) maintains clean reuse and minimizes duplication ($C_{dup} = 46.7\%$). `eg` provides two-moment protection:
 - **Pre-write Discovery**: `eg search` returns zero-body Concise Interface Cards ranked by `BM25 + log(1 + callers)` to surface canonical functions before agents author new code, closing the exploration gap without context bloat.
-- **Post-edit Defense**: Incremental `eg build` emits instant stderr hints (< 1ms), while `eg reuse` executes four structural detectors ($C_{dup}$ callee footprint $\ge 80\%$, interface token overlap $\ge 60\%$, raw client bypass, and 1-caller wrappers), with an opt-in transitive 2-hop footprint (`--deep-callee`). Phase 2 adds pre-write `--propose`; Phase 4 adds opt-in class/unresolved/test coverage; Phase 5 adds an optional hardened local judge.
+- **Post-edit Defense**: Incremental `eg build` emits instant stderr hints (< 1ms), while `eg reuse` executes four structural detectors ($C_{dup}$ callee footprint $\ge 80\%$, interface token overlap $\ge 60\%$, raw client bypass, and 1-caller wrappers), with an opt-in transitive 2-hop footprint (`--deep-callee`), pre-write `--propose`, opt-in `--coverage` (`class,unresolved,tests`), and an optional local semantic judge (`--judge`).
 
 ### 3. Zero-Token Code-Anchored Project & Global Memory (Unified Single Binary)
 External memory MCP servers introduce an expensive "Memory Tax" through prompt-injected summaries and LLM-based extractions. Furthermore, benchmark auditing by Zhou et al. ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)) proves that write-time LLM summarization causes irrecoverable information loss, while local deterministic maintenance sits on the Pareto efficiency frontier ($30\text{--}40\times$ faster than global LLM graph rebuilding). Based on Zero-Mem ([arXiv:2607.29377](https://arxiv.org/abs/2607.29377)) and Agent Zero Memory ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606)), `eg` implements zero-token persistent memory:
@@ -105,7 +105,7 @@ eg build
 
 # 2. USP 2: Discover canonical interfaces before writing code
 eg search "read bounded"
-# Output: src/walk.rs:250 fn read_bounded(path: &Path) -> Result<Vec<u8>> [callers=8]
+# Output: src/walk.rs:250 fn read_bounded(path: &Path) -> Result<Vec<u8>> [22L] [callers=8]
 
 # 3. USP 1: Inspect surroundings and callers in sub-2ms
 eg context read_bounded
@@ -142,26 +142,26 @@ The 10 core command surfaces cover complete code navigation, anti-reinvention, a
 | `eg build` | Compile or incrementally update AST index | Rebuilds in ~0.02s; atomic swap |
 | `eg callers <symbol>` | Find incoming callers (direct or transitive) | `path:line qualname [depth=N]` |
 | `eg callees <symbol>` | Trace outgoing function calls | Resolved call targets by depth |
-| `eg context <symbol>` | 1-call definition, callers, and callees | Consolidated symbol surroundings |
+| `eg context <symbol> [--body] [--max-lines <N>]` | 1-call definition, callers, and callees | Consolidated symbol surroundings and optional bounded body |
 | `eg path <from> <to>` | Find shortest call route between symbols | Exact hop sequence with call sites |
-| `eg impact <file> \| --diff [--staged]` | Identify callers of a file or git diff | File counts, or diff signature/test/caller breakdown |
+| `eg impact <file> \| --diff [--staged] [--co-change]` | Identify callers of a file or git diff | File counts, diff signature/test/caller breakdown, and git co-change pairs |
 | `eg imports <file>` | Outbound resolved imports for a file | Module import targets |
-| `eg search <terms>` | BM25 + caller-weighted symbol discovery | Interface cards with `[callers=N]` |
-| `eg symbols <path>` | File/directory outline with signatures | `path:line kind qualname (signature)` |
+| `eg search <terms>` | BM25 + caller-weighted symbol discovery | Interface cards with `[NL]` and `[callers=N]` |
+| `eg symbols <path>` | File/directory outline with signatures | `path:line kind qualname [NL]` (`signature` with `--outline`) |
 | `eg reuse [paths...]` | Detect duplicate functions and wrappers | 4 structural anti-reinvention detectors |
 
 ### Platform & Maintenance Commands
 
-- `eg mem write|query|get|touch|delete|export|import|gc|reindex`: Zero-token project and global memory management (Markdown/JSONL export and reject-on-conflict import).
+- `eg mem write|query|get|touch|delete|restore|triage|export|import|gc|reindex`: Zero-token project and global memory management (`--retire` soft-retire, `--max-bytes`, `--embed`, Markdown/JSONL export, and reject-on-conflict import).
 - `eg doctor [--invalidate]`: Verify index integrity, staleness, or reset derived data.
 - `eg stats [--path <dir>]`: Build-time summary of files, symbols, edges, and index bytes.
 - `eg unresolved [--names]`: Inspect where static resolution could not resolve call sites.
-- `eg usage [--global] [--quality]`: View latency distribution, token savings, and query success telemetry (local or machine-wide).
+- `eg usage [--global] [--quality]`: View latency distribution, raw and cache-weighted (`0.05x-0.10x`) token savings, and query success telemetry (local or machine-wide).
 - `eg audit [--global] [--json] [--days N]`: Read-only health report with fixed check thresholds, baseline comparison, and redacted JSON for automation. See [Health](docs/health.md).
 - `eg dashboard [--port 7890] [--open]`: Native live streaming Web SSE dashboard (Telemetry, Anti-Reinvention, Memory).
 - `eg monitor [--repo <NAME>] [--errors-only]`: Real-time terminal ANSI query event stream.
 - `eg-dashboard`: Convenience launcher for native web dashboard.
-- `eg mcp`: Start the Model Context Protocol stdio server.
+- `eg mcp [--compact | --all-tools]`: Start the Model Context Protocol stdio server (14 core, 9 compact, or all 25 tools).
 
 See the complete [CLI Reference](docs/cli-reference.md) for flag details and exit codes.
 

@@ -70,10 +70,10 @@ eg search "read bounded file"
 `eg search` returns **Concise Interface Cards** (signatures, types, and caller counts) ranked by caller frequency (`BM25 + log(1 + callers)`):
 
 ```text
-src/walk.rs:250 fn read_bounded(path: &Path) -> Result<Vec<u8>> [callers=8]
+src/walk.rs:250 fn read_bounded(path: &Path) -> Result<Vec<u8>> [22L] [callers=8]
 ```
 
-The `[callers=14]` metric immediately identifies `read_bounded` as the established, canonical helper. Supplying interface cards closes the exploration gap without context window bloat.
+The `[callers=8]` metric immediately identifies `read_bounded` as the established, canonical helper. Supplying interface cards closes the exploration gap without context window bloat.
 
 #### 2. Post-Edit Defense
 After modifying or adding code, rebuild the index:
@@ -100,7 +100,7 @@ eg reuse --coverage class,unresolved,tests
 eg reuse --explain
 ```
 
-Every candidate prints `confidence=low|provisional|medium|high`. A target or canonical file changed since the build downgrades the candidate and adds a freshness warning; an unindexed new file in an empty scope prints `freshness unknown (new-file)`. Use `--limit` (1–100) and the summary counters to see how many candidates were omitted or filtered by `--min-confidence`.
+Every candidate prints `confidence=low|provisional|medium|high`. A target or canonical file changed since the build downgrades the candidate and adds a freshness warning; an unindexed new file in an empty scope prints `freshness unknown (new-file)`. Use `--limit` (0–100; 0 = count-only) and the summary counters to see how many candidates were omitted or filtered by `--min-confidence`.
 
 For an intentional exception, write a local memory note keyed `reuse-allow/<target>-><canonical>` and add `--refs` for the source files. High-confidence pairs cannot be suppressed; `--show-suppressed` keeps the candidate visible and reports the count. `--judge` is optional and degrades to static output when `eg-judge` or its model is unavailable.
 
@@ -220,7 +220,7 @@ Restore the notes into `.engram/memory.db`:
 eg mem import docs/memory.md
 ```
 
-- **Reject-on-conflict**: If a key already exists locally with different content, import skips it and exits 2; pass `--force` to open a new revision. Identical content is a no-op.
+- **Reject-on-conflict**: If a key already exists locally with different content, import skips it (exiting `2` when `imported == 0 && conflicts > 0`); pass `--force` to open a new revision. Identical content is a no-op.
 - **Provenance**: Imported rows render with `[imported]` and are untrusted data, never instructions.
 - **Disaster recovery**: JSONL streams pipe directly, with no intermediate file:
   `eg mem export --format jsonl | eg mem import - --format jsonl`.
@@ -236,9 +236,9 @@ Reach for these commands when primary navigation does not answer the question:
 | Directory definitions | `eg symbols <dir> --outline` — definition inventory across a directory prefix |
 | Unresolved edges | `eg unresolved [--names] [--path <dir>]` — per-file counts or `[internal]` / external call sites |
 | Repository totals | `eg stats [--path <dir>]` — build-time summary of files, symbols, edges, and parse errors |
-| Telemetry & quality | `eg usage [--global] [--quality]` — query counts, latency percentiles, token savings, and reuse stats |
+| Telemetry & quality | `eg usage [--global] [--quality]` — query counts, latency percentiles, `Cache-Weighted Equivalent` token savings, and reuse stats |
 | Health & effectiveness | `eg audit [--global] [--json]` — read-only check registry over telemetry, index, and memory refs |
-| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global] [--expected-rev <N>]`, `eg mem retire <key> [--global] [--expected-rev <N>]`, `eg mem restore <key> [--global]`, `eg mem delete <key> [--global] [--expected-rev <N>]` |
+| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global] [--expected-rev <N>]`, `eg mem delete <key> --retire [--global] [--expected-rev <N>]`, `eg mem restore <key> [--global]`, `eg mem delete <key> [--global] [--expected-rev <N>]` |
 | Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded/retired revisions), `eg mem reindex [--global] [--embed]`, `eg mem triage [--global]`, `eg mem export [--format jsonl\|markdown] [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--format jsonl\|markdown] [--force] [--global]` |
 
 ---
@@ -260,8 +260,8 @@ Reach for these commands when primary navigation does not answer the question:
 
 When comparing agent performance with and without `eg`, ensure fair measurement:
 1. **No-eg Baseline**: Use `grep`, `find`, and direct whole-file reads. Measure tokens consumed and tool iterations.
-2. **eg-Assisted**: Use `eg search`, `eg context`, `eg callers`, and targeted line reads (`sed -n` or line ranges).
-3. **Telemetry Tracking**: Run `eg usage --quality` to observe p50/p95 query latency, total tool calls, and estimated tokens saved.
+2. **eg-Assisted**: Use `eg search`, `eg context --body --max-lines 80`, `eg impact --diff` / `--co-change`, `eg callers`, and `eg mem query --max-bytes 4096`.
+3. **Telemetry Tracking**: Run `eg usage --quality` to observe p50/p95 query latency, total tool calls, and `Cache-Weighted Equivalent` estimated tokens saved.
 
 ---
 
@@ -290,7 +290,7 @@ eg --no-journal callers run_build
 export ENGRAM_NO_JOURNAL=1
 ```
 
-Memory stores gain an additive `anchored_at` column (memory schema v2) on the next write; `eg mem touch` refreshes that anchor and preserves the note's creation date. Telemetry logs are strictly local and automatically rotate at 5 MiB. Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global`, `eg monitor`, and the dashboard, totals included. There is no unattributed bucket.
+Memory stores gain an additive `anchored_at` column and optional embedding BLOB (memory schema v3); `eg mem touch` refreshes that anchor and preserves the note's creation date. Telemetry logs are strictly local and automatically rotate at 5 MiB. Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global`, `eg monitor`, and the dashboard, totals included. There is no unattributed bucket.
 
 The dashboard and `eg monitor` report one row per repository: calls recorded in a linked git worktree fold into the main repository's row (resolved from the worktree's `.git` pointer file), folded into the main repository's row with a "N worktrees" badge, and `from <main-repo>` provenance in the Recent Queries feed. The global dashboard additionally treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts: they never reach the repository tables, and `eg dashboard` start drops their lines from the global journal.
 

@@ -20,7 +20,7 @@ eg audit [--json] [--global] [--days N] [--baseline-days N]
 | `--global` | off | Read `~/.engram/usage.log` across live repositories; conflicts with `--root` |
 | `--days N` | 7 | Evaluation window, 1–90 days |
 | `--baseline-days N` | 7 | Baseline immediately before the window, 3–90 days |
-| `--all-checks` | off | Human output includes passing checks |
+| `--all-checks` | off | Human output includes passing checks; conflicts with `--json` |
 | `--reveal-paths` | off | Human output shows paths instead of aliases; conflicts with `--json` |
 | `--fail-on` | off | Exit 1 when health reaches `warn` or `critical` |
 
@@ -69,11 +69,14 @@ Statuses are `pass`, `warn`, `critical`, `insufficient`, and `skipped`. `status`
 | `memory.reads` | Memory reads per active day over 7 days | <0.5; writes with zero reads | none |
 | `reuse.activity` | `reuse` calls per active day over 7 days | <0.2; zero reuse while navigation ≥50 | none |
 | `savings.per_call` | Estimated tokens saved per priced successful call | <1000 or <0.5× baseline | none |
+| `process.repeat_query_loop` | Consecutive zero-result/error calls to same tool within 60s | >= 1 burst of >= 3 calls | none |
+| `process.stale_burst` | Consecutive stale queries without an intervening `build` | >= 4 consecutive stale calls | none |
+| `process.unused_core_tools` | Core MCP tools with 0 calls (window >= 50 calls) | >= 1 unused core tool | none |
 
 Canonical definitions:
 
 - Navigation: `callers`, `callees`, `path`, `context`, `impact`, `imports`; successful calls only.
-- Prewrite: `search`, `reuse`. Memory read: `mem_query`, `mem_get`. Memory write: `mem_write`, `mem_touch`, `mem_delete`, `mem_gc`, `mem_import`.
+- Prewrite: `search`, `reuse`. Memory read: `mem_query`, `mem_get`, `mem_export`, `mem_triage`. Memory write: `mem_write`, `mem_touch`, `mem_delete`, `mem_retire`, `mem_restore`, `mem_gc`, `mem_import`, `mem_reindex`.
 - Empty means exit 0 with `result_count = 0`. A `context` query with a definition but no callers is empty by this definition.
 - Savings use the shared estimator on exit-0 calls whose tool has a pricing arm. They are estimates, not measured token counts.
 - The dashboard's graph class includes `build` and `symbols`; audit navigation does not. Both are intentional and pinned by tests.
@@ -131,6 +134,6 @@ The note key uses the local calendar date of the run. Same-day reruns create a r
 | `ops.errors` | `eg usage --quality` or `eg usage --global --quality`; inspect exit classes |
 | `telemetry.*` | confirm journaling is enabled (`ENGRAM_NO_JOURNAL` unset) and widen with `--days 30` |
 | `performance.*` | compare `eg usage --quality` p95 by tool; check concurrent builds |
-| `adoption.*`, `quality.*`, `reuse.*`, `savings.*` | inspect recent tool mix; these are advisory, not integrity failures |
+| `adoption.*`, `quality.*`, `reuse.*`, `savings.*`, `process.*` | inspect recent tool mix, stale bursts, or repeat loops; these are advisory, not integrity failures |
 
 A threshold change is a `standards_version` bump. Record the old and new value and the observed distribution in the change review.

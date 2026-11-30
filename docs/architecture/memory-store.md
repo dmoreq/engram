@@ -40,6 +40,7 @@ FTS5 tables, and one internal state table:
   non-superseded revision.
 - `kind` — closed set: `decision`, `gotcha`, `fact`, `task`, `procedure`.
 - `scope` — `durable`, or `session` with a TTL deadline in `expires_at`.
+- `session`, `source`, `created_at`, `anchored_at` — `ENGRAM_SESSION` attribution, writer origin (`cli | mcp | import`), creation epoch, and last verification epoch (`0` = unverified).
 - `body` — prose, capped at 8192 bytes; secrets are rejected at the trust
   boundary.
 - `tags`, `refs` — bounded token lists (16 items each) used by retrieval.
@@ -48,6 +49,7 @@ FTS5 tables, and one internal state table:
 - `superseded_by`, `superseded_at` — cross-key and same-key replacement chain (`RETIRED_SENTINEL = -1` marks an explicitly soft-retired revision, recoverable via `eg mem restore` until GC retention expires).
 - `fts_version` — `0` when an older binary wrote the row, `2` when this binary
   indexed it in both FTS tables.
+- `embedding` — optional L2-normalised f32 LE vector (`eg-judge` text model when configured via `EG_JUDGE_TEXT_MODEL` or `~/.engram/judge/text-model`); `NULL` when absent.
 - `memories_fts` — legacy `unicode61` FTS5 over the frozen ASCII tokenizer.
 - `memories_fts_v2` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens,
   so Vietnamese tones fold and `đ` maps to `d`.
@@ -80,6 +82,7 @@ Candidate notes are ranked by fusing min-max normalized features:
 | Reference | 0.30 | Token overlap between `--ref` and the note's `refs` |
 | Recency | 0.20 | Bounded decay `1 / (1 + age_days)` |
 | Graph | 0.25 | Call-graph decay $0.5^{depth}$ for notes referencing reachable symbols |
+| Semantic | 0.25 | Cosine similarity via explicit `eg-judge` text model (when embedded; unembedded candidates receive neutral `0.5`) |
 
 When no graph candidates exist or `.engram/index.db` is absent, the graph feature normalizes to a constant offset, preserving exact lexical/reference/recency ordering with zero failure risk.
 
@@ -129,9 +132,9 @@ areas.
   records the replacement without deleting history.
 - **GC** — `eg mem gc` purges expired session notes and superseded revisions
   older than the 30-day retention window, including both FTS rows.
-- **Reindex** — `eg mem reindex` rebuilds the derived Unicode index and
-  `fts_version` markers. Notes are primary data and are never touched; a
-  read-only store can be upgraded with this command without a write.
+- **Query & Budget** — `eg mem query --max-bytes <N>` (clamped `128..=32768`) truncates rendered notes at note boundaries with `[budget capped: N of M notes]`. Ambient `memory:` blocks in `eg context` and `eg impact` are capped at 512 bytes.
+- **Triage & Retire/Restore** — `eg mem triage` classifies `[stale-ref]` notes with optional git rename hints; `eg mem delete <key> --retire` soft-retires a key (`RETIRED_SENTINEL = -1`), recoverable via `eg mem restore <key>` until GC retention expires.
+- **Reindex** — `eg mem reindex [--embed]` rebuilds the derived Unicode index and `fts_version` markers (and populates missing `embedding` vectors when `--embed` is passed with an explicit text model). Notes are primary data and are never touched; a read-only store can be upgraded with `eg mem reindex` without a write.
 - **Rollback** — an older binary ignores `memories_fts_v2` and `memory_meta`
   and keeps using the legacy table. A repair runs on the next write open or
   through `eg mem reindex` after re-upgrading. `--legacy` forces legacy terms
@@ -141,7 +144,7 @@ areas.
   expiry-filtered current-row query.
 - **Import** — `eg mem import <path>` restores either format (or stdin, `-`) in
   one transaction. Imported rows carry `source=import`. A key whose local
-  content differs is skipped (exit 2) unless `--force` opens a new revision.
+  content differs is skipped (exits `2` when `imported == 0 && conflicts > 0`; mixed batches exit `0` with a stderr warning) unless `--force` opens a new revision.
 
 ## Concurrency and failure classes
 

@@ -76,16 +76,18 @@ eg callees <NAME> [--depth <N>] [--limit <N>]
 ---
 
 ### 4. `eg context`
-Single-call consolidated symbol surroundings: definition range, signature, direct callers, and direct callees.
+Single-call consolidated symbol surroundings: definition range, signature, direct callers, and direct callees (use `--body` to include source lines).
 
 ```bash
-eg context <NAME> [--limit <N>]
+eg context <NAME> [--limit <N>] [--body [--max-lines <N>]]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
 | `<NAME>` | Required | Symbol name or qualified name. |
 | `--limit <N>` | `10` | Maximum callers and callees shown per section (1 to 50). |
+| `--body` | `false` | Include the definition body lines in output. |
+| `--max-lines <N>` | `80` | Maximum body lines returned when `--body` is set (1 to 400). |
 
 - **Output Format**: Structured sections with definition header, direct callers, and direct callees.
 
@@ -156,13 +158,13 @@ eg search <TERMS> [--limit <N>]
 | `--limit <N>` | `50` | Maximum results displayed (1 to 10000). |
 
 - **Output Format (Concise Interface Cards)**:
-  `{path}:{line} {kind} {qualname} {signature} [callers=N]`
+  `{path}:{line} {kind} {qualname} {signature} [NL] [callers=N]`
 - Surfaces canonical functions first to prevent duplicate logic.
 
 ---
 
 ### 9. `eg symbols`
-List indexed definitions in a file or directory ordered by line number.
+List indexed definitions in a file or directory ordered by line number, with `[NL]` line count per symbol.
 
 ```bash
 eg symbols <FILE_OR_DIR> [--outline] [--limit <N>]
@@ -188,7 +190,7 @@ eg reuse [PATHS]... --coverage <class|unresolved|tests> [--explain]
 | Option / Argument | Default | Description |
 |---|---|---|
 | `[PATHS]...` | Empty (repo) | File, directory, `file:line`, or unique symbol name to inspect. Multiple paths form a union. |
-| `--limit <N>` | `10` | Maximum candidate pairs displayed (1 to 100). |
+| `--limit <N>` | `10` | Maximum candidate pairs displayed (0 to 100; 0 = count-only). |
 | `--deep-callee` | `false` | Extend D1's callee footprint to second-hop callees (weight `0.5`). Closures wider than 512 weighted callees are skipped as hubs; deep mode evaluates at most 30,000 candidate pairs per invocation. |
 | `--min-confidence <tier>` | `low` | Minimum confidence shown: `low`, `provisional`, `medium`, or `high`. |
 | `--propose <signature>` | — | Pre-finalize proposal matched against indexed symbols; paths are rejected. |
@@ -239,7 +241,8 @@ eg mem write <KEY> --body <TEXT> --kind <KIND> [OPTIONS]
 | `--ttl <SECS>` | `604800` (7 days)| Expiration lifetime in seconds (only valid with `--scope session`). |
 | `--supersedes <KEY>`| None | Mark the specified key as superseded by this note in one atomic transaction. |
 | `--touch` | `false` | Refresh `created_at` (last asserted) and re-assert the invocation's TTL (`expires_at`) on the active revision when the content hash matches; no new revision. |
-| `--confirm` | `false` | Required for `reuse-allow/...` writes over MCP; keeps allowlist creation an explicit act. |
+| `--expected-rev <N>` | None | Optimistic concurrency check: abort if the current active revision differs from `N`. |
+| `--confirm` | `false` | Required for `reuse-allow/...` writes over MCP and to override durable ref hygiene checks. |
 | `--global` | `false` | Persist to global store (`~/.engram/memory.db`) instead of repository (`.engram/memory.db`). |
 
 When the new note is at least 80% Jaccard-similar to an existing current note under another key, `mem write` appends an advisory `eg: mem hint:` line suggesting `--supersedes`. The write still succeeds; the hint is never a hard failure.
@@ -250,7 +253,7 @@ When the new note is at least 80% Jaccard-similar to an existing current note un
 Retrieve and rank memory notes using SQLite FTS5 BM25, reference token overlap, and recency decay.
 
 ```bash
-eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain] [--legacy]
+eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--max-bytes <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain] [--legacy]
 ```
 
 | Option | Default | Description |
@@ -260,6 +263,7 @@ eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--
 | `--kind <KIND>` | None | Filter by note kind (`decision`, `gotcha`, `fact`, `task`, `procedure`). |
 | `--scope <SCOPE>` | None | Filter by scope (`durable` or `session`). |
 | `--limit <N>` | `10` | Maximum results displayed (1 to 100). |
+| `--max-bytes <N>` | None | Soft byte budget for rendered results (128 to 32768). |
 | `--include-superseded`| `false` | When combined with `--all`, includes superseded note revisions. |
 | `--global` | `false` | Restrict search exclusively to global store (`~/.engram/memory.db`). |
 | `--local` | `false` | Restrict search exclusively to the project store; mutually exclusive with `--global`. |
@@ -330,7 +334,7 @@ eg usage [--global] [--quality]
 ```
 
 - `--global`: Aggregates telemetry across all repositories and worktrees on the machine (`~/.engram/usage.log`), listing live repositories and recent errors for triage. Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — are skipped by the read and purged from the log on the next `eg dashboard` or `eg doctor` run.
-- `--quality`: Appends breakdown of empty results (`empty_ok` vs `empty_error`), capped queries, and p50/p95 latency percentiles.
+- `--quality`: Appends breakdown of empty results (`empty_ok` vs `empty_error`), capped queries, `Cache-Weighted Equivalent (0.05x-0.10x)` savings, and p50/p95 latency percentiles.
 
 ### `eg audit`
 Read-only health and effectiveness report over telemetry, index snapshots, and memory refs. Unlike `eg usage`, it applies the published windows, baselines, and thresholds in [health](health.md), and never prunes or writes.
@@ -341,9 +345,9 @@ eg audit [--json] [--global] [--days N] [--baseline-days N]
 ```
 
 - `--json`: One JSON document on stdout; diagnostics are fixed codes on stderr.
-- `--global`: Use `~/.engram/usage.log` across live repositories. Local scope is the default and conflicts with `--root`.
+- `--global`: Use `~/.engram/usage.log` across live repositories. `--global` conflicts with `--root`; local scope is the default.
 - `--days N` / `--baseline-days N`: Evaluation and preceding baseline windows (defaults 7 and 7; `--days` 1–90, `--baseline-days` 3–90).
-- `--all-checks`: Human output includes passing checks. Journal arguments and absolute repository paths are never printed.
+- `--all-checks`: Human output includes passing checks; rejected with `--json`. Journal arguments and absolute repository paths are never printed.
 - `--reveal-paths`: Human output replaces `repo-<hash16>` aliases with paths; rejected with `--json`.
 - `--fail-on`: Exit 1 when health reaches `warn` or `critical`. A normal report exits 0 even when warnings exist; missing telemetry exits 1.
 
@@ -371,7 +375,7 @@ eg dashboard [--port 7890] [--host 127.0.0.1] [--open] [--local]
 - `--port <PORT>`: Port to bind the local dashboard web server (default: 7890).
 - `--host <HOST>`: Loopback interface to bind (default: 127.0.0.1).
 - `--open`: Automatically opens the dashboard in your default browser.
-- `--local`: Scope telemetry exclusively to the current repository (`.engram/usage.log`) instead of global.
+- `--local`: Scope telemetry exclusively to the current repository (`.engram/usage.log`) instead of global (`--global` is accepted as a deprecated alias).
 
 Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — disappear from the repository tables, the active-repo count, the Recent Queries feed, and the live SSE stream, and are purged from the log at startup, matching `eg usage --global`.
 
