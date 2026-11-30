@@ -194,7 +194,7 @@ The source-derived expected sets were frozen on 2026-11-02 at eg `342ebc3`, corp
 |---|---:|---:|---|---|
 | Imports | 40/40 | 183/183 | 0.912–1.000 | [import_recall.py](../tests/scripts/import_recall.py) |
 | Test reachability (measured for `eg tests`, removed in 0.5.0) | 20/20 | 2,679/2,679 | 0.839–1.000 | harness retired with the command |
-| Inheritance | 17/17 | Not measured | 0.816–1.000 | [inheritance_recall.py](../tests/scripts/inheritance_recall.py) |
+| Inheritance | 17/17 | Not measured | 0.816–1.000 | harness retired |
 
 Imports comprised 25 corpus-A rows and 15 eg-self rows. Test recall covered 20 corpus-A symbols across 20 files. Inheritance covered 15 Python rows, including five cross-file rows, and two TypeScript rows, including one cross-file row.
 
