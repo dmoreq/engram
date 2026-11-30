@@ -51,18 +51,41 @@ WHERE key IN ('file_count', 'symbol_count', 'edge_count', 'parse_error_count', '
 ORDER BY key;
 "#;
 
-/// Full normalized dump of one index database.
+/// Full normalized dump of one index database using bundled SQLite (with FTS5).
 fn dump_db(db: &Path) -> String {
-    let out = Command::new("sqlite3")
-        .arg("-noheader")
-        .arg("-separator")
-        .arg("\t")
-        .arg(db)
-        .arg(PARITY_SQL)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "sqlite3 failed: {out:?}");
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    use rusqlite::{types::ValueRef, Connection, OpenFlags};
+    use std::fmt::Write;
+
+    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap_or_else(|e| panic!("open {} failed: {e}", db.display()));
+    let mut out = String::new();
+    for stmt_sql in PARITY_SQL.split(';') {
+        let sql = stmt_sql.trim();
+        if sql.is_empty() {
+            continue;
+        }
+        let mut stmt = conn
+            .prepare(sql)
+            .unwrap_or_else(|e| panic!("prepare failed for `{sql}`: {e}"));
+        let col_count = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for idx in 0..col_count {
+                if idx > 0 {
+                    out.push('\t');
+                }
+                match row.get_ref(idx).unwrap() {
+                    ValueRef::Null => {}
+                    ValueRef::Integer(i) => write!(&mut out, "{i}").unwrap(),
+                    ValueRef::Real(f) => write!(&mut out, "{f}").unwrap(),
+                    ValueRef::Text(b) => out.push_str(&String::from_utf8_lossy(b)),
+                    ValueRef::Blob(b) => write!(&mut out, "<blob:{}>", b.len()).unwrap(),
+                }
+            }
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// Assert two indexes describe the same logical repository.
