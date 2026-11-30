@@ -18,7 +18,7 @@ Run the automated installer to compile `eg`, install binaries (`eg`, `eg-dashboa
 ```bash
 git clone https://github.com/dmoreq/engram.git
 cd engram
-./install.sh
+bash scripts/install.sh
 ```
 
 ### Manual Install from Source

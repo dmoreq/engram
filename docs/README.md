@@ -15,6 +15,7 @@ engine, and zero-token persistent memory store for AI coding agents.
 | **[Usage Guide](usage.md)** | Task-oriented engineering workflows: refactoring, anti-reinvention, multi-agent handoffs, and developer preferences. |
 | **[CLI Reference](cli-reference.md)** | Complete syntax, flags, exit codes, and output contracts for the core commands and memory operations. |
 | **[Agent Integration](agent-integration.md)** | MCP setup for Claude Desktop, Cursor, Antigravity, and the `engram-first` agent routing policy. |
+| **[Health & Audit](health.md)** | Read-only health check registry, baseline windows, redaction rules, and automation contract (`eg audit`). |
 | **[Concepts](concepts.md)** | Symbols, call edges, confidence tiers, staleness detection, and static analysis limits. |
 
 ---
