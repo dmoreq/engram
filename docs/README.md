@@ -36,6 +36,7 @@ Current, maintained specifications of the shipping system:
 | Document | Description |
 |---|---|
 | **[Evaluation](evaluation.md)** | Empirical measurements: recall benchmarks, token savings, latency, and methodology limits. |
+| **[Feature Value Evaluation](feature-value-evaluation.md)** | Post-release evaluation rubric, harvesting commands, and sunset criteria for agent-facing features. |
 | **[Pointer Benchmark](../bench/README.md)** | Reproducible regression benchmark suite for static code navigation pointers. |
 
 ---
