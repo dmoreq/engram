@@ -142,11 +142,11 @@ Do not relax or adjust these thresholds during evaluation to rescue a low-usage 
 
 | Verdict | Criteria (when `total >= 300` and `active_days >= 5`) | Action |
 |---|---|---|
-| **KEEP** | `>= 1.5%` call share (or `>= 10` calls/14d for post-edit/refactor flags: `impact --diff`, `impact --co-change`, `context --body`, `mem_query --max-bytes`) **AND** empty rate `< 40%` **AND** p95 within `eg audit` latency budget. | Retain feature and document in release notes. |
+| **KEEP** | `>= 1.5%` call share (or `>= 10` calls/14d for post-edit/refactor flags: `impact --diff`, `impact --co-change`, `context --body`, `mem_query --max-bytes`) **AND** empty rate `< 40%` **AND** p95 within latency budget (`<= 250ms` graph, `<= 1500ms` reuse). | Retain feature and document in release notes. |
 | **FIX ROUTING ONCE** | A/B-proven token savings (`context --body`, `impact --diff`, `impact --co-change`, `mem_query --max-bytes`) but `< 5` live calls in the first 14d window. | Audit [SKILL.md](../skills/engram-first/SKILL.md) and MCP tool descriptions once; grant one 14-day probation window. If still `< 5` calls after probation, **SUNSET**. |
 | **SUNSET / REMOVE** | Non-core tool or optional flag with `< 5` calls in 14d **OR** empty rate `>= 55%` (`path`, `reuse --deep-callee`, `reuse --coverage`, `mem reindex --embed`) **OR** `eg-judge` integration at `< 1%` share with `< 20%` actionable reject rate on scoped scans. | Remove feature across all surfaces in the next release. |
 
-Human-operator tools (`audit`, `usage`, `dashboard`, `monitor`, `doctor`, `stats`, `unresolved`) are excluded from agent call-share pruning.
+Human-operator tools (`usage`, `dashboard`, `doctor`, `stats`, `unresolved`) are excluded from agent call-share pruning.
 
 ---
 
@@ -173,7 +173,7 @@ bash tests/scripts/hygiene_check.sh
 
 ## 5. Academic References
 
-- **Termination Lag** ([arXiv:2611.14960](https://arxiv.org/abs/2611.14960), *M. Cim, B. Topcu, M. T. Kandemir, 2026*): motivates `eg impact --diff`, `eg mcp --compact`, `eg context --body`, and `eg audit` process-waste checks.
+- **Termination Lag** ([arXiv:2611.14960](https://arxiv.org/abs/2611.14960), *M. Cim, B. Topcu, M. T. Kandemir, 2026*): motivates `eg impact --diff`, `eg mcp --compact`, and `eg context --body`.
 - **RepoReuse** ([arXiv:2609.35357](https://arxiv.org/abs/2609.35357), *D. Ma et al., 2026*): motivates `eg search` zero-body Interface Cards and `eg reuse` structural anti-reinvention detectors.
 - **Zero-Mem** ([arXiv:2607.29377](https://arxiv.org/abs/2607.29377), *Y. Xiao et al., 2026*): motivates zero-token `eg mem` retrieval and bounded graph expansion.
-- **Agent Zero Memory** ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606), *M. Wu & P. Zhu, 2026*): motivates `--refs` citation locks and `[stale-ref]` / `eg mem triage` healing.
+- **Agent Zero Memory** ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606), *M. Wu & P. Zhu, 2026*): motivates `--refs` citation locks and `[stale-ref]` healing.

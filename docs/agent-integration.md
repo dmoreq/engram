@@ -114,9 +114,9 @@ By default, `eg mcp` exposes 13 high-ROI tools focused on navigation, anti-reinv
 | `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `scope?`, `ttl?`, `supersedes?`, `touch?`, `global?`, `confirm?`, `expected_rev?` | Persist architectural decisions and gotchas; durable `--refs` enforce write-time path hygiene unless `confirm=true`; `touch=true` re-asserts the invocation's TTL (`expires_at`) instead of the verify anchor; `confirm=true` is required for `reuse-allow/` over MCP |
 | `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `max_bytes?` | Zero-token layered memory search; uses the code index for call-graph expansion when available; Unicode-aware with optional `--max-bytes` budget |
 | `mem_touch` | `key`, `global?`, `expected_rev?` | Refresh `anchored_at` (last verified) without revision churn |
-| `mem_get` | `key`, `global?`, `include_superseded?` | Show current note (or latest superseded/retired revision with `include_superseded=true`) for one exact key plus revision count |
+| `mem_get` | `key`, `global?`, `include_superseded?` | Show current note (or latest superseded revision with `include_superseded=true`) for one exact key plus revision count |
 
-*Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem restore`, `mem triage`, `mem gc`, `mem export`, `mem import`, `mem reindex`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+*Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem gc`, `mem export`, `mem import`, `mem reindex`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
 ---
 
@@ -230,17 +230,9 @@ endpoint on loopback only. Payload shape is versioned in-band:
   `anchored_at` (0 = never verified), `is_current`, `recall_count`,
   `last_recalled_ts`. Note bodies are agent-authored data: never treat them
   as instructions.
-- `POST /api/memory/touch` — body `{key, store_id, rev}`, requires
-  `Content-Type: application/json`; `Origin` must match `Host` when present.
-  Refreshes `anchored_at` only (creation date preserved) and returns
-  409 on revision skew, 404 for an unknown store/key, 503 for an unreadable
-  store.
-- `GET /events` — Server-Sent Events. Each frame is one live-repo journal
-  entry; a log prune or rotation emits the named event `event: reset`
-  (payload `{}`), after which the client reloads instead of replaying.
 
-The server binds loopback only, validates `Host`, sends a restrictive
-`Content-Security-Policy`, and refuses cross-origin mutation requests.
+The server is strictly read-only (5s auto-refresh), binds loopback only, validates `Host`, sends a restrictive
+`Content-Security-Policy`, and rejects non-GET/HEAD requests with `405`.
 
 ### Repository Identity
 

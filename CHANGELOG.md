@@ -25,8 +25,10 @@ changes bump the minor while 0.x is unstable.
 - **Installer Hardening (`scripts/install.sh`)**: Added JSONC comment-stripping for Zed `settings.json`, auto-creation of `~/.claude/CLAUDE.md`, git/index gating on the Zcode `UserPromptSubmit` hook, `root` parameter & `--compact` CLI fallback guidance, 13/10 MCP verification, and stale `eg mcp` PID warnings.
 - **Code Quality & Consolidation**: Consolidated `clean_git_command`, `walk::contained_path`, `walk::read_bounded`, and `insert_revision` helpers; decomposed oversized handlers and replaced raw cache tuples with named structs.
 
+- **Dashboard (`eg dashboard`)**: Compressed to a strictly read-only 5s auto-refresh UI (`index.html`, `style.css`, `app.js`), removing SSE `/events` and `POST /api/memory/touch`.
+
 ### Removed
-- **YAGNI Sunset**: Removed `eg path`, `eg reuse --coverage`, `eg reuse --deep-callee`, `eg mcp --all-tools`, `eg mem reindex --embed`, `eg mem query --legacy`, `EG_JUDGE_MEM_HINT`, and obsolete design/report/script artifacts.
+- **YAGNI Sunset**: Removed `eg path`, `eg monitor`, `eg audit`, `eg mem triage`, `eg mem restore`, `eg mem delete --retire`, `--format markdown` export/import, `eg reuse --coverage`, `eg reuse --deep-callee`, `eg mcp --all-tools`, `eg mem reindex --embed`, `eg mem query --legacy`, `EG_JUDGE_MEM_HINT`, and obsolete design/report/script artifacts.
 
 ## [1.3.0] - 2026-11-30
 

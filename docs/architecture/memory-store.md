@@ -46,7 +46,7 @@ FTS5 tables, and one internal state table:
 - `tags`, `refs` — bounded token lists (16 items each) used by retrieval.
 - `content_hash` — FNV-1a 64 over kind, body, tags, refs, and scope, so an
   identical replay is idempotent instead of a new revision.
-- `superseded_by`, `superseded_at` — cross-key and same-key replacement chain (`RETIRED_SENTINEL = -1` marks an explicitly soft-retired revision, recoverable via `eg mem restore` until GC retention expires).
+- `superseded_by`, `superseded_at` — cross-key and same-key replacement chain (a non-null value marks a superseded revision until GC retention expires).
 - `memories_fts_v2` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens, so Vietnamese tones fold and `đ` maps to `d`.
 - `memory_meta` — `fts_epoch` (tokenizer contract) and `fts_v2_complete` (reconcile marker).
 
@@ -114,9 +114,7 @@ areas.
   matches; `anchored_at` is untouched on this path.
 - **Touch** — `eg mem touch <key>` refreshes `anchored_at` (the last
   verification date) after the reader re-audits the anchor, without a revision.
-  Dead keys (superseded or expired) are unreachable by every touch path:
-  `mem touch`, `mem write --touch`, and the dashboard `/api/memory/touch`
-  (which refuses with 404/409 instead of re-anchoring a dead revision);
+  Dead keys (superseded or expired) are unreachable by `mem touch` and `mem write --touch`;
   re-writing a dead key appends a revision instead of
   reporting a duplicate.
 - **Supersede** — `--supersedes <key>` marks the older key's current row and
@@ -124,12 +122,10 @@ areas.
 - **GC** — `eg mem gc` purges expired session notes and superseded revisions
   older than the 30-day retention window, including `memories_fts_v2` rows.
 - **Query & Budget** — `eg mem query --max-bytes <N>` (clamped `128..=32768`) truncates rendered notes at note boundaries with `[budget capped: N of M notes]`. Ambient `memory:` blocks in `eg context` and `eg impact` are capped at 512 bytes.
-- **Triage & Retire/Restore** — `eg mem triage` classifies `[stale-ref]` notes with optional git rename hints; `eg mem delete <key> --retire` soft-retires a key (`RETIRED_SENTINEL = -1`), recoverable via `eg mem restore <key>` until GC retention expires.
 - **Reindex** — `eg mem reindex` rebuilds `memories_fts_v2` from primary note rows. Notes are primary data and are never touched.
-- **Export** — `eg mem export` writes JSONL (default) or fenced Markdown
-  (`--format markdown`) for the current notes. Both formats read the same
+- **Export** — `eg mem export` writes JSONL for the current notes using the
   expiry-filtered current-row query.
-- **Import** — `eg mem import <path>` restores either format (or stdin, `-`) in
+- **Import** — `eg mem import <path>` restores a JSONL export (or stdin, `-`) in
   one transaction. Imported rows carry `source=import`. A key whose local
   content differs is skipped (exits `2` when `imported == 0 && conflicts > 0`; mixed batches exit `0` with a stderr warning) unless `--force` opens a new revision.
 
