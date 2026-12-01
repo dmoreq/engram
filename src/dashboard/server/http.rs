@@ -8,22 +8,15 @@ use std::time::Instant;
 pub(super) struct HttpRequest {
     pub(super) method: String,
     pub(super) path: String,
-    pub(super) body: Vec<u8>,
-    pub(super) content_type: String,
-    pub(super) origin: Option<String>,
     pub(super) host: Option<String>,
 }
 
 const MAX_HEADER_BYTES: usize = 8 * 1024;
 const MAX_HEADERS: usize = 64;
-/// Tool-facing POST bodies (JSON commands) never approach this; anything
-/// larger is either abuse or a client bug, and both are refused.
 const MAX_BODY_BYTES: usize = 4096;
 
 struct ParsedHeaders {
     content_length: usize,
-    content_type: String,
-    origin: Option<String>,
     host: Option<String>,
 }
 
@@ -33,8 +26,6 @@ fn read_headers(
 ) -> std::io::Result<Option<ParsedHeaders>> {
     let mut parsed = ParsedHeaders {
         content_length: 0,
-        content_type: String::new(),
-        origin: None,
         host: None,
     };
     let mut line = String::new();
@@ -66,10 +57,6 @@ fn read_headers(
                 }
                 saw_content_length = true;
                 parsed.content_length = val.parse().unwrap_or(0);
-            } else if name.eq_ignore_ascii_case("content-type") {
-                parsed.content_type = val.to_ascii_lowercase();
-            } else if name.eq_ignore_ascii_case("origin") {
-                parsed.origin = Some(val.to_string());
             } else if name.eq_ignore_ascii_case("host") {
                 if saw_host {
                     return Ok(None);
@@ -99,21 +86,17 @@ pub(super) fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Optio
     let Some(headers) = read_headers(&mut reader, request_line.len())? else {
         return Ok(None);
     };
-    let mut body = Vec::new();
     if headers.content_length > MAX_BODY_BYTES {
         return Ok(None);
     }
     if headers.content_length > 0 {
-        body.resize(headers.content_length, 0);
-        reader.read_exact(&mut body)?;
+        let mut sink = vec![0u8; headers.content_length];
+        reader.read_exact(&mut sink)?;
     }
 
     Ok(Some(HttpRequest {
         method: parts[0].to_string(),
         path: parts[1].to_string(),
-        body,
-        content_type: headers.content_type,
-        origin: headers.origin,
         host: headers.host,
     }))
 }
@@ -154,26 +137,6 @@ fn host_name(host: &str) -> Option<&str> {
     Some(name)
 }
 
-/// Loopback-only request authenticity: a mutating request must be
-/// `application/json`, and a browser-supplied `Origin` must match the Host it
-/// addressed. Non-browser clients (curl) may omit Origin.
-pub(super) fn touch_request_allowed(req: &HttpRequest) -> std::result::Result<(), (u16, String)> {
-    if !req.content_type.starts_with("application/json") {
-        return Err((415, "Content-Type must be application/json".to_string()));
-    }
-    if let Some(origin) = &req.origin {
-        let expected = req
-            .host
-            .as_deref()
-            .map(|h| format!("http://{h}"))
-            .unwrap_or_default();
-        if origin != &expected {
-            return Err((403, "cross-origin mutation rejected".to_string()));
-        }
-    }
-    Ok(())
-}
-
 pub(super) struct RequestLog {
     pub(super) method: String,
     pub(super) path: String,
@@ -204,12 +167,9 @@ pub(super) fn send_response(
 ) -> std::io::Result<()> {
     let status_line = match status {
         200 => "200 OK",
-        400 => "400 Bad Request",
         403 => "403 Forbidden",
         404 => "404 Not Found",
         405 => "405 Method Not Allowed",
-        409 => "409 Conflict",
-        415 => "415 Unsupported Media Type",
         503 => "503 Service Unavailable",
         _ => "500 Internal Server Error",
     };

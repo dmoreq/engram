@@ -421,9 +421,6 @@ fn record_entry_into(agg: &mut RepoAgg, facts: EntryFacts, ts: f64, worktree: bo
 }
 
 #[cfg(test)]
-mod tests;
-
-#[cfg(test)]
 mod stream5_tests {
     use super::*;
 
