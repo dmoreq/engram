@@ -373,21 +373,6 @@ pub(super) fn read_usage_entries_uncached(log_path: &Path) -> Vec<Value> {
     entries
 }
 
-/// One incremental journal tail shared by the SSE stream and both monitor
-/// paths. Tracks file identity (device, inode) so a rotation or an in-place
-/// prune is a `Reset`, never a silent replay: the caller reloads its state
-/// instead of re-counting lines it already served.
-pub struct Tail {
-    pos: u64,
-    identity: Option<(u64, u64)>,
-}
-
-/// One poll result: a complete journal line, or a reset signal.
-pub enum TailEvent<'a> {
-    Line(&'a str),
-    Reset,
-}
-
 fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
     #[cfg(unix)]
     {
@@ -396,86 +381,10 @@ fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
     }
     #[cfg(not(unix))]
     {
-        // volume_serial_number + file_index survive appends; the old
-        // (0, len) identity fired a Reset on EVERY append because the length
-        // changed with each line. Unavailable metadata falls back to a
-        // constant identity: appends stream, never reset.
         use std::os::windows::fs::MetadataExt;
         match (meta.volume_serial_number(), meta.file_index()) {
             (Some(vol), Some(idx)) => (u64::from(vol), u64::from(idx)),
             _ => (0, 0),
-        }
-    }
-}
-
-impl Tail {
-    /// Start at the current end of the journal: only new lines are delivered.
-    pub fn new(path: &Path) -> Self {
-        match std::fs::metadata(path) {
-            Ok(meta) => Self {
-                pos: meta.len(),
-                identity: Some(file_identity(&meta)),
-            },
-            Err(_) => Self {
-                pos: 0,
-                identity: None,
-            },
-        }
-    }
-
-    /// Start at an explicit byte offset (tests and replay-on-demand paths).
-    pub fn starting_at(path: &Path, pos: u64) -> Self {
-        let identity = std::fs::metadata(path).ok().map(|m| file_identity(&m));
-        Self { pos, identity }
-    }
-
-    pub fn position(&self) -> u64 {
-        self.pos
-    }
-
-    /// Deliver every complete new line. A shrink or identity change yields one
-    /// `Reset` and advances to the new end (no replay). A torn trailing line
-    /// stays unread until its newline arrives; a line over the read cap is
-    /// skipped whole, and the offset lands past it.
-    pub fn poll(&mut self, path: &Path, mut on: impl FnMut(TailEvent<'_>)) {
-        let Ok(meta) = std::fs::metadata(path) else {
-            return;
-        };
-        let id = file_identity(&meta);
-        if self.identity != Some(id) || meta.len() < self.pos {
-            on(TailEvent::Reset);
-            self.pos = meta.len();
-            self.identity = Some(id);
-            return;
-        }
-        if meta.len() == self.pos {
-            return;
-        }
-        let Ok(file) = File::open(path) else {
-            return;
-        };
-        let mut reader = BufReader::new(file);
-        if reader.seek(SeekFrom::Start(self.pos)).is_err() {
-            return;
-        }
-        let mut start = self.pos;
-        loop {
-            match read_line_capped(&mut reader) {
-                Ok(CappedLine::Line(line, consumed)) => {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        on(TailEvent::Line(trimmed));
-                    }
-                    start += consumed;
-                    self.pos = start;
-                }
-                Ok(CappedLine::Skipped(consumed)) => {
-                    start += consumed;
-                    self.pos = start;
-                }
-                // A torn tail stays unread: the offset does not move past it.
-                Ok(_) | Err(_) => break,
-            }
         }
     }
 }

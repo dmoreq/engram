@@ -270,24 +270,6 @@ pub fn open_memory_mutation(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Mutation)
 }
 
-pub fn open_memory_mutation_at(db_path: &Path) -> Result<Connection> {
-    reject_symlink(db_path, "memory store")?;
-    if let Some(eg) = db_path.parent() {
-        crate::db::reject_symlink(eg, ".engram directory")?;
-        if eg
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(".engram"))
-        {
-            if let Some(root) = eg.parent() {
-                reject_tracked_eg_dir(root)?;
-            }
-        }
-    }
-    open_memory_conn_path(db_path, false, || {
-        EgError::NoResults(format!("no memory store at {}", db_path.display()))
-    })
-}
-
 #[cfg(test)]
 pub fn open_global_memory_store() -> Result<Connection> {
     open_memory(StoreLocation::Global, StoreMode::Store)
