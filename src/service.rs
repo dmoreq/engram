@@ -165,7 +165,6 @@ mod mem_mut;
 mod mem_ops;
 mod mem_query;
 mod mem_reindex;
-mod mem_triage;
 mod mem_write;
 mod request;
 mod run;
@@ -178,7 +177,6 @@ use mem_mut::*;
 use mem_ops::*;
 use mem_query::*;
 use mem_reindex::*;
-use mem_triage::*;
 use mem_write::*;
 use run::*;
 
@@ -299,26 +297,8 @@ mod tests {
                 global: false,
                 expected_rev: None,
             },
-            CommandRequest::MemRetire {
-                key: "k".into(),
-                global: false,
-                expected_rev: None,
-            },
-            CommandRequest::MemRestore {
-                key: "k".into(),
-                global: false,
-            },
-            CommandRequest::MemTriage {
-                key: None,
-                after_key: None,
-                limit: 10,
-                no_git: false,
-                global: false,
-                json: false,
-            },
             CommandRequest::MemGc { global: false },
             CommandRequest::MemExport {
-                format: None,
                 limit: None,
                 global: false,
                 since: None,
@@ -326,8 +306,7 @@ mod tests {
                 scan: false,
             },
             CommandRequest::MemImport {
-                path: "memory.md".into(),
-                format: None,
+                path: "memory.jsonl".into(),
                 force: false,
                 global: false,
             },
@@ -346,9 +325,6 @@ mod tests {
                         | CommandRequest::Usage { .. }
                         | CommandRequest::Unresolved { .. }
                         | CommandRequest::MemDelete { .. }
-                        | CommandRequest::MemRetire { .. }
-                        | CommandRequest::MemRestore { .. }
-                        | CommandRequest::MemTriage { .. }
                         | CommandRequest::MemGc { .. }
                         | CommandRequest::MemExport { .. }
                         | CommandRequest::MemImport { .. }

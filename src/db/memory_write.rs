@@ -3,6 +3,7 @@
 
 use super::*;
 use revision::Revision;
+use rusqlite::OptionalExtension;
 
 /// Unix seconds (writes stamp created_at/superseded_at).
 pub fn unix_now() -> i64 {
@@ -402,6 +403,90 @@ pub fn memory_touch(conn: &mut Connection, key: &str, now: i64) -> Result<Option
     .map_err(map_memory_err)?;
     tx.commit().map_err(map_memory_err)?;
     Ok(Some(rev_info.rev))
+}
+
+/// Outcome of a revision-guarded (`--expected-rev`) memory mutation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CasOutcome {
+    /// Mutation succeeded on revision `rev`.
+    Ok(i64),
+    /// Key does not exist (or has no active revision when unguarded).
+    NotFound,
+    /// `expected_rev` did not match the current active revision.
+    Conflict {
+        expected_rev: i64,
+        current_rev: Option<i64>,
+    },
+}
+
+/// Hard-delete every revision of `key` (and its FTS rows), optionally guarded
+/// by `expected_rev` on the current active revision.
+pub fn memory_delete_if_rev(
+    conn: &mut Connection,
+    key: &str,
+    expected_rev: Option<i64>,
+    now: i64,
+) -> Result<CasOutcome> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(map_memory_err)?;
+    let latest = tx
+        .query_row(
+            "SELECT rev, superseded_by, expires_at FROM memories
+             WHERE key = ?1 ORDER BY rev DESC LIMIT 1",
+            rusqlite::params![key],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(map_memory_err)?;
+    let Some((latest_rev, superseded_by, expires_at)) = latest else {
+        return Ok(CasOutcome::NotFound);
+    };
+    if let Some(exp) = expected_rev {
+        let is_active = superseded_by.is_none() && (expires_at == 0 || expires_at > now);
+        if !is_active {
+            return Ok(CasOutcome::Conflict {
+                expected_rev: exp,
+                current_rev: None,
+            });
+        }
+        if latest_rev != exp {
+            return Ok(CasOutcome::Conflict {
+                expected_rev: exp,
+                current_rev: Some(latest_rev),
+            });
+        }
+    }
+    let ids: Vec<i64> = {
+        let mut stmt = tx
+            .prepare("SELECT id FROM memories WHERE key = ?1")
+            .map_err(map_memory_err)?;
+        let rows = stmt
+            .query_map(rusqlite::params![key], |r| r.get::<_, i64>(0))
+            .map_err(map_memory_err)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(map_memory_err)?
+    };
+    for id in &ids {
+        tx.execute(
+            "DELETE FROM memories_fts_v2 WHERE rowid = ?1",
+            rusqlite::params![id],
+        )
+        .map_err(map_memory_err)?;
+    }
+    tx.execute(
+        "DELETE FROM memories WHERE key = ?1",
+        rusqlite::params![key],
+    )
+    .map_err(map_memory_err)?;
+    tx.commit().map_err(map_memory_err)?;
+    Ok(CasOutcome::Ok(latest_rev))
 }
 
 mod revision;

@@ -178,10 +178,6 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
                 crate::query::DEFAULT_MAX_PARSE_ERROR_RATE,
             )?,
         }),
-        "usage" => Ok(CommandRequest::Usage {
-            quality: a.b_spec(tool, "quality")?,
-            global: a.b_spec(tool, "global")?,
-        }),
         "callers" | "callees" => {
             let name = a.req("name")?;
             let limit = a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?;
@@ -240,14 +236,6 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
         "search" => Ok(CommandRequest::Search {
             terms: a.req("terms")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
-        }),
-        "unresolved" => Ok(CommandRequest::Unresolved {
-            names: a.b_spec(tool, "names")?,
-            path: a.s_opt_spec(tool, "path")?,
-            limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
-        }),
-        "stats" => Ok(CommandRequest::Stats {
-            path: a.s_opt_spec(tool, "path")?,
         }),
         _ => Err(unknown_tool(tool)),
     }
@@ -338,71 +326,6 @@ fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             key: a.req("key")?,
             global: a.b_spec(tool, "global")?,
             include_superseded: a.b_spec(tool, "include_superseded")?,
-        }),
-        "mem_delete" => {
-            if !a.b_spec(tool, "confirm")? {
-                return Err(EgError::Usage(
-                    "mem_delete: hard-delete requires confirm=true (use mem_retire for reversible retirement)".to_string(),
-                ));
-            }
-            Ok(CommandRequest::MemDelete {
-                key: a.req("key")?,
-                global: a.b_spec(tool, "global")?,
-                expected_rev: read_expected_rev(a, tool)?,
-            })
-        }
-        "mem_retire" => {
-            if !a.b_spec(tool, "confirm")? {
-                return Err(EgError::Usage(
-                    "mem_retire: requires confirm=true".to_string(),
-                ));
-            }
-            Ok(CommandRequest::MemRetire {
-                key: a.req("key")?,
-                global: a.b_spec(tool, "global")?,
-                expected_rev: read_expected_rev(a, tool)?,
-            })
-        }
-        "mem_restore" => Ok(CommandRequest::MemRestore {
-            key: a.req("key")?,
-            global: a.b_spec(tool, "global")?,
-        }),
-        "mem_gc" => Ok(CommandRequest::MemGc {
-            global: a.b_spec(tool, "global")?,
-        }),
-        "mem_export" => {
-            let since = a.s_opt_spec(tool, "since")?;
-            let until = a.s_opt_spec(tool, "until")?;
-            let window = crate::memory::time::parse_time_window(
-                since.as_deref(),
-                until.as_deref(),
-                "mem export",
-            )?;
-            Ok(CommandRequest::MemExport {
-                format: a.s_opt_spec(tool, "format")?,
-                limit: a.n_opt_spec(tool, "limit")?,
-                global: a.b_spec(tool, "global")?,
-                since: window.since,
-                until: window.until,
-                scan: a.b_spec(tool, "scan")?,
-            })
-        }
-        "mem_import" => Ok(CommandRequest::MemImport {
-            path: a.req("path")?,
-            format: a.s_opt_spec(tool, "format")?,
-            force: a.b_spec(tool, "force")?,
-            global: a.b_spec(tool, "global")?,
-        }),
-        "mem_reindex" => Ok(CommandRequest::MemReindex {
-            global: a.b_spec(tool, "global")?,
-        }),
-        "mem_triage" => Ok(CommandRequest::MemTriage {
-            key: a.s_opt_spec(tool, "key")?,
-            after_key: a.s_opt_spec(tool, "after_key")?,
-            limit: a.n_spec(tool, "limit", crate::memory::triage::TRIAGE_DEFAULT_LIMIT)?,
-            no_git: a.b_spec(tool, "no_git")?,
-            global: a.b_spec(tool, "global")?,
-            json: true,
         }),
         _ => Err(unknown_tool(tool)),
     }

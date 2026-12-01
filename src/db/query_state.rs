@@ -318,31 +318,6 @@ pub enum RefFailureKind {
     SymlinkOrEscape,
 }
 
-impl RefFailureKind {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::MissingCodePath => "missing_code_path",
-            Self::MissingDocOrReport => "missing_doc_or_report",
-            Self::EphemeralTmpPath => "ephemeral_tmp_path",
-            Self::ExternalAbsPath => "external_abs_path",
-            Self::MissingSymbol => "missing_symbol",
-            Self::SymlinkOrEscape => "symlink_or_escape",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "missing_code_path" => Some(Self::MissingCodePath),
-            "missing_doc_or_report" => Some(Self::MissingDocOrReport),
-            "ephemeral_tmp_path" => Some(Self::EphemeralTmpPath),
-            "external_abs_path" => Some(Self::ExternalAbsPath),
-            "missing_symbol" => Some(Self::MissingSymbol),
-            "symlink_or_escape" => Some(Self::SymlinkOrEscape),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRef {
     pub status: RefStatus,

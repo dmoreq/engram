@@ -153,10 +153,8 @@ pub(super) fn store_tags(is_global: bool, status: RefStatus, source: &str) -> St
 /// by the single-store and merged listings so the markers cannot drift.
 fn mem_row_tag(row: &crate::db::MemRow, is_global: bool, status: RefStatus) -> String {
     let mut tag = String::new();
-    match row.superseded_by {
-        Some(crate::db::RETIRED_SENTINEL) => tag.push_str(" [retired]"),
-        Some(_) => tag.push_str(" [superseded]"),
-        None => {}
+    if row.superseded_by.is_some() {
+        tag.push_str(" [superseded]");
     }
     tag.push_str(&store_tags(is_global, status, &row.source));
     tag

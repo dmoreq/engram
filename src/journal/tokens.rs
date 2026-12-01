@@ -35,7 +35,6 @@ const QUERY_CALL_TOKENS: usize = 100;
 pub const UNPRICED_TOOLS: &[&str] = &[
     "doctor",
     "usage",
-    "audit",
     "unresolved",
     "stats",
     "mem_write",
@@ -43,13 +42,10 @@ pub const UNPRICED_TOOLS: &[&str] = &[
     "mem_touch",
     "mem_get",
     "mem_delete",
-    "mem_retire",
-    "mem_restore",
     "mem_gc",
     "mem_export",
     "mem_import",
     "mem_reindex",
-    "mem_triage",
 ];
 
 /// Estimated tokens one tool call saves the agent versus reading the same

@@ -120,28 +120,10 @@ pub enum CommandRequest {
         global: bool,
         expected_rev: Option<i64>,
     },
-    MemRetire {
-        key: String,
-        global: bool,
-        expected_rev: Option<i64>,
-    },
-    MemRestore {
-        key: String,
-        global: bool,
-    },
-    MemTriage {
-        key: Option<String>,
-        after_key: Option<String>,
-        limit: usize,
-        no_git: bool,
-        global: bool,
-        json: bool,
-    },
     MemGc {
         global: bool,
     },
     MemExport {
-        format: Option<String>,
         limit: Option<usize>,
         global: bool,
         since: Option<i64>,
@@ -150,7 +132,6 @@ pub enum CommandRequest {
     },
     MemImport {
         path: String,
-        format: Option<String>,
         force: bool,
         global: bool,
     },
