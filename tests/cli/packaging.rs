@@ -75,13 +75,8 @@ fn cargo_toml_include_covers_fixtures_submodules_and_docs() {
 /// (`<KEY>` is a positional argument; no `--key` flag exists), and the
 /// default/compact MCP tool counts in docs/cli-reference.md must equal `TOOL_SPECS`.
 #[test]
-fn health_doc_and_cli_reference_match_cli_and_mcp_contracts() {
+fn cli_reference_matches_mcp_contracts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let health = fs::read_to_string(root.join("docs/health.md")).unwrap();
-    assert!(
-        !health.contains("--key "),
-        "health.md passes a --key flag that `eg mem write` does not define"
-    );
     let cli_ref = fs::read_to_string(root.join("docs/cli-reference.md")).unwrap();
     let default_count = engram::service::TOOL_SPECS.len();
     let compact_count = engram::service::TOOL_SPECS

@@ -312,23 +312,6 @@ eg usage [--global] [--quality]
 - `--global`: Aggregates telemetry across all repositories and worktrees on the machine (`~/.engram/usage.log`), listing live repositories and recent errors for triage. Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — are skipped by the read and purged from the log on the next `eg dashboard` or `eg doctor` run.
 - `--quality`: Appends breakdown of empty results (`empty_ok` vs `empty_error`), capped queries, `Cache-Weighted Equivalent (0.05x-0.10x)` savings, and p50/p95 latency percentiles.
 
-### `eg audit`
-Read-only health and effectiveness report over telemetry, index snapshots, and memory refs. Unlike `eg usage`, it applies the published windows, baselines, and thresholds in [health](health.md), and never prunes or writes.
-
-```bash
-eg audit [--json] [--global] [--days N] [--baseline-days N]
-         [--all-checks] [--reveal-paths] [--fail-on warn|critical]
-```
-
-- `--json`: One JSON document on stdout; diagnostics are fixed codes on stderr.
-- `--global`: Use `~/.engram/usage.log` across live repositories. `--global` conflicts with `--root`; local scope is the default.
-- `--days N` / `--baseline-days N`: Evaluation and preceding baseline windows (defaults 7 and 7; `--days` 1–90, `--baseline-days` 3–90).
-- `--all-checks`: Human output includes passing checks; rejected with `--json`. Journal arguments and absolute repository paths are never printed.
-- `--reveal-paths`: Human output replaces `repo-<hash16>` aliases with paths; rejected with `--json`.
-- `--fail-on`: Exit 1 when health reaches `warn` or `critical`. A normal report exits 0 even when warnings exist; missing telemetry exits 1.
-
-The command is CLI-only, like `doctor`; it is not an MCP tool and does not appear in mandatory agent routing. See [health](health.md) for the check registry, baseline rules, redaction, and daily automation contract.
-
 ### Dashboard Launcher (`eg-dashboard`)
 Convenience launcher for the native dashboard: it resolves the installed `eg`
 binary (falling back to `cargo run` in a source checkout) and executes
@@ -356,17 +339,6 @@ eg dashboard [--port 7890] [--host 127.0.0.1] [--open] [--local]
 Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — disappear from the repository tables, the active-repo count, the Recent Queries feed, and the live SSE stream, and are purged from the log at startup, matching `eg usage --global`.
 
 Calls recorded in a linked git worktree fold into the main repository's row instead of adding a second row: the main root is resolved from the worktree's `.git` pointer file, the repository table shows a per-worktree breakdown behind an expandable row, and Recent Queries feed rows keep the worktree name with a `from <main-repo>` note. In global mode the dashboard also treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts never reach the tables, and dashboard start drops their lines from the global journal.
-
-### Live Query Monitor (`eg monitor`)
-Stream real-time query events directly in your terminal with colored ANSI output, agent attribution tags, and zero dependencies. Defaults to global telemetry across all repositories with an initial backlog of recent events.
-
-```bash
-eg monitor [--repo <NAME>] [--errors-only] [--local]
-```
-
-- `--repo <NAME>`: Restrict streaming query output to a specific repository.
-- `--errors-only`: Filter for critical errors (exit code >= 3).
-- `--local`: Scope streaming exclusively to the current repository (`.engram/usage.log`).
 
 ---
 

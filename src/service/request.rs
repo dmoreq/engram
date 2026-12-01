@@ -76,15 +76,6 @@ pub enum CommandRequest {
         quality: bool,
         global: bool,
     },
-    Audit {
-        json: bool,
-        global: bool,
-        days: u32,
-        baseline_days: u32,
-        all_checks: bool,
-        reveal_paths: bool,
-        fail_on: Option<String>,
-    },
     MemWrite {
         key: String,
         body: String,

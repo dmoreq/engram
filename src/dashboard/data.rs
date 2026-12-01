@@ -7,8 +7,10 @@ mod summary;
 
 pub use memories::{collect_memories, resolve_store, store_ids};
 pub use reuse::collect_reuse_candidates;
+pub(crate) use summary::annotate_worktree_main;
+#[cfg(test)]
+pub(crate) use summary::classify;
 pub use summary::compute_summary;
-pub(crate) use summary::{annotate_worktree_main, classify, ToolClass};
 
 // Journal ingest lives in the child module; the re-exports below keep every
 // existing `data::` path and every child module's `super::` path unchanged.

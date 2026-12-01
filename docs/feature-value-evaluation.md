@@ -48,7 +48,6 @@ Pre-window baseline measured from `~/.engram/usage.log` (`4,252` total calls: `3
 Run these read-only commands before applying the decision rubric:
 
 ```bash
-eg --no-journal audit --global --days 14 --all-checks
 eg --no-journal usage --global --quality
 ```
 

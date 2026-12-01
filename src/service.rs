@@ -255,15 +255,6 @@ mod tests {
                 quality: false,
                 global: false,
             },
-            CommandRequest::Audit {
-                json: false,
-                global: false,
-                days: 7,
-                baseline_days: 7,
-                all_checks: false,
-                reveal_paths: false,
-                fail_on: None,
-            },
             CommandRequest::MemWrite {
                 key: "k".into(),
                 body: "b".into(),
@@ -351,8 +342,7 @@ mod tests {
             .filter(|r| {
                 !matches!(
                     r,
-                    CommandRequest::Audit { .. }
-                        | CommandRequest::Stats { .. }
+                    CommandRequest::Stats { .. }
                         | CommandRequest::Usage { .. }
                         | CommandRequest::Unresolved { .. }
                         | CommandRequest::MemDelete { .. }

@@ -526,9 +526,9 @@ changes bump the minor while 0.x is unstable.
   hard floors plus a baseline, and exposes a versioned JSON document for the
   daily automation. Repositories are printed as aliases; `--reveal-paths` is
   human-only. The command is excluded from journaling and never prunes,
-  rotates, or writes. See [health](docs/health.md).
-- The audit standards and the daily ZCode automation are documented in
-  [health](docs/health.md). The daily note uses a fixed path-free template and
+  rotates, or writes.
+- The audit standards and the daily ZCode automation were documented in
+  `docs/health.md` (removed in v1.3.1). The daily note uses a fixed path-free template and
   is written with journaling disabled.
 
 ### Changed

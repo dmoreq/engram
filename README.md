@@ -153,9 +153,7 @@ The 9 core command surfaces cover complete code navigation, anti-reinvention, an
 - `eg stats [--path <dir>]`: Build-time summary of files, symbols, edges, and index bytes.
 - `eg unresolved [--names]`: Inspect where static resolution could not resolve call sites.
 - `eg usage [--global] [--quality]`: View latency distribution, raw and cache-weighted (`0.05x-0.10x`) token savings, and query success telemetry (local or machine-wide).
-- `eg audit [--global] [--json] [--days N]`: Read-only health report with fixed check thresholds, baseline comparison, and redacted JSON for automation. See [Health](docs/health.md).
-- `eg dashboard [--port 7890] [--open]`: Native live streaming Web SSE dashboard (Telemetry, Anti-Reinvention, Memory).
-- `eg monitor [--repo <NAME>] [--errors-only]`: Real-time terminal ANSI query event stream.
+- `eg dashboard [--port 7890] [--open]`: Native Web dashboard (Telemetry, Anti-Reinvention, Memory).
 - `eg-dashboard`: Convenience launcher for native web dashboard.
 - `eg mcp [--compact]`: Start the Model Context Protocol stdio server (13 core tools by default, or 10 essential tools with `--compact`).
 
@@ -237,7 +235,6 @@ See [Security Policy](SECURITY.md) for full audit parameters.
 - [CLI Reference](docs/cli-reference.md): Full flag specifications, exit codes, and output contracts.
 - [Agent Integration](docs/agent-integration.md): MCP setup and routing rules.
 - [Concepts](docs/concepts.md): Graph data model, confidence tiers, and resolution boundaries.
-- [Health & Audit](docs/health.md): Read-only health check registry, baselines, and redaction contract.
 - [Feature Value Evaluation](docs/feature-value-evaluation.md): Post-release adoption rubric and sunset criteria.
 - [Documentation Index](docs/README.md): Complete repository documentation map.
 
