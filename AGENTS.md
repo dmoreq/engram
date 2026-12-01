@@ -12,7 +12,7 @@ Read the governing specifications before changing schemas, resolution semantics,
   - Zero outbound network access, zero background indexing daemons, zero file watchers, zero Git hooks, and zero host/agent configuration edits in Rust runtime code.
   - Loopback HTTP (`127.0.0.1`) is permitted strictly for the explicit user-invoked `eg dashboard` console via standard library `std::net::TcpListener`.
 - **Zero Python Operational Requirement**:
-  - All user-facing CLI subcommands, MCP stdio server, web dashboard (`eg dashboard`), and terminal streaming monitor (`eg monitor`) must compile into the single native `eg` Rust binary.
+  - All user-facing CLI subcommands, MCP stdio server, and web dashboard (`eg dashboard`) must compile into the single native `eg` Rust binary.
   - Never introduce runtime Python dependencies for operational features. Python is restricted strictly to offline evaluation and invariant checks in `tests/scripts/` and `bench/`.
 - **Strict `.engram/` and `~/.engram/` Write Confinement**:
   - Runtime filesystem writes and deletes are confined to `<repo>/.engram/` (index, local memory, local journal) and `~/.engram/` / `$ENGRAM_GLOBAL_DIR` (global memory, global journal).
@@ -35,8 +35,8 @@ Read the governing specifications before changing schemas, resolution semantics,
 | Extraction & Resolution | [`src/extract.rs`](src/extract.rs), [`src/extract/walk/`](src/extract/walk/), [`src/extract/resolve.rs`](src/extract/resolve.rs) | Language-specific AST extraction (`python`, `ts_js`, `rust`) and static call, import, and inheritance resolution |
 | Storage & Schemas | [`src/build.rs`](src/build.rs), [`src/db.rs`](src/db.rs), [`schema/index.sql`](schema/index.sql), [`schema/indexes.sql`](schema/indexes.sql), [`schema/memory.sql`](schema/memory.sql) | Advisory `flock` (`build.lock`), incremental carry-forward, atomic `.engram/index.db.new` swap, local/global `memory.db` |
 | Query, Reuse & Memory | [`src/query.rs`](src/query.rs), [`src/query/callgraph.rs`](src/query/callgraph.rs), [`src/query/impact.rs`](src/query/impact.rs), [`src/query/analysis.rs`](src/query/analysis.rs), [`src/query/reuse.rs`](src/query/reuse.rs), [`src/query/scope.rs`](src/query/scope.rs), [`src/insights.rs`](src/insights.rs), [`src/memory.rs`](src/memory.rs) | Graph traversal, FTS5 symbol search, D1–D4 anti-reinvention detectors, layered local/global memory retrieval |
-| Diagnostics & Telemetry | [`src/doctor.rs`](src/doctor.rs), [`src/audit.rs`](src/audit.rs), [`src/audit/`](src/audit/), [`src/journal.rs`](src/journal.rs), [`src/repo.rs`](src/repo.rs) | Integrity/staleness checks, `--invalidate`, 18-check health audit, dual-write usage/payload JSONL journals, canonical worktree/repo identity |
-| Native Dashboard & Monitor | [`src/dashboard.rs`](src/dashboard.rs), [`src/dashboard/server.rs`](src/dashboard/server.rs), [`src/dashboard/data.rs`](src/dashboard/data.rs), [`src/dashboard/monitor/`](src/dashboard/monitor/mod.rs), [`src/dashboard/assets/`](src/dashboard/assets/) | Zero-dependency HTTP 1.1 + SSE web server (`eg dashboard`), embedded UI assets, ANSI live stream (`eg monitor`) |
+| Diagnostics & Telemetry | [`src/doctor.rs`](src/doctor.rs), [`src/journal.rs`](src/journal.rs), [`src/repo.rs`](src/repo.rs) | Integrity/staleness checks, `--invalidate`, dual-write usage/payload JSONL journals, canonical worktree/repo identity |
+| Native Dashboard | [`src/dashboard.rs`](src/dashboard.rs), [`src/dashboard/server.rs`](src/dashboard/server.rs), [`src/dashboard/data.rs`](src/dashboard/data.rs), [`src/dashboard/assets/`](src/dashboard/assets/) | Zero-dependency HTTP 1.1 web server (`eg dashboard`) and embedded UI assets |
 | Agent Surfaces & Setup | [`src/mcp.rs`](src/mcp.rs), [`skills/engram-first/SKILL.md`](skills/engram-first/SKILL.md), [`scripts/install.sh`](scripts/install.sh) | Newline-delimited JSON-RPC 2.0 MCP stdio server, 3-pillar agent routing policy, multi-agent installer |
 
 ## 3. Storage, SQL & Output Contracts
@@ -56,7 +56,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 ## 4. Dashboard & UI Hygiene
 
 - **Embedded Offline-First Assets**: Web dashboard assets under [`src/dashboard/assets/`](src/dashboard/assets/) (`index.html`, `style.css`, `core.js`, `memory.js`, `overview.js`, `reuse.js`, `telemetry.js`, SVGs) are compiled into the binary via `include_str!`. Keep them vanilla HTML/CSS/JS with zero external CDNs, zero external web fonts, and zero frontend build steps.
-- **Visual & Terminal Discipline**: Follow Zen Minimalism (Shibumi Utilitarian light/dark design tokens). Maintain zero emojis and zero Unicode sparkline/bar characters across the web UI, CLI output, and ANSI monitor.
+- **Visual & Terminal Discipline**: Follow Zen Minimalism (Shibumi Utilitarian light/dark design tokens). Maintain zero emojis and zero Unicode sparkline/bar characters across the web UI and CLI output.
 
 ## 5. Cross-Surface Synchronization Gate
 
@@ -65,10 +65,10 @@ When adding, removing, or modifying any subcommand, flag, MCP tool, output forma
 1. **CLI & Service Dispatch**: [`src/cli.rs`](src/cli.rs), [`src/main.rs`](src/main.rs), and [`src/service.rs`](src/service.rs) (write clean `--help` descriptions; never leak internal spec labels like `Amendment N`, `P4`, `P8`, or `CUJ*`).
 2. **MCP**: [`src/mcp.rs`](src/mcp.rs), [`src/service/tools.rs`](src/service/tools.rs) (`TOOL_SPECS`), [`src/service/args.rs`](src/service/args.rs) (`from_tool_args`), and [`tests/mcp/`](tests/mcp/main.rs).
 3. **Agent Skill**: [`skills/engram-first/SKILL.md`](skills/engram-first/SKILL.md) and [`scripts/install.sh`](scripts/install.sh) — enforce the 3-pillar agent workflow:
-   - *Pillar 1 (Graph Navigation)*: `build`, `callers`, `callees`, `path`, `context`, `impact`, `imports`, `symbols`.
+   - *Pillar 1 (Graph Navigation)*: `build`, `callers`, `callees`, `context`, `impact`, `imports`, `symbols`.
    - *Pillar 2 (Anti-Reinvention)*: Pre-write `search` (prioritizing `[callers=N]`) and post-edit `reuse`.
    - *Pillar 3 (Project Memory)*: Pre-task `mem query` and post-fix `mem write`.
-   - Keep human-audit commands (`stats`, `unresolved`, `usage`, `audit`, `doctor`) out of mandatory agent routing.
+   - Keep human-audit commands (`stats`, `unresolved`, `usage`, `doctor`) out of mandatory agent routing.
 4. **Public Docs**: [`README.md`](README.md), [`docs/getting-started.md`](docs/getting-started.md), [`docs/usage.md`](docs/usage.md), [`docs/cli-reference.md`](docs/cli-reference.md), [`docs/agent-integration.md`](docs/agent-integration.md), and [`CHANGELOG.md`](CHANGELOG.md).
 5. **Packaging**: [`Cargo.toml`](Cargo.toml) (`include` list), [`tests/scripts/allowlist.txt`](tests/scripts/allowlist.txt), [`scripts/install.sh`](scripts/install.sh), and [`.github/workflows/`](.github/workflows/).
 

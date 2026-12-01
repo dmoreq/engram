@@ -116,7 +116,7 @@ By default, `eg mcp` exposes 13 high-ROI tools focused on navigation, anti-reinv
 | `mem_touch` | `key`, `global?`, `expected_rev?` | Refresh `anchored_at` (last verified) without revision churn |
 | `mem_get` | `key`, `global?`, `include_superseded?` | Show current note (or latest superseded/retired revision with `include_superseded=true`) for one exact key plus revision count |
 
-*Note*: `doctor`, `audit`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem restore`, `mem triage`, `mem gc`, `mem export`, `mem import`, `mem reindex`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+*Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem restore`, `mem triage`, `mem gc`, `mem export`, `mem import`, `mem reindex`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
 ---
 

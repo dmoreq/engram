@@ -25,34 +25,6 @@ pub(super) fn run(
         }
         CommandRequest::Doctor { invalidate } => run_doctor(root_arg, *invalidate),
         CommandRequest::Usage { quality, global } => run_usage(root_arg, *quality, *global),
-        CommandRequest::Audit {
-            json,
-            global,
-            days,
-            baseline_days,
-            all_checks,
-            reveal_paths,
-            fail_on,
-        } => {
-            let out = crate::audit::execute(
-                &crate::audit::AuditRequest {
-                    json: *json,
-                    global: *global,
-                    days: *days,
-                    baseline_days: *baseline_days,
-                    all_checks: *all_checks,
-                    reveal_paths: *reveal_paths,
-                    fail_on: fail_on.clone(),
-                },
-                root_arg,
-            )?;
-            Ok(ArmOut {
-                stdout: out.stdout,
-                stderr: String::new(),
-                shown: None,
-                exit_code: Some(out.exit_code),
-            })
-        }
         CommandRequest::MemWrite { .. } => run_mem_write(req, root_arg, surface),
         CommandRequest::MemTouch { .. } => run_mem_touch(req, root_arg),
         CommandRequest::MemQuery { .. } => run_mem_query(req, root_arg, surface),

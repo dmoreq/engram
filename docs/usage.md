@@ -219,7 +219,6 @@ Reach for these commands when primary navigation does not answer the question:
 | Unresolved edges | `eg unresolved [--names] [--path <dir>]` — per-file counts or `[internal]` / external call sites |
 | Repository totals | `eg stats [--path <dir>]` — build-time summary of files, symbols, edges, and parse errors |
 | Telemetry & quality | `eg usage [--global] [--quality]` — query counts, latency percentiles, `Cache-Weighted Equivalent` token savings, and reuse stats |
-| Health & effectiveness | `eg audit [--global] [--json]` — read-only check registry over telemetry, index, and memory refs |
 | Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global] [--expected-rev <N>]`, `eg mem delete <key> --retire [--global] [--expected-rev <N>]`, `eg mem restore <key> [--global]`, `eg mem delete <key> [--global] [--expected-rev <N>]` |
 | Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded/retired revisions), `eg mem reindex [--global]`, `eg mem triage [--global]`, `eg mem export [--format jsonl\|markdown] [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--format jsonl\|markdown] [--force] [--global]` |
 
@@ -258,10 +257,6 @@ eg usage --quality
 # View machine-wide telemetry across all repositories and worktrees
 eg usage --global
 
-# Read-only health and effectiveness report (local or machine-wide)
-eg audit
-eg audit --global --json
-
 # Render and open interactive multi-repo HTML dashboard
 eg-dashboard --open
 
@@ -272,8 +267,6 @@ eg --no-journal callers run_build
 export ENGRAM_NO_JOURNAL=1
 ```
 
-Memory stores gain an additive `anchored_at` column and optional embedding BLOB (memory schema v3); `eg mem touch` refreshes that anchor and preserves the note's creation date. Telemetry logs are strictly local and automatically rotate at 5 MiB. Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global`, `eg monitor`, and the dashboard, totals included. There is no unattributed bucket.
+Memory stores gain an additive `anchored_at` column and optional embedding BLOB (memory schema v3); `eg mem touch` refreshes that anchor and preserves the note's creation date. Telemetry logs are strictly local and automatically rotate at 5 MiB. Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global` and the dashboard, totals included. There is no unattributed bucket.
 
-The dashboard and `eg monitor` report one row per repository: calls recorded in a linked git worktree fold into the main repository's row (resolved from the worktree's `.git` pointer file), folded into the main repository's row with a "N worktrees" badge, and `from <main-repo>` provenance in the Recent Queries feed. The global dashboard additionally treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts: they never reach the repository tables, and `eg dashboard` start drops their lines from the global journal.
-
-`eg audit` applies fixed windows, baselines, and thresholds to the retained journal, index, and memory refs. It is read-only: it never prunes, rotates, or writes, and it is excluded from its own telemetry. A run reports health (`status`) separately from coverage (`data_status`), so missing data is never presented as health. See [health](health.md) for the check registry, exit codes, redaction rules, and the daily automation contract.
+The dashboard reports one row per repository: calls recorded in a linked git worktree fold into the main repository's row (resolved from the worktree's `.git` pointer file), folded into the main repository's row with a "N worktrees" badge, and `from <main-repo>` provenance in the Recent Queries feed. The global dashboard additionally treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts: they never reach the repository tables, and `eg dashboard` start drops their lines from the global journal.

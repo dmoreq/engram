@@ -18,7 +18,6 @@ pub(crate) enum GenerationStatus {
 }
 
 pub(crate) struct GenerationRead {
-    pub(crate) name: &'static str,
     pub(crate) status: GenerationStatus,
     pub(crate) text: String,
     pub(crate) bytes: u64,
@@ -29,9 +28,8 @@ pub(crate) struct UsageLog {
     pub(crate) generations: Vec<GenerationRead>,
 }
 
-fn read_one_generation(name: &'static str, path: &Path) -> GenerationRead {
+fn read_one_generation(path: &Path) -> GenerationRead {
     let mut gen = GenerationRead {
-        name,
         status: GenerationStatus::Absent,
         text: String::new(),
         bytes: 0,
@@ -72,12 +70,12 @@ fn read_one_generation(name: &'static str, path: &Path) -> GenerationRead {
 
 /// Read `.1` then the current generation separately.
 pub(crate) fn read_usage_log(base: &Path) -> UsageLog {
-    let generations = [("usage.log.1", ".1"), ("usage.log", "")]
+    let generations = [".1", ""]
         .into_iter()
-        .map(|(name, suffix)| {
+        .map(|suffix| {
             let mut path = base.to_path_buf().into_os_string();
             path.push(suffix);
-            read_one_generation(name, &PathBuf::from(path))
+            read_one_generation(&PathBuf::from(path))
         })
         .collect();
     UsageLog { generations }

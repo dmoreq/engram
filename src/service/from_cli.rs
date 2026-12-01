@@ -52,27 +52,8 @@ impl CommandRequest {
             },
             crate::cli::Cmd::Doctor { invalidate } => CommandRequest::Doctor { invalidate },
             crate::cli::Cmd::Usage { quality, global } => CommandRequest::Usage { quality, global },
-            crate::cli::Cmd::Audit {
-                json,
-                global,
-                days,
-                baseline_days,
-                all_checks,
-                reveal_paths,
-                fail_on,
-            } => CommandRequest::Audit {
-                json,
-                global,
-                days,
-                baseline_days,
-                all_checks,
-                reveal_paths,
-                fail_on,
-            },
             cmd @ crate::cli::Cmd::Mem { .. } => Self::from_cli_memory(cmd)?,
-            crate::cli::Cmd::Mcp { .. }
-            | crate::cli::Cmd::Dashboard { .. }
-            | crate::cli::Cmd::Monitor { .. } => {
+            crate::cli::Cmd::Mcp { .. } | crate::cli::Cmd::Dashboard { .. } => {
                 unreachable!("standalone mode, handled before dispatch")
             }
             other => Self::from_cli_query(other)?,
@@ -171,7 +152,6 @@ impl CommandRequest {
             CommandRequest::Stats { .. } => "stats",
             CommandRequest::Doctor { .. } => "doctor",
             CommandRequest::Usage { .. } => "usage",
-            CommandRequest::Audit { .. } => "audit",
             CommandRequest::MemWrite { .. } => "mem_write",
             CommandRequest::MemTouch { .. } => "mem_touch",
             CommandRequest::MemQuery { .. } => "mem_query",
@@ -203,16 +183,6 @@ impl CommandRequest {
             }
             CommandRequest::Usage { quality, global } => vec![
                 ("quality", quality.to_string()),
-                ("global", global.to_string()),
-            ],
-            CommandRequest::Audit {
-                days,
-                baseline_days,
-                global,
-                ..
-            } => vec![
-                ("days", days.to_string()),
-                ("baseline_days", baseline_days.to_string()),
                 ("global", global.to_string()),
             ],
             CommandRequest::Callers { name, limit, depth }
