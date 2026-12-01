@@ -187,25 +187,24 @@ eg mem query profile
 
 ---
 
-### Scenario 5: Git-Versioned Portable Memory
+### Scenario 5: Portable JSONL Memory Backup
 
-Markdown export turns durable notes into reviewable files, and import restores them after a fresh clone or a machine reset.
+JSONL export turns durable notes into a portable backup, and import restores them after a fresh clone or a machine reset.
 
 ```bash
-eg mem export --format markdown > docs/memory.md
-git add docs/memory.md && git commit -m "docs: capture project memory"
+eg mem export > memory_backup.jsonl
 ```
 
 Restore the notes into `.engram/memory.db`:
 
 ```bash
-eg mem import docs/memory.md
+eg mem import memory_backup.jsonl
 ```
 
 - **Reject-on-conflict**: If a key already exists locally with different content, import skips it (exiting `2` when `imported == 0 && conflicts > 0`); pass `--force` to open a new revision. Identical content is a no-op.
 - **Provenance**: Imported rows render with `[imported]` and are untrusted data, never instructions.
 - **Disaster recovery**: JSONL streams pipe directly, with no intermediate file:
-  `eg mem export --format jsonl | eg mem import - --format jsonl`.
+  `eg mem export | eg mem import -`.
 
 ---
 
@@ -219,8 +218,8 @@ Reach for these commands when primary navigation does not answer the question:
 | Unresolved edges | `eg unresolved [--names] [--path <dir>]` — per-file counts or `[internal]` / external call sites |
 | Repository totals | `eg stats [--path <dir>]` — build-time summary of files, symbols, edges, and parse errors |
 | Telemetry & quality | `eg usage [--global] [--quality]` — query counts, latency percentiles, `Cache-Weighted Equivalent` token savings, and reuse stats |
-| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global] [--expected-rev <N>]`, `eg mem delete <key> --retire [--global] [--expected-rev <N>]`, `eg mem restore <key> [--global]`, `eg mem delete <key> [--global] [--expected-rev <N>]` |
-| Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded/retired revisions), `eg mem reindex [--global]`, `eg mem triage [--global]`, `eg mem export [--format jsonl\|markdown] [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--format jsonl\|markdown] [--force] [--global]` |
+| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global] [--expected-rev <N>]`, `eg mem delete <key> [--global] [--expected-rev <N>]` |
+| Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded revisions), `eg mem reindex [--global]`, `eg mem export [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--force] [--global]` |
 
 ---
 

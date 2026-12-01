@@ -55,7 +55,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 
 ## 4. Dashboard & UI Hygiene
 
-- **Embedded Offline-First Assets**: Web dashboard assets under [`src/dashboard/assets/`](src/dashboard/assets/) (`index.html`, `style.css`, `core.js`, `memory.js`, `overview.js`, `reuse.js`, `telemetry.js`, SVGs) are compiled into the binary via `include_str!`. Keep them vanilla HTML/CSS/JS with zero external CDNs, zero external web fonts, and zero frontend build steps.
+- **Embedded Offline-First Assets**: Web dashboard assets under [`src/dashboard/assets/`](src/dashboard/assets/) (`index.html`, `style.css`, `app.js`) are compiled into the binary via `include_str!`. Keep them vanilla HTML/CSS/JS with zero external CDNs, zero external web fonts, and zero frontend build steps.
 - **Visual & Terminal Discipline**: Follow Zen Minimalism (Shibumi Utilitarian light/dark design tokens). Maintain zero emojis and zero Unicode sparkline/bar characters across the web UI and CLI output.
 
 ## 5. Cross-Surface Synchronization Gate

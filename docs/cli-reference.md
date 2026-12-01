@@ -265,11 +265,9 @@ Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. B
 |---|---|---|
 | `touch` | `eg mem touch <KEY> [--global] [--expected-rev <N>]` | Refresh `anchored_at` (last verified) on the active revision without creating a new revision. |
 | `get` | `eg mem get <KEY> [--global] [--include-superseded]` | Fetch current revision (or latest superseded/retired revision with `--include-superseded`) and total revision count for an exact key. |
-| `delete` | `eg mem delete <KEY> [--global] [--retire] [--expected-rev <N>]` | Hard-delete all revisions and FTS rows for a key, or soft-retire the active revision with `--retire`. |
-| `restore` | `eg mem restore <KEY> [--global]` | Restore a soft-retired note back into the active search index. |
-| `triage` | `eg mem triage [--key <KEY>] [--after-key <KEY>] [--limit <N>] [--no-git] [--global] [--json]` | Classify broken and modified memory anchors with bounded git and code-index evidence. |
-| `export` | `eg mem export [--format jsonl\|markdown] [--limit <N>] [--global] [--since <TIME>] [--until <TIME>] [--scan]` | Export active notes as JSONL (default) or fenced Markdown to stdout. `--scan` reports suspected secrets on stderr without changing stdout or the exit code. |
-| `import` | `eg mem import <PATH> [--format jsonl\|markdown] [--force] [--global]` | Restore a JSONL/Markdown export (use `-` for stdin). Conflicting keys are skipped unless `--force` overwrites; imported rows carry `[imported]`. MCP import targets the project store unless `global: true`. |
+| `delete` | `eg mem delete <KEY> [--global] [--expected-rev <N>]` | Hard-delete all revisions and FTS rows for a key. |
+| `export` | `eg mem export [--limit <N>] [--global] [--since <TIME>] [--until <TIME>] [--scan]` | Export active notes as JSONL to stdout. `--scan` reports suspected secrets on stderr without changing stdout or the exit code. |
+| `import` | `eg mem import <PATH> [--force] [--global]` | Restore a JSONL export (use `-` for stdin). Conflicting keys are skipped unless `--force` overwrites; imported rows carry `[imported]`. MCP import targets the project store unless `global: true`. |
 | `gc` | `eg mem gc [--global]` | Purge expired session notes and superseded revisions older than 30 days. |
 | `reindex` | `eg mem reindex [--global]` | Rebuild the derived Unicode FTS index (`memories_fts_v2`); notes are primary data and are untouched. |
 
