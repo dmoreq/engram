@@ -311,7 +311,6 @@ pub fn publish_new_index(root: &Path) -> Result<()> {
 /// the caller rebuilds in full. The hard provenance checks still abort, but
 /// they ran before the lock was acquired too. `lock` proves the caller holds
 /// the build lock: the clone is mutated under the same serialization.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_delta_clone(
     root: &Path,
     lock: &BuildLock,
@@ -422,13 +421,7 @@ pub(crate) mod test_support {
 
     /// A git command for fixtures with every `GIT_*` variable stripped.
     pub(crate) fn stripped_git() -> std::process::Command {
-        let mut command = std::process::Command::new("git");
-        for key in std::env::vars().map(|(k, _)| k).collect::<Vec<_>>() {
-            if key.starts_with("GIT_") {
-                command.env_remove(key);
-            }
-        }
-        command
+        crate::db::meta::clean_git_command(None, &[])
     }
 
     pub(crate) fn make_dir_all(path: impl AsRef<Path>) -> std::io::Result<()> {
@@ -458,7 +451,6 @@ mod memory_fts;
 #[cfg(test)]
 mod memory_gc_tests;
 mod memory_query;
-mod memory_retire;
 mod memory_store;
 #[cfg(test)]
 mod memory_tests;
@@ -466,6 +458,7 @@ mod memory_tests;
 mod memory_v2_tests;
 mod memory_write;
 mod meta;
+pub(crate) use meta::{clean_git_command, git_cmd};
 mod open;
 mod paths;
 mod query_state;
@@ -484,7 +477,6 @@ pub(crate) use delta::{apply_delta, DeltaOutcome, DeltaPayload};
 pub(crate) use inserts::*;
 pub(crate) use memory_fts::*;
 pub(crate) use memory_query::*;
-pub(crate) use memory_retire::*;
 pub(crate) use memory_store::map_memory_err;
 pub(crate) use memory_store::*;
 pub(crate) use memory_write::*;

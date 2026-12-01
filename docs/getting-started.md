@@ -59,14 +59,7 @@ Verify index health and coverage:
 eg doctor
 ```
 
-`eg doctor` checks database integrity, parser health, and changed file ratios. For a read-only health report that also covers telemetry and memory refs, run:
-
-```bash
-eg audit
-eg audit --json
-```
-
-`eg audit` separates health from data coverage and applies the standards in [health](health.md).
+`eg doctor` checks database integrity, parser health, and changed file ratios.
 
 ---
 
@@ -198,12 +191,7 @@ eg doctor --invalidate
 eg mem export > memory_backup.jsonl
 ```
 
-Restore a backup with `eg mem import memory_backup.jsonl`. For a Git-versionable, reviewable form, export fenced Markdown instead:
-
-```bash
-eg mem export --format markdown > docs/memory.md
-eg mem import docs/memory.md
-```
+Restore a backup with `eg mem import memory_backup.jsonl` (or pipe `eg mem export | eg mem import -`).
 
 ---
 

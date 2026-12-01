@@ -88,20 +88,6 @@ pub(crate) fn mem_row_sql(conn: &Connection) -> &'static str {
     }
 }
 
-/// True when the store has at least one current note with a non-NULL embedding.
-pub fn memory_has_embeddings(conn: &Connection) -> bool {
-    if !column_present(conn, "memories", "embedding").unwrap_or(false) {
-        return false;
-    }
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM memories WHERE superseded_by IS NULL AND embedding IS NOT NULL LIMIT 1)",
-        [],
-        |r| r.get::<_, i64>(0),
-    )
-    .unwrap_or(0)
-        != 0
-}
-
 pub fn memory_current_rows(
     conn: &Connection,
     filter: &MemFilter,
@@ -158,25 +144,19 @@ pub fn memory_fts_candidates(
     match_query: &str,
     window: &crate::memory::TimeWindow,
     now: i64,
-    v2: bool,
     cap: usize,
 ) -> Result<Vec<(i64, f64)>> {
     if match_query.is_empty() {
         return Ok(Vec::new());
     }
-    let table = if v2 {
-        "memories_fts_v2"
-    } else {
-        "memories_fts"
-    };
     let win_exp = window_expiry_clause("m", 2, 3, 4);
     let sql = format!(
-        "SELECT {table}.rowid, bm25({table}) FROM {table}
-         JOIN memories m ON m.id = {table}.rowid
-         WHERE {table} MATCH ?1
+        "SELECT memories_fts_v2.rowid, bm25(memories_fts_v2) FROM memories_fts_v2
+         JOIN memories m ON m.id = memories_fts_v2.rowid
+         WHERE memories_fts_v2 MATCH ?1
            AND m.superseded_by IS NULL
            AND {win_exp}
-         ORDER BY rank, {table}.rowid LIMIT ?5"
+         ORDER BY rank, memories_fts_v2.rowid LIMIT ?5"
     );
     let mut stmt = conn.prepare(&sql).map_err(map_memory_err)?;
     let rows = stmt
@@ -193,48 +173,6 @@ pub fn memory_fts_candidates(
         .map_err(map_memory_err)?;
     rows.collect::<std::result::Result<Vec<_>, _>>()
         .map_err(map_memory_err)
-}
-
-/// Rows by id (candidate fetch; at most CANDIDATE_CAP ids).
-/// One `(id, body)` pair per unembedded current note, for the reindex `--embed` backfill.
-pub fn memory_current_note_bodies(conn: &Connection) -> Result<Vec<(i64, String)>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, body FROM memories
-         WHERE superseded_by IS NULL AND (expires_at = 0 OR expires_at > ?1)
-           AND embedding IS NULL
-         ORDER BY id",
-    )?;
-    let now = crate::db::unix_now();
-    let rows = stmt.query_map(rusqlite::params![now], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-    })?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(crate::db::map_memory_err)
-}
-
-/// Embedding blobs for the given row ids, decoded to vectors. Absent or NULL
-/// embeddings simply have no entry.
-pub fn memory_embeddings(
-    conn: &Connection,
-    ids: &[i64],
-) -> Result<std::collections::HashMap<i64, Vec<f32>>> {
-    let mut out = std::collections::HashMap::new();
-    if ids.is_empty() || !column_present(conn, "memories", "embedding").unwrap_or(false) {
-        return Ok(out);
-    }
-    let placeholders = sql_placeholders(ids.len());
-    let mut stmt = conn.prepare(&format!(
-        "SELECT id, embedding FROM memories WHERE id IN ({placeholders}) AND embedding IS NOT NULL"
-    ))?;
-    let mut map_rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?))
-    })?;
-    while let Some((id, blob)) = map_rows.next().transpose().map_err(map_memory_err)? {
-        if let Some(vector) = crate::memory::embed::embedding_from_blob(&blob) {
-            out.insert(id, vector);
-        }
-    }
-    Ok(out)
 }
 
 pub fn memory_rows_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<MemRow>> {
@@ -406,12 +344,10 @@ pub fn memory_gc(conn: &mut Connection, now: i64) -> Result<(i64, i64, i64)> {
     };
     delete_memory_ids(&tx, &expired_ids)?;
     let retention_horizon = now - crate::memory::RETENTION_DAYS * 86_400;
-    for table in ["memories_fts", "memories_fts_v2"] {
-        tx.execute(
-            &format!("DELETE FROM {table} WHERE rowid IN (SELECT id FROM memories WHERE superseded_by IS NOT NULL AND superseded_at > 0 AND superseded_at <= ?1)"),
-            rusqlite::params![retention_horizon],
-        ).map_err(map_memory_err)?;
-    }
+    tx.execute(
+        "DELETE FROM memories_fts_v2 WHERE rowid IN (SELECT id FROM memories WHERE superseded_by IS NOT NULL AND superseded_at > 0 AND superseded_at <= ?1)",
+        rusqlite::params![retention_horizon],
+    ).map_err(map_memory_err)?;
     let superseded = tx
         .execute("DELETE FROM memories WHERE superseded_by IS NOT NULL AND superseded_at > 0 AND superseded_at <= ?1", rusqlite::params![retention_horizon])
         .map_err(map_memory_err)? as i64;
@@ -425,11 +361,6 @@ fn delete_memory_ids(tx: &rusqlite::Transaction<'_>, ids: &[i64]) -> Result<()> 
     for_each_chunk(tx, ids, |conn, placeholders, chunk| {
         conn.execute(
             &format!("DELETE FROM memories WHERE id IN ({placeholders})"),
-            rusqlite::params_from_iter(chunk.iter()),
-        )
-        .map_err(map_memory_err)?;
-        conn.execute(
-            &format!("DELETE FROM memories_fts WHERE rowid IN ({placeholders})"),
             rusqlite::params_from_iter(chunk.iter()),
         )
         .map_err(map_memory_err)?;

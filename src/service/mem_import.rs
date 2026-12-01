@@ -1,6 +1,6 @@
-//! Markdown/JSONL import: stream parsing, format autodetection, and the
-//! transactional batch write. The parser is pure text handling; the store is
-//! opened only after every note validates, so a rejected import writes nothing.
+//! JSONL import: stream parsing and transactional batch write. The parser is
+//! pure text handling; the store is opened only after every note validates, so
+//! a rejected import writes nothing.
 
 use super::*;
 use std::io::Read;
@@ -17,7 +17,6 @@ pub(super) fn run_mem_import(
 ) -> Result<ArmOut> {
     let CommandRequest::MemImport {
         path,
-        format,
         force,
         global,
     } = req
@@ -25,11 +24,7 @@ pub(super) fn run_mem_import(
         unreachable!("run_mem_import called with a non-import request")
     };
     let text = read_input(path, root_arg, surface)?;
-    let format = detect_format(format.as_deref(), path, &text)?;
-    let parsed = match format {
-        ImportFormat::Markdown => parse_markdown(&text)?,
-        ImportFormat::Jsonl => parse_jsonl(&text)?,
-    };
+    let parsed = parse_jsonl(&text)?;
     if parsed.len() > crate::memory::MAX_IMPORT_NOTES {
         return Err(EgError::Usage(format!(
             "mem import: {} notes exceeds the {}-note cap",
@@ -80,8 +75,6 @@ pub(super) fn run_mem_import(
             source: "import",
             expires_at: note.expires_at,
             created_at: note.created_at,
-            // Imports land unembedded; `eg mem reindex --embed` backfills.
-            embedding: None,
             supersedes: None,
             touch: false,
             expected_rev: None,
@@ -119,49 +112,6 @@ pub(super) fn run_mem_import(
         ),
         stderr,
     ))
-}
-
-/// Import wire format. `--format` wins; otherwise `.jsonl`/`.md` extension or
-/// the first non-empty line decides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ImportFormat {
-    Jsonl,
-    Markdown,
-}
-
-fn detect_format(raw: Option<&str>, path: &str, text: &str) -> Result<ImportFormat> {
-    if let Some(raw) = raw {
-        return match raw {
-            "jsonl" => Ok(ImportFormat::Jsonl),
-            "markdown" => Ok(ImportFormat::Markdown),
-            other => Err(EgError::Usage(format!(
-                "mem import: --format must be 'jsonl' or 'markdown' (got '{other}')"
-            ))),
-        };
-    }
-    if path != "-" {
-        let lower = path.to_ascii_lowercase();
-        if lower.ends_with(".jsonl") {
-            return Ok(ImportFormat::Jsonl);
-        }
-        if lower.ends_with(".md") || lower.ends_with(".markdown") {
-            return Ok(ImportFormat::Markdown);
-        }
-    }
-    let first = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("");
-    if first.starts_with("@@ engram-note") {
-        Ok(ImportFormat::Markdown)
-    } else if first.starts_with('{') {
-        Ok(ImportFormat::Jsonl)
-    } else {
-        Err(EgError::Usage(
-            "mem import: cannot detect format; pass --format jsonl|markdown".to_string(),
-        ))
-    }
 }
 
 /// Resolve the import path: CLI paths are used as the shell passed them; MCP
@@ -260,61 +210,6 @@ fn read_input(path: &str, root_arg: Option<&Path>, surface: Surface) -> Result<S
         )));
     }
     std::fs::read_to_string(&resolved).map_err(|e| EgError::Internal(format!("io error: {e}")))
-}
-
-/// Fenced Markdown parser: `@@ engram-note <slug> @@`, one JSON front-matter
-/// line, the body, then `@@ end engram-note <slug> @@`. CRLF is normalized.
-fn parse_markdown(text: &str) -> Result<Vec<ParsedNote>> {
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    let lines: Vec<&str> = normalized.split('\n').collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i].trim();
-        if line.is_empty() {
-            i += 1;
-            continue;
-        }
-        let Some(slug) = line
-            .strip_prefix("@@ engram-note ")
-            .and_then(|s| s.strip_suffix(" @@"))
-        else {
-            return Err(EgError::Usage(format!(
-                "mem import: expected '@@ engram-note <slug> @@', got '{line}'"
-            )));
-        };
-        let slug = slug.trim();
-        i += 1;
-        let Some(matter) = lines.get(i) else {
-            return Err(EgError::Usage(format!(
-                "mem import: missing front-matter after '{slug}'"
-            )));
-        };
-        let value: serde_json::Value = serde_json::from_str(matter.trim())
-            .map_err(|e| EgError::Usage(format!("mem import: invalid front-matter JSON: {e}")))?;
-        let frontmatter = crate::memory::NoteFrontmatter::from_json(&value)?;
-        i += 1;
-        let closer = format!("@@ end engram-note {slug} @@");
-        let mut body_lines = Vec::new();
-        loop {
-            let Some(&body_line) = lines.get(i) else {
-                return Err(EgError::Usage(format!(
-                    "mem import: missing closer '@@ end engram-note {slug} @@'"
-                )));
-            };
-            if body_line.trim() == closer {
-                i += 1;
-                break;
-            }
-            body_lines.push(body_line);
-            i += 1;
-        }
-        out.push((frontmatter, body_lines.join("\n")));
-    }
-    if out.is_empty() {
-        return Err(EgError::Usage("mem import: no notes found".to_string()));
-    }
-    Ok(out)
 }
 
 /// JSONL parser: one exported note object per line. The shipped export omits

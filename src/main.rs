@@ -11,12 +11,6 @@ use error::EgError;
 fn main() {
     quiet_pipe_hook();
     let cli = cli::Cli::parse();
-    // `--global` reads one machine-wide journal; an explicit --root would be
-    // silently ignored, so reject the combination at the CLI boundary.
-    if matches!(&cli.cmd, cli::Cmd::Audit { global: true, .. }) && cli.root.is_some() {
-        eprintln!("eg: usage: audit --global does not accept --root");
-        std::process::exit(2);
-    }
     let root_arg = cli.root.clone();
     let no_journal = cli.no_journal;
     // The MCP server is a protocol loop, not a one-shot command; it journals
@@ -26,10 +20,8 @@ fn main() {
             cli.cmd,
             cli::Cmd::Doctor { .. }
                 | cli::Cmd::Usage { .. }
-                | cli::Cmd::Audit { .. }
                 | cli::Cmd::Mcp { .. }
                 | cli::Cmd::Dashboard { .. }
-                | cli::Cmd::Monitor { .. }
         );
     let started = std::time::Instant::now();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -97,8 +89,8 @@ fn exit_code_of(
 /// panic boundary) so a closed downstream pipe exits 0, not 6 (R6 finding).
 fn run(cli: cli::Cli, no_journal: bool, journaled: bool) -> Result<i32, EgError> {
     let (root, cmd) = (cli.root, cli.cmd);
-    if let cli::Cmd::Mcp { all_tools, compact } = cmd {
-        mcp::serve(root.as_deref(), no_journal, all_tools, compact)?;
+    if let cli::Cmd::Mcp { compact } = cmd {
+        mcp::serve(root.as_deref(), no_journal, compact)?;
         return Ok(0);
     }
     if let cli::Cmd::Dashboard {
@@ -110,15 +102,6 @@ fn run(cli: cli::Cli, no_journal: bool, journaled: bool) -> Result<i32, EgError>
     } = cmd
     {
         engram::dashboard::run_dashboard(root.as_deref(), &host, port, open, local)?;
-        return Ok(0);
-    }
-    if let cli::Cmd::Monitor {
-        repo,
-        errors_only,
-        local,
-    } = cmd
-    {
-        engram::dashboard::run_monitor(root.as_deref(), repo.as_deref(), errors_only, local)?;
         return Ok(0);
     }
     let req = service::CommandRequest::from_cli(cmd)?;

@@ -23,7 +23,6 @@ pub(super) fn run_mem_query(
         until,
         local,
         explain,
-        legacy,
         max_bytes,
     } = req
     else {
@@ -65,7 +64,6 @@ pub(super) fn run_mem_query(
         root: root.as_deref(),
         reference: reference.as_deref(),
         explain: *explain,
-        legacy: *legacy,
         max_bytes: max_bytes.map(|b| {
             b.clamp(
                 crate::memory::MIN_MEM_MAX_BYTES,
@@ -155,10 +153,8 @@ pub(super) fn store_tags(is_global: bool, status: RefStatus, source: &str) -> St
 /// by the single-store and merged listings so the markers cannot drift.
 fn mem_row_tag(row: &crate::db::MemRow, is_global: bool, status: RefStatus) -> String {
     let mut tag = String::new();
-    match row.superseded_by {
-        Some(crate::db::RETIRED_SENTINEL) => tag.push_str(" [retired]"),
-        Some(_) => tag.push_str(" [superseded]"),
-        None => {}
+    if row.superseded_by.is_some() {
+        tag.push_str(" [superseded]");
     }
     tag.push_str(&store_tags(is_global, status, &row.source));
     tag
@@ -236,7 +232,6 @@ fn render_ranked(
             &args.terms.join(" "),
             args.filter.now,
             args.index_conn.is_some(),
-            args.legacy,
         )
     });
     let fused = crate::memory::fuse(candidates);
@@ -284,20 +279,7 @@ fn query_single_store(
         return render_all_rows(rows.into_iter().map(|row| (row, is_global)).collect(), args);
     }
     let joined = args.terms.join(" ");
-    let query_vec = if crate::db::memory_has_embeddings(conn) {
-        crate::memory::embed::embed_text(&joined)
-    } else {
-        None
-    };
-    let candidates = mem_ranked(
-        conn,
-        &joined,
-        &args.filter,
-        is_global,
-        args.index_conn,
-        args.legacy,
-        query_vec.as_deref(),
-    )?;
+    let candidates = mem_ranked(conn, &joined, &args.filter, is_global, args.index_conn)?;
     render_ranked(candidates, args)
 }
 
@@ -348,34 +330,11 @@ fn query_merged_stores(
         return render_all_rows(combined, args);
     }
     let joined = args.terms.join(" ");
-    let query_vec = if crate::db::memory_has_embeddings(local_conn)
-        || crate::db::memory_has_embeddings(global_conn)
-    {
-        crate::memory::embed::embed_text(&joined)
-    } else {
-        None
-    };
-    let mut combined = mem_ranked(
-        local_conn,
-        &joined,
-        &args.filter,
-        false,
-        args.index_conn,
-        args.legacy,
-        query_vec.as_deref(),
-    )?;
+    let mut combined = mem_ranked(local_conn, &joined, &args.filter, false, args.index_conn)?;
     crate::memory::normalize_lex_per_store(&mut combined);
     let seen_keys: std::collections::HashSet<String> =
         combined.iter().map(|c| c.row.key.clone()).collect();
-    let mut global = mem_ranked(
-        global_conn,
-        &joined,
-        &args.filter,
-        true,
-        args.index_conn,
-        args.legacy,
-        query_vec.as_deref(),
-    )?;
+    let mut global = mem_ranked(global_conn, &joined, &args.filter, true, args.index_conn)?;
     crate::memory::normalize_lex_per_store(&mut global);
     // One batched existence probe replaces the per-candidate `memory_get`
     // (N+1 with a revision COUNT per key): only keys the local ranking has

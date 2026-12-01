@@ -14,6 +14,22 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.3.1] - 2026-11-30
+
+### Added
+- **MCP Root Discovery**: `eg mcp` now falls back to MCP `roots/list` when `initialize` omits `rootUri` and the client declares `capabilities.roots`, infers the workspace root from `paths[]` (`reuse`) and `refs` (`mem_write`) arguments, and records missing-root errors to `~/.engram/usage.log`.
+
+### Changed
+- **MCP Profiles**: Removed `eg mcp --all-tools`; default `eg mcp` exposes the 13 core tools (`path` removed) and `eg mcp --compact` exposes 10 essential tools (promoting `symbols` and `mem_touch`, removing `path`).
+- **Memory Store (`MEMORY_SCHEMA_VERSION = 4`)**: Consolidated onto the single Unicode FTS5 index (`memories_fts_v2`) and removed legacy `memories_fts` dual-indexing overhead, with automatic v1/v2/v3 -> v4 migration.
+- **Installer Hardening (`scripts/install.sh`)**: Added JSONC comment-stripping for Zed `settings.json`, auto-creation of `~/.claude/CLAUDE.md`, git/index gating on the Zcode `UserPromptSubmit` hook, `root` parameter & `--compact` CLI fallback guidance, 13/10 MCP verification, and stale `eg mcp` PID warnings.
+- **Code Quality & Consolidation**: Consolidated `clean_git_command`, `walk::contained_path`, `walk::read_bounded`, and `insert_revision` helpers; decomposed oversized handlers and replaced raw cache tuples with named structs.
+
+- **Dashboard (`eg dashboard`)**: Compressed to a strictly read-only 5s auto-refresh UI (`index.html`, `style.css`, `app.js`), removing SSE `/events` and `POST /api/memory/touch`.
+
+### Removed
+- **YAGNI Sunset**: Removed `eg path`, `eg monitor`, `eg audit`, `eg mem triage`, `eg mem restore`, `eg mem delete --retire`, `--format markdown` export/import, `eg reuse --coverage`, `eg reuse --deep-callee`, `eg mcp --all-tools`, `eg mem reindex --embed`, `eg mem query --legacy`, `EG_JUDGE_MEM_HINT`, and obsolete design/report/script artifacts.
+
 ## [1.3.0] - 2026-11-30
 
 ### Added
@@ -512,9 +528,9 @@ changes bump the minor while 0.x is unstable.
   hard floors plus a baseline, and exposes a versioned JSON document for the
   daily automation. Repositories are printed as aliases; `--reveal-paths` is
   human-only. The command is excluded from journaling and never prunes,
-  rotates, or writes. See [health](docs/health.md).
-- The audit standards and the daily ZCode automation are documented in
-  [health](docs/health.md). The daily note uses a fixed path-free template and
+  rotates, or writes.
+- The audit standards and the daily ZCode automation were documented in
+  `docs/health.md` (removed in v1.3.1). The daily note uses a fixed path-free template and
   is written with journaling disabled.
 
 ### Changed

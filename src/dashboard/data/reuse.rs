@@ -255,7 +255,7 @@ fn collect_repo_candidates(
         return 0;
     };
     let (candidates, total, _) =
-        match crate::query::reuse::analyze_corpus(&conn, None, None, SAMPLE_CAP, false) {
+        match crate::query::reuse::analyze_corpus(&conn, None, None, SAMPLE_CAP) {
             Ok(res) => res,
             Err(_) => return 0,
         };
@@ -296,19 +296,6 @@ fn format_shared_evidence(c: &ReuseCandidate) -> String {
     }
 }
 
-/// Resolve one snippet path inside the repository root. Absolute paths and
-/// `..` components come from the index and must never reach a file read.
-fn contained_path(root: &Path, rel: &str) -> Option<std::path::PathBuf> {
-    let p = Path::new(rel);
-    if p.is_absolute() || rel.split('/').any(|c| c == "..") {
-        return None;
-    }
-    let joined = root.join(p);
-    let canon_root = std::fs::canonicalize(root).ok()?;
-    let canon = std::fs::canonicalize(&joined).ok()?;
-    canon.starts_with(&canon_root).then_some(canon)
-}
-
 fn resolve_candidate_snippets(
     r_root: &Path,
     conn: &Connection,
@@ -320,10 +307,10 @@ fn resolve_candidate_snippets(
         &c.canonical,
         Loc::estimated(c.canonical_file.clone(), c.canonical_line),
     );
-    let cand_snippet = contained_path(r_root, &cand_loc.file)
+    let cand_snippet = crate::walk::contained_path(r_root, &cand_loc.file)
         .map(|p| read_snippet(&p, cand_loc.start, cand_loc.end, 30))
         .unwrap_or_default();
-    let can_snippet = contained_path(r_root, &can_loc.file)
+    let can_snippet = crate::walk::contained_path(r_root, &can_loc.file)
         .map(|p| read_snippet(&p, can_loc.start, can_loc.end, 30))
         .unwrap_or_default();
     (cand_loc, can_loc, cand_snippet, can_snippet)

@@ -1,13 +1,145 @@
-//! Time-window acceptance for `mem query` and `mem export`.
+//! Integration tests: memory explain and time-window parity.
+
+use super::common::*;
 
 use std::path::Path;
 use std::process::Command;
 
+fn sql_explain(repo: &Path, statement: &str) {
+    let out = Command::new("sqlite3")
+        .arg(repo.join(".engram/memory.db"))
+        .arg(statement)
+        .output()
+        .expect("sqlite3");
+    assert!(
+        out.status.success(),
+        "sqlite3 failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn write_global(repo: &Path, key: &str, body: &str) {
+    let out = eg(repo)
+        .args([
+            "mem", "write", key, "--body", body, "--kind", "fact", "--global",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "global write failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn no_why_without_explain_and_one_why_with_it() {
+    let repo = temp_repo("mem-explain-flag");
+    mem_write(
+        &repo,
+        "note",
+        "resolver tiers select lexical candidates",
+        "fact",
+    );
+
+    let (code, out, _) = mem_out(&repo, &["query", "resolver"]);
+    assert_eq!(code, 0);
+    assert!(!out.contains("why:"), "{out}");
+
+    let (code, out, _) = mem_out(&repo, &["query", "resolver", "--explain"]);
+    assert_eq!(code, 0);
+    let why_lines: Vec<&str> = out
+        .lines()
+        .filter(|l| l.trim_start().starts_with("why:"))
+        .collect();
+    assert_eq!(why_lines.len(), 1, "{out}");
+    assert!(why_lines[0].contains("lexical match"), "{out}");
+    assert!(why_lines[0].contains("age "), "{out}");
+    for forbidden in ["bm25", "score", "weight", "0."] {
+        assert!(!why_lines[0].contains(forbidden), "{why_lines:?}");
+    }
+}
+
+#[test]
+fn ref_only_candidate_has_no_lexical_label() {
+    let repo = temp_repo("mem-explain-ref");
+    mem_write(&repo, "plain", "resolver tiers select candidates", "fact");
+    mem_write(&repo, "refnote", "other words", "fact");
+    sql_explain(
+        &repo,
+        "UPDATE memories SET refs = 'src/memory/rank.rs' WHERE key = 'refnote'",
+    );
+
+    let (code, out, err) = mem_out(&repo, &["query", "rank.rs", "--explain"]);
+    assert_eq!(code, 0, "stderr: {err}");
+    let lines: Vec<&str> = out.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| l.starts_with("refnote r"))
+        .unwrap_or_else(|| panic!("refnote header missing: {out}"));
+    let block: Vec<&str> = lines[start + 1..]
+        .iter()
+        .take_while(|l| l.starts_with("  "))
+        .copied()
+        .collect();
+    let block = block.join("\n");
+    assert!(block.contains("why: ref src/memory/rank.rs"), "{block}");
+    assert!(!block.contains("lexical match"), "{block}");
+}
+
+#[test]
+fn explain_redacts_a_secret_bearing_ref() {
+    let repo = temp_repo("mem-explain-redact");
+    mem_write(&repo, "leak", "other words", "fact");
+    let secret_ref = format!("src/leak/sk-{}", "a".repeat(24));
+    sql_explain(
+        &repo,
+        &format!("UPDATE memories SET refs = '{secret_ref}' WHERE key = 'leak'"),
+    );
+    let (code, out, err) = mem_out(&repo, &["query", "leak", "--explain"]);
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains("ref <redacted>"), "{out}");
+    assert!(!out.contains(&secret_ref), "{out}");
+}
+
+#[test]
+fn local_excludes_global_and_missing_local_exits_one() {
+    let repo = temp_repo("mem-local");
+    mem_write(&repo, "localnote", "shared deploy local", "fact");
+    write_global(&repo, "globalnote", "shared deploy global");
+
+    let (code, out, _) = mem_out(&repo, &["query", "deploy"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("globalnote r"), "{out}");
+
+    let (code, out, _) = mem_out(&repo, &["query", "deploy", "--local"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("localnote r"), "{out}");
+    assert!(!out.contains("globalnote r"), "{out}");
+    assert!(!out.contains("[global]"), "{out}");
+
+    let empty = temp_repo("mem-local-missing");
+    write_global(&empty, "globalnote", "only global");
+    let (code, _, err) = mem_out(&empty, &["query", "only", "--local"]);
+    assert_eq!(code, 1, "stderr: {err}");
+    assert!(err.contains("no .engram/memory.db"), "{err}");
+}
+
+#[test]
+fn local_global_conflict_is_exit_two_with_one_message() {
+    let repo = temp_repo("mem-local-conflict");
+    mem_write(&repo, "note", "body", "fact");
+    let (code, _, err) = mem_out(&repo, &["query", "body", "--local", "--global"]);
+    assert_eq!(code, 2, "stderr: {err}");
+    assert!(
+        err.contains("mem query: --local and --global are mutually exclusive"),
+        "{err}"
+    );
+}
+
 use rusqlite::Connection;
 
-use super::super::common::{eg, mem_out, mem_write, temp_repo};
-
-fn sql(repo: &Path, statement: &str) {
+fn sql_time(repo: &Path, statement: &str) {
     // The bundled rusqlite build has FTS5 enabled; the runner's sqlite3 CLI
     // (system build) can lack the fts5 module, which `DROP TABLE` of the
     // memories_fts_v2 virtual table requires.
@@ -18,7 +150,7 @@ fn sql(repo: &Path, statement: &str) {
 }
 
 fn backdate(repo: &Path, key: &str, at: i64) {
-    sql(
+    sql_time(
         repo,
         &format!("UPDATE memories SET created_at = {at} WHERE key = '{key}'"),
     );
@@ -108,24 +240,6 @@ fn explain_requires_terms_and_all_rejects_it() {
     assert_eq!(code, 2, "stderr: {err}");
     assert!(err.contains("--explain requires terms"), "{err}");
     let _ = eg(&repo);
-}
-
-#[test]
-fn read_only_unmigrated_store_uses_legacy_terms() {
-    let repo = temp_repo("mem-unmigrated");
-    mem_write(&repo, "viet", "Bộ nhớ dự án lưu quyết định", "fact");
-    sql(
-        &repo,
-        "DROP TABLE memories_fts_v2; DELETE FROM memory_meta;",
-    );
-
-    // The legacy table keeps accented queries working, and the unaccented
-    // query must not invent a match before a write-open repair.
-    let (code, out, err) = mem_out(&repo, &["query", "bộ nhớ"]);
-    assert_eq!(code, 0, "stderr: {err}");
-    assert!(out.contains("viet r"), "{out}");
-    let (code, _, _) = mem_out(&repo, &["query", "bo nho"]);
-    assert_eq!(code, 1);
 }
 
 #[test]

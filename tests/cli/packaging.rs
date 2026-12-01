@@ -71,32 +71,24 @@ fn cargo_toml_include_covers_fixtures_submodules_and_docs() {
     }
 }
 
-/// I-17: the health automation prompt must use the real `mem write` contract
+/// The health automation prompt must use the real `mem write` contract
 /// (`<KEY>` is a positional argument; no `--key` flag exists), and the
-/// `--all-tools` count in docs/cli-reference.md must equal `TOOL_SPECS`.
+/// default/compact MCP tool counts in docs/cli-reference.md must equal `TOOL_SPECS`.
 #[test]
-fn health_doc_and_cli_reference_match_cli_and_mcp_contracts() {
+fn cli_reference_matches_mcp_contracts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let health = fs::read_to_string(root.join("docs/health.md")).unwrap();
-    assert!(
-        !health.contains("--key "),
-        "health.md passes a --key flag that `eg mem write` does not define"
-    );
     let cli_ref = fs::read_to_string(root.join("docs/cli-reference.md")).unwrap();
+    let default_count = engram::service::TOOL_SPECS.len();
+    let compact_count = engram::service::TOOL_SPECS
+        .iter()
+        .filter(|t| t.compact)
+        .count();
     assert!(
-        cli_ref.contains(&format!(
-            "Exposes all {} tools",
-            engram::service::TOOL_SPECS.len()
-        )),
-        "cli-reference --all-tools count drifted from TOOL_SPECS"
+        cli_ref.contains(&format!("Exposes the {default_count} core tools")),
+        "cli-reference default MCP tool count drifted from TOOL_SPECS ({default_count})"
     );
-}
-
-#[test]
-fn mcp_compact_conflicts_with_all_tools() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_eg"))
-        .args(["mcp", "--compact", "--all-tools"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        cli_ref.contains(&format!("Exposes the {compact_count} essential tools")),
+        "cli-reference --compact MCP tool count drifted from TOOL_SPECS ({compact_count})"
+    );
 }

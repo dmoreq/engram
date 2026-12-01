@@ -17,11 +17,9 @@ pub(crate) fn reuse_hints_for_paths(
     let Ok(opts) = ReuseOpts::from_run_args(ReuseRunArgs {
         paths: paths.to_vec(),
         limit,
-        deep_callee: false,
         min_confidence: ReuseConfidence::Low,
         explain: false,
         show_suppressed: false,
-        coverage: Vec::new(),
         judge: false,
     }) else {
         return Vec::new();
@@ -280,7 +278,7 @@ mod tests {
 
     #[test]
     fn finalize_sort_tie_breaks_on_canonical_file_and_line() {
-        let opts = ReuseOpts::new(Vec::new(), 10, false, ReuseConfidence::Low, false).unwrap();
+        let opts = ReuseOpts::new(Vec::new(), 10, ReuseConfidence::Low, false).unwrap();
         // Identical detector rank, symbol, file, and line; only the canonical
         // identity differs. Without the tie-breakers the stable sort would
         // keep the insertion order and the zeta candidate would stay first.
@@ -310,7 +308,7 @@ mod tests {
 
     #[test]
     fn finalize_emits_scope_tip_when_repo_wide_scan_omits_candidates() {
-        let opts = ReuseOpts::new(Vec::new(), 1, false, ReuseConfidence::Low, false).unwrap();
+        let opts = ReuseOpts::new(Vec::new(), 1, ReuseConfidence::Low, false).unwrap();
         let report = ReuseReport {
             mode: ReuseMode::Scan,
             pool: vec![

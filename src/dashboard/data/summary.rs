@@ -42,17 +42,10 @@ pub(crate) fn classify(tool: &str) -> ToolClass {
         ),
         reuse: matches!(tool, "search" | "reuse"),
         memory: tool.starts_with("mem_"),
-        mem_read: matches!(tool, "mem_query" | "mem_get" | "mem_export" | "mem_triage"),
+        mem_read: matches!(tool, "mem_query" | "mem_get" | "mem_export"),
         mem_write: matches!(
             tool,
-            "mem_write"
-                | "mem_touch"
-                | "mem_delete"
-                | "mem_retire"
-                | "mem_restore"
-                | "mem_gc"
-                | "mem_import"
-                | "mem_reindex"
+            "mem_write" | "mem_touch" | "mem_delete" | "mem_gc" | "mem_import" | "mem_reindex"
         ),
     }
 }
@@ -426,9 +419,6 @@ fn record_entry_into(agg: &mut RepoAgg, facts: EntryFacts, ts: f64, worktree: bo
         agg.memory_writes += 1;
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 #[cfg(test)]
 mod stream5_tests {

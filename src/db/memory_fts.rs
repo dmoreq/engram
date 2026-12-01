@@ -63,16 +63,13 @@ pub(crate) fn memory_fts_v2_usable(conn: &Connection) -> Result<bool> {
 }
 
 fn fts_has_pending(conn: &Connection) -> Result<bool> {
-    // The partial `memories_pending` index makes this probe O(1) on a healthy
-    // store. Missing v2 rows after a crash are covered by the completeness
-    // marker, which is cleared before the first repair chunk.
     let pending: i64 = conn
         .query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM memories
                 WHERE superseded_by IS NULL
                   AND (expires_at = 0 OR expires_at > ?1)
-                  AND fts_version < 2
+                  AND id NOT IN (SELECT rowid FROM memories_fts_v2)
                 LIMIT 1)",
             rusqlite::params![unix_now()],
             |r| r.get(0),
@@ -99,26 +96,19 @@ fn prepare_fts_v2(conn: &Connection, force: bool) -> Result<()> {
                  CREATE VIRTUAL TABLE memories_fts_v2 USING fts5(text, tokenize='unicode61 remove_diacritics 2');",
             )
             .map_err(map_memory_err)?;
-            conn.execute("UPDATE memories SET fts_version = 0", [])
-                .map_err(map_memory_err)?;
-            let now = unix_now();
-            for table in ["memories_fts", "memories_fts_v2"] {
-                conn.execute(
-                    &format!(
-                        "DELETE FROM {table} WHERE rowid NOT IN (
-                            SELECT id FROM memories
-                            WHERE superseded_by IS NULL
-                              AND (expires_at = 0 OR expires_at > ?1))"
-                    ),
-                    rusqlite::params![now],
-                )
-                .map_err(map_memory_err)?;
-            }
         } else {
             meta_set(conn, "fts_v2_complete", "0")?;
             conn.execute_batch(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts_v2
                  USING fts5(text, tokenize='unicode61 remove_diacritics 2');",
+            )
+            .map_err(map_memory_err)?;
+            conn.execute(
+                "DELETE FROM memories_fts_v2 WHERE rowid NOT IN (
+                    SELECT id FROM memories
+                    WHERE superseded_by IS NULL
+                      AND (expires_at = 0 OR expires_at > ?1))",
+                rusqlite::params![unix_now()],
             )
             .map_err(map_memory_err)?;
         }
@@ -133,26 +123,10 @@ fn prepare_fts_v2(conn: &Connection, force: bool) -> Result<()> {
     }
 }
 
-/// Pending-row selector arm A: rows never v2-indexed. `fts_version < 2` stays
-/// an AND-ed term so the partial `memories_pending` index (defined on that
-/// term alone) drives the scan; folding it into the old OR chain defeated the
-/// index and forced a full table scan with two subqueries per chunk.
-const FTS_PENDING_ARM: &str = "SELECT id, key, tags, body FROM memories
+const FTS_MISSING_SQL: &str = "SELECT id, key, tags, body FROM memories
      WHERE superseded_by IS NULL
        AND (expires_at = 0 OR expires_at > ?1)
-       AND fts_version < 2
-     ORDER BY id LIMIT ?2";
-
-/// Selector arm B: rows marked v2-indexed whose FTS rows went missing anyway
-/// (a crash between the FTS insert and the marker update). Disjoint from arm
-/// A (`fts_version` ranges do not overlap), so the UNION ALL batch semantics
-/// match the single OR-chained selector it replaced.
-const FTS_MISSING_ARM: &str = "SELECT id, key, tags, body FROM memories
-     WHERE superseded_by IS NULL
-       AND (expires_at = 0 OR expires_at > ?1)
-       AND fts_version >= 2
-       AND (id NOT IN (SELECT rowid FROM memories_fts)
-            OR id NOT IN (SELECT rowid FROM memories_fts_v2))
+       AND id NOT IN (SELECT rowid FROM memories_fts_v2)
      ORDER BY id LIMIT ?2";
 
 /// Reconcile one batch. Returns the number of rows indexed; 0 means done.
@@ -162,19 +136,7 @@ fn reconcile_fts_chunk(conn: &Connection) -> Result<usize> {
     let step = (|| -> Result<usize> {
         meta_set(conn, "fts_v2_complete", "0")?;
         let rows: Vec<(i64, String, String, String)> = {
-            // Each arm is bounded by the chunk limit inside its subselect; the
-            // outer select re-orders by id and re-limits to the chunk size.
-            // Each arm is bounded by the chunk limit inside its own FROM
-            // subselect (SQLite compound operands must be bare SELECTs); the
-            // outer select re-orders by id and re-limits to the chunk size.
-            let selector = format!(
-                "SELECT id, key, tags, body FROM (
-                    SELECT * FROM ({FTS_PENDING_ARM})
-                    UNION ALL
-                    SELECT * FROM ({FTS_MISSING_ARM})
-                 ) ORDER BY id LIMIT ?2"
-            );
-            let mut stmt = conn.prepare(&selector).map_err(map_memory_err)?;
+            let mut stmt = conn.prepare(FTS_MISSING_SQL).map_err(map_memory_err)?;
             let mapped = stmt
                 .query_map(rusqlite::params![unix_now(), MEM_FTS_CHUNK as i64], |r| {
                     Ok((
@@ -192,39 +154,19 @@ fn reconcile_fts_chunk(conn: &Connection) -> Result<usize> {
         if rows.is_empty() {
             return Ok(0);
         }
-        // Fixed table-name SQL prepared once per chunk: the per-row
-        // `execute(format!(...))` loop recompiled five statements per row.
-        let mut del_legacy = conn
-            .prepare("DELETE FROM memories_fts WHERE rowid = ?1")
-            .map_err(map_memory_err)?;
         let mut del_v2 = conn
             .prepare("DELETE FROM memories_fts_v2 WHERE rowid = ?1")
-            .map_err(map_memory_err)?;
-        let mut ins_legacy = conn
-            .prepare("INSERT INTO memories_fts(rowid, text) VALUES (?1, ?2)")
             .map_err(map_memory_err)?;
         let mut ins_v2 = conn
             .prepare("INSERT INTO memories_fts_v2(rowid, text) VALUES (?1, ?2)")
             .map_err(map_memory_err)?;
-        let mut mark = conn
-            .prepare_cached("UPDATE memories SET fts_version = 2 WHERE id = ?1")
-            .map_err(map_memory_err)?;
         for (id, key, tags, body) in &rows {
-            let legacy = crate::memory::mem_fts_text_legacy(key, tags, body);
             let unicode = crate::memory::mem_fts_text(key, tags, body);
-            del_legacy
-                .execute(rusqlite::params![id])
-                .map_err(map_memory_err)?;
             del_v2
                 .execute(rusqlite::params![id])
                 .map_err(map_memory_err)?;
-            ins_legacy
-                .execute(rusqlite::params![id, legacy])
-                .map_err(map_memory_err)?;
             ins_v2
                 .execute(rusqlite::params![id, unicode])
-                .map_err(map_memory_err)?;
-            mark.execute(rusqlite::params![id])
                 .map_err(map_memory_err)?;
         }
         Ok(rows.len())
@@ -293,7 +235,6 @@ mod tests {
             source: "cli",
             expires_at: 0,
             created_at: None,
-            embedding: None,
             supersedes: None,
             touch: false,
             expected_rev: None,
@@ -312,7 +253,7 @@ mod tests {
         .unwrap();
         drop(conn);
         // The next write open detects the stale epoch, drops and rebuilds
-        // memories_fts_v2, and reconciles every row back to fts_version = 2.
+        // memories_fts_v2, and restores every active row.
         let conn = open_memory_store(&root).unwrap();
         let epoch: String = conn
             .query_row(
@@ -322,14 +263,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(epoch, MEM_FTS_EPOCH);
-        let stale: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM memories WHERE fts_version < 2",
-                [],
-                |r| r.get(0),
-            )
+        let hits: i64 = conn
+            .query_row("SELECT COUNT(*) FROM memories_fts_v2", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(stale, 0);
+        assert_eq!(hits, 1);
         assert!(memory_fts_v2_usable(&conn).unwrap());
         drop(conn);
         remove_tree(&root);
@@ -379,29 +316,6 @@ mod tests {
     }
 
     #[test]
-    fn reconcile_uses_pending_index() {
-        let root = temp_root("mem-fts-plan");
-        let conn = open_memory_store(&root).unwrap();
-        let plan: Vec<String> = {
-            let mut stmt = conn
-                .prepare(&format!("EXPLAIN QUERY PLAN {FTS_PENDING_ARM}"))
-                .unwrap();
-            stmt.query_map(rusqlite::params![unix_now(), MEM_FTS_CHUNK as i64], |r| {
-                r.get::<_, String>(3)
-            })
-            .unwrap()
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .unwrap()
-        };
-        assert!(
-            plan.iter().any(|d| d.contains("memories_pending")),
-            "arm A must drive the scan through memories_pending: {plan:?}"
-        );
-        drop(conn);
-        remove_tree(&root);
-    }
-
-    #[test]
     fn reconcile_repairs_missing_fts_rows() {
         let root = temp_root("mem-fts-repair");
         let mut conn = open_memory_store(&root).unwrap();
@@ -409,10 +323,7 @@ mod tests {
             crate::db::memory_write(&mut conn, &session_note(key, "shared body"), unix_now())
                 .unwrap();
         }
-        // One row never v2-indexed (fts_version 0), one marked indexed but
-        // missing only from the v2 table.
-        conn.execute("UPDATE memories SET fts_version = 0 WHERE key = 'a'", [])
-            .unwrap();
+        // Delete one row from memories_fts_v2 and verify reconcile restores it.
         let b_id: i64 = conn
             .query_row("SELECT id FROM memories WHERE key = 'b'", [], |r| r.get(0))
             .unwrap();
@@ -428,20 +339,10 @@ mod tests {
                 break;
             }
         }
-        let stale: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM memories WHERE fts_version < 2",
-                [],
-                |r| r.get(0),
-            )
+        let hits: i64 = conn
+            .query_row("SELECT COUNT(*) FROM memories_fts_v2", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(stale, 0);
-        for table in ["memories_fts", "memories_fts_v2"] {
-            let hits: i64 = conn
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-                .unwrap();
-            assert_eq!(hits, 3, "{table} must carry every active row");
-        }
+        assert_eq!(hits, 3, "memories_fts_v2 must carry every active row");
         drop(conn);
         remove_tree(&root);
     }

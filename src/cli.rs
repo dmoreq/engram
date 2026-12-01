@@ -81,18 +81,6 @@ pub enum Cmd {
         #[arg(long, default_value_t = crate::query::DEFAULT_LIMIT)]
         limit: usize,
     },
-    /// Shortest call path between two symbols via resolved call edges.
-    /// Resolved static edges only — dynamic dispatch may hide paths.
-    /// A reverse question is the same query with swapped arguments.
-    Path {
-        /// Symbol the path starts from (bare name or dotted qualname)
-        from: String,
-        /// Symbol the path must reach (bare name or dotted qualname)
-        to: String,
-        /// Maximum hops to search (default 10, max 10)
-        #[arg(long, default_value_t = crate::query::DEFAULT_PATH_DEPTH)]
-        depth: usize,
-    },
     /// Files that call into <file> (impact direction: callers of the file)
     Impact {
         /// Repo-relative path of the indexed file
@@ -151,9 +139,6 @@ pub enum Cmd {
         /// Maximum candidates shown (default 10, range 0..=100)
         #[arg(long, default_value_t = crate::query::DEFAULT_REUSE_LIMIT)]
         limit: usize,
-        /// Extend the callee footprint to second-hop callees (weight 0.5)
-        #[arg(long)]
-        deep_callee: bool,
         /// Minimum confidence to show: low, provisional, medium, or high
         #[arg(
             long,
@@ -171,11 +156,9 @@ pub enum Cmd {
         #[arg(long)]
         explain: bool,
         /// Include allowlisted candidates and report the suppressed count
+        /// Include allowlisted candidates and report the suppressed count
         #[arg(long)]
         show_suppressed: bool,
-        /// Opt-in coverage detectors: class, unresolved, tests
-        #[arg(long, value_delimiter = ',')]
-        coverage: Vec<String>,
         /// Ask a local eg-judge binary to arbitrate gray-zone candidates
         #[arg(long)]
         judge: bool,
@@ -213,36 +196,6 @@ pub enum Cmd {
         #[arg(long)]
         global: bool,
     },
-    /// Read-only health and effectiveness report from telemetry, index, and memory
-    Audit {
-        /// Emit one JSON document on stdout; diagnostics stay on stderr
-        #[arg(long)]
-        json: bool,
-
-        /// Audit the machine-wide journal instead of the current repository
-        #[arg(long, conflicts_with = "root")]
-        global: bool,
-
-        /// Evaluation window in days (1..=90)
-        #[arg(long, default_value_t = 7)]
-        days: u32,
-
-        /// Baseline window immediately before the evaluation window (3..=90)
-        #[arg(long, default_value_t = 7)]
-        baseline_days: u32,
-
-        /// Human output includes passing checks
-        #[arg(long, conflicts_with = "json")]
-        all_checks: bool,
-
-        /// Human output shows repository paths instead of aliases
-        #[arg(long, conflicts_with = "json")]
-        reveal_paths: bool,
-
-        /// Exit 1 when the report reaches this severity (warn or critical)
-        #[arg(long)]
-        fail_on: Option<String>,
-    },
     /// Project memory: agent-authored notes persisted in .engram/memory.db
     /// (write/query/touch/get/delete/export/import/gc/reindex). Notes are
     /// candidates, never proof.
@@ -253,11 +206,8 @@ pub enum Cmd {
     },
     /// Run the MCP stdio server (newline-delimited JSON-RPC 2.0)
     Mcp {
-        /// Expose every tool instead of the core navigation set
+        /// Expose only the 10 essential agent tools (build, context, callers, impact, search, symbols, reuse, mem_query, mem_write, mem_touch)
         #[arg(long)]
-        all_tools: bool,
-        /// Expose only the 9 essential agent tools (build, context, callers, impact, path, search, reuse, mem_query, mem_write)
-        #[arg(long, conflicts_with = "all_tools")]
         compact: bool,
     },
     /// Serve interactive telemetry, anti-reinvention, and memory dashboard
@@ -277,18 +227,6 @@ pub enum Cmd {
         /// Deprecated alias: global is now the default mode across all repositories
         #[arg(long)]
         global: bool,
-    },
-    /// Stream live telemetry and query events in terminal (ANSI stream)
-    Monitor {
-        /// Filter live query events to specific repository name
-        #[arg(long)]
-        repo: Option<String>,
-        /// Filter for critical errors only (exit code >= 3)
-        #[arg(long)]
-        errors_only: bool,
-        /// Scope monitor stream exclusively to current repository (.engram/)
-        #[arg(long)]
-        local: bool,
     },
 }
 

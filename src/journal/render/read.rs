@@ -18,7 +18,6 @@ pub(crate) enum GenerationStatus {
 }
 
 pub(crate) struct GenerationRead {
-    pub(crate) name: &'static str,
     pub(crate) status: GenerationStatus,
     pub(crate) text: String,
     pub(crate) bytes: u64,
@@ -29,44 +28,55 @@ pub(crate) struct UsageLog {
     pub(crate) generations: Vec<GenerationRead>,
 }
 
+fn read_one_generation(path: &Path) -> GenerationRead {
+    let mut gen = GenerationRead {
+        status: GenerationStatus::Absent,
+        text: String::new(),
+        bytes: 0,
+        truncated: false,
+    };
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return gen,
+        Err(_) => {
+            gen.status = GenerationStatus::Error;
+            return gen;
+        }
+    };
+    if !meta.is_file() {
+        gen.status = GenerationStatus::Error;
+        return gen;
+    }
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return gen,
+        Err(_) => {
+            gen.status = GenerationStatus::Error;
+            return gen;
+        }
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut bytes = Vec::new();
+    if file.take(MAX_LOG_READ).read_to_end(&mut bytes).is_err() {
+        gen.status = GenerationStatus::Error;
+        return gen;
+    }
+    gen.status = GenerationStatus::Read;
+    gen.bytes = bytes.len() as u64;
+    gen.truncated = len > MAX_LOG_READ;
+    gen.text = String::from_utf8_lossy(&bytes).into_owned();
+    gen
+}
+
 /// Read `.1` then the current generation separately.
 pub(crate) fn read_usage_log(base: &Path) -> UsageLog {
-    let mut generations = Vec::with_capacity(2);
-    for (name, suffix) in [("usage.log.1", ".1"), ("usage.log", "")] {
-        let mut path = base.to_path_buf().into_os_string();
-        path.push(suffix);
-        let path = PathBuf::from(path);
-        let mut gen = GenerationRead {
-            name,
-            status: GenerationStatus::Absent,
-            text: String::new(),
-            bytes: 0,
-            truncated: false,
-        };
-        match std::fs::symlink_metadata(&path) {
-            Ok(meta) if !meta.is_file() => gen.status = GenerationStatus::Error,
-            Ok(_) => match std::fs::File::open(&path) {
-                Ok(file) => {
-                    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-                    let mut reader = file.take(MAX_LOG_READ);
-                    let mut bytes = Vec::new();
-                    match reader.read_to_end(&mut bytes) {
-                        Ok(_) => {
-                            gen.status = GenerationStatus::Read;
-                            gen.bytes = bytes.len() as u64;
-                            gen.truncated = len > MAX_LOG_READ;
-                            gen.text = String::from_utf8_lossy(&bytes).into_owned();
-                        }
-                        Err(_) => gen.status = GenerationStatus::Error,
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => gen.status = GenerationStatus::Error,
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => gen.status = GenerationStatus::Error,
-        }
-        generations.push(gen);
-    }
+    let generations = [".1", ""]
+        .into_iter()
+        .map(|suffix| {
+            let mut path = base.to_path_buf().into_os_string();
+            path.push(suffix);
+            read_one_generation(&PathBuf::from(path))
+        })
+        .collect();
     UsageLog { generations }
 }

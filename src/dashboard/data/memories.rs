@@ -284,42 +284,6 @@ fn format_note_json_cached(
         "none"
     };
 
-    let triage = if row.is_current {
-        crate::memory::triage::classify_note_pure(&row.kind, &row.scope, ref_status, &pairs)
-    } else {
-        None
-    };
-    let (triage_reason, triage_label, suggested_cli) = match triage {
-        Some(reason) => {
-            let valid_refs: Vec<String> = pairs
-                .iter()
-                .filter(|(_, res)| res.status != crate::db::RefStatus::Broken)
-                .map(|(r, _)| r.clone())
-                .collect();
-            let scope_flag = if store.guard_root.is_none() {
-                " --global".to_string()
-            } else {
-                format!(
-                    " --root {}",
-                    crate::memory::triage::posix_single_quote(&store.repo_root.to_string_lossy())
-                )
-            };
-            let cli = crate::memory::triage::suggested_cli_command(
-                reason,
-                &row.key,
-                row.rev,
-                &valid_refs,
-                &scope_flag,
-            );
-            (
-                Value::String(reason.as_str().to_string()),
-                Value::String(reason.label().to_string()),
-                Value::String(cli),
-            )
-        }
-        None => (Value::Null, Value::Null, Value::Null),
-    };
-
     json!({
         "id": row.id,
         "store": store.name,
@@ -333,9 +297,6 @@ fn format_note_json_cached(
         "refs": refs_list,
         "resolved_refs": resolved_refs,
         "ref_status": ref_status,
-        "triage_reason": triage_reason,
-        "triage_label": triage_label,
-        "suggested_cli": suggested_cli,
         "source": row.source,
         "created_at": row.created_at,
         "anchored_at": row.anchored_at,

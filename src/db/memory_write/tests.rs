@@ -21,7 +21,6 @@ fn note<'a>(key: &'a str, body: &'a str, expires_at: i64) -> MemNoteInput<'a> {
         source: "cli",
         expires_at,
         created_at: None,
-        embedding: None,
         supersedes: None,
         touch: false,
         expected_rev: None,
@@ -58,16 +57,14 @@ fn cross_key_superseded_note_rejects_touch_and_can_be_rewritten_with_same_body()
             |r| r.get(0),
         )
         .unwrap();
-    for table in ["memories_fts", "memories_fts_v2"] {
-        let hits: i64 = conn
-            .query_row(
-                &format!("SELECT COUNT(*) FROM {table} WHERE rowid = ?1"),
-                rusqlite::params![new_id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(hits, 1, "{table} must carry the restored row");
-    }
+    let hits: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM memories_fts_v2 WHERE rowid = ?1",
+            rusqlite::params![new_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(hits, 1, "memories_fts_v2 must carry the restored row");
 
     // Chain preservation: the dead rev-1 row still points at k2's revision id,
     // never at the re-stamped same-key revision.
@@ -243,6 +240,55 @@ fn expired_note_is_inactive_at_and_after_deadline() {
         })
         .unwrap();
     assert_eq!(revs, 2);
+    drop(conn);
+    remove_tree(&root);
+}
+
+#[test]
+fn expected_rev_cas_guards_write_touch_and_delete() {
+    let root = temp_root("mem-cas");
+    let mut conn = open_memory_store(&root).unwrap();
+    memory_write(&mut conn, &note("k", "v1", 0), 100).unwrap();
+
+    // Write with stale expected_rev=99 fails before modifying DB.
+    let mut n_bad = note("k", "v2", 0);
+    n_bad.expected_rev = Some(99);
+    let err = memory_write(&mut conn, &n_bad, 200).unwrap_err();
+    assert_eq!(err.exit_code(), 2);
+
+    // Even identical content with wrong expected_rev must fail (not Duplicate).
+    let mut n_dup = note("k", "v1", 0);
+    n_dup.expected_rev = Some(99);
+    let err_dup = memory_write(&mut conn, &n_dup, 200).unwrap_err();
+    assert_eq!(err_dup.exit_code(), 2);
+
+    // Matching expected_rev=1 succeeds and bumps to rev 2.
+    let mut n_ok = note("k", "v2", 0);
+    n_ok.expected_rev = Some(1);
+    let out = memory_write(&mut conn, &n_ok, 200).unwrap();
+    assert!(matches!(out, MemWriteOutcome::Written { rev: 2, .. }));
+
+    // Touch and delete with stale rev=1 fail with Conflict.
+    assert_eq!(
+        memory_touch_if_rev(&mut conn, "k", 1, 300).unwrap(),
+        CasOutcome::Conflict {
+            expected_rev: 1,
+            current_rev: Some(2)
+        }
+    );
+    assert_eq!(
+        memory_delete_if_rev(&mut conn, "k", Some(1), 300).unwrap(),
+        CasOutcome::Conflict {
+            expected_rev: 1,
+            current_rev: Some(2)
+        }
+    );
+
+    // Delete with rev=2 succeeds.
+    assert_eq!(
+        memory_delete_if_rev(&mut conn, "k", Some(2), 300).unwrap(),
+        CasOutcome::Ok(2)
+    );
     drop(conn);
     remove_tree(&root);
 }

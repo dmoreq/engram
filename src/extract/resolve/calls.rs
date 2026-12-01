@@ -428,20 +428,23 @@ pub(super) fn resolve_target_class(
     None
 }
 
-/// MRO-aware field / `@property` type lookup for `self.field` and `obj.field`.
-pub(super) fn resolve_self_attr_type(t: &Tables, class_qn: &str, attr: &str) -> Option<String> {
+fn direct_class_attr_type(t: &Tables, class_qn: &str, attr: &str) -> Option<String> {
     if let Some(target) = t.class_fields.get(class_qn).and_then(|m| m.get(attr)) {
         return Some(target.clone());
     }
-    if let Some(idxs) = t.class_methods.get(class_qn).and_then(|m| m.get(attr)) {
-        if idxs.len() == 1 {
-            if let Some(ret) = t.return_types.get(&t.symbols[idxs[0]].qualname) {
-                return Some(ret.clone());
-            }
-        }
+    let idxs = t.class_methods.get(class_qn).and_then(|m| m.get(attr))?;
+    if idxs.len() != 1 {
+        return None;
     }
-    let bases = t.class_bases.get(class_qn)?;
-    let mut level = bases.clone();
+    t.return_types.get(&t.symbols[idxs[0]].qualname).cloned()
+}
+
+/// MRO-aware field / `@property` type lookup for `self.field` and `obj.field`.
+pub(super) fn resolve_self_attr_type(t: &Tables, class_qn: &str, attr: &str) -> Option<String> {
+    if let Some(found) = direct_class_attr_type(t, class_qn, attr) {
+        return Some(found);
+    }
+    let mut level = t.class_bases.get(class_qn)?.clone();
     let mut seen: HashSet<String> = HashSet::from([class_qn.to_string()]);
     for _ in 0..5 {
         let mut next: Vec<String> = Vec::new();
@@ -450,22 +453,15 @@ pub(super) fn resolve_self_attr_type(t: &Tables, class_qn: &str, attr: &str) -> 
             if !seen.insert(qn.clone()) {
                 continue;
             }
-            if let Some(target) = t.class_fields.get(qn).and_then(|m| m.get(attr)) {
-                found.push(target.clone());
-            } else if let Some(idxs) = t.class_methods.get(qn).and_then(|m| m.get(attr)) {
-                if idxs.len() == 1 {
-                    if let Some(ret) = t.return_types.get(&t.symbols[idxs[0]].qualname) {
-                        found.push(ret.clone());
-                    }
-                }
+            if let Some(target) = direct_class_attr_type(t, qn, attr) {
+                found.push(target);
             } else if let Some(bases) = t.class_bases.get(qn) {
                 next.extend(bases.iter().cloned());
             }
         }
         match found.len() {
-            1 => return Some(found.into_iter().next().unwrap()),
-            0 if next.is_empty() => return None,
-            0 => level = next,
+            1 => return found.into_iter().next(),
+            0 if !next.is_empty() => level = next,
             _ => return None,
         }
     }

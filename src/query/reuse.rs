@@ -5,7 +5,6 @@
 mod allowlist;
 mod candidate;
 mod corpus;
-mod coverage;
 mod detectors;
 mod finalize;
 mod freshness;
@@ -28,9 +27,7 @@ use crate::error::{EgError, Result};
 pub(crate) use crate::query::sanitize;
 use crate::query::QueryCtx;
 
-use corpus::{
-    load_callees, load_deep_weights, load_symbols, precompute_d1_callee_ids, select_targets,
-};
+use corpus::{load_callees, load_symbols, precompute_d1_callee_ids, select_targets};
 use detectors::{Corpus, DETECTORS};
 use index::{CorpusIndex, INVERTED_INDEX_MIN_SYMBOLS};
 use opts::ReuseOpts;
@@ -197,11 +194,9 @@ pub fn detect_hints(ctx: &QueryCtx<'_>, new_names: &HashSet<String>) -> Result<V
 pub struct ReuseRunArgs {
     pub paths: Vec<String>,
     pub limit: usize,
-    pub deep_callee: bool,
     pub min_confidence: ReuseConfidence,
     pub explain: bool,
     pub show_suppressed: bool,
-    pub coverage: Vec<String>,
     pub judge: bool,
 }
 
@@ -209,7 +204,6 @@ pub struct ProposalRunArgs {
     pub signature: String,
     pub callees: Vec<String>,
     pub limit: usize,
-    pub deep_callee: bool,
     pub min_confidence: ReuseConfidence,
     pub explain: bool,
     pub show_suppressed: bool,
@@ -248,19 +242,12 @@ pub(super) fn analyze_corpus_with(
 ) -> Result<ReuseReport> {
     let (mut pool, _total, guarded_out) = if opts.mode == ReuseMode::Propose {
         (proposal::analyze(ctx.conn, opts)?, 0, 0)
-    } else if opts.mode == ReuseMode::Coverage {
-        (
-            coverage::analyze(ctx.conn, &opts.coverage, scope.path_filter())?,
-            0,
-            0,
-        )
     } else {
         analyze_corpus(
             ctx.conn,
             scope.path_filter(),
             scope.target_names(),
             crate::query::MAX_LIMIT,
-            opts.deep_callee,
         )?
     };
     let allowed = if pool.is_empty() {
@@ -337,7 +324,6 @@ pub(crate) fn analyze_corpus(
     path_filter: Option<&[String]>,
     target_names: Option<&HashSet<String>>,
     limit: usize,
-    deep_callee: bool,
 ) -> Result<(Vec<ReuseCandidate>, usize, usize)> {
     let mut symbols = load_symbols(conn, false)?;
     if symbols.len() < 2 {
@@ -365,9 +351,6 @@ pub(crate) fn analyze_corpus(
             .retain(|token| !name_stopset.contains(token));
     }
     precompute_d1_callee_ids(&mut symbols);
-    if deep_callee {
-        load_deep_weights(&mut symbols);
-    }
 
     let mut targets: Vec<&corpus::SymbolData> = target_ids
         .into_iter()
@@ -382,14 +365,12 @@ pub(crate) fn analyze_corpus(
             .then_with(|| a.line_start.cmp(&b.line_start))
     });
     let index = (symbols.len() > INVERTED_INDEX_MIN_SYMBOLS && targets.len() >= 16)
-        .then(|| CorpusIndex::build(&symbols, deep_callee));
+        .then(|| CorpusIndex::build(&symbols));
     let corpus = Corpus {
         symbols: &symbols,
         index: index.as_ref(),
         df_all_excl: Some(&df_all_excl),
-        deep_callee,
         guarded_out: Cell::new(0),
-        deep_budget: Cell::new(detectors::MAX_DEEP_PAIRS),
     };
     let mut candidates = Vec::new();
     let mut seen_pairs = HashSet::new();

@@ -2,19 +2,19 @@
 //! (file URIs, percent-decoding, git-ancestor search), and the tools/call
 //! argument gate. Protocol framing lives in the parent module.
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::{write_result, PROTOCOL_VERSION};
+use super::{read_frame, write_result, Frame, PROTOCOL_VERSION};
 
 pub(super) fn handle_initialize(
     params: Option<&Value>,
     root: &mut Option<PathBuf>,
     id: Option<Value>,
     out: &mut impl Write,
-) -> std::io::Result<()> {
+) -> std::io::Result<bool> {
     if let Some(p) = params {
         if let Some(client_name) = p
             .get("clientInfo")
@@ -24,6 +24,10 @@ pub(super) fn handle_initialize(
             crate::journal::set_agent_context(client_name);
         }
     }
+    let client_supports_roots = params
+        .and_then(|p| p.get("capabilities"))
+        .and_then(|c| c.get("roots"))
+        .is_some_and(|r| !r.is_null() && r.as_bool() != Some(false));
     if root.is_none() {
         if let Some(p) = params {
             let root_candidate = p
@@ -38,11 +42,7 @@ pub(super) fn handle_initialize(
                         .and_then(|u| u.as_str())
                 });
             if let Some(uri) = root_candidate {
-                // file URIs percent-encode paths with spaces (%20) and
-                // non-ASCII; the raw string never matches the real directory.
-                let path_str = percent_decode(uri.strip_prefix("file://").unwrap_or(uri));
-                let path = Path::new(&path_str);
-                if let Some(r) = root_from_path(path) {
+                if let Some(r) = root_from_uri(uri) {
                     *root = Some(r);
                 }
             }
@@ -58,7 +58,14 @@ pub(super) fn handle_initialize(
         "capabilities": {"tools": {}},
         "serverInfo": {"name": "engram", "version": env!("CARGO_PKG_VERSION")},
     });
-    write_result(out, id, result)
+    write_result(out, id, result)?;
+    Ok(client_supports_roots)
+}
+
+/// Resolve a `file://` URI or raw path string to an active repository root.
+pub(super) fn root_from_uri(uri: &str) -> Option<PathBuf> {
+    let path_str = percent_decode(uri.strip_prefix("file://").unwrap_or(uri));
+    root_from_path(Path::new(&path_str))
 }
 
 /// Decode percent-encoded bytes in a file URI path. Invalid escapes pass
@@ -89,4 +96,95 @@ pub(super) fn root_from_path(start: &Path) -> Option<PathBuf> {
     crate::repo::RepoRef::resolve(Some(start))
         .ok()
         .map(|r| r.root().to_path_buf())
+}
+
+/// Query the client's workspace roots via `roots/list` once per connection
+/// when `initialize` omitted `rootUri` and the client declared `capabilities.roots`.
+pub(super) fn request_client_roots(
+    root: &mut Option<PathBuf>,
+    roots_queried: &mut bool,
+    reader: &mut impl BufRead,
+    out: &mut impl Write,
+) -> std::io::Result<()> {
+    const ROOTS_REQ_ID: &str = "eg-roots-1";
+    *roots_queried = true;
+    let req = json!({
+        "jsonrpc": "2.0",
+        "id": ROOTS_REQ_ID,
+        "method": "roots/list",
+        "params": {},
+    });
+    writeln!(out, "{req}")?;
+    out.flush()?;
+    let mut buf = Vec::new();
+    loop {
+        match read_frame(reader, out, &mut buf)? {
+            Frame::Eof => return Ok(()),
+            Frame::Skip => continue,
+            Frame::Message(msg) => {
+                if msg.get("id").and_then(|v| v.as_str()) == Some(ROOTS_REQ_ID) {
+                    if let Some(roots) = msg
+                        .get("result")
+                        .and_then(|r| r.get("roots"))
+                        .and_then(|r| r.as_array())
+                    {
+                        for entry in roots {
+                            if let Some(uri) = entry.get("uri").and_then(|u| u.as_str()) {
+                                if let Some(resolved) = root_from_uri(uri) {
+                                    *root = Some(resolved);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn infer_active_root(root: &mut Option<PathBuf>, arguments: &Value) {
+    if root.is_some() {
+        return;
+    }
+    let path_candidate = arguments
+        .get("file")
+        .or_else(|| arguments.get("path"))
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            arguments
+                .get("paths")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.iter().find_map(|item| item.as_str()))
+        })
+        .or_else(|| {
+            arguments
+                .get("refs")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.split(',').next().map(str::trim))
+                .filter(|s| !s.is_empty() && !s.starts_with("symbol:") && !s.starts_with("key:"))
+        });
+    if let Some(file_val) = path_candidate {
+        let p = Path::new(file_val);
+        let dir = if p.is_dir() {
+            p
+        } else {
+            p.parent().unwrap_or(p)
+        };
+        let start = if dir.is_absolute() {
+            dir.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|c| c.join(dir))
+                .unwrap_or_else(|_| dir.to_path_buf())
+        };
+        if let Ok(r) = crate::walk::discover_root(Some(&start)) {
+            *root = Some(r);
+            return;
+        }
+    }
+    if let Ok(r) = crate::walk::discover_root(None) {
+        *root = Some(r);
+    }
 }

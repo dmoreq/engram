@@ -30,7 +30,6 @@ fn mem_commands_work_without_an_index() {
         &crate::memory::mem_query_terms("works alone"),
         &crate::memory::TimeWindow::default(),
         now,
-        false,
         crate::memory::CANDIDATE_CAP,
     )
     .unwrap();
@@ -64,7 +63,7 @@ fn gc_purges_expired_rows_and_their_fts_entries() {
     assert_eq!((removed_expired, removed_superseded, durable), (2, 0, 1));
     // The expired rows and their FTS entries are gone.
     let fts_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM memories_fts", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM memories_fts_v2", [], |r| r.get(0))
         .unwrap();
     assert_eq!(fts_count, 1, "only the live note keeps an FTS row");
     let current = memory_current_rows(

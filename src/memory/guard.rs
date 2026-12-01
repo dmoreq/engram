@@ -38,21 +38,13 @@ const CONSOLIDATION_STOPWORDS: &[&str] = &[
 /// Token set used by the consolidation guard: body, refs, and tags through the
 /// single memory tokenizer, so the same words that rank a query also drive the
 /// duplicate signal.
-fn consolidation_tokens(body: &str, refs: &str, tags: &str, legacy: bool) -> HashSet<String> {
-    let raw = if legacy {
-        crate::memory::mem_tokens_legacy(body)
-    } else {
-        crate::memory::mem_tokens(body)
-    };
+fn consolidation_tokens(body: &str, refs: &str, tags: &str) -> HashSet<String> {
+    let raw = crate::memory::mem_tokens(body);
     let mut set: HashSet<String> = raw
         .into_iter()
         .filter(|token| !CONSOLIDATION_STOPWORDS.contains(&token.as_str()))
         .collect();
-    set.extend(if legacy {
-        crate::memory::mem_ref_tag_tokens_legacy(refs, tags)
-    } else {
-        crate::memory::mem_ref_tag_tokens(refs, tags)
-    });
+    set.extend(crate::memory::mem_ref_tag_tokens(refs, tags));
     set
 }
 
@@ -62,10 +54,9 @@ fn consolidation_tokens(body: &str, refs: &str, tags: &str, legacy: bool) -> Has
 pub fn consolidation_similarity(
     note: &crate::memory::NormalizedNote,
     row: &crate::db::MemRow,
-    legacy: bool,
 ) -> u64 {
-    let left = consolidation_tokens(&note.body, &note.refs, &note.tags, legacy);
-    let right = consolidation_tokens(&row.body, &row.refs, &row.tags, legacy);
+    let left = consolidation_tokens(&note.body, &note.refs, &note.tags);
+    let right = consolidation_tokens(&row.body, &row.refs, &row.tags);
     tokens_similarity(&left, &right)
 }
 
@@ -90,20 +81,10 @@ pub fn find_consolidation_match(
     conn: &rusqlite::Connection,
     note: &crate::memory::NormalizedNote,
 ) -> Option<ConsolidationMatch> {
-    let ok_v2 = crate::db::memory_fts_v2_usable(conn).ok().unwrap_or(false);
-    let legacy = !ok_v2;
     let mut terms = Vec::new();
     let mut seen = HashSet::new();
-    let raw_body = if legacy {
-        crate::memory::mem_tokens_legacy(&note.body)
-    } else {
-        crate::memory::mem_tokens(&note.body)
-    };
-    let raw_tags = if legacy {
-        crate::memory::mem_tokens_legacy(&note.tags)
-    } else {
-        crate::memory::mem_tokens(&note.tags)
-    };
+    let raw_body = crate::memory::mem_tokens(&note.body);
+    let raw_tags = crate::memory::mem_tokens(&note.tags);
     for token in raw_body.into_iter().chain(raw_tags) {
         if !CONSOLIDATION_STOPWORDS.contains(&token.as_str()) && seen.insert(token.clone()) {
             terms.push(token);
@@ -115,7 +96,7 @@ pub fn find_consolidation_match(
     let query = terms.into_iter().take(32).collect::<Vec<_>>().join(" OR ");
     let now = crate::db::unix_now();
     let window = crate::memory::TimeWindow::default();
-    let ids: Vec<i64> = crate::db::memory_fts_candidates(conn, &query, &window, now, ok_v2, 32)
+    let ids: Vec<i64> = crate::db::memory_fts_candidates(conn, &query, &window, now, 32)
         .ok()?
         .into_iter()
         .map(|(id, _)| id)
@@ -130,7 +111,7 @@ pub fn find_consolidation_match(
         include_superseded: false,
         window,
     };
-    let left = consolidation_tokens(&note.body, &note.refs, &note.tags, legacy);
+    let left = consolidation_tokens(&note.body, &note.refs, &note.tags);
     if left.is_empty() {
         return None;
     }
@@ -139,7 +120,7 @@ pub fn find_consolidation_match(
         .into_iter()
         .filter(|row| row.key != note.key && crate::db::memory_row_is_current(row, &filter))
         .filter_map(|row| {
-            let right = consolidation_tokens(&row.body, &row.refs, &row.tags, legacy);
+            let right = consolidation_tokens(&row.body, &row.refs, &row.tags);
             let similarity_pct = tokens_similarity(&left, &right);
             (similarity_pct >= CONSOLIDATION_THRESHOLD_PCT).then_some(ConsolidationMatch {
                 key: row.key,
@@ -376,7 +357,7 @@ mod tests {
                 rusqlite::params![key, body], |r| r.get(0),
             ).unwrap();
             tx.execute(
-                "INSERT INTO memories_fts(rowid, text) VALUES (?1, ?2)",
+                "INSERT INTO memories_fts_v2(rowid, text) VALUES (?1, ?2)",
                 rusqlite::params![id, crate::memory::mem_fts_text(&key, "resolver", &body)],
             )
             .unwrap();
@@ -409,7 +390,7 @@ mod tests {
             "src/query.rs",
             "resolver",
         );
-        assert_eq!(consolidation_similarity(&n, &r, false), 100);
+        assert_eq!(consolidation_similarity(&n, &r), 100);
     }
 
     #[test]
@@ -425,16 +406,14 @@ mod tests {
             "src/query/callgraph.rs",
             "resolver",
         );
-        assert!(
-            consolidation_similarity(&candidate, &paraphrase, false) >= CONSOLIDATION_THRESHOLD_PCT
-        );
+        assert!(consolidation_similarity(&candidate, &paraphrase) >= CONSOLIDATION_THRESHOLD_PCT);
         let unrelated = row(
             "other",
             "dashboard renders latency sparklines with ANSI colors",
             "src/dashboard.rs",
             "telemetry",
         );
-        assert!(consolidation_similarity(&candidate, &unrelated, false) < 20);
+        assert!(consolidation_similarity(&candidate, &unrelated) < 20);
     }
 
     #[test]
@@ -451,7 +430,7 @@ mod tests {
             let variant = body.replace(base[i % base.len()], "lambda");
             let candidate = note(&format!("{body} the note"), "", "");
             let stored = row("old", &format!("{variant} a note"), "", "");
-            if consolidation_similarity(&candidate, &stored, false) >= CONSOLIDATION_THRESHOLD_PCT {
+            if consolidation_similarity(&candidate, &stored) >= CONSOLIDATION_THRESHOLD_PCT {
                 detected += 1;
             }
             let unrelated_body = [
@@ -459,9 +438,7 @@ mod tests {
             ]
             .join(" ");
             let unrelated = row("other", &unrelated_body, "", "");
-            if consolidation_similarity(&candidate, &unrelated, false)
-                >= CONSOLIDATION_THRESHOLD_PCT
-            {
+            if consolidation_similarity(&candidate, &unrelated) >= CONSOLIDATION_THRESHOLD_PCT {
                 false_alarms += 1;
             }
         }

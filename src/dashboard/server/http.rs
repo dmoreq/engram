@@ -8,63 +8,39 @@ use std::time::Instant;
 pub(super) struct HttpRequest {
     pub(super) method: String,
     pub(super) path: String,
-    pub(super) body: Vec<u8>,
-    pub(super) content_type: String,
-    pub(super) origin: Option<String>,
     pub(super) host: Option<String>,
 }
 
 const MAX_HEADER_BYTES: usize = 8 * 1024;
 const MAX_HEADERS: usize = 64;
-/// Tool-facing POST bodies (JSON commands) never approach this; anything
-/// larger is either abuse or a client bug, and both are refused.
 const MAX_BODY_BYTES: usize = 4096;
 
-pub(super) fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequest>> {
-    let mut reader = BufReader::new(stream);
-    // The request line is bounded like the header block below: a first line
-    // over the cap aborts parsing instead of growing the buffer without limit.
-    let mut request_line = Vec::new();
-    let read = (&mut reader)
-        .take(MAX_HEADER_BYTES as u64)
-        .read_until(b'\n', &mut request_line)?;
-    if read == 0 || request_line.last() != Some(&b'\n') {
-        // Empty stream, or a first line over the cap (or torn mid-line):
-        // refuse the request.
-        return Ok(None);
-    }
-    let request_line = String::from_utf8(request_line)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+struct ParsedHeaders {
+    content_length: usize,
+    host: Option<String>,
+}
 
-    let parts: Vec<&str> = request_line.split_whitespace().collect();
-    if parts.len() < 2 {
-        return Ok(None);
-    }
-
-    let mut content_length = 0usize;
-    let mut content_type = String::new();
-    let mut origin = None;
-    let mut host = None;
+fn read_headers(
+    reader: &mut BufReader<&mut TcpStream>,
+    initial_bytes: usize,
+) -> std::io::Result<Option<ParsedHeaders>> {
+    let mut parsed = ParsedHeaders {
+        content_length: 0,
+        host: None,
+    };
     let mut line = String::new();
-    let mut header_bytes = request_line.len();
+    let mut header_bytes = initial_bytes;
     let mut header_count = 0usize;
-    // Duplicate routing headers are a request-smuggling primitive: the first
-    // value decides the parse here, a proxy may forward the last, so any
-    // second Host or Content-Length refuses the request outright.
     let mut saw_host = false;
     let mut saw_content_length = false;
     loop {
         line.clear();
-        // Bound each header line read like the request line above: take()
-        // stops at the remaining budget so a no-newline header cannot grow
-        // the buffer without limit before the byte cap is checked.
         let remaining = (MAX_HEADER_BYTES + 1).saturating_sub(header_bytes) as u64;
-        let read = (&mut reader).take(remaining).read_line(&mut line)?;
+        let read = reader.take(remaining).read_line(&mut line)?;
         if read == 0 || line.trim().is_empty() {
-            break;
+            return Ok(Some(parsed));
         }
         if !line.ends_with('\n') {
-            // The take() budget ran out mid-line: over the cap, refuse.
             return Ok(None);
         }
         header_bytes += read;
@@ -80,37 +56,48 @@ pub(super) fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Optio
                     return Ok(None);
                 }
                 saw_content_length = true;
-                content_length = val.parse().unwrap_or(0);
-            } else if name.eq_ignore_ascii_case("content-type") {
-                content_type = val.to_ascii_lowercase();
-            } else if name.eq_ignore_ascii_case("origin") {
-                origin = Some(val.to_string());
+                parsed.content_length = val.parse().unwrap_or(0);
             } else if name.eq_ignore_ascii_case("host") {
                 if saw_host {
                     return Ok(None);
                 }
                 saw_host = true;
-                host = Some(val.to_string());
+                parsed.host = Some(val.to_string());
             }
         }
     }
+}
 
-    let mut body = Vec::new();
-    if content_length > MAX_BODY_BYTES {
+pub(super) fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequest>> {
+    let mut reader = BufReader::new(stream);
+    let mut request_line = Vec::new();
+    let read = (&mut reader)
+        .take(MAX_HEADER_BYTES as u64)
+        .read_until(b'\n', &mut request_line)?;
+    if read == 0 || request_line.last() != Some(&b'\n') {
         return Ok(None);
     }
-    if content_length > 0 {
-        body.resize(content_length, 0);
-        reader.read_exact(&mut body)?;
+    let request_line = String::from_utf8(request_line)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let parts: Vec<&str> = request_line.split_whitespace().collect();
+    if parts.len() < 2 {
+        return Ok(None);
+    }
+    let Some(headers) = read_headers(&mut reader, request_line.len())? else {
+        return Ok(None);
+    };
+    if headers.content_length > MAX_BODY_BYTES {
+        return Ok(None);
+    }
+    if headers.content_length > 0 {
+        let mut sink = vec![0u8; headers.content_length];
+        reader.read_exact(&mut sink)?;
     }
 
     Ok(Some(HttpRequest {
         method: parts[0].to_string(),
         path: parts[1].to_string(),
-        body,
-        content_type,
-        origin,
-        host,
+        host: headers.host,
     }))
 }
 
@@ -150,26 +137,6 @@ fn host_name(host: &str) -> Option<&str> {
     Some(name)
 }
 
-/// Loopback-only request authenticity: a mutating request must be
-/// `application/json`, and a browser-supplied `Origin` must match the Host it
-/// addressed. Non-browser clients (curl) may omit Origin.
-pub(super) fn touch_request_allowed(req: &HttpRequest) -> std::result::Result<(), (u16, String)> {
-    if !req.content_type.starts_with("application/json") {
-        return Err((415, "Content-Type must be application/json".to_string()));
-    }
-    if let Some(origin) = &req.origin {
-        let expected = req
-            .host
-            .as_deref()
-            .map(|h| format!("http://{h}"))
-            .unwrap_or_default();
-        if origin != &expected {
-            return Err((403, "cross-origin mutation rejected".to_string()));
-        }
-    }
-    Ok(())
-}
-
 pub(super) struct RequestLog {
     pub(super) method: String,
     pub(super) path: String,
@@ -200,12 +167,9 @@ pub(super) fn send_response(
 ) -> std::io::Result<()> {
     let status_line = match status {
         200 => "200 OK",
-        400 => "400 Bad Request",
         403 => "403 Forbidden",
         404 => "404 Not Found",
         405 => "405 Method Not Allowed",
-        409 => "409 Conflict",
-        415 => "415 Unsupported Media Type",
         503 => "503 Service Unavailable",
         _ => "500 Internal Server Error",
     };

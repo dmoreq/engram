@@ -214,6 +214,31 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
     }
 }
 
+/// Record a global-only error event (such as an MCP call with no resolvable
+/// repository root) without requiring a `.engram/` directory.
+pub fn record_global_error(surface: &'static str, tool: &str, exit_code: i32) {
+    if DISABLED.with(|d| d.get()) || no_journal_requested() {
+        return;
+    }
+    let Ok(global_log) = crate::db::global_usage_log_path() else {
+        return;
+    };
+    let should_append = global_log
+        .parent()
+        .is_some_and(|p| !crate::db::global_dir_overridden() || p.is_dir());
+    if !should_append {
+        return;
+    }
+    let line = serde_json::json!({
+        "ts": crate::db::unix_now(),
+        "surface": surface,
+        "tool": tool,
+        "exit_code": exit_code,
+        "engram_version": env!("CARGO_PKG_VERSION"),
+    });
+    append_line(&global_log, &format!("{line}\n"));
+}
+
 /// Replace a pruned log through a same-directory temp file. Kept here because
 /// this file owns the journal write allowlist.
 pub(super) fn rewrite_pruned_atomic(path: &Path, text: &str) -> std::io::Result<()> {
