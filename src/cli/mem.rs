@@ -87,9 +87,6 @@ pub enum MemAction {
         /// Add one causal why: line per shown ranked note
         #[arg(long)]
         explain: bool,
-        /// Use legacy ASCII tokens (diagnostic; bypasses the Unicode index)
-        #[arg(long)]
-        legacy: bool,
         /// Maximum output bytes for rendered notes (clamped to 128..=32768)
         #[arg(long)]
         max_bytes: Option<usize>,
@@ -112,59 +109,24 @@ pub enum MemAction {
         /// Fetch from the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Include the latest superseded or retired revision if no active revision exists
+        /// Include the latest superseded revision if no active revision exists
         #[arg(long)]
         include_superseded: bool,
     },
-    /// Hard-delete every revision of one key (or soft-retire with --retire)
+    /// Hard-delete every revision of one key
     Delete {
         /// The note's stable identity
         key: String,
         /// Delete from the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Soft-retire the active revision instead of hard-deleting (recoverable via eg mem restore)
-        #[arg(long)]
-        retire: bool,
         /// Optimistic concurrency check: succeed only if the active revision matches
         #[arg(long)]
         expected_rev: Option<u64>,
     },
-    /// Restore a soft-retired note back into the active memory index
-    Restore {
-        /// The note's stable identity
-        key: String,
-        /// Restore in the cross-project global memory store (~/.engram/memory.db)
-        #[arg(long)]
-        global: bool,
-    },
-    /// Classify broken and modified memory anchors with git and index evidence
-    Triage {
-        /// Restrict triage to one exact memory key
-        #[arg(long)]
-        key: Option<String>,
-        /// Cursor pagination: list items strictly after this key
-        #[arg(long)]
-        after_key: Option<String>,
-        /// Maximum items shown (default 10, max 25)
-        #[arg(long, default_value_t = crate::memory::triage::TRIAGE_DEFAULT_LIMIT)]
-        limit: usize,
-        /// Disable read-only git rename/split enrichment
-        #[arg(long)]
-        no_git: bool,
-        /// Triage the cross-project global memory store (~/.engram/memory.db)
-        #[arg(long)]
-        global: bool,
-        /// Emit structured JSON Evidence Packet
-        #[arg(long)]
-        json: bool,
-    },
-    /// Write current notes to stdout as JSONL (default) or fenced Markdown
-    /// (Git-versionable); the caveat goes to stderr so pipelines parse stdout
+    /// Write current notes to stdout as JSONL; the caveat goes to stderr so
+    /// pipelines parse stdout
     Export {
-        /// Output format: jsonl (default, restore format) or markdown
-        #[arg(long)]
-        format: Option<String>,
         /// Take the N most recent notes instead of all of them
         #[arg(long)]
         limit: Option<usize>,
@@ -181,14 +143,11 @@ pub enum MemAction {
         #[arg(long)]
         scan: bool,
     },
-    /// Restore notes from a JSONL or fenced-Markdown export (use '-' for stdin).
+    /// Restore notes from a JSONL export (use '-' for stdin).
     /// Conflicting keys are skipped unless --force overwrites them.
     Import {
         /// Input file path, or '-' to read stdin
         path: String,
-        /// Input format: jsonl or markdown (default: detect from path/first line)
-        #[arg(long)]
-        format: Option<String>,
         /// Overwrite a key whose local content differs (default: reject and skip)
         #[arg(long, alias = "overwrite")]
         force: bool,
@@ -208,10 +167,5 @@ pub enum MemAction {
         /// Rebuild the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Compute note embeddings through the eg-judge text model
-        /// ($EG_JUDGE_TEXT_MODEL) for every current note; notes stay NULL
-        /// when the model is not configured
-        #[arg(long)]
-        embed: bool,
     },
 }

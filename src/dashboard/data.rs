@@ -7,15 +7,15 @@ mod summary;
 
 pub use memories::{collect_memories, resolve_store, store_ids};
 pub use reuse::collect_reuse_candidates;
+pub(crate) use summary::annotate_worktree_main;
 pub use summary::compute_summary;
-pub(crate) use summary::{annotate_worktree_main, classify, ToolClass};
 
 // Journal ingest lives in the child module; the re-exports below keep every
 // existing `data::` path and every child module's `super::` path unchanged.
 mod ingest;
 
+pub use ingest::read_usage_entries;
 use ingest::{discover_repos, display_name_for, retain_untracked};
-pub use ingest::{live_event, read_usage_entries, Tail, TailEvent};
 
 use std::fs::File;
 use std::io::BufReader;
@@ -70,65 +70,6 @@ pub fn read_snippet(file_path: &Path, line_start: i64, line_end: i64, max_lines:
         out.push(format!("{:4} | {}", start + out.len() + 1, text));
     }
     out.join("\n")
-}
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod tail_tests {
-    use super::*;
-    use crate::db::test_support::{append_file, remove_tree, temp_root, write_file};
-
-    #[test]
-    fn tail_delivers_new_lines_and_signals_reset_on_shrink() {
-        let dir = temp_root("dashboard-tail");
-        let log = dir.join("usage.log");
-        write_file(&log, b"{\"a\":1}\n").unwrap();
-        let mut tail = Tail::new(&log);
-
-        let mut lines: Vec<String> = Vec::new();
-        tail.poll(&log, |e| {
-            if let TailEvent::Line(l) = e {
-                lines.push(l.to_string())
-            }
-        });
-        assert!(lines.is_empty(), "start at EOF: no backlog");
-
-        append_file(&log, b"{\"b\":2}\n").unwrap();
-        tail.poll(&log, |e| {
-            if let TailEvent::Line(l) = e {
-                lines.push(l.to_string())
-            }
-        });
-        assert_eq!(lines, vec!["{\"b\":2}"]);
-
-        // In-place prune: same inode, smaller file -> Reset, no replay.
-        write_file(&log, b"{\"c\":3}\n").unwrap();
-        let mut resets = 0;
-        let mut after: Vec<String> = Vec::new();
-        tail.poll(&log, |e| match e {
-            TailEvent::Reset => resets += 1,
-            TailEvent::Line(l) => after.push(l.to_string()),
-        });
-        assert_eq!(resets, 1);
-        assert!(after.is_empty(), "no replay after reset");
-        remove_tree(&dir);
-    }
-}
-
-#[cfg(test)]
-mod lifecycle_tests {
-    use super::*;
-
-    #[test]
-    fn oversized_journal_lines_are_dropped_before_parsing() {
-        let huge = format!(
-            "{{\"tool\":\"build\",\"repo\":\"/x\",\"pad\":\"{}\"}}",
-            "a".repeat(300 * 1024)
-        );
-        assert!(live_event(&huge).is_none());
-    }
 }
 
 #[cfg(test)]

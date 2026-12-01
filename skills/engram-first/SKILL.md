@@ -17,11 +17,10 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 |---|---|---|
 | Index currency | `eg build` | Rebuild after source edits before trusting pointers. |
 | Inbound callers | `eg callers <name> [--depth N]` | `path:line qualname`; `--depth N` for transitive callers. |
-| Outbound calls | `eg callees <name> --depth N` | Outgoing resolved call closure. |
-| Call route | `eg path <from> <to>` | Shortest resolved call chain; swap args for reverse. |
+| Outbound calls | `eg callees <name> --depth N` | Outgoing resolved call closure (CLI fallback on `--compact` MCP). |
 | Symbol context | `eg context <name> [--body] [--max-lines N]` | Definition, signature, optional bounded body, callers/callees, and guarding notes. |
 | Blast radius / diff | `eg impact <file> [--co-change]` / `eg impact --diff [--staged] [--co-change]` | Caller files; `--diff` classifies modified symbols and lists affected tests; `--co-change` appends git co-change pairs. |
-| File imports | `eg imports <file>` | Outbound resolved imports. |
+| File imports | `eg imports <file>` | Outbound resolved imports (CLI fallback on `--compact` MCP). |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
 
 **Command Boundaries (do not cross):**
@@ -31,14 +30,14 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 
 ## Pillar 2: Anti-Reinvention
 - **Pre-Write**: Run `eg search '<terms>'` before authoring helpers; reuse high-`[callers=N]` canonicals. Use `eg reuse --propose "<sig>" [--callees a,b]` to check signatures before writing.
-- **Post-Edit**: Run `eg reuse <edited_files> [--judge] [--deep-callee]` (scoped to changed files, not whole repo). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
+- **Post-Edit**: Run `eg reuse <edited_files> [--judge]` (scoped to changed files, not whole repo). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle
-- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 [--max-bytes 2048]` (or `--ref <path_or_symbol>`, `--limit 10` for orientation). Cite matching decisions/gotchas; verify `[stale-ref]` against source then run `eg mem touch <key>`.
+- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 [--max-bytes 2048]` (or `--ref <path_or_symbol>`, `--limit 10` for orientation). Cite matching decisions/gotchas; verify `[stale-ref]` against source then run `eg mem touch <key>`. On `--compact` MCP, use CLI `eg mem get <key>` for full note bodies.
 - **Post-Fix**: Capture non-obvious bugs/decisions via `eg mem write <key> --kind gotcha|decision --body <prose> [--refs ...] [--global]`. Bounded JIT self-heal: `<= 1` stale-note repair per turn.
 
 ## Trust Contract & Verify-Once-and-Stop
-- **Candidates, Not Proof**: Resolved rows (`callers`, `callees`, `context`, `imports`, `impact`, `path`, `symbols`, `search`) and candidate outputs (`reuse`, `unresolved`, `mem query`, `mem get`) cover only the indexed, resolved subset.
+- **Candidates, Not Proof**: Resolved rows (`callers`, `callees`, `context`, `imports`, `impact`, `symbols`, `search`) and candidate outputs (`reuse`, `unresolved`, `mem query`, `mem get`) cover only the indexed, resolved subset.
 - **When to Verify Source**: Verify against source or grep when output is candidate-only, capped (`showing N of M`), stale, ambiguous (exit 2: re-query with full qualname), empty, conflicting with source, or requires behavioral/safety/edit evidence.
 - **Staleness**: Rebuild immediately (`eg build`) after edits or when warned of changed files.
 - **When Not to Use**: Dynamic dispatch, untyped attributes, external libraries, or cross-repo code.

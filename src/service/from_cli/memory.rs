@@ -39,56 +39,24 @@ impl CommandRequest {
             MemAction::Delete {
                 key,
                 global,
-                retire,
                 expected_rev,
-            } => {
-                let expected_rev = Self::parse_expected_rev(expected_rev)?;
-                if retire {
-                    Ok(CommandRequest::MemRetire {
-                        key,
-                        global,
-                        expected_rev,
-                    })
-                } else {
-                    Ok(CommandRequest::MemDelete {
-                        key,
-                        global,
-                        expected_rev,
-                    })
-                }
-            }
-            MemAction::Restore { key, global } => Ok(CommandRequest::MemRestore { key, global }),
-            MemAction::Triage {
+            } => Ok(CommandRequest::MemDelete {
                 key,
-                after_key,
-                limit,
-                no_git,
                 global,
-                json,
-            } => Ok(CommandRequest::MemTriage {
-                key,
-                after_key,
-                limit,
-                no_git,
-                global,
-                json,
+                expected_rev: Self::parse_expected_rev(expected_rev)?,
             }),
             MemAction::Export { .. } => Self::mem_export_request(action),
             MemAction::Import {
                 path,
-                format,
                 force,
                 global,
             } => Ok(CommandRequest::MemImport {
                 path,
-                format,
                 force,
                 global,
             }),
             MemAction::Gc { global } => Ok(CommandRequest::MemGc { global }),
-            MemAction::Reindex { global, embed } => {
-                Ok(CommandRequest::MemReindex { global, embed })
-            }
+            MemAction::Reindex { global } => Ok(CommandRequest::MemReindex { global }),
         }
     }
 
@@ -161,7 +129,6 @@ impl CommandRequest {
             until,
             local,
             explain,
-            legacy,
             max_bytes,
         } = action
         else {
@@ -186,7 +153,6 @@ impl CommandRequest {
             until: window.until,
             local,
             explain,
-            legacy,
             max_bytes,
         })
     }
@@ -194,7 +160,6 @@ impl CommandRequest {
     /// The `mem export` request shape, destructured from the CLI variant.
     fn mem_export_request(action: MemAction) -> Result<CommandRequest> {
         let MemAction::Export {
-            format,
             limit,
             global,
             since,
@@ -210,7 +175,6 @@ impl CommandRequest {
             "mem export",
         )?;
         Ok(CommandRequest::MemExport {
-            format,
             limit,
             global,
             since: window.since,
@@ -232,11 +196,6 @@ impl CommandRequest {
                 key,
                 global,
                 expected_rev,
-            }
-            | CommandRequest::MemRetire {
-                key,
-                global,
-                expected_rev,
             } => vec![
                 ("key", key.clone()),
                 ("global", global.to_string()),
@@ -254,53 +213,24 @@ impl CommandRequest {
                 ("global", global.to_string()),
                 ("include_superseded", include_superseded.to_string()),
             ],
-            CommandRequest::MemRestore { key, global } => {
-                vec![("key", key.clone()), ("global", global.to_string())]
-            }
-            CommandRequest::MemTriage {
-                key,
-                after_key,
-                limit,
-                no_git,
-                global,
-                json,
-            } => vec![
-                ("key", key.clone().unwrap_or_default()),
-                ("after_key", after_key.clone().unwrap_or_default()),
-                ("limit", limit.to_string()),
-                ("no_git", no_git.to_string()),
-                ("global", global.to_string()),
-                ("json", json.to_string()),
-            ],
             CommandRequest::MemGc { global } => vec![("global", global.to_string())],
-            CommandRequest::MemReindex { global, embed } => {
-                vec![("global", global.to_string()), ("embed", embed.to_string())]
-            }
+            CommandRequest::MemReindex { global } => vec![("global", global.to_string())],
             CommandRequest::MemExport {
-                format,
                 limit,
                 global,
                 since,
                 until,
                 scan,
             } => vec![
-                ("format", format.clone().unwrap_or_default()),
                 ("limit", limit.map_or_else(String::new, |n| n.to_string())),
                 ("global", global.to_string()),
                 ("since", since.map_or_else(String::new, |n| n.to_string())),
                 ("until", until.map_or_else(String::new, |n| n.to_string())),
                 ("scan", scan.to_string()),
             ],
-            CommandRequest::MemImport {
-                format,
-                force,
-                global,
-                ..
-            } => vec![
-                ("format", format.clone().unwrap_or_default()),
-                ("force", force.to_string()),
-                ("global", global.to_string()),
-            ],
+            CommandRequest::MemImport { force, global, .. } => {
+                vec![("force", force.to_string()), ("global", global.to_string())]
+            }
             _ => unreachable!("mem_journal_args called with a non-memory request"),
         }
     }

@@ -93,24 +93,7 @@ eg context <NAME> [--limit <N>] [--body [--max-lines <N>]]
 
 ---
 
-### 5. `eg path`
-Find the shortest directed call route between two symbols over resolved call graph edges.
-
-```bash
-eg path <FROM> <TO> [--depth <N>]
-```
-
-| Option / Argument | Default | Description |
-|---|---|---|
-| `<FROM>` | Required | Originating symbol name or qualified name. |
-| `<TO>` | Required | Destination symbol name or qualified name. |
-| `--depth <N>` | `10` | Maximum hops to search (1 to 10). |
-
-- **Output Format**: Sequence of hop call sites with `path:line` pointers and symbol chain. Swap arguments for reverse reachability.
-
----
-
-### 6. `eg impact`
+### 5. `eg impact`
 Reverse dependency analysis: identify files that depend on or call into a specified target file, or analyze a git diff for modified symbols, signature changes, and affected tests.
 
 ```bash
@@ -182,20 +165,17 @@ eg symbols <FILE_OR_DIR> [--outline] [--limit <N>]
 Real-time anti-reinvention engine. Detects cross-file and intra-file duplicate functions, callee footprint overlap, client bypasses, and wrapper inflation.
 
 ```bash
-eg reuse [PATHS]... [--limit <N>] [--deep-callee] [--min-confidence <low|provisional|medium|high>] [--explain]
+eg reuse [PATHS]... [--limit <N>] [--min-confidence <low|provisional|medium|high>] [--explain]
 eg reuse --propose "<signature>" [--callees <a,b>] [--explain]
-eg reuse [PATHS]... --coverage <class|unresolved|tests> [--explain]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
 | `[PATHS]...` | Empty (repo) | File, directory, `file:line`, or unique symbol name to inspect. Multiple paths form a union. |
 | `--limit <N>` | `10` | Maximum candidate pairs displayed (0 to 100; 0 = count-only). |
-| `--deep-callee` | `false` | Extend D1's callee footprint to second-hop callees (weight `0.5`). Closures wider than 512 weighted callees are skipped as hubs; deep mode evaluates at most 30,000 candidate pairs per invocation. |
 | `--min-confidence <tier>` | `low` | Minimum confidence shown: `low`, `provisional`, `medium`, or `high`. |
 | `--propose <signature>` | — | Pre-finalize proposal matched against indexed symbols; paths are rejected. |
 | `--callees <a,b>` | — | Proposed callee names used with `--propose`. |
-| `--coverage <kinds>` | — | Opt-in coverage detectors: `class`, `unresolved`, `tests`. |
 | `--show-suppressed` | `false` | Include allowlisted candidates and report the suppressed count. |
 | `--judge` | `false` | Ask a local `eg-judge` binary to arbitrate gray-zone candidates. |
 | `--explain` | `false` | Append `detector=...; reasons=[...]` to each candidate line. |
@@ -204,18 +184,15 @@ Path targets are validated before the scan: absolute paths, `..`, backslashes, a
 
 Proposal mode never creates a file. It matches the proposed name tokens and callees against resolved index data and returns only existing canonical symbols.
 
-Allowlist notes use the key `reuse-allow/<target>-><canonical>` in the local memory store; `--global` is rejected and imported notes cannot create allowlist keys. High-confidence pairs are never suppressed. A note with `--refs` is ignored after any referenced file changes or disappears from the index. `--show-suppressed` keeps the candidate visible and adds `N suppressed` to the summary. `--coverage` can be combined with `PATHS` to scope coverage checks.
+Allowlist notes use the key `reuse-allow/<target>-><canonical>` in the local memory store; `--global` is rejected and imported notes cannot create allowlist keys. High-confidence pairs are never suppressed. A note with `--refs` is ignored after any referenced file changes or disappears from the index. `--show-suppressed` keeps the candidate visible and adds `N suppressed` to the summary.
 
-Judge mode is best-effort. It arbitrates gray-band candidates AFTER judging but BEFORE the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, so `--min-confidence medium` no longer starves the judge. The CLI runs one `eg-judge` subprocess per call (one checkpoint load, up to 40 pairs, 256 KiB stdin/stdout cap, 20 s deadline); `eg mcp` holds one persistent `eg-judge serve` child for the session (per-verdict line protocol, ~60 ms warm) and falls back to the one-shot batch when the child cannot serve. A missing binary, model, timeout, malformed output, or unknown verdict leaves the static result unchanged and prints one `eg: judge unavailable:` stderr note; a batch with no judgeable candidates prints `eg: judge: 0 judgeable candidates`. Set `EG_JUDGE_BIN` and `EG_JUDGE_MODEL` to pin the executable and checkpoint directory; the child runs with a cleared environment and passes source through stdin as `{"code_a","code_b"}` (or `{"text_a","text_b"}` for the similarity subcommand), never through argv. A `recipe.json` next to the checkpoint is passed through as `--recipe` automatically. Successful runs add a `judge` object (`reviewed`/`rejected`/`failed`/`rejected_loc`) to the reuse journal line, which `eg usage --quality` aggregates and `/api/reuse` exposes as `summary.judge`.
+Judge mode is best-effort. It arbitrates gray-band candidates AFTER judging but BEFORE the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, so `--min-confidence medium` no longer starves the judge. The CLI runs one `eg-judge` subprocess per call (one checkpoint load, up to 40 pairs, 256 KiB stdin/stdout cap, 20 s deadline); `eg mcp` holds one persistent `eg-judge serve` child for the session (per-verdict line protocol, ~60 ms warm) and falls back to the one-shot batch when the child cannot serve. A missing binary, model, timeout, malformed output, or unknown verdict leaves the static result unchanged and prints one `eg: judge unavailable:` stderr note; a batch with no judgeable candidates prints `eg: judge: 0 judgeable candidates`. Set `EG_JUDGE_BIN` and `EG_JUDGE_MODEL` to pin the executable and checkpoint directory; the child runs with a cleared environment and passes source through stdin as `{"code_a","code_b"}`, never through argv. A `recipe.json` next to the checkpoint is passed through as `--recipe` automatically. Successful runs add a `judge` object (`reviewed`/`rejected`/`failed`/`rejected_loc`) to the reuse journal line, which `eg usage --quality` aggregates and `/api/reuse` exposes as `summary.judge`.
 
 #### Detectors
-- **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Identifies functions sharing $\ge 80\%$ of their called functions (symmetric containment with size guard). With `--deep-callee`, the footprint includes second-hop callees, catching wrappers that forward through an intermediate helper.
+- **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Identifies functions sharing $\ge 80\%$ of their called functions (symmetric containment with size guard).
 - **D2: Interface Token Overlap ($\ge 60\%$)**: Flags functions with heavily overlapping signatures and parameter types.
 - **D3: Raw Client Bypass**: Warns when callers invoke raw primitives rather than existing canonical wrappers.
 - **D4: 1-Caller Wrappers**: Surfaces redundant single-use forwarding functions.
-- **D5: Class Shape Overlap**: Opt-in `--coverage class`; same class name and method overlap across files.
-- **D1L: Unresolved Call Coverage**: Opt-in `--coverage unresolved`; an unresolved bare-name call matches an indexed production symbol.
-- **DT: Test Helper Overlap**: Opt-in `--coverage tests`; a test helper shares name tokens with a production symbol.
 
 ---
 
@@ -253,7 +230,7 @@ When the new note is at least 80% Jaccard-similar to an existing current note un
 Retrieve and rank memory notes using SQLite FTS5 BM25, reference token overlap, and recency decay.
 
 ```bash
-eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--max-bytes <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain] [--legacy]
+eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--max-bytes <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain]
 ```
 
 | Option | Default | Description |
@@ -271,12 +248,11 @@ eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--
 | `--since <TIME>` | None | Inclusive lower bound on `created_at` (last assertion). |
 | `--until <TIME>` | None | Exclusive upper bound on `created_at`. |
 | `--explain` | `false` | Add one causal `why:` line per shown ranked note; requires terms. |
-| `--legacy` | `false` | Force the legacy ASCII index and tokens (diagnostic). |
 
 Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. Bounds are UTC and half-open: `[since, until)`. Invalid dates, timezone offsets, fractional seconds, bare integers, and `since > until` are usage errors (exit 2).
 
 - **Layered Precedence**: Default queries seamlessly search **both** local repository notes and global preferences. Local notes shadow colliding global keys. Global notes are marked with `[global]`. `--local` restricts to the project store and never falls back to global.
-- **Unicode Retrieval**: Notes are indexed in both a legacy ASCII FTS table and a Unicode FTS table using `remove_diacritics 2`. `bo nho` finds `Bộ nhớ`; a bare consonant query such as `nh` does not. Reads use the Unicode table only after a clean reconcile; otherwise they fall back to the legacy table.
+- **Unicode Retrieval**: Notes are indexed in `memories_fts_v2` using `remove_diacritics 2`, so `bo nho` finds `Bộ nhớ` while bare consonant queries such as `nh` do not.
 - **Explain**: `--explain` emits labels such as `lexical match`, `ref src/memory/rank.rs`, `graph depth 2`, and `age 3d`; it never prints bm25 values, normalized scores, weights, or note bodies.
 - **Graph Expansion**: When `.engram/index.db` is readable, query terms seed a bounded traversal of resolved `calls` edges (depth $\le 3$, decay $0.5^{depth}$), so notes attached to downstream callees still surface. A missing or unreadable index silently falls back to plain FTS5 ranking.
 - **Citation-Lock Verification**: Automatically verifies `--refs` anchors against `.engram/index.db`. Broken targets missing from the index are badged with `[stale-ref] [broken-ref]`, while targets modified after note creation are badged with `[stale-ref] [modified-ref]`. Candidates are also retrieved directly by matching code-anchored reference tokens.
@@ -289,13 +265,11 @@ Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. B
 |---|---|---|
 | `touch` | `eg mem touch <KEY> [--global] [--expected-rev <N>]` | Refresh `anchored_at` (last verified) on the active revision without creating a new revision. |
 | `get` | `eg mem get <KEY> [--global] [--include-superseded]` | Fetch current revision (or latest superseded/retired revision with `--include-superseded`) and total revision count for an exact key. |
-| `delete` | `eg mem delete <KEY> [--global] [--retire] [--expected-rev <N>]` | Hard-delete all revisions and FTS rows for a key, or soft-retire the active revision with `--retire`. |
-| `restore` | `eg mem restore <KEY> [--global]` | Restore a soft-retired note back into the active search index. |
-| `triage` | `eg mem triage [--key <KEY>] [--after-key <KEY>] [--limit <N>] [--no-git] [--global] [--json]` | Classify broken and modified memory anchors with bounded git and code-index evidence. |
-| `export` | `eg mem export [--format jsonl\|markdown] [--limit <N>] [--global] [--since <TIME>] [--until <TIME>] [--scan]` | Export active notes as JSONL (default) or fenced Markdown to stdout. `--scan` reports suspected secrets on stderr without changing stdout or the exit code. |
-| `import` | `eg mem import <PATH> [--format jsonl\|markdown] [--force] [--global]` | Restore a JSONL/Markdown export (use `-` for stdin). Conflicting keys are skipped unless `--force` overwrites; imported rows carry `[imported]`. MCP import targets the project store unless `global: true`. |
+| `delete` | `eg mem delete <KEY> [--global] [--expected-rev <N>]` | Hard-delete all revisions and FTS rows for a key. |
+| `export` | `eg mem export [--limit <N>] [--global] [--since <TIME>] [--until <TIME>] [--scan]` | Export active notes as JSONL to stdout. `--scan` reports suspected secrets on stderr without changing stdout or the exit code. |
+| `import` | `eg mem import <PATH> [--force] [--global]` | Restore a JSONL export (use `-` for stdin). Conflicting keys are skipped unless `--force` overwrites; imported rows carry `[imported]`. MCP import targets the project store unless `global: true`. |
 | `gc` | `eg mem gc [--global]` | Purge expired session notes and superseded revisions older than 30 days. |
-| `reindex` | `eg mem reindex [--global] [--embed]` | Rebuild the derived Unicode FTS index; notes are primary data and are untouched. `--embed` also computes note embeddings through the eg-judge text model (`EG_JUDGE_TEXT_MODEL`); without it embeddings stay NULL and ranking uses the lexical features only. |
+| `reindex` | `eg mem reindex [--global]` | Rebuild the derived Unicode FTS index (`memories_fts_v2`); notes are primary data and are untouched. |
 
 ---
 
@@ -336,23 +310,6 @@ eg usage [--global] [--quality]
 - `--global`: Aggregates telemetry across all repositories and worktrees on the machine (`~/.engram/usage.log`), listing live repositories and recent errors for triage. Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — are skipped by the read and purged from the log on the next `eg dashboard` or `eg doctor` run.
 - `--quality`: Appends breakdown of empty results (`empty_ok` vs `empty_error`), capped queries, `Cache-Weighted Equivalent (0.05x-0.10x)` savings, and p50/p95 latency percentiles.
 
-### `eg audit`
-Read-only health and effectiveness report over telemetry, index snapshots, and memory refs. Unlike `eg usage`, it applies the published windows, baselines, and thresholds in [health](health.md), and never prunes or writes.
-
-```bash
-eg audit [--json] [--global] [--days N] [--baseline-days N]
-         [--all-checks] [--reveal-paths] [--fail-on warn|critical]
-```
-
-- `--json`: One JSON document on stdout; diagnostics are fixed codes on stderr.
-- `--global`: Use `~/.engram/usage.log` across live repositories. `--global` conflicts with `--root`; local scope is the default.
-- `--days N` / `--baseline-days N`: Evaluation and preceding baseline windows (defaults 7 and 7; `--days` 1–90, `--baseline-days` 3–90).
-- `--all-checks`: Human output includes passing checks; rejected with `--json`. Journal arguments and absolute repository paths are never printed.
-- `--reveal-paths`: Human output replaces `repo-<hash16>` aliases with paths; rejected with `--json`.
-- `--fail-on`: Exit 1 when health reaches `warn` or `critical`. A normal report exits 0 even when warnings exist; missing telemetry exits 1.
-
-The command is CLI-only, like `doctor`; it is not an MCP tool and does not appear in mandatory agent routing. See [health](health.md) for the check registry, baseline rules, redaction, and daily automation contract.
-
 ### Dashboard Launcher (`eg-dashboard`)
 Convenience launcher for the native dashboard: it resolves the installed `eg`
 binary (falling back to `cargo run` in a source checkout) and executes
@@ -381,17 +338,6 @@ Entries without a live repository identity — deleted repositories, legacy line
 
 Calls recorded in a linked git worktree fold into the main repository's row instead of adding a second row: the main root is resolved from the worktree's `.git` pointer file, the repository table shows a per-worktree breakdown behind an expandable row, and Recent Queries feed rows keep the worktree name with a `from <main-repo>` note. In global mode the dashboard also treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts never reach the tables, and dashboard start drops their lines from the global journal.
 
-### Live Query Monitor (`eg monitor`)
-Stream real-time query events directly in your terminal with colored ANSI output, agent attribution tags, and zero dependencies. Defaults to global telemetry across all repositories with an initial backlog of recent events.
-
-```bash
-eg monitor [--repo <NAME>] [--errors-only] [--local]
-```
-
-- `--repo <NAME>`: Restrict streaming query output to a specific repository.
-- `--errors-only`: Filter for critical errors (exit code >= 3).
-- `--local`: Scope streaming exclusively to the current repository (`.engram/usage.log`).
-
 ---
 
 ## Model Context Protocol (`eg mcp`)
@@ -399,12 +345,11 @@ eg monitor [--repo <NAME>] [--errors-only] [--local]
 Serve `eg` as an MCP stdio server over newline-delimited JSON-RPC 2.0.
 
 ```bash
-eg mcp [--all-tools | --compact]
+eg mcp [--compact]
 ```
 
-- **Default (Core Surface)**: Exposes 14 core tools (`build`, `callers`, `callees`, `path`, `context`, `imports`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
-- `--compact`: Exposes only the 9 essential agent tools (`build`, `context`, `callers`, `impact`, `path`, `search`, `reuse`, `mem_query`, and `mem_write`).
-- `--all-tools`: Exposes all 25 tools, adding the 11 extended tools (`usage`, `mem_delete`, `mem_retire`, `mem_restore`, `mem_triage`, `mem_gc`, `mem_export`, `mem_import`, `mem_reindex`, `unresolved`, `stats`) alongside the 14 core tools.
+- **Default (Core Surface)**: Exposes the 13 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
+- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_touch`). Use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
 ---
 

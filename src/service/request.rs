@@ -30,11 +30,6 @@ pub enum CommandRequest {
         file: String,
         limit: usize,
     },
-    Path {
-        from: String,
-        to: String,
-        depth: usize,
-    },
     Impact {
         file: Option<String>,
         diff: bool,
@@ -60,13 +55,11 @@ pub enum CommandRequest {
     Reuse {
         paths: Vec<String>,
         limit: usize,
-        deep_callee: bool,
         min_confidence: String,
         propose: Option<String>,
         callees: Vec<String>,
         explain: bool,
         show_suppressed: bool,
-        coverage: Vec<String>,
         judge: bool,
     },
     Search {
@@ -82,15 +75,6 @@ pub enum CommandRequest {
     Usage {
         quality: bool,
         global: bool,
-    },
-    Audit {
-        json: bool,
-        global: bool,
-        days: u32,
-        baseline_days: u32,
-        all_checks: bool,
-        reveal_paths: bool,
-        fail_on: Option<String>,
     },
     MemWrite {
         key: String,
@@ -119,7 +103,6 @@ pub enum CommandRequest {
         until: Option<i64>,
         local: bool,
         explain: bool,
-        legacy: bool,
         max_bytes: Option<usize>,
     },
     MemTouch {
@@ -137,28 +120,10 @@ pub enum CommandRequest {
         global: bool,
         expected_rev: Option<i64>,
     },
-    MemRetire {
-        key: String,
-        global: bool,
-        expected_rev: Option<i64>,
-    },
-    MemRestore {
-        key: String,
-        global: bool,
-    },
-    MemTriage {
-        key: Option<String>,
-        after_key: Option<String>,
-        limit: usize,
-        no_git: bool,
-        global: bool,
-        json: bool,
-    },
     MemGc {
         global: bool,
     },
     MemExport {
-        format: Option<String>,
         limit: Option<usize>,
         global: bool,
         since: Option<i64>,
@@ -167,12 +132,10 @@ pub enum CommandRequest {
     },
     MemImport {
         path: String,
-        format: Option<String>,
         force: bool,
         global: bool,
     },
     MemReindex {
         global: bool,
-        embed: bool,
     },
 }

@@ -71,21 +71,8 @@ fn repairs_old_binary_row() {
         rusqlite::params![id],
     )
     .unwrap();
-    conn.execute(
-        "UPDATE memories SET fts_version = 0 WHERE id = ?1",
-        rusqlite::params![id],
-    )
-    .unwrap();
     let n = super::memory_fts::ensure_memory_fts_v2(&conn, false).unwrap();
     assert_eq!(n, 1);
-    let version: i64 = conn
-        .query_row(
-            "SELECT fts_version FROM memories WHERE id = ?1",
-            rusqlite::params![id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(version, 2);
     assert!(usable(&conn));
     drop(conn);
     remove_tree(&root);
@@ -126,9 +113,9 @@ fn superseded_rows_do_not_starve_the_candidate_cap() {
         conn.execute(
             "INSERT INTO memories(
                 id, key, rev, kind, scope, session, body, tags, refs, content_hash,
-                source, created_at, anchored_at, expires_at, superseded_by, superseded_at, fts_version
+                source, created_at, anchored_at, expires_at, superseded_by, superseded_at
              ) VALUES (?1, ?2, 1, 'fact', 'durable', '', 'target stale', '', '', 0,
-                       'cli', 100, 0, 0, ?1, 100, 2)",
+                       'cli', 100, 0, 0, ?1, 100)",
             rusqlite::params![id, format!("stale-{id}")],
         )
         .unwrap();
@@ -141,9 +128,9 @@ fn superseded_rows_do_not_starve_the_candidate_cap() {
     conn.execute(
         "INSERT INTO memories(
             id, key, rev, kind, scope, session, body, tags, refs, content_hash,
-            source, created_at, anchored_at, expires_at, superseded_by, superseded_at, fts_version
+            source, created_at, anchored_at, expires_at, superseded_by, superseded_at
          ) VALUES (1000, 'live', 1, 'fact', 'durable', '', 'target current', '', '', 0,
-                   'cli', 100, 0, 0, NULL, 0, 2)",
+                   'cli', 100, 0, 0, NULL, 0)",
         [],
     )
     .unwrap();
@@ -153,7 +140,7 @@ fn superseded_rows_do_not_starve_the_candidate_cap() {
     )
     .unwrap();
     let hits =
-        crate::db::memory_fts_candidates(&conn, "target", &TimeWindow::default(), 1_000, true, 256)
+        crate::db::memory_fts_candidates(&conn, "target", &TimeWindow::default(), 1_000, 256)
             .unwrap();
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert_eq!(hits[0].0, 1000);
@@ -162,36 +149,42 @@ fn superseded_rows_do_not_starve_the_candidate_cap() {
 }
 
 #[test]
-fn migration_adds_fts_version_and_pending_index() {
+fn migration_drops_legacy_fts_and_pending_index() {
     let root = temp_root("mem-v2-migrate");
     let conn = open_memory_store(&root).unwrap();
     conn.execute_batch(
-        "DROP INDEX IF EXISTS memories_pending;
-         ALTER TABLE memories DROP COLUMN fts_version;
+        "CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text);
+         CREATE INDEX IF NOT EXISTS memories_pending ON memories(superseded_by);
          DROP INDEX IF EXISTS memories_created;
-         PRAGMA user_version = 1;",
+         PRAGMA user_version = 3;",
     )
     .unwrap();
     drop(conn);
     let conn = open_memory_store(&root).unwrap();
-    let has: i64 = conn
+    let legacy_fts: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('memories') WHERE name = 'fts_version'",
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'memories_fts'",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(has, 1);
-    for index in ["memories_created", "memories_pending"] {
-        let found: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
-                rusqlite::params![index],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(found, 1, "{index}");
-    }
+    assert_eq!(legacy_fts, 0);
+    let pending: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'memories_pending'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(pending, 0);
+    let created: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'memories_created'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(created, 1);
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
@@ -230,10 +223,10 @@ fn fresh_and_migrated_schema_match() {
     let migrated_root = temp_root("mem-v2-schema-migrated");
     let conn = open_memory_store(&migrated_root).unwrap();
     conn.execute_batch(
-        "DROP INDEX IF EXISTS memories_pending;
-         ALTER TABLE memories DROP COLUMN fts_version;
+        "CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text);
+         CREATE INDEX IF NOT EXISTS memories_pending ON memories(superseded_by);
          DROP INDEX IF EXISTS memories_created;
-         PRAGMA user_version = 1;",
+         PRAGMA user_version = 3;",
     )
     .unwrap();
     drop(conn);
@@ -269,18 +262,15 @@ fn candidate_sql_prepares_for_both_tables() {
     .unwrap();
     let window = TimeWindow::default();
     let now = unix_now();
-    for v2 in [false, true] {
-        let hits = crate::db::memory_fts_candidates(
-            &conn,
-            &crate::memory::mem_query_terms("resolver"),
-            &window,
-            now,
-            v2,
-            10,
-        )
-        .unwrap();
-        assert_eq!(hits.len(), 1, "v2={v2}");
-    }
+    let hits = crate::db::memory_fts_candidates(
+        &conn,
+        &crate::memory::mem_query_terms("resolver"),
+        &window,
+        now,
+        10,
+    )
+    .unwrap();
+    assert_eq!(hits.len(), 1);
     drop(conn);
     remove_tree(&root);
 }

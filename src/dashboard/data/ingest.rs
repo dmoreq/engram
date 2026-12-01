@@ -240,11 +240,20 @@ fn read_generation_from(
 
 /// Cached parse keyed by the log path plus separate `usage.log.1` and
 /// `usage.log` caches; `usage.log` tails incrementally on `(dev, ino)` growth.
-fn read_entries_cached(path: &Path) -> Arc<Vec<Value>> {
+pub(super) fn read_entries_cached(path: &Path) -> Arc<Vec<Value>> {
     use std::sync::{Mutex, OnceLock};
     type Stamp = (u64, u64);
-    type RotatedCache = (PathBuf, Stamp, Arc<Vec<Value>>);
-    type CurrentCache = (PathBuf, Stamp, Option<(u64, u64)>, u64, Vec<Value>);
+    struct RotatedCache {
+        path: PathBuf,
+        stamp: Stamp,
+        entries: Arc<Vec<Value>>,
+    }
+    struct CurrentCache {
+        path: PathBuf,
+        identity: Option<(u64, u64)>,
+        pos: u64,
+        entries: Vec<Value>,
+    }
     struct EntryCache {
         rotated: Option<RotatedCache>,
         current: Option<CurrentCache>,
@@ -271,14 +280,18 @@ fn read_entries_cached(path: &Path) -> Arc<Vec<Value>> {
         g.as_mut()?
             .rotated
             .take()
-            .filter(|r| r.0 == rotated_path && r.1 == stamps.0)
+            .filter(|r| r.path == rotated_path && r.stamp == stamps.0)
     });
     let rotated = prev_rot.unwrap_or_else(|| {
         let mut entries = Vec::new();
         if stamps.0 .1 > 0 {
             read_generation_from(&rotated_path, 0, &mut entries);
         }
-        (rotated_path.clone(), stamps.0, Arc::new(entries))
+        RotatedCache {
+            path: rotated_path.clone(),
+            stamp: stamps.0,
+            entries: Arc::new(entries),
+        }
     });
     let cur_meta = std::fs::symlink_metadata(path).ok();
     let cur_id = cur_meta
@@ -291,14 +304,22 @@ fn read_entries_cached(path: &Path) -> Arc<Vec<Value>> {
         .ok()
         .and_then(|mut g| g.as_mut()?.current.take());
     let current = match prev_cur {
-        Some((p, _, id, mut pos, mut entries))
-            if p == path && id.is_some() && id == cur_id && cur_len >= pos =>
+        Some(mut c)
+            if c.path == path
+                && c.identity.is_some()
+                && c.identity == cur_id
+                && cur_len >= c.pos =>
         {
-            let mut next_id = id;
-            if cur_len > pos {
-                (next_id, pos) = read_generation_from(path, pos, &mut entries);
+            let mut next_id = c.identity;
+            if cur_len > c.pos {
+                (next_id, c.pos) = read_generation_from(path, c.pos, &mut c.entries);
             }
-            (p, stamps.1, next_id, pos, entries)
+            CurrentCache {
+                path: c.path,
+                identity: next_id,
+                pos: c.pos,
+                entries: c.entries,
+            }
         }
         _ => {
             let mut entries = Vec::new();
@@ -307,12 +328,17 @@ fn read_entries_cached(path: &Path) -> Arc<Vec<Value>> {
             } else {
                 (None, 0)
             };
-            (path.to_path_buf(), stamps.1, id, pos, entries)
+            CurrentCache {
+                path: path.to_path_buf(),
+                identity: id,
+                pos,
+                entries,
+            }
         }
     };
-    let mut combined_vec = Vec::with_capacity(rotated.2.len() + current.4.len());
-    combined_vec.extend(rotated.2.iter().cloned());
-    combined_vec.extend(current.4.iter().cloned());
+    let mut combined_vec = Vec::with_capacity(rotated.entries.len() + current.entries.len());
+    combined_vec.extend(rotated.entries.iter().cloned());
+    combined_vec.extend(current.entries.iter().cloned());
     let combined = Arc::new(combined_vec);
     if (generation_stamp(&rotated_path), generation_stamp(path)) == stamps {
         if let Ok(mut guard) = cell.lock() {
@@ -347,21 +373,6 @@ pub(super) fn read_usage_entries_uncached(log_path: &Path) -> Vec<Value> {
     entries
 }
 
-/// One incremental journal tail shared by the SSE stream and both monitor
-/// paths. Tracks file identity (device, inode) so a rotation or an in-place
-/// prune is a `Reset`, never a silent replay: the caller reloads its state
-/// instead of re-counting lines it already served.
-pub struct Tail {
-    pos: u64,
-    identity: Option<(u64, u64)>,
-}
-
-/// One poll result: a complete journal line, or a reset signal.
-pub enum TailEvent<'a> {
-    Line(&'a str),
-    Reset,
-}
-
 fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
     #[cfg(unix)]
     {
@@ -370,126 +381,10 @@ fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
     }
     #[cfg(not(unix))]
     {
-        // volume_serial_number + file_index survive appends; the old
-        // (0, len) identity fired a Reset on EVERY append because the length
-        // changed with each line. Unavailable metadata falls back to a
-        // constant identity: appends stream, never reset.
         use std::os::windows::fs::MetadataExt;
         match (meta.volume_serial_number(), meta.file_index()) {
             (Some(vol), Some(idx)) => (u64::from(vol), u64::from(idx)),
             _ => (0, 0),
         }
-    }
-}
-
-impl Tail {
-    /// Start at the current end of the journal: only new lines are delivered.
-    pub fn new(path: &Path) -> Self {
-        match std::fs::metadata(path) {
-            Ok(meta) => Self {
-                pos: meta.len(),
-                identity: Some(file_identity(&meta)),
-            },
-            Err(_) => Self {
-                pos: 0,
-                identity: None,
-            },
-        }
-    }
-
-    /// Start at an explicit byte offset (tests and replay-on-demand paths).
-    pub fn starting_at(path: &Path, pos: u64) -> Self {
-        let identity = std::fs::metadata(path).ok().map(|m| file_identity(&m));
-        Self { pos, identity }
-    }
-
-    pub fn position(&self) -> u64 {
-        self.pos
-    }
-
-    /// Deliver every complete new line. A shrink or identity change yields one
-    /// `Reset` and advances to the new end (no replay). A torn trailing line
-    /// stays unread until its newline arrives; a line over the read cap is
-    /// skipped whole, and the offset lands past it.
-    pub fn poll(&mut self, path: &Path, mut on: impl FnMut(TailEvent<'_>)) {
-        let Ok(meta) = std::fs::metadata(path) else {
-            return;
-        };
-        let id = file_identity(&meta);
-        if self.identity != Some(id) || meta.len() < self.pos {
-            on(TailEvent::Reset);
-            self.pos = meta.len();
-            self.identity = Some(id);
-            return;
-        }
-        if meta.len() == self.pos {
-            return;
-        }
-        let Ok(file) = File::open(path) else {
-            return;
-        };
-        let mut reader = BufReader::new(file);
-        if reader.seek(SeekFrom::Start(self.pos)).is_err() {
-            return;
-        }
-        let mut start = self.pos;
-        loop {
-            match read_line_capped(&mut reader) {
-                Ok(CappedLine::Line(line, consumed)) => {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        on(TailEvent::Line(trimmed));
-                    }
-                    start += consumed;
-                    self.pos = start;
-                }
-                Ok(CappedLine::Skipped(consumed)) => {
-                    start += consumed;
-                    self.pos = start;
-                }
-                // A torn tail stays unread: the offset does not move past it.
-                Ok(_) | Err(_) => break,
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod stream5_tests {
-    use super::*;
-    use crate::db::test_support as ts;
-
-    #[test]
-    fn arc_incremental_tail_cache_appends_on_growth_and_resets_on_truncate() {
-        let dir = crate::db::temp_root("ingest-arc-cache");
-        ts::make_dir_all(&dir).unwrap();
-        let repo = env!("CARGO_MANIFEST_DIR");
-        let log = dir.join("usage.log");
-        let rot = dir.join("usage.log.1");
-        let rot_line = format!(r#"{{"tool":"callers","repo":"{repo}","exit_code":0}}"#) + "\n";
-        let line1 = format!(r#"{{"tool":"search","repo":"{repo}","exit_code":0}}"#) + "\n";
-        let line2 = format!(r#"{{"tool":"reuse","repo":"{repo}","exit_code":0}}"#) + "\n";
-        ts::write_file(&rot, rot_line.as_bytes()).unwrap();
-        ts::write_file(&log, line1.as_bytes()).unwrap();
-
-        let first = read_entries_cached(&log);
-        assert_eq!(first.len(), 2);
-        let second = read_entries_cached(&log);
-        assert!(Arc::ptr_eq(&first, &second));
-
-        // Grow on the same inode: incremental tail picks up the new line.
-        ts::write_file(&log, format!("{line1}{line2}").as_bytes()).unwrap();
-        let third = read_entries_cached(&log);
-        assert_eq!(third.len(), 3);
-        assert_eq!(third[2]["tool"], "reuse");
-
-        // Shrink/replace resets current cache cleanly.
-        let short = format!(r#"{{"tool":"build","repo":"{repo}","exit_code":0}}"#) + "\n";
-        ts::write_file(&log, short.as_bytes()).unwrap();
-        let fourth = read_entries_cached(&log);
-        assert_eq!(fourth.len(), 2);
-        assert_eq!(fourth[1]["tool"], "build");
-
-        ts::remove_tree(&dir);
     }
 }

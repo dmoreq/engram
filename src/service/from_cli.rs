@@ -52,27 +52,8 @@ impl CommandRequest {
             },
             crate::cli::Cmd::Doctor { invalidate } => CommandRequest::Doctor { invalidate },
             crate::cli::Cmd::Usage { quality, global } => CommandRequest::Usage { quality, global },
-            crate::cli::Cmd::Audit {
-                json,
-                global,
-                days,
-                baseline_days,
-                all_checks,
-                reveal_paths,
-                fail_on,
-            } => CommandRequest::Audit {
-                json,
-                global,
-                days,
-                baseline_days,
-                all_checks,
-                reveal_paths,
-                fail_on,
-            },
             cmd @ crate::cli::Cmd::Mem { .. } => Self::from_cli_memory(cmd)?,
-            crate::cli::Cmd::Mcp { .. }
-            | crate::cli::Cmd::Dashboard { .. }
-            | crate::cli::Cmd::Monitor { .. } => {
+            crate::cli::Cmd::Mcp { .. } | crate::cli::Cmd::Dashboard { .. } => {
                 unreachable!("standalone mode, handled before dispatch")
             }
             other => Self::from_cli_query(other)?,
@@ -99,7 +80,6 @@ impl CommandRequest {
                 max_lines,
             },
             crate::cli::Cmd::Imports { file, limit } => CommandRequest::Imports { file, limit },
-            crate::cli::Cmd::Path { from, to, depth } => CommandRequest::Path { from, to, depth },
             crate::cli::Cmd::Impact {
                 file,
                 diff,
@@ -134,24 +114,20 @@ impl CommandRequest {
             crate::cli::Cmd::Reuse {
                 paths,
                 limit,
-                deep_callee,
                 min_confidence,
                 propose,
                 callees,
                 explain,
                 show_suppressed,
-                coverage,
                 judge,
             } => CommandRequest::Reuse {
                 paths,
                 limit,
-                deep_callee,
                 min_confidence,
                 propose,
                 callees,
                 explain,
                 show_suppressed,
-                coverage,
                 judge,
             },
             crate::cli::Cmd::Search { terms, limit } => CommandRequest::Search { terms, limit },
@@ -168,7 +144,6 @@ impl CommandRequest {
             CommandRequest::Callees { .. } => "callees",
             CommandRequest::Context { .. } => "context",
             CommandRequest::Imports { .. } => "imports",
-            CommandRequest::Path { .. } => "path",
             CommandRequest::Impact { .. } => "impact",
             CommandRequest::Unresolved { .. } => "unresolved",
             CommandRequest::Symbols { .. } => "symbols",
@@ -177,15 +152,11 @@ impl CommandRequest {
             CommandRequest::Stats { .. } => "stats",
             CommandRequest::Doctor { .. } => "doctor",
             CommandRequest::Usage { .. } => "usage",
-            CommandRequest::Audit { .. } => "audit",
             CommandRequest::MemWrite { .. } => "mem_write",
             CommandRequest::MemTouch { .. } => "mem_touch",
             CommandRequest::MemQuery { .. } => "mem_query",
             CommandRequest::MemGet { .. } => "mem_get",
             CommandRequest::MemDelete { .. } => "mem_delete",
-            CommandRequest::MemRetire { .. } => "mem_retire",
-            CommandRequest::MemRestore { .. } => "mem_restore",
-            CommandRequest::MemTriage { .. } => "mem_triage",
             CommandRequest::MemGc { .. } => "mem_gc",
             CommandRequest::MemExport { .. } => "mem_export",
             CommandRequest::MemImport { .. } => "mem_import",
@@ -211,16 +182,6 @@ impl CommandRequest {
                 ("quality", quality.to_string()),
                 ("global", global.to_string()),
             ],
-            CommandRequest::Audit {
-                days,
-                baseline_days,
-                global,
-                ..
-            } => vec![
-                ("days", days.to_string()),
-                ("baseline_days", baseline_days.to_string()),
-                ("global", global.to_string()),
-            ],
             CommandRequest::Callers { name, limit, depth }
             | CommandRequest::Callees { name, limit, depth } => {
                 graph_args(name, Some(*depth), *limit)
@@ -239,11 +200,6 @@ impl CommandRequest {
             CommandRequest::Imports { file, limit } => {
                 vec![("file", file.clone()), ("limit", limit.to_string())]
             }
-            CommandRequest::Path { from, to, depth } => vec![
-                ("name", from.clone()),
-                ("to", to.clone()),
-                ("depth", depth.to_string()),
-            ],
             CommandRequest::Impact {
                 file,
                 diff,
@@ -278,24 +234,20 @@ impl CommandRequest {
             CommandRequest::Reuse {
                 paths,
                 limit,
-                deep_callee,
                 min_confidence,
                 propose,
                 callees,
                 explain,
                 show_suppressed,
-                coverage,
                 judge,
             } => vec![
                 ("paths", paths.join(",")),
                 ("limit", limit.to_string()),
-                ("deep_callee", deep_callee.to_string()),
                 ("min_confidence", min_confidence.clone()),
                 ("propose", propose.clone().unwrap_or_default()),
                 ("callees", callees.join(",")),
                 ("explain", explain.to_string()),
                 ("show_suppressed", show_suppressed.to_string()),
-                ("coverage", coverage.join(",")),
                 ("judge", judge.to_string()),
             ],
             CommandRequest::Search { terms, limit } => {
@@ -309,9 +261,6 @@ impl CommandRequest {
             | CommandRequest::MemQuery { .. }
             | CommandRequest::MemGet { .. }
             | CommandRequest::MemDelete { .. }
-            | CommandRequest::MemRetire { .. }
-            | CommandRequest::MemRestore { .. }
-            | CommandRequest::MemTriage { .. }
             | CommandRequest::MemGc { .. }
             | CommandRequest::MemReindex { .. }
             | CommandRequest::MemExport { .. }

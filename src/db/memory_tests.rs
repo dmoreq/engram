@@ -17,7 +17,6 @@ pub(super) fn note<'a>(key: &'a str, body: &'a str, kind: &'a str) -> MemNoteInp
         source: "cli",
         expires_at: 0,
         created_at: None,
-        embedding: None,
         supersedes: None,
         touch: false,
         expected_rev: None,
@@ -48,16 +47,6 @@ fn memories_fts_is_pure_function_of_memories() {
         None,
     )
     .unwrap();
-    let mut legacy: Vec<(i64, String)> = {
-        let mut stmt = conn
-            .prepare("SELECT rowid, text FROM memories_fts ORDER BY rowid")
-            .unwrap();
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .unwrap()
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .unwrap()
-    };
-    legacy.sort();
     let mut v2: Vec<(i64, String)> = {
         let mut stmt = conn
             .prepare("SELECT rowid, text FROM memories_fts_v2 ORDER BY rowid")
@@ -68,16 +57,6 @@ fn memories_fts_is_pure_function_of_memories() {
             .unwrap()
     };
     v2.sort();
-    let mut expected_legacy: Vec<(i64, String)> = current
-        .iter()
-        .map(|row| {
-            (
-                row.id,
-                crate::memory::mem_fts_text_legacy(&row.key, &row.tags, &row.body),
-            )
-        })
-        .collect();
-    expected_legacy.sort();
     let mut expected_v2: Vec<(i64, String)> = current
         .iter()
         .map(|row| {
@@ -89,17 +68,8 @@ fn memories_fts_is_pure_function_of_memories() {
         .collect();
     expected_v2.sort();
     assert_eq!(
-        legacy, expected_legacy,
-        "memories_fts must be a pure function of memories"
-    );
-    assert_eq!(
         v2, expected_v2,
         "memories_fts_v2 must be a pure function of memories"
-    );
-    assert_eq!(
-        legacy.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-        v2.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-        "both FTS tables mirror the same current rows"
     );
     drop(conn);
     remove_tree(&root);
@@ -305,7 +275,7 @@ fn memory_open_gates_reject_version_and_structure_skew() {
         let conn = Connection::open(memory_db_path(&root)).unwrap();
         conn.execute_batch(
             "PRAGMA user_version = 0;
-                 DROP TABLE memories_fts;",
+                 DROP TABLE memories_fts_v2;",
         )
         .unwrap();
     }
@@ -315,6 +285,24 @@ fn memory_open_gates_reject_version_and_structure_skew() {
         err.to_string().contains("missing required structure"),
         "{err}"
     );
+    // Unmigrated v1 store with only memories_fts exits 5 on read-only open
+    // (instead of crashing with exit 6) and upgrades cleanly on write open.
+    {
+        let conn = Connection::open(memory_db_path(&root)).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 1;
+             CREATE VIRTUAL TABLE memories_fts USING fts5(text);",
+        )
+        .unwrap();
+    }
+    let err = open_memory_query(&root).unwrap_err();
+    assert_eq!(err.exit_code(), 5);
+    let conn = open_memory_store(&root).unwrap();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, i64::from(MEMORY_SCHEMA_VERSION));
+    drop(conn);
     remove_tree(&root);
 }
 
@@ -334,14 +322,13 @@ fn cross_key_supersede_removes_target_fts() {
         &crate::memory::mem_query_terms("alpha"),
         &crate::memory::TimeWindow::default(),
         crate::db::unix_now(),
-        false,
         crate::memory::CANDIDATE_CAP,
     )
     .unwrap();
     assert!(hits.is_empty(), "superseded note still matched: {hits:?}");
     let orphan: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM memories_fts WHERE rowid NOT IN (SELECT id FROM memories)",
+            "SELECT COUNT(*) FROM memories_fts_v2 WHERE rowid NOT IN (SELECT id FROM memories)",
             [],
             |r| r.get(0),
         )
@@ -370,7 +357,6 @@ fn memory_touch_migrates_v1_store_and_keeps_created_at() {
             source: "cli",
             expires_at: 0,
             created_at: None,
-            embedding: None,
             supersedes: None,
             touch: false,
             expected_rev: None,

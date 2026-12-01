@@ -237,33 +237,6 @@ fn mcp_reuse_judge_serve_unsupported_falls_back_to_one_shot() {
 }
 
 #[test]
-fn mcp_reuse_phase4_coverage_parity() {
-    let repo = fixture("mcp-reuse-phase4");
-    let build = eg_cmd(&repo).arg("build").output().unwrap();
-    assert_eq!(build.status.code(), Some(0));
-
-    let cli = eg_cmd(&repo)
-        .args(["reuse", "--coverage", "class"])
-        .output()
-        .unwrap();
-    assert_eq!(cli.status.code(), Some(0));
-
-    let mut srv = spawn(&repo);
-    let mcp = rpc(
-        &mut srv,
-        1,
-        "tools/call",
-        json!({"name": "reuse", "arguments": {"coverage": ["class"]}}),
-    );
-    assert_eq!(mcp["result"]["isError"], false, "{mcp}");
-    assert_eq!(
-        strip_footer(&result_text(&mcp)),
-        String::from_utf8_lossy(&cli.stdout).into_owned()
-    );
-    let _ = fs::remove_dir_all(&repo);
-}
-
-#[test]
 fn mcp_reuse_phase2_proposal_parity() {
     let repo = fixture("mcp-reuse-phase2");
     let build = eg_cmd(&repo).arg("build").output().unwrap();
@@ -333,40 +306,5 @@ fn mcp_reuse_phase1_parity() {
         strip_footer(&result_text(&err)),
         String::from_utf8_lossy(&cli_err.stderr).into_owned()
     );
-    let _ = fs::remove_dir_all(&repo);
-}
-
-#[test]
-fn mcp_reuse_paths_with_coverage_succeeds() {
-    let repo = fixture("mcp-reuse-paths-cov");
-    fs::write(
-        repo.join("mod_a.py"),
-        "class Widget:\n    def render(self):\n        return 1\n",
-    )
-    .unwrap();
-    fs::write(
-        repo.join("mod_b.py"),
-        "class Widget:\n    def render(self):\n        return 2\n",
-    )
-    .unwrap();
-    assert_eq!(
-        eg_cmd(&repo).arg("build").output().unwrap().status.code(),
-        Some(0)
-    );
-
-    let mut srv = spawn(&repo);
-    let resp = rpc(
-        &mut srv,
-        1,
-        "tools/call",
-        json!({
-            "name": "reuse",
-            "arguments": {
-                "paths": ["mod_a.py"],
-                "coverage": ["class", "unresolved", "tests"]
-            }
-        }),
-    );
-    assert_eq!(resp["result"]["isError"], false, "{resp}");
     let _ = fs::remove_dir_all(&repo);
 }

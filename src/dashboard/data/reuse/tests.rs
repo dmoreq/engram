@@ -4,6 +4,7 @@
 //! this one sibling module; test bodies are unchanged.
 
 use super::*;
+use crate::walk::contained_path;
 
 #[test]
 fn reuse_scan_cache_hits_until_the_index_changes() {

@@ -165,7 +165,6 @@ mod mem_mut;
 mod mem_ops;
 mod mem_query;
 mod mem_reindex;
-mod mem_triage;
 mod mem_write;
 mod request;
 mod run;
@@ -178,7 +177,6 @@ use mem_mut::*;
 use mem_ops::*;
 use mem_query::*;
 use mem_reindex::*;
-use mem_triage::*;
 use mem_write::*;
 use run::*;
 
@@ -216,11 +214,6 @@ mod tests {
                 file: "f".into(),
                 limit: 50,
             },
-            CommandRequest::Path {
-                from: "a".into(),
-                to: "b".into(),
-                depth: 10,
-            },
             CommandRequest::Impact {
                 file: Some("f".into()),
                 diff: false,
@@ -244,13 +237,11 @@ mod tests {
             CommandRequest::Reuse {
                 paths: vec!["f".into()],
                 limit: 10,
-                deep_callee: false,
                 min_confidence: "low".into(),
                 propose: None,
                 callees: Vec::new(),
                 explain: false,
                 show_suppressed: false,
-                coverage: Vec::new(),
                 judge: false,
             },
             CommandRequest::Search {
@@ -261,15 +252,6 @@ mod tests {
             CommandRequest::Usage {
                 quality: false,
                 global: false,
-            },
-            CommandRequest::Audit {
-                json: false,
-                global: false,
-                days: 7,
-                baseline_days: 7,
-                all_checks: false,
-                reveal_paths: false,
-                fail_on: None,
             },
             CommandRequest::MemWrite {
                 key: "k".into(),
@@ -298,7 +280,6 @@ mod tests {
                 until: None,
                 local: false,
                 explain: false,
-                legacy: false,
                 max_bytes: None,
             },
             CommandRequest::MemTouch {
@@ -316,26 +297,8 @@ mod tests {
                 global: false,
                 expected_rev: None,
             },
-            CommandRequest::MemRetire {
-                key: "k".into(),
-                global: false,
-                expected_rev: None,
-            },
-            CommandRequest::MemRestore {
-                key: "k".into(),
-                global: false,
-            },
-            CommandRequest::MemTriage {
-                key: None,
-                after_key: None,
-                limit: 10,
-                no_git: false,
-                global: false,
-                json: false,
-            },
             CommandRequest::MemGc { global: false },
             CommandRequest::MemExport {
-                format: None,
                 limit: None,
                 global: false,
                 since: None,
@@ -343,15 +306,11 @@ mod tests {
                 scan: false,
             },
             CommandRequest::MemImport {
-                path: "memory.md".into(),
-                format: None,
+                path: "memory.jsonl".into(),
                 force: false,
                 global: false,
             },
-            CommandRequest::MemReindex {
-                global: false,
-                embed: false,
-            },
+            CommandRequest::MemReindex { global: false },
         ]
     }
 
@@ -359,7 +318,19 @@ mod tests {
     fn tool_specs_cover_every_request_shape() {
         let dispatchable: Vec<&str> = all_requests()
             .iter()
-            .filter(|r| !matches!(r, CommandRequest::Audit { .. }))
+            .filter(|r| {
+                !matches!(
+                    r,
+                    CommandRequest::Stats { .. }
+                        | CommandRequest::Usage { .. }
+                        | CommandRequest::Unresolved { .. }
+                        | CommandRequest::MemDelete { .. }
+                        | CommandRequest::MemGc { .. }
+                        | CommandRequest::MemExport { .. }
+                        | CommandRequest::MemImport { .. }
+                        | CommandRequest::MemReindex { .. }
+                )
+            })
             .map(CommandRequest::tool_name)
             .collect();
         for name in dispatchable {

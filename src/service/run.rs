@@ -25,42 +25,11 @@ pub(super) fn run(
         }
         CommandRequest::Doctor { invalidate } => run_doctor(root_arg, *invalidate),
         CommandRequest::Usage { quality, global } => run_usage(root_arg, *quality, *global),
-        CommandRequest::Audit {
-            json,
-            global,
-            days,
-            baseline_days,
-            all_checks,
-            reveal_paths,
-            fail_on,
-        } => {
-            let out = crate::audit::execute(
-                &crate::audit::AuditRequest {
-                    json: *json,
-                    global: *global,
-                    days: *days,
-                    baseline_days: *baseline_days,
-                    all_checks: *all_checks,
-                    reveal_paths: *reveal_paths,
-                    fail_on: fail_on.clone(),
-                },
-                root_arg,
-            )?;
-            Ok(ArmOut {
-                stdout: out.stdout,
-                stderr: String::new(),
-                shown: None,
-                exit_code: Some(out.exit_code),
-            })
-        }
         CommandRequest::MemWrite { .. } => run_mem_write(req, root_arg, surface),
         CommandRequest::MemTouch { .. } => run_mem_touch(req, root_arg),
         CommandRequest::MemQuery { .. } => run_mem_query(req, root_arg, surface),
         CommandRequest::MemGet { .. } => run_mem_get(req, root_arg, surface),
         CommandRequest::MemDelete { .. } => run_mem_delete(req, root_arg),
-        CommandRequest::MemRetire { .. } => run_mem_retire(req, root_arg),
-        CommandRequest::MemRestore { .. } => run_mem_restore(req, root_arg),
-        CommandRequest::MemTriage { .. } => run_mem_triage(req, root_arg, surface),
         CommandRequest::MemGc { .. } => run_mem_gc(req, root_arg),
         CommandRequest::MemExport { .. } => run_mem_export(req, root_arg, surface),
         CommandRequest::MemImport { .. } => run_mem_import(req, root_arg, surface),
@@ -108,7 +77,6 @@ fn validate_reuse_args(req: &CommandRequest) -> Result<()> {
         min_confidence,
         propose,
         callees,
-        coverage,
         ..
     } = req
     else {
@@ -135,11 +103,6 @@ fn validate_reuse_args(req: &CommandRequest) -> Result<()> {
             if signature.trim().is_empty() {
                 return Err(EgError::Usage("propose must be non-empty".to_string()));
             }
-            if !coverage.is_empty() {
-                return Err(EgError::Usage(
-                    "--coverage cannot be combined with --propose".to_string(),
-                ));
-            }
         }
         None if !callees.is_empty() => {
             return Err(EgError::Usage("--callees requires --propose".to_string()));
@@ -156,13 +119,11 @@ fn execute_reuse(
     let CommandRequest::Reuse {
         paths,
         limit,
-        deep_callee,
         min_confidence,
         propose,
         callees,
         explain,
         show_suppressed,
-        coverage,
         judge,
     } = req
     else {
@@ -182,7 +143,6 @@ fn execute_reuse(
                 signature: signature.clone(),
                 callees: callees.clone(),
                 limit: *limit,
-                deep_callee: *deep_callee,
                 min_confidence: min_conf,
                 explain: *explain,
                 show_suppressed: *show_suppressed,
@@ -194,11 +154,9 @@ fn execute_reuse(
             crate::query::reuse::ReuseRunArgs {
                 paths: paths.clone(),
                 limit: *limit,
-                deep_callee: *deep_callee,
                 min_confidence: min_conf,
                 explain: *explain,
                 show_suppressed: *show_suppressed,
-                coverage: coverage.clone(),
                 judge: *judge,
             },
         ),
@@ -241,9 +199,6 @@ fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) ->
             },
         )?)),
         CommandRequest::Imports { file, limit } => emit(crate::query::imports(&ctx, file, *limit)?),
-        CommandRequest::Path { from, to, depth } => Ok(ArmOut::from_line_query(
-            crate::query::path(&ctx, from, to, *depth)?,
-        )),
         CommandRequest::Impact {
             file,
             diff,

@@ -274,9 +274,8 @@ fn format_aggs(aggs: HashMap<String, RepoAgg>, with_worktree: bool) -> BTreeMap<
     out
 }
 
-/// The graph event window, newest first. Only graph tools are rendered, so no
-/// all-tools twin is produced. Linked-worktree rows are stamped with their
-/// main repository so the feed can note the provenance.
+/// The graph event window, newest first. Linked-worktree rows are stamped with
+/// their main repository so the feed can note the provenance.
 fn recent_graph_window(entries: &[Value]) -> Vec<Value> {
     entries
         .iter()

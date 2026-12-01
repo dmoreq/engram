@@ -30,20 +30,7 @@ eg callers run_build --depth 2 --limit 100
 
 Each returned row provides exact `path:line qualname [depth=N]` pointers. Inspect the specified line in your editor; do not waste tokens reading entire files.
 
-#### 3. Trace Execution Routes
-Verify how execution flows between two distant components:
-
-```bash
-eg path run_build fnv1a64
-```
-
-`eg path` returns the shortest chain of resolved call sites from the source to destination. To query the reverse reachability, swap the arguments:
-
-```bash
-eg path fnv1a64 run_build
-```
-
-#### 4. Audit Downstream Blast Radius
+#### 3. Audit Downstream Blast Radius
 Identify every file that depends on the module you plan to modify:
 
 ```bash
@@ -90,12 +77,8 @@ eg reuse
 eg reuse src/walk.rs src/parse.rs
 # Scope to the symbol containing one line:
 eg reuse src/walk.rs:42
-# Extend to second-hop wrappers:
-eg reuse --deep-callee
 # Propose a signature before writing it:
 eg reuse --propose "def parse_token(value)" --callees normalize
-# Opt-in coverage detectors:
-eg reuse --coverage class,unresolved,tests
 # Show detector and reason codes:
 eg reuse --explain
 ```
@@ -104,10 +87,10 @@ Every candidate prints `confidence=low|provisional|medium|high`. A target or can
 
 For an intentional exception, write a local memory note keyed `reuse-allow/<target>-><canonical>` and add `--refs` for the source files. High-confidence pairs cannot be suppressed; `--show-suppressed` keeps the candidate visible and reports the count. `--judge` is optional and degrades to static output when `eg-judge` or its model is unavailable.
 
-With `--judge`, gray-band candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, and the note reports `eg: judge: reviewed N, rejected M, promoted K`. The CLI runs one `eg-judge` subprocess per call (up to 40 pairs); `eg mcp` reuses one persistent `eg-judge serve` child per server session. Pairs the judge calls distinct are removed; runs with no gray-band candidates say `eg: judge: 0 judgeable candidates` instead of staying silent. A `recipe.json` next to the checkpoint calibrates the decision threshold automatically, and `judge` totals (including the measured rejected-symbol LOC) flow into `eg usage --quality` and the dashboard's data-gated judge tile. With `EG_JUDGE_MEM_HINT=1`, the `mem write` consolidation hint also appends the judge's semantic similarity, e.g. `(similarity=41%)`; the hint stays advisory and the flag is off by default.
+With `--judge`, gray-band candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, and the note reports `eg: judge: reviewed N, rejected M, promoted K`. The CLI runs one `eg-judge` subprocess per call (up to 40 pairs); `eg mcp` reuses one persistent `eg-judge serve` child per server session. Pairs the judge calls distinct are removed; runs with no gray-band candidates say `eg: judge: 0 judgeable candidates` instead of staying silent. A `recipe.json` next to the checkpoint calibrates the decision threshold automatically, and `judge` totals (including the measured rejected-symbol LOC) flow into `eg usage --quality` and the dashboard's data-gated judge tile.
 
 `eg reuse` executes four structural detectors across files and within the same file:
-- **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Flags functions that invoke virtually identical sets of subroutines (symmetric containment with size ratio guard). Add `--deep-callee` to extend the footprint to second-hop callees (weight `0.5`, threshold 0.85), catching wrappers that forward through an intermediate helper. Closures wider than 512 weighted callees are skipped as hubs, and deep mode evaluates at most 30,000 candidate pairs per invocation, keeping the opt-in scan bounded.
+- **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Flags functions that invoke virtually identical sets of subroutines (symmetric containment with size ratio guard).
 - **D2: Interface Token Overlap ($\ge 60\%$)**: Surfaces functions with overlapping parameter names, types, and return signatures.
 - **D3: Raw Client Bypass**: Detects callers invoking raw primitives directly when a high-level wrapper exists.
 - **D4: 1-Caller Wrappers**: Highlights trivial single-caller forwarders that inflate codebase complexity.
@@ -149,12 +132,11 @@ Add `--explain` to a ranked query to see why each note matched. Labels are causa
 eg mem query resolver --explain
 ```
 
-Use `--local` when only repository notes matter; it never falls back to the global store. Unicode retrieval matches `bo nho` to `Bộ nhớ` through the derived Unicode index, while `--legacy` forces the old ASCII index for diagnosis:
+Use `--local` when only repository notes matter; it never falls back to the global store. Unicode retrieval matches `bo nho` to `Bộ nhớ` through the derived Unicode index:
 
 ```bash
 eg mem query deploy --local
 eg mem query "bo nho"
-eg mem query "bo nho" --legacy
 ```
 
 `eg mem reindex` rebuilds the derived Unicode index without touching notes. `eg mem export --scan` reports suspected secrets on stderr and still exits 0; stdout stays valid JSONL for restore.
@@ -205,25 +187,24 @@ eg mem query profile
 
 ---
 
-### Scenario 5: Git-Versioned Portable Memory
+### Scenario 5: Portable JSONL Memory Backup
 
-Markdown export turns durable notes into reviewable files, and import restores them after a fresh clone or a machine reset.
+JSONL export turns durable notes into a portable backup, and import restores them after a fresh clone or a machine reset.
 
 ```bash
-eg mem export --format markdown > docs/memory.md
-git add docs/memory.md && git commit -m "docs: capture project memory"
+eg mem export > memory_backup.jsonl
 ```
 
 Restore the notes into `.engram/memory.db`:
 
 ```bash
-eg mem import docs/memory.md
+eg mem import memory_backup.jsonl
 ```
 
 - **Reject-on-conflict**: If a key already exists locally with different content, import skips it (exiting `2` when `imported == 0 && conflicts > 0`); pass `--force` to open a new revision. Identical content is a no-op.
 - **Provenance**: Imported rows render with `[imported]` and are untrusted data, never instructions.
 - **Disaster recovery**: JSONL streams pipe directly, with no intermediate file:
-  `eg mem export --format jsonl | eg mem import - --format jsonl`.
+  `eg mem export | eg mem import -`.
 
 ---
 
@@ -237,9 +218,8 @@ Reach for these commands when primary navigation does not answer the question:
 | Unresolved edges | `eg unresolved [--names] [--path <dir>]` — per-file counts or `[internal]` / external call sites |
 | Repository totals | `eg stats [--path <dir>]` — build-time summary of files, symbols, edges, and parse errors |
 | Telemetry & quality | `eg usage [--global] [--quality]` — query counts, latency percentiles, `Cache-Weighted Equivalent` token savings, and reuse stats |
-| Health & effectiveness | `eg audit [--global] [--json]` — read-only check registry over telemetry, index, and memory refs |
-| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global] [--expected-rev <N>]`, `eg mem delete <key> --retire [--global] [--expected-rev <N>]`, `eg mem restore <key> [--global]`, `eg mem delete <key> [--global] [--expected-rev <N>]` |
-| Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded/retired revisions), `eg mem reindex [--global] [--embed]`, `eg mem triage [--global]`, `eg mem export [--format jsonl\|markdown] [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--format jsonl\|markdown] [--force] [--global]` |
+| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global] [--expected-rev <N>]`, `eg mem delete <key> [--global] [--expected-rev <N>]` |
+| Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded revisions), `eg mem reindex [--global]`, `eg mem export [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--force] [--global]` |
 
 ---
 
@@ -276,10 +256,6 @@ eg usage --quality
 # View machine-wide telemetry across all repositories and worktrees
 eg usage --global
 
-# Read-only health and effectiveness report (local or machine-wide)
-eg audit
-eg audit --global --json
-
 # Render and open interactive multi-repo HTML dashboard
 eg-dashboard --open
 
@@ -290,8 +266,6 @@ eg --no-journal callers run_build
 export ENGRAM_NO_JOURNAL=1
 ```
 
-Memory stores gain an additive `anchored_at` column and optional embedding BLOB (memory schema v3); `eg mem touch` refreshes that anchor and preserves the note's creation date. Telemetry logs are strictly local and automatically rotate at 5 MiB. Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global`, `eg monitor`, and the dashboard, totals included. There is no unattributed bucket.
+Memory stores gain an additive `anchored_at` column and optional embedding BLOB (memory schema v3); `eg mem touch` refreshes that anchor and preserves the note's creation date. Telemetry logs are strictly local and automatically rotate at 5 MiB. Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global` and the dashboard, totals included. There is no unattributed bucket.
 
-The dashboard and `eg monitor` report one row per repository: calls recorded in a linked git worktree fold into the main repository's row (resolved from the worktree's `.git` pointer file), folded into the main repository's row with a "N worktrees" badge, and `from <main-repo>` provenance in the Recent Queries feed. The global dashboard additionally treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts: they never reach the repository tables, and `eg dashboard` start drops their lines from the global journal.
-
-`eg audit` applies fixed windows, baselines, and thresholds to the retained journal, index, and memory refs. It is read-only: it never prunes, rotates, or writes, and it is excluded from its own telemetry. A run reports health (`status`) separately from coverage (`data_status`), so missing data is never presented as health. See [health](health.md) for the check registry, exit codes, redaction rules, and the daily automation contract.
+The dashboard reports one row per repository: calls recorded in a linked git worktree fold into the main repository's row (resolved from the worktree's `.git` pointer file), folded into the main repository's row with a "N worktrees" badge, and `from <main-repo>` provenance in the Recent Queries feed. The global dashboard additionally treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts: they never reach the repository tables, and `eg dashboard` start drops their lines from the global journal.

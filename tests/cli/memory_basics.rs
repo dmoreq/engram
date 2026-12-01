@@ -303,7 +303,7 @@ fn mem_schema_gates_newer_incomplete_and_corrupt() {
     let (code, _stdout, stderr) = mem_out(&repo, &["query", "--all"]);
     assert_eq!(code, 5);
     assert!(
-        stderr.contains("memory.db schema v99 is newer than the binary expects (v3)"),
+        stderr.contains("memory.db schema v99 is newer than the binary expects (v4)"),
         "{stderr}"
     );
     assert!(
@@ -315,7 +315,7 @@ fn mem_schema_gates_newer_incomplete_and_corrupt() {
     let repo = temp_repo("mem-incomplete");
     let _ = mem_write(&repo, "k", "b", "fact");
     let conn = Connection::open(repo.join(".engram/memory.db")).unwrap();
-    conn.execute_batch("PRAGMA user_version = 0; DROP TABLE memories_fts;")
+    conn.execute_batch("PRAGMA user_version = 0; DROP TABLE memories_fts_v2;")
         .unwrap();
     drop(conn);
     let (code, _stdout, stderr) = mem_out(&repo, &["get", "k"]);

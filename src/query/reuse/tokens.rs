@@ -136,10 +136,6 @@ const STOPLIST_LOWER: &[&str] = &[
     "warn",
 ];
 
-pub(super) fn is_stoplisted(callee: &str) -> bool {
-    STOPLIST.binary_search(&callee).is_ok()
-}
-
 pub(super) fn tokenize_name_sig(
     name: &str,
     sig: &str,

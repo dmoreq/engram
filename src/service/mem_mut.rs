@@ -41,63 +41,6 @@ pub(super) fn run_mem_delete(req: &CommandRequest, root_arg: Option<&Path>) -> R
     }
 }
 
-/// Soft-retire the active revision of one key (recoverable via `mem restore`).
-pub(super) fn run_mem_retire(req: &CommandRequest, root_arg: Option<&Path>) -> Result<ArmOut> {
-    let CommandRequest::MemRetire {
-        key,
-        global,
-        expected_rev,
-    } = req
-    else {
-        unreachable!("run_mem_retire called with a non-retire request")
-    };
-    let now = crate::db::unix_now();
-    let mut conn = open_mem_conn(root_arg, *global, crate::db::StoreMode::Mutation)?;
-    match crate::db::memory_retire(&mut conn, key, *expected_rev, now)? {
-        crate::db::CasOutcome::NotFound => Err(mem_unknown_key(key)),
-        crate::db::CasOutcome::Conflict {
-            expected_rev,
-            current_rev,
-        } => Err(EgError::Conflict {
-            key: key.clone(),
-            expected_rev,
-            current_rev,
-        }),
-        crate::db::CasOutcome::Ok(rev) => {
-            crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
-            Ok(ArmOut::plain(
-                format!(
-                    "{}\nok: '{key}' rev {rev} retired (restore with: eg mem restore {key})\n",
-                    crate::memory::MEMORY_CAVEAT
-                ),
-                String::new(),
-            ))
-        }
-    }
-}
-
-/// Restore a soft-retired note back into the active memory index.
-pub(super) fn run_mem_restore(req: &CommandRequest, root_arg: Option<&Path>) -> Result<ArmOut> {
-    let CommandRequest::MemRestore { key, global } = req else {
-        unreachable!("run_mem_restore called with a non-restore request")
-    };
-    let now = crate::db::unix_now();
-    let mut conn = open_mem_conn(root_arg, *global, crate::db::StoreMode::Mutation)?;
-    match crate::db::memory_restore(&mut conn, key, now)? {
-        None => Err(mem_empty(&format!("'{key}' is not a retired memory note"))),
-        Some(rev) => {
-            crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
-            Ok(ArmOut::plain(
-                format!(
-                    "{}\nok: '{key}' rev {rev} restored\n",
-                    crate::memory::MEMORY_CAVEAT
-                ),
-                String::new(),
-            ))
-        }
-    }
-}
-
 /// Refresh anchored_at (last verified) on the active revision, leaving
 /// created_at (the last assertion date) untouched.
 pub(super) fn run_mem_touch(req: &CommandRequest, root_arg: Option<&Path>) -> Result<ArmOut> {

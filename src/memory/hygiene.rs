@@ -222,6 +222,87 @@ fn check_durable_path_policy(
     Ok(())
 }
 
+struct RefNormCtx<'a> {
+    root: Option<&'a Path>,
+    root_canon: Option<&'a Path>,
+    index_conn: Option<&'a Connection>,
+    scope: MemScope,
+    global: bool,
+    confirm: bool,
+    disabled: bool,
+}
+
+fn normalize_ref_token(
+    tok: &str,
+    ctx: &RefNormCtx<'_>,
+    normalized_count: &mut usize,
+    warnings: &mut Vec<String>,
+) -> Result<String> {
+    if is_unsafe_ref_token(tok) {
+        return Err(reject_hygiene(
+            "invalid_ref_token",
+            format!("unsafe ref token '{tok}'"),
+        ));
+    }
+    let mut handle_policy_err = |reason: &'static str, msg: String| -> Result<()> {
+        if ctx.disabled {
+            warnings.push(format!("eg: warning: hygiene ({reason}): {msg}"));
+            Ok(())
+        } else {
+            Err(reject_hygiene(reason, msg))
+        }
+    };
+    let (clean, suffix) = split_path_and_suffix(tok);
+    if ctx.global {
+        if ctx.scope == MemScope::Durable && !ctx.confirm && Path::new(clean).is_absolute() {
+            handle_policy_err(
+                "external_path",
+                format!(
+                    "global durable ref '{tok}' uses an absolute path (durable is default; use --scope session or --confirm)"
+                ),
+            )?;
+        }
+        return Ok(tok.to_string());
+    }
+    if is_symbol_ref(clean, ctx.index_conn) {
+        return Ok(tok.to_string());
+    }
+    let rel_clean = match (ctx.root, ctx.root_canon) {
+        (Some(r), Some(rc)) => match normalize_contained_path(clean, r, rc) {
+            Ok((norm, was_changed)) => {
+                if was_changed {
+                    *normalized_count += 1;
+                }
+                norm
+            }
+            Err(("symlink_escape", msg)) => return Err(reject_hygiene("symlink_escape", msg)),
+            Err((reason, msg)) => {
+                if ctx.scope == MemScope::Durable && !ctx.confirm {
+                    handle_policy_err(reason, msg)?;
+                }
+                clean.to_string()
+            }
+        },
+        _ => {
+            if Path::new(clean).is_absolute() && ctx.scope == MemScope::Durable && !ctx.confirm {
+                handle_policy_err(
+                    "external_path",
+                    format!(
+                        "durable ref '{tok}' is an absolute path outside a repository (use --scope session or --confirm)"
+                    ),
+                )?;
+            }
+            clean.to_string()
+        }
+    };
+    if ctx.scope == MemScope::Durable && !ctx.confirm && !Path::new(&rel_clean).is_absolute() {
+        if let Err((reason, msg)) = check_durable_path_policy(ctx.root, &rel_clean) {
+            handle_policy_err(reason, msg)?;
+        }
+    }
+    Ok(format!("{rel_clean}{suffix}"))
+}
+
 /// Validate and normalize `--refs` for `mem write`.
 pub fn validate_and_normalize_refs(
     refs: Option<&str>,
@@ -248,84 +329,27 @@ pub fn validate_and_normalize_refs(
             warnings: Vec::new(),
         });
     }
-
-    let disabled = hygiene_disabled();
     let root_canon = root.and_then(|r| std::fs::canonicalize(r).ok());
-    let mut out_tokens: Vec<String> = Vec::with_capacity(tokens.len());
-    let mut normalized_count = 0usize;
-    let mut warnings: Vec<String> = Vec::new();
-
-    let mut handle_policy_err = |reason: &'static str, msg: String| -> Result<()> {
-        if disabled {
-            warnings.push(format!("eg: warning: hygiene ({reason}): {msg}"));
-            Ok(())
-        } else {
-            Err(reject_hygiene(reason, msg))
-        }
+    let ctx = RefNormCtx {
+        root,
+        root_canon: root_canon.as_deref(),
+        index_conn,
+        scope,
+        global,
+        confirm,
+        disabled: hygiene_disabled(),
     };
-
+    let mut out_tokens = Vec::with_capacity(tokens.len());
+    let mut normalized_count = 0usize;
+    let mut warnings = Vec::new();
     for tok in tokens {
-        if is_unsafe_ref_token(tok) {
-            return Err(reject_hygiene(
-                "invalid_ref_token",
-                format!("unsafe ref token '{tok}'"),
-            ));
-        }
-        let (clean, suffix) = split_path_and_suffix(tok);
-        if global {
-            if scope == MemScope::Durable && !confirm && Path::new(clean).is_absolute() {
-                handle_policy_err(
-                    "external_path",
-                    format!(
-                        "global durable ref '{tok}' uses an absolute path (durable is default; use --scope session or --confirm)"
-                    ),
-                )?;
-            }
-            out_tokens.push(tok.to_string());
-            continue;
-        }
-        if is_symbol_ref(clean, index_conn) {
-            out_tokens.push(tok.to_string());
-            continue;
-        }
-
-        let rel_clean = match (root, root_canon.as_deref()) {
-            (Some(r), Some(rc)) => match normalize_contained_path(clean, r, rc) {
-                Ok((norm, was_changed)) => {
-                    if was_changed {
-                        normalized_count += 1;
-                    }
-                    norm
-                }
-                Err(("symlink_escape", msg)) => return Err(reject_hygiene("symlink_escape", msg)),
-                Err((reason, msg)) => {
-                    if scope == MemScope::Durable && !confirm {
-                        handle_policy_err(reason, msg)?;
-                    }
-                    clean.to_string()
-                }
-            },
-            _ => {
-                if Path::new(clean).is_absolute() && scope == MemScope::Durable && !confirm {
-                    handle_policy_err(
-                        "external_path",
-                        format!(
-                            "durable ref '{tok}' is an absolute path outside a repository (use --scope session or --confirm)"
-                        ),
-                    )?;
-                }
-                clean.to_string()
-            }
-        };
-
-        if scope == MemScope::Durable && !confirm && !Path::new(&rel_clean).is_absolute() {
-            if let Err((reason, msg)) = check_durable_path_policy(root, &rel_clean) {
-                handle_policy_err(reason, msg)?;
-            }
-        }
-        out_tokens.push(format!("{rel_clean}{suffix}"));
+        out_tokens.push(normalize_ref_token(
+            tok,
+            &ctx,
+            &mut normalized_count,
+            &mut warnings,
+        )?);
     }
-
     Ok(HygieneOutcome {
         refs: Some(out_tokens.join(" ")),
         changed: normalized_count > 0,

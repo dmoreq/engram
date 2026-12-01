@@ -370,7 +370,6 @@ mod tests {
             "def parse_widget_token(raw):".to_string(),
             vec!["unresolved_external_call".to_string()],
             10,
-            false,
             ReuseConfidence::Low,
             false,
         )

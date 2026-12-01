@@ -1,4 +1,4 @@
-//! Native synchronous HTTP 1.1 and Server-Sent Events server in Rust stdlib.
+//! Native synchronous read-only HTTP 1.1 server in Rust stdlib.
 //! Zero async runtimes, zero external web crates, zero Python dependency.
 
 use std::io::Write;
@@ -10,32 +10,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub(crate) mod http;
-mod sse;
-pub(crate) mod touch;
 
 use crate::dashboard::data;
 use crate::db;
 use crate::error::{EgError, Result};
 use http::{host_allowed, read_http_request, send_response, RequestLog};
-pub use sse::poll_sse_file;
-use sse::stream_sse_events;
 
 static INDEX_HTML: &str = include_str!("assets/index.html");
 static STYLE_CSS: &str = include_str!("assets/style.css");
-static APP_JS: &str = concat!(
-    include_str!("assets/core.js"),
-    "\n",
-    include_str!("assets/overview.js"),
-    "\n",
-    include_str!("assets/telemetry.js"),
-    "\n",
-    include_str!("assets/reuse.js"),
-    "\n",
-    include_str!("assets/memory.js"),
-);
-static FAVICON_SVG: &str = include_str!("assets/favicon.svg");
-static LOGO_SVG: &str = include_str!("assets/logo.svg");
-static LOGO_LIGHT_SVG: &str = include_str!("assets/logo-light.svg");
+static APP_JS: &str = include_str!("assets/app.js");
 
 pub fn serve_dashboard(
     root: Option<&Path>,
@@ -167,14 +150,7 @@ fn open_browser(url: &str) {
     let _ = std::process::Command::new(cmd).args(&args).spawn();
 }
 
-/// Serve an embedded SVG brand asset with the shared response writer.
-fn serve_svg(stream: &mut TcpStream, svg: &'static str, is_head: bool) -> std::io::Result<bool> {
-    send_response(stream, 200, "image/svg+xml", svg.as_bytes(), is_head)?;
-    Ok(true)
-}
-
-/// One parsed HTTP request. Header totals are bounded so a hostile local page
-/// cannot hold a thread with an endless header block.
+/// Serve an embedded static asset.
 fn serve_static_asset(stream: &mut TcpStream, path: &str, is_head: bool) -> std::io::Result<bool> {
     match path {
         "/" | "/index.html" => {
@@ -207,9 +183,6 @@ fn serve_static_asset(stream: &mut TcpStream, path: &str, is_head: bool) -> std:
             )?;
             Ok(true)
         }
-        "/favicon.svg" | "/favicon.ico" => serve_svg(stream, FAVICON_SVG, is_head),
-        "/logo.svg" => serve_svg(stream, LOGO_SVG, is_head),
-        "/logo-light.svg" => serve_svg(stream, LOGO_LIGHT_SVG, is_head),
         _ => Ok(false),
     }
 }
@@ -342,10 +315,6 @@ pub fn handle_client(
         return Ok(());
     }
 
-    if method == "POST" && path == "/api/memory/touch" {
-        return touch::handle_memory_touch(&mut stream, &ctx, &req);
-    }
-
     if method != "GET" && method != "HEAD" {
         let resp =
             "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -363,36 +332,8 @@ pub fn handle_client(
         return Ok(());
     }
 
-    if path == "/events" {
-        if SSE_CLIENTS.fetch_add(1, Ordering::SeqCst) >= MAX_SSE_CLIENTS {
-            SSE_CLIENTS.fetch_sub(1, Ordering::SeqCst);
-            let resp = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            stream.write_all(resp.as_bytes())?;
-            return Ok(());
-        }
-        let _guard = SseGuard;
-        if is_head {
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
-            stream.write_all(header.as_bytes())?;
-            return stream.flush();
-        }
-        return stream_sse_events(&mut stream, ctx.log_path, ctx.root, ctx.global);
-    }
-
     let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     stream.write_all(resp.as_bytes())
-}
-
-static SSE_CLIENTS: AtomicUsize = AtomicUsize::new(0);
-const MAX_SSE_CLIENTS: usize = 8;
-
-/// Releases the SSE slot when the connection thread ends.
-struct SseGuard;
-
-impl Drop for SseGuard {
-    fn drop(&mut self) {
-        SSE_CLIENTS.fetch_sub(1, Ordering::SeqCst);
-    }
 }
 
 /// Live connection threads, capped so saturation stays visible instead of

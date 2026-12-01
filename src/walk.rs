@@ -110,21 +110,7 @@ pub fn walk(root: &Path, exts: &[&str]) -> Result<WalkStats> {
 /// paths, repository-relative with forward slashes. `None` when git is
 /// unavailable or the command fails.
 fn git_visible_paths(root: &Path) -> Option<Vec<String>> {
-    // A caller inside a git hook carries GIT_DIR; without stripping, the walk
-    // would list another repository's files instead of this root's.
-    let mut command = std::process::Command::new("git");
-    for key in std::env::vars().map(|(k, _)| k).collect::<Vec<_>>() {
-        if key.starts_with("GIT_") {
-            command.env_remove(key);
-        }
-    }
-    let out = command
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(["ls-files", "-co", "--exclude-standard", "-z"])
-        .current_dir(root)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
+    let out = crate::db::git_cmd(root, &["ls-files", "-co", "--exclude-standard", "-z"])?;
     Some(
         String::from_utf8_lossy(&out.stdout)
             .split('\0')
@@ -279,6 +265,18 @@ pub fn read_bounded(path: &Path) -> Result<Vec<u8>> {
         )));
     }
     Ok(bytes)
+}
+
+/// Resolve a repo-relative path inside `root`, rejecting absolute paths,
+/// `..` traversal, and symlink escapes outside `root`.
+pub fn contained_path(root: &Path, rel: &str) -> Option<PathBuf> {
+    let p = Path::new(rel);
+    if p.is_absolute() || rel.split('/').any(|c| c == "..") {
+        return None;
+    }
+    let canon_root = std::fs::canonicalize(root).ok()?;
+    let canon = std::fs::canonicalize(root.join(p)).ok()?;
+    canon.starts_with(&canon_root).then_some(canon)
 }
 
 /// Read a small, size-capped text file, refusing symlinks and non-regular

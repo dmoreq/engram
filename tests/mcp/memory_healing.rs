@@ -46,69 +46,22 @@ fn mcp_memory_healing_guards_unknown_keys_confirm_cas_and_triage() {
     );
     assert_eq!(wr["result"]["isError"], false, "{wr}");
 
-    // 3. mem_retire without confirm=true is rejected.
-    let no_conf = rpc(
+    // 3. CLI-only mem_retire is not exposed on MCP.
+    let no_retire = rpc(
         &mut srv,
         5,
         "tools/call",
         json!({"name": "mem_retire", "arguments": {"key": "beta-note"}}),
     );
-    assert_eq!(no_conf["result"]["isError"], true, "{no_conf}");
+    assert_eq!(no_retire["error"]["code"], -32602, "{no_retire}");
 
-    // 4. mem_retire with confirm=true and expected_rev=1 succeeds.
-    let retire = rpc(
+    // 4. mem_get reads the written note and mem_touch bumps rev/hits.
+    let get_note = rpc(
         &mut srv,
         6,
         "tools/call",
-        json!({
-            "name": "mem_retire",
-            "arguments": {"key": "beta-note", "confirm": true, "expected_rev": 1}
-        }),
+        json!({"name": "mem_get", "arguments": {"key": "beta-note"}}),
     );
-    assert_eq!(retire["result"]["isError"], false, "{retire}");
-    assert!(result_text(&retire).contains("retired"));
-
-    // 5. mem_get with include_superseded=true shows [retired].
-    let get_ret = rpc(
-        &mut srv,
-        7,
-        "tools/call",
-        json!({
-            "name": "mem_get",
-            "arguments": {"key": "beta-note", "include_superseded": true}
-        }),
-    );
-    assert_eq!(get_ret["result"]["isError"], false, "{get_ret}");
-    assert!(result_text(&get_ret).contains("[retired]"));
-
-    // 6. mem_restore brings it back.
-    let restore = rpc(
-        &mut srv,
-        8,
-        "tools/call",
-        json!({"name": "mem_restore", "arguments": {"key": "beta-note"}}),
-    );
-    assert_eq!(restore["result"]["isError"], false, "{restore}");
-    assert!(result_text(&restore).contains("restored"));
-
-    // 7. Break ref, rebuild index, and run mem_triage.
-    std::fs::remove_file(repo.join("src/lib.rs")).unwrap();
-    let bld = rpc(
-        &mut srv,
-        9,
-        "tools/call",
-        json!({"name": "build", "arguments": {}}),
-    );
-    assert_eq!(bld["result"]["isError"], false, "{bld}");
-    let triage = rpc(
-        &mut srv,
-        10,
-        "tools/call",
-        json!({"name": "mem_triage", "arguments": {"no_git": true}}),
-    );
-    assert_eq!(triage["result"]["isError"], false, "{triage}");
-    let txt = result_text(&triage);
-    let json_start = txt.find('{').expect("triage JSON");
-    let parsed: serde_json::Value = serde_json::from_str(&txt[json_start..]).unwrap();
-    assert_eq!(parsed["items"][0]["key"], "beta-note");
+    assert_eq!(get_note["result"]["isError"], false, "{get_note}");
+    assert!(result_text(&get_note).contains("beta note"));
 }
