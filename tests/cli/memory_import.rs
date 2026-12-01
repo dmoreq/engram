@@ -1,6 +1,5 @@
-//! Integration tests: dual-format export and symmetric import (Phase B/C of
-//! the portable-memory amendment): Markdown framing, JSONL piping, provenance,
-//! and the reject-on-conflict default.
+//! Integration tests: JSONL export and symmetric import, piping over stdin,
+//! provenance, and the reject-on-conflict default.
 
 use std::io::Write;
 use std::process::Stdio;
@@ -13,16 +12,16 @@ fn write_file(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-fn export_markdown(repo: &Path) -> String {
-    let (code, markdown, stderr) = mem_out(repo, &["export", "--format", "markdown"]);
-    assert_eq!(code, 0, "{markdown}{stderr}");
-    assert!(markdown.starts_with("@@ engram-note "), "{markdown}");
-    markdown
+fn export_jsonl(repo: &Path) -> String {
+    let (code, jsonl, stderr) = mem_out(repo, &["export"]);
+    assert_eq!(code, 0, "{jsonl}{stderr}");
+    assert!(jsonl.trim_start().starts_with('{'), "{jsonl}");
+    jsonl
 }
 
 #[test]
-fn mem_export_markdown_and_import_round_trip_with_procedure() {
-    let repo = temp_repo("mem-import-md");
+fn mem_export_jsonl_and_import_round_trip_with_procedure() {
+    let repo = temp_repo("mem-import-jsonl");
     let (code, stdout, stderr) = mem_write(
         &repo,
         "run:build",
@@ -30,13 +29,12 @@ fn mem_export_markdown_and_import_round_trip_with_procedure() {
         "procedure",
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
-    let markdown = export_markdown(&repo);
-    assert!(markdown.contains("\"kind\":\"procedure\""), "{markdown}");
-    assert!(markdown.contains("@@ end engram-note "), "{markdown}");
+    let jsonl = export_jsonl(&repo);
+    assert!(jsonl.contains("\"kind\":\"procedure\""), "{jsonl}");
 
     // Restore into a fresh repository (the fresh-clone CUJ).
     let fresh = temp_repo("mem-import-fresh");
-    let path = write_file(&fresh, "memory.md", &markdown);
+    let path = write_file(&fresh, "memory.jsonl", &jsonl);
     let (code, stdout, stderr) = mem_out(&fresh, &["import", path.to_str().unwrap()]);
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("imported 1"), "{stdout}");
@@ -50,9 +48,9 @@ fn mem_export_markdown_and_import_round_trip_with_procedure() {
 fn mem_import_conflicts_require_force() {
     let repo = temp_repo("mem-import-conflict");
     let _ = mem_write(&repo, "auth", "original body", "decision");
-    let markdown = export_markdown(&repo);
-    let edited = markdown.replace("original body", "divergent body");
-    let path = write_file(&repo, "memory.md", &edited);
+    let jsonl = export_jsonl(&repo);
+    let edited = jsonl.replace("original body", "divergent body");
+    let path = write_file(&repo, "memory.jsonl", &edited);
 
     // Default: reject and skip a key whose local content differs (exit 2).
     let (code, _stdout, stderr) = mem_out(&repo, &["import", path.to_str().unwrap()]);
@@ -76,19 +74,14 @@ fn mem_import_conflicts_require_force() {
 fn mem_import_duplicate_is_noop_and_jsonl_pipes_over_stdin() {
     let repo = temp_repo("mem-import-stdin");
     let _ = mem_write(&repo, "k", "streamed body", "fact");
-    let markdown = export_markdown(&repo);
-    let path = write_file(&repo, "memory.md", &markdown);
+    let jsonl = export_jsonl(&repo);
+    let path = write_file(&repo, "memory.jsonl", &jsonl);
     let (code, stdout, _stderr) = mem_out(&repo, &["import", path.to_str().unwrap()]);
     assert_eq!(code, 0);
     assert!(stdout.contains("skipped 1"), "{stdout}");
 
-    let jsonl = eg(&repo)
-        .args(["mem", "export", "--format", "jsonl"])
-        .output()
-        .unwrap();
-    assert_eq!(jsonl.status.code(), Some(0));
     let mut child = eg(&repo)
-        .args(["mem", "import", "-", "--format", "jsonl"])
+        .args(["mem", "import", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -98,7 +91,7 @@ fn mem_import_duplicate_is_noop_and_jsonl_pipes_over_stdin() {
         .stdin
         .as_mut()
         .unwrap()
-        .write_all(&jsonl.stdout)
+        .write_all(jsonl.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(
@@ -118,27 +111,18 @@ fn mem_import_duplicate_is_noop_and_jsonl_pipes_over_stdin() {
 fn mem_import_accepts_crlf_and_rejects_usage_errors() {
     let repo = temp_repo("mem-import-usage");
     let _ = mem_write(&repo, "crlf", "windows body", "fact");
-    let markdown = export_markdown(&repo).replace('\n', "\r\n");
-    let path = write_file(&repo, "memory-crlf.md", &markdown);
+    let jsonl = export_jsonl(&repo).replace('\n', "\r\n");
+    let path = write_file(&repo, "memory-crlf.jsonl", &jsonl);
     let (code, stdout, stderr) = mem_out(&repo, &["import", path.to_str().unwrap()]);
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("skipped 1"), "{stdout}");
 
-    // Unknown --format and zero --limit are usage errors (exit 2).
-    let garbage = write_file(&repo, "garbage.md", "not a note\n");
-    let (code, _stdout, stderr) = mem_out(
-        &repo,
-        &["import", garbage.to_str().unwrap(), "--format", "yaml"],
-    );
+    // Invalid JSON and zero --limit are usage errors (exit 2).
+    let garbage = write_file(&repo, "garbage.jsonl", "not a note\n");
+    let (code, _stdout, stderr) = mem_out(&repo, &["import", garbage.to_str().unwrap()]);
     assert_eq!(code, 2);
-    assert!(stderr.contains("--format must be"), "{stderr}");
+    assert!(stderr.contains("invalid JSON"), "{stderr}");
     let (code, _stdout, stderr) = mem_out(&repo, &["export", "--limit", "0"]);
     assert_eq!(code, 2);
     assert!(stderr.contains("--limit must be at least 1"), "{stderr}");
-    let (code, _stdout, stderr) = mem_out(
-        &repo,
-        &["import", garbage.to_str().unwrap(), "--format", "markdown"],
-    );
-    assert_eq!(code, 2);
-    assert!(stderr.contains("expected '@@ engram-note"), "{stderr}");
 }
