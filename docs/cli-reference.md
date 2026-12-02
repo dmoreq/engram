@@ -319,22 +319,21 @@ binary (falling back to `cargo run` in a source checkout) and executes
 eg-dashboard [dashboard flags]
 ```
 
-- All flags pass through to `eg dashboard`: `--port <PORT>`, `--host <HOST>`, `--open`, `--local`.
+- All flags pass through to `eg dashboard`: `--local`, `--refresh-ms <MS>`, `--no-color`.
 - The launcher adds no binary: `eg dashboard` remains the single native implementation.
 
 ### Native Dashboard (`eg dashboard`)
-Serve the interactive 3-tab web dashboard (Telemetry, Anti-Reinvention, Agent Memory) with real-time SSE streaming. Built into the native Rust binary with zero Python dependencies. By default, telemetry is aggregated globally across all repositories (`~/.engram/`).
+Launch the interactive 3-tab terminal dashboard (Overview, Reuse, Memories) built with Ratatui and Crossterm inside the native Rust binary, with zero network sockets and zero Python dependencies. By default, telemetry is aggregated globally across all repositories (`~/.engram/`).
 
 ```bash
-eg dashboard [--port 7890] [--host 127.0.0.1] [--open] [--local]
+eg dashboard [--local] [--refresh-ms 5000] [--no-color]
 ```
 
-- `--port <PORT>`: Port to bind the local dashboard web server (default: 7890).
-- `--host <HOST>`: Loopback interface to bind (default: 127.0.0.1).
-- `--open`: Automatically opens the dashboard in your default browser.
 - `--local`: Scope telemetry exclusively to the current repository (`.engram/usage.log`) instead of global (`--global` is accepted as a deprecated alias).
+- `--refresh-ms <MS>`: Auto-refresh interval in milliseconds (default: `5000`; `0` disables auto-refresh).
+- `--no-color`: Disable ANSI colors in the terminal UI.
 
-Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — disappear from the repository tables, the active-repo count, the Recent Queries feed, and the live SSE stream, and are purged from the log at startup, matching `eg usage --global`.
+Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — disappear from the repository tables, the active-repo count, and the Recent Queries feed, and are purged from the log at startup, matching `eg usage --global`.
 
 Calls recorded in a linked git worktree fold into the main repository's row instead of adding a second row: the main root is resolved from the worktree's `.git` pointer file, the repository table shows a per-worktree breakdown behind an expandable row, and Recent Queries feed rows keep the worktree name with a `from <main-repo>` note. In global mode the dashboard also treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts never reach the tables, and dashboard start drops their lines from the global journal.
 

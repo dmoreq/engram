@@ -256,8 +256,8 @@ eg usage --quality
 # View machine-wide telemetry across all repositories and worktrees
 eg usage --global
 
-# Render and open interactive multi-repo HTML dashboard
-eg-dashboard --open
+# Launch interactive multi-repo terminal dashboard
+eg-dashboard
 
 # Disable journaling for a single command
 eg --no-journal callers run_build
