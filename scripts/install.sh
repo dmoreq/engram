@@ -926,6 +926,6 @@ fi
 echo ""
 log_ok "Installation and agent configuration completed successfully!"
 echo -e "${BOLD}Operational Commands:${RESET}"
-echo "  • eg dashboard         Launch native Web dashboard (http://localhost:7890)"
-echo "  • eg-dashboard         Shortcut to launch native web dashboard"
+echo "  • eg dashboard         Launch native terminal dashboard (Overview, Reuse, Memories)"
+echo "  • eg-dashboard         Shortcut to launch native terminal dashboard"
 echo "  • eg usage --global    Print machine-wide telemetry & token savings summary"
