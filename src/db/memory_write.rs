@@ -213,26 +213,16 @@ pub fn memory_write_batch(
             stats.expired += 1;
             continue;
         }
-        let hash =
-            crate::memory::mem_content_hash(note.kind, note.body, note.tags, note.refs, note.scope)
-                as i64;
-        let fts_unicode = crate::memory::mem_fts_text(note.key, note.tags, note.body);
+        let (hash, fts_unicode) = note_digest(note);
         let current = current_revision(&tx, note.key)?;
         if let Some(row) = &current {
-            // An inactive (superseded or expired) row never blocks or dedups:
-            // identical content still appends a revision so the key re-enters
-            // the FTS index, and a conflict is only reported against a live row.
-            if row.is_active(now) {
-                // FNV-1a is not cryptographic: confirm the stored fields
-                // before treating a hash match as a true duplicate.
-                if row.content_hash == hash && stored_content_matches(&tx, row.id, note)? {
-                    stats.skipped += 1;
-                    continue;
-                }
-                if !force {
-                    stats.conflicts += 1;
-                    continue;
-                }
+            if is_active_duplicate(&tx, row, now, hash, note)? {
+                stats.skipped += 1;
+                continue;
+            }
+            if row.is_active(now) && !force {
+                stats.conflicts += 1;
+                continue;
             }
         }
         let rev = current.as_ref().map_or(1, |row| row.rev + 1);
@@ -242,6 +232,24 @@ pub fn memory_write_batch(
     }
     tx.commit().map_err(map_memory_err)?;
     Ok(stats)
+}
+
+fn note_digest(note: &MemNoteInput<'_>) -> (i64, String) {
+    let hash =
+        crate::memory::mem_content_hash(note.kind, note.body, note.tags, note.refs, note.scope)
+            as i64;
+    let fts = crate::memory::mem_fts_text(note.key, note.tags, note.body);
+    (hash, fts)
+}
+
+fn is_active_duplicate(
+    tx: &rusqlite::Transaction<'_>,
+    row: &Revision,
+    now: i64,
+    hash: i64,
+    note: &MemNoteInput<'_>,
+) -> Result<bool> {
+    Ok(row.is_active(now) && row.content_hash == hash && stored_content_matches(tx, row.id, note)?)
 }
 
 fn index_new_revision(
@@ -265,10 +273,7 @@ fn try_write_revision(
     note: &MemNoteInput<'_>,
     now: i64,
 ) -> Result<WriteAttempt> {
-    let hash =
-        crate::memory::mem_content_hash(note.kind, note.body, note.tags, note.refs, note.scope)
-            as i64;
-    let fts_unicode = crate::memory::mem_fts_text(note.key, note.tags, note.body);
+    let (hash, fts_unicode) = note_digest(note);
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(map_memory_err)?;
@@ -290,10 +295,7 @@ fn try_write_revision(
         // An inactive (superseded or expired) row is live only for revision
         // numbering: identical content must fall through to `insert_revision`
         // so the key re-enters the FTS index, never return Duplicate/Touched.
-        if row.is_active(now)
-            && row.content_hash == hash
-            && stored_content_matches(&tx, row.id, note)?
-        {
+        if is_active_duplicate(&tx, row, now, hash, note)? {
             if note.touch {
                 // The Touch contract owns `anchored_at`; `mem write --touch`
                 // re-asserts the invocation's TTL policy instead: `created_at`
@@ -339,12 +341,7 @@ fn try_write_revision(
 }
 
 /// Refresh `anchored_at = now` only when the active revision still equals
-/// `expected_rev`, in one transaction. "Active" mirrors `Revision::is_active`:
-/// nothing has superseded the revision and its TTL has not passed — an
-/// expired revision must never be re-anchored into looking current, so the
-/// dashboard touch cannot succeed where `mem touch` refuses. `Ok(None)` means
-/// the key is gone, the revision moved, or the revision went inactive; the
-/// caller maps that to 409/404.
+/// `expected_rev`. Expired or superseded revisions return `Ok(None)`.
 pub fn memory_touch_if_rev(
     conn: &mut Connection,
     key: &str,

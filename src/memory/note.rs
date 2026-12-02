@@ -39,6 +39,16 @@ pub struct NoteInput<'a> {
 /// Validate and normalize a `mem write` input. Scope rules (Phase 2):
 /// `durable` never expires and rejects `--ttl`; `session` expires at
 /// `now + ttl`, defaulting to the 7-day OQ2 constant without one.
+fn normalize_body_and_meta(body: &str, raw_tags: &str, raw_refs: &str) -> Result<(String, String)> {
+    validate_body(body)?;
+    if contains_suspected_secret(raw_tags) || contains_suspected_secret(raw_refs) {
+        return Err(EgError::Usage(SUSPECTED_SECRET_MSG.into()));
+    }
+    let tags = normalize_tags(raw_tags)?;
+    let refs = normalize_refs(raw_refs)?;
+    Ok((tags, refs))
+}
+
 pub fn normalize_note(input: NoteInput<'_>) -> Result<NormalizedNote> {
     let NoteInput {
         key,
@@ -56,16 +66,7 @@ pub fn normalize_note(input: NoteInput<'_>) -> Result<NormalizedNote> {
             MEM_KINDS.map(MemKind::as_str).join("|")
         ))
     })?;
-    validate_body(body)?;
-    if contains_suspected_secret(tags.unwrap_or(""))
-        || contains_suspected_secret(refs.unwrap_or(""))
-    {
-        return Err(EgError::Usage(SUSPECTED_SECRET_MSG.into()));
-    }
-    // Keep the original validation order: tags, refs, then scope/ttl last, so
-    // a multi-field error reports the same field as before the enum split.
-    let tags = normalize_tags(tags.unwrap_or(""))?;
-    let refs = normalize_refs(refs.unwrap_or(""))?;
+    let (tags, refs) = normalize_body_and_meta(body, tags.unwrap_or(""), refs.unwrap_or(""))?;
     let (scope, ttl_secs) = normalize_ttl(scope, ttl)?;
     Ok(NormalizedNote {
         key: key.to_string(),
@@ -318,14 +319,9 @@ pub fn normalize_import_note(
     now: i64,
 ) -> Result<NormalizedImport> {
     let key = validate_key(&fm.key)?.to_string();
-    validate_body(body)?;
     let raw_tags = fm.tags.join(" ");
     let raw_refs = fm.refs.join(" ");
-    if contains_suspected_secret(&raw_tags) || contains_suspected_secret(&raw_refs) {
-        return Err(EgError::Usage(SUSPECTED_SECRET_MSG.into()));
-    }
-    let tags = normalize_tags(&raw_tags)?;
-    let refs = normalize_refs(&raw_refs)?;
+    let (tags, refs) = normalize_body_and_meta(body, &raw_tags, &raw_refs)?;
     let expires_at = resolve_import_expiry(fm.scope, fm.expires_at, now)?;
     Ok(NormalizedImport {
         key,
