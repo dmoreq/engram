@@ -104,18 +104,6 @@ impl ReuseCandidate {
                 "symbol '{}' is a pass-through wrapper around existing '{}' {}",
                 symbol, canonical, tail
             ),
-            DetectorId::D5 => format!(
-                "class '{}' overlaps existing '{}' {}",
-                symbol, canonical, tail
-            ),
-            DetectorId::D1L => format!(
-                "symbol '{}' has an unresolved callee matching existing '{}' {}",
-                symbol, canonical, tail
-            ),
-            DetectorId::DT => format!(
-                "test helper '{}' overlaps production '{}' {}",
-                symbol, canonical, tail
-            ),
         }
     }
 
@@ -140,9 +128,6 @@ impl ReuseCandidate {
                 DetectorId::D2 => "shared tokens",
                 DetectorId::D3 => "client bypass",
                 DetectorId::D4 => "details",
-                DetectorId::D5 => "class methods",
-                DetectorId::D1L => "unresolved callees",
-                DetectorId::DT => "shared test tokens",
             };
             let items: Vec<String> = self
                 .shared_items
@@ -161,9 +146,6 @@ impl ReuseCandidate {
         self.overlap_pct.unwrap_or(match self.detector {
             DetectorId::D3 => 90,
             DetectorId::D4 => 100,
-            DetectorId::D5 => 80,
-            DetectorId::D1L => 70,
-            DetectorId::DT => 60,
             DetectorId::D1 | DetectorId::D2 => 0,
         })
     }

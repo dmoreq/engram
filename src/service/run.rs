@@ -20,7 +20,6 @@ pub(super) fn run(
                 stdout: format!("{line}\n"),
                 stderr,
                 shown: Some(shown),
-                exit_code: None,
             })
         }
         CommandRequest::Doctor { invalidate } => run_doctor(root_arg, *invalidate),
@@ -261,7 +260,6 @@ fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) ->
                 stdout: format!("{line}\n"),
                 stderr: String::new(),
                 shown: Some(1),
-                exit_code: None,
             })
         }
         _ => unreachable!("run_query called with a non-query request"),

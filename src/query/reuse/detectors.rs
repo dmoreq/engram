@@ -88,12 +88,6 @@ pub enum DetectorId {
     D3,
     /// Redundant Pass-Through Wrapper.
     D4,
-    /// Duplicate class shape (Phase 4 coverage).
-    D5,
-    /// Unresolved bare-name call with an indexed canonical (Phase 4 coverage).
-    D1L,
-    /// Test-helper overlap (Phase 4 coverage).
-    DT,
 }
 
 impl DetectorId {
@@ -104,9 +98,6 @@ impl DetectorId {
             DetectorId::D2 => "D2",
             DetectorId::D3 => "D3",
             DetectorId::D4 => "D4",
-            DetectorId::D5 => "D5",
-            DetectorId::D1L => "D1L",
-            DetectorId::DT => "DT",
         }
     }
 }

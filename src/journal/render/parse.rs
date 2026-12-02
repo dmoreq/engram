@@ -31,6 +31,10 @@ pub(crate) struct UsageFields {
 
 pub(crate) fn parse_usage_line(line: &str) -> Option<UsageFields> {
     let v: Value = serde_json::from_str(line).ok()?;
+    parse_usage_value(&v)
+}
+
+pub(crate) fn parse_usage_value(v: &Value) -> Option<UsageFields> {
     Some(UsageFields {
         tool: v.get("tool")?.as_str()?.to_string(),
         exit_code: v.get("exit_code").and_then(|x| x.as_i64()).unwrap_or(0),
@@ -41,23 +45,14 @@ pub(crate) fn parse_usage_line(line: &str) -> Option<UsageFields> {
         ambiguous: v.get("ambiguous").and_then(|x| x.as_i64()).unwrap_or(0),
         latency_us: v.get("latency_us").and_then(|x| x.as_i64()),
         ts: v.get("ts").and_then(|x| x.as_i64()),
-        repo: v
-            .get("repo")
-            .and_then(|x| x.as_str())
-            .map(|s| s.to_string()),
+        repo: v.get("repo").and_then(|x| x.as_str()).map(str::to_string),
         repo_name: v
             .get("repo_name")
             .and_then(|x| x.as_str())
-            .map(|s| s.to_string()),
+            .map(str::to_string),
         worktree: v.get("worktree").and_then(|x| x.as_bool()).unwrap_or(false),
-        agent: v
-            .get("agent")
-            .and_then(|x| x.as_str())
-            .map(|s| s.to_string()),
-        mode: v
-            .get("mode")
-            .and_then(|x| x.as_str())
-            .map(|s| s.to_string()),
+        agent: v.get("agent").and_then(|x| x.as_str()).map(str::to_string),
+        mode: v.get("mode").and_then(|x| x.as_str()).map(str::to_string),
         truncated: v
             .get("truncated")
             .and_then(|x| x.as_bool())

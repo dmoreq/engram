@@ -3,7 +3,7 @@
 
 use super::*;
 
-const HASH_BUDGET: u64 = 16 * 1024 * 1024;
+pub(crate) const HASH_BUDGET: u64 = 16 * 1024 * 1024;
 
 /// Count result files changed since the build and render the standard header.
 /// Every query surface uses the same wording and the same stat short-circuit.
@@ -66,6 +66,92 @@ pub(crate) fn file_changed(ctx: &QueryCtx<'_>, rel: &str) -> bool {
     file_meta_changed(ctx.root, rel, stored)
 }
 
+/// Fine-grained freshness state for a single indexed file check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileFreshness {
+    Fresh,
+    Changed,
+    Deleted,
+    NewFile,
+    UnsafePath,
+    StatError,
+    HashBudget,
+    /// Mtime differed, budget allowed re-hash; caller should hash `abs` against `stored_hash`.
+    NeedsHash,
+}
+
+/// Compare on-disk metadata against stored `(mtime, size, content_hash)`.
+/// When `stored` is `None`, missing on disk is `Fresh` and present on disk is `NewFile`.
+pub(crate) fn check_file_meta_budgeted(
+    root: &Path,
+    rel: &str,
+    stored: Option<(i64, i64, i64)>,
+    remaining_bytes: &mut u64,
+) -> FileFreshness {
+    // Index rows are attacker-authored in a cloned repository. Never join an
+    // absolute, parent-traversing, or backslash path onto the root, and never
+    // follow a symlink out of the repository.
+    if !safe_index_path(rel) {
+        return FileFreshness::UnsafePath;
+    }
+    let abs = root.join(rel);
+    let meta = match std::fs::symlink_metadata(&abs) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return if stored.is_some() {
+                FileFreshness::Deleted
+            } else {
+                FileFreshness::Fresh
+            };
+        }
+        Err(_) => return FileFreshness::StatError,
+    };
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return FileFreshness::UnsafePath;
+    }
+    let Some((stored_mtime, stored_size, _)) = stored else {
+        return FileFreshness::NewFile;
+    };
+    check_stat_budgeted(
+        meta.len(),
+        crate::db::metadata_mtime(&meta),
+        stored_mtime,
+        stored_size,
+        remaining_bytes,
+    )
+}
+
+/// Check pre-stat'd `(actual_size, actual_mtime)` against `(stored_mtime, stored_size)`.
+pub(crate) fn check_stat_budgeted(
+    actual_size: u64,
+    actual_mtime: Option<i64>,
+    stored_mtime: i64,
+    stored_size: i64,
+    remaining_bytes: &mut u64,
+) -> FileFreshness {
+    if actual_size != stored_size as u64 {
+        return FileFreshness::Changed;
+    }
+    let Some(mtime) = actual_mtime else {
+        return FileFreshness::StatError;
+    };
+    if mtime == stored_mtime {
+        return FileFreshness::Fresh;
+    }
+    let size_u64 = stored_size as u64;
+    if *remaining_bytes < size_u64 {
+        return FileFreshness::HashBudget;
+    }
+    *remaining_bytes -= size_u64;
+    FileFreshness::NeedsHash
+}
+
+/// Read `abs` under the 1 MiB walk cap and compare FNV-1a against `stored_hash`.
+pub(crate) fn hash_file_matches(abs: &Path, stored_hash: i64) -> Option<bool> {
+    let bytes = crate::walk::read_bounded(abs).ok()?;
+    Some(fnv1a64(&bytes) as i64 == stored_hash)
+}
+
 /// Compare on-disk metadata/content against stored `(mtime, size, content_hash)`.
 pub(crate) fn file_meta_changed(root: &Path, rel: &str, stored: (i64, i64, i64)) -> bool {
     let mut unlimited = u64::MAX;
@@ -78,45 +164,14 @@ fn file_meta_changed_budgeted(
     stored: (i64, i64, i64),
     remaining_bytes: &mut u64,
 ) -> bool {
-    let (stored_mtime, stored_size, stored_hash) = stored;
-    // Index rows are attacker-authored in a cloned repository. Never join an
-    // absolute, parent-traversing, or backslash path onto the root, and never
-    // follow a symlink out of the repository.
-    if !safe_index_path(rel) {
-        return true;
-    }
-    let abs = root.join(rel);
-    let Ok(meta) = std::fs::symlink_metadata(&abs) else {
-        return true;
-    };
-    if !meta.is_file() || meta.file_type().is_symlink() {
-        return true;
-    }
-    if meta.len() != stored_size as u64 {
-        return true;
-    }
-    let Some(mtime) = db::metadata_mtime(&meta) else {
-        return true;
-    };
-    if mtime != stored_mtime {
-        // Cap synchronous re-hashing so dirty-mtime checkouts never cause
-        // unbounded I/O spikes; files past the budget are treated conservatively
-        // as changed.
-        let size_u64 = stored_size as u64;
-        if *remaining_bytes < size_u64 {
-            return true;
+    match check_file_meta_budgeted(root, rel, Some(stored), remaining_bytes) {
+        FileFreshness::Fresh => false,
+        FileFreshness::NeedsHash => {
+            let abs = root.join(rel);
+            !hash_file_matches(&abs, stored.2).unwrap_or(false)
         }
-        *remaining_bytes -= size_u64;
-        // Same guard as the walk (regular file + hard 1 MiB cap): a FIFO,
-        // socket, or over-cap replacement must not block or blow up the
-        // re-hash. Any such oddity is conservatively treated as changed.
-        let Ok(bytes) = crate::walk::read_bounded(&abs) else {
-            return true;
-        };
-        let hash = fnv1a64(&bytes) as i64;
-        return hash != stored_hash;
+        _ => true,
     }
-    false
 }
 
 /// A repo-relative indexed path may contain only normal components. This

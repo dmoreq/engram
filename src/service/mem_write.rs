@@ -285,8 +285,8 @@ pub(super) fn mem_query_args(req: &CommandRequest) -> JournalArgs {
 /// The local and global memory stores a read command resolves once: `None`
 /// means the store is absent (open errors other than "no store" propagate).
 pub(super) struct MemoryStores {
-    pub(super) local: Option<MemConn>,
-    pub(super) global: Option<MemConn>,
+    pub(super) local: Option<rusqlite::Connection>,
+    pub(super) global: Option<rusqlite::Connection>,
 }
 
 /// Open the memory stores both `mem query` and `mem get` read: the local store

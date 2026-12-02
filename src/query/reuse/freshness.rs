@@ -1,6 +1,5 @@
-//! Per-pair and scope-level freshness for `eg reuse`. Stats are cheap; a
-//! differing mtime triggers a bounded FNV-1a re-hash under one 16 MiB budget
-//! per invocation. A missing index row is `unknown`, never silently fresh.
+//! Per-pair and scope-level freshness for `eg reuse`, delegating stat/budget/hash
+//! checks to `crate::query::staleness`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -8,8 +7,10 @@ use rusqlite::OptionalExtension;
 
 use super::status::ResolvedScope;
 use super::*;
-
-const HASH_BUDGET: u64 = 16 * 1024 * 1024;
+use crate::query::staleness::{
+    check_file_meta_budgeted, check_stat_budgeted, hash_file_matches, safe_index_path,
+    FileFreshness, HASH_BUDGET,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct CheckResult {
@@ -19,16 +20,6 @@ pub(super) struct CheckResult {
 
 const fn cr(state: Freshness, reason: Option<UnknownReason>) -> CheckResult {
     CheckResult { state, reason }
-}
-
-struct HashJob {
-    path: std::path::PathBuf,
-    expected: i64,
-}
-
-enum Prepared {
-    Ready(CheckResult),
-    Hash(HashJob),
 }
 
 #[derive(Default)]
@@ -91,80 +82,46 @@ impl<'a> Checker<'a> {
 
     #[cfg(test)]
     fn check(&mut self, rel: &str) -> Result<CheckResult> {
-        match self.prepare(rel)? {
-            Prepared::Ready(result) => Ok(result),
-            Prepared::Hash(job) => Ok(hash_job(&job)),
-        }
+        let stored = self.lookup_stored(rel)?;
+        let verdict =
+            check_file_meta_budgeted(self.ctx.root, rel, stored, &mut self.remaining_bytes);
+        Ok(map_verdict(verdict, &self.ctx.root.join(rel), stored))
     }
 
-    fn prepare(&mut self, rel: &str) -> Result<Prepared> {
-        if !crate::query::staleness::safe_index_path(rel) {
-            return Ok(Prepared::Ready(stale(UnknownReason::UnsafePath)));
+    fn lookup_stored(&mut self, rel: &str) -> Result<Option<(i64, i64, i64)>> {
+        if let Some(map) = &self.preloaded {
+            return Ok(map.get(rel).copied());
         }
-        let stored = if let Some(map) = &self.preloaded {
-            map.get(rel).copied()
-        } else if let Some(stmt) = &mut self.stmt {
-            stmt.query_row([rel], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            })
-            .optional()?
-        } else {
-            None
+        let Some(stmt) = &mut self.stmt else {
+            return Ok(None);
         };
-        let abs = self.ctx.root.join(rel);
-        let meta = match std::fs::symlink_metadata(&abs) {
-            Ok(meta) => meta,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Prepared::Ready(if stored.is_some() {
-                    stale(UnknownReason::DeletedFile)
-                } else {
-                    fresh()
-                }));
+        Ok(stmt
+            .query_row([rel], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .optional()?)
+    }
+}
+
+fn map_verdict(
+    verdict: FileFreshness,
+    abs: &std::path::Path,
+    stored: Option<(i64, i64, i64)>,
+) -> CheckResult {
+    match verdict {
+        FileFreshness::Fresh => cr(Freshness::Fresh, None),
+        FileFreshness::Changed => cr(Freshness::Stale, None),
+        FileFreshness::Deleted => cr(Freshness::Stale, Some(UnknownReason::DeletedFile)),
+        FileFreshness::NewFile => cr(Freshness::Unknown, Some(UnknownReason::NewFile)),
+        FileFreshness::UnsafePath => cr(Freshness::Stale, Some(UnknownReason::UnsafePath)),
+        FileFreshness::StatError => cr(Freshness::Stale, Some(UnknownReason::StatError)),
+        FileFreshness::HashBudget => cr(Freshness::Unknown, Some(UnknownReason::HashBudget)),
+        FileFreshness::NeedsHash => {
+            let expected = stored.map(|s| s.2).unwrap_or(0);
+            match hash_file_matches(abs, expected) {
+                Some(true) => cr(Freshness::Fresh, None),
+                Some(false) => cr(Freshness::Stale, None),
+                None => cr(Freshness::Stale, Some(UnknownReason::StatError)),
             }
-            Err(_) => return Ok(Prepared::Ready(stale(UnknownReason::StatError))),
-        };
-        if !meta.is_file() || meta.file_type().is_symlink() {
-            return Ok(Prepared::Ready(stale(UnknownReason::UnsafePath)));
         }
-        let Some((stored_mtime, stored_size, stored_hash)) = stored else {
-            return Ok(Prepared::Ready(unknown(UnknownReason::NewFile)));
-        };
-        Ok(self.check_meta(
-            abs,
-            meta.len(),
-            crate::db::metadata_mtime(&meta),
-            (stored_mtime, stored_size, stored_hash),
-        ))
-    }
-
-    fn check_meta(
-        &mut self,
-        abs: std::path::PathBuf,
-        actual_size: u64,
-        actual_mtime: Option<i64>,
-        (stored_mtime, stored_size, stored_hash): (i64, i64, i64),
-    ) -> Prepared {
-        if actual_size != stored_size as u64 {
-            return Prepared::Ready(stale_without_reason());
-        }
-        let Some(mtime) = actual_mtime else {
-            return Prepared::Ready(stale(UnknownReason::StatError));
-        };
-        if mtime == stored_mtime {
-            return Prepared::Ready(fresh());
-        }
-        if self.remaining_bytes < stored_size as u64 {
-            return Prepared::Ready(unknown(UnknownReason::HashBudget));
-        }
-        self.remaining_bytes -= stored_size as u64;
-        Prepared::Hash(HashJob {
-            path: abs,
-            expected: stored_hash,
-        })
     }
 }
 
@@ -193,30 +150,6 @@ fn preload_files(
         Ok(())
     })?;
     Ok(map)
-}
-
-fn hash_job(job: &HashJob) -> CheckResult {
-    let Ok(bytes) = crate::walk::read_bounded(&job.path) else {
-        return stale(UnknownReason::StatError);
-    };
-    if crate::hash::fnv1a64(&bytes) as i64 == job.expected {
-        fresh()
-    } else {
-        stale_without_reason()
-    }
-}
-
-fn fresh() -> CheckResult {
-    cr(Freshness::Fresh, None)
-}
-fn stale(reason: UnknownReason) -> CheckResult {
-    cr(Freshness::Stale, Some(reason))
-}
-fn stale_without_reason() -> CheckResult {
-    cr(Freshness::Stale, None)
-}
-fn unknown(reason: UnknownReason) -> CheckResult {
-    cr(Freshness::Unknown, Some(reason))
 }
 
 fn reason_rank(reason: UnknownReason) -> u8 {
@@ -280,24 +213,36 @@ fn check_files_against_walk(
         if file == "<proposal>" || !seen.insert(file.clone()) {
             continue;
         }
-        let prepared = match (
+        let res = match (
             walked_map.get(&file),
             checker
                 .preloaded
                 .as_ref()
                 .and_then(|m| m.get(&file).copied()),
         ) {
-            (Some(_), Some(_)) if !crate::query::staleness::safe_index_path(&file) => {
-                Prepared::Ready(stale(UnknownReason::UnsafePath))
+            (Some(_), Some(_)) if !safe_index_path(&file) => {
+                cr(Freshness::Stale, Some(UnknownReason::UnsafePath))
             }
             (Some(wf), Some(stored)) => {
-                checker.check_meta(wf.abs.clone(), wf.size, Some(wf.mtime), stored)
+                let verdict = check_stat_budgeted(
+                    wf.size,
+                    Some(wf.mtime),
+                    stored.0,
+                    stored.1,
+                    &mut checker.remaining_bytes,
+                );
+                map_verdict(verdict, &wf.abs, Some(stored))
             }
-            _ => checker.prepare(&file)?,
-        };
-        let res = match prepared {
-            Prepared::Ready(result) => result,
-            Prepared::Hash(job) => hash_job(&job),
+            _ => {
+                let stored = checker.lookup_stored(&file)?;
+                let verdict = check_file_meta_budgeted(
+                    checker.ctx.root,
+                    &file,
+                    stored,
+                    &mut checker.remaining_bytes,
+                );
+                map_verdict(verdict, &checker.ctx.root.join(&file), stored)
+            }
         };
         results.insert(file, res);
     }
