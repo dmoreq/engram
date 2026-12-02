@@ -6,10 +6,10 @@ use super::*;
 /// Propagated callers and gap-healed files were not edited, so their notes are
 /// not this change's concern; the global store is deliberately excluded.
 pub(in crate::build) fn incremental_memory_hints(prep: &BuildPrep, is_incremental: bool) -> String {
-    if !is_incremental || prep.cls.changed_paths.is_empty() {
+    if !is_incremental || prep.changed_paths.is_empty() {
         return String::new();
     }
-    let mut paths: Vec<&str> = prep.cls.changed_paths.iter().map(String::as_str).collect();
+    let mut paths: Vec<&str> = prep.changed_paths.iter().map(String::as_str).collect();
     paths.sort_unstable();
     let guards = crate::memory::find_local_guarding_notes(&prep.root, &paths, &[]);
     render_memory_hints(&guards)

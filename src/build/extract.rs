@@ -1,46 +1,8 @@
-//! Fresh extraction pipeline: batch absorption and the parallel chunked
-//! extract workers.
+//! Fresh extraction pipeline: parallel chunked extract workers.
 
 use super::*;
 
-/// Extract one batch and absorb it: move the files from the carried pool to
-/// fresh, then append the extraction output at the batch's base index. Returns
-/// the absorbed rels so the caller can track which files joined the delta. The
-/// parse gate recounts the remaining carried set at gate time, so nothing is
-/// subtracted here.
-fn absorb_batch(
-    cls: &mut Classified,
-    fe: &mut FreshExtract,
-    batch: Vec<crate::walk::WalkedFile>,
-) -> Result<Vec<String>> {
-    let healed: Vec<String> = batch.iter().map(|f| f.rel.clone()).collect();
-    let base = cls.fresh.len();
-    let mut res = extract_units(&batch, base)?;
-    cls.fresh.extend(batch);
-    fe.rows.append(&mut res.rows);
-    fe.extractions.append(&mut res.extractions);
-    fe.error_files += res.error_files;
-    fe.secs += res.secs;
-    Ok(healed)
-}
-
-/// Move the named carried files into the delta and extract them. Returns how
-/// many files actually moved (zero when every name was already fresh or gone).
-pub(super) fn absorb_rels(
-    prep: &mut BuildPrep,
-    fe: &mut FreshExtract,
-    rels: impl IntoIterator<Item = String>,
-) -> Result<usize> {
-    let batch = take_fresh_batch(rels, &mut prep.cls.carried, &prep.by_rel, &prep.stats.files);
-    if batch.is_empty() {
-        return Ok(0);
-    }
-    let absorbed = absorb_batch(&mut prep.cls, fe, batch)?;
-    Ok(absorbed.len())
-}
-
-/// Parse + extract one batch of walked files on scoped workers (Amendment 11c
-/// parallel parse; R6d Blocker 1: 64 MB stacks). Trees never cross threads (not
+/// Parse + extract one batch of walked files on scoped workers (64 MB stacks).
 /// Send); only owned extraction rows do. Files are dispatched via `AtomicUsize`
 /// in descending size order to avoid tail-latency stragglers, and outputs are
 /// placed back at their original `base_idx + orig_idx` positions.

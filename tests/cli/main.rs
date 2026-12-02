@@ -1,7 +1,6 @@
 //! Integration tests: CUJs 1-8, G4 staleness, and the read-only tree
 //! snapshot invariant, exercised against a throwaway fixture repo.
 
-mod build_incremental_parity;
 mod common;
 mod context_body;
 mod cuj;

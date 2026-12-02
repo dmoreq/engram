@@ -1,5 +1,5 @@
 //! Shared `eg-judge` binary/model discovery and bounded subprocess execution.
-//! Used by `memory::embed`, `memory::judge_hint`, and `query::reuse::judge`.
+//! Used by `query::reuse::judge`.
 
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};

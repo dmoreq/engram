@@ -3,7 +3,7 @@
 //! `eg build` extracts into `.engram/index.db.new`, then rename(2)s it onto
 //! `index.db`. Readers see the old or the new DB, never a missing one.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -12,9 +12,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{is_sqlite_corruption, EgError, Result};
-use crate::extract::{
-    CarriedIndex, CarriedSymbol, Confidence, EdgeKind, NewSymbol, SymbolKind, SCHEMA_VERSION,
-};
+use crate::extract::{Confidence, EdgeKind, NewSymbol, SCHEMA_VERSION};
 
 /// Compile-time grammar identity, derived from the Cargo.lock-pinned grammar
 /// crate versions by build.rs (R6d A8: a hand-maintained string had already
@@ -234,21 +232,6 @@ fn open_lock_file(lock_path: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-impl BuildLock {
-    /// Owner uid of the lock file, so the delta-clone gate can prove the
-    /// confinement directory belongs to the same account that holds the lock.
-    #[cfg(unix)]
-    pub(crate) fn uid(&self) -> Result<u32> {
-        use std::os::unix::fs::MetadataExt;
-        Ok(self.file.metadata()?.uid())
-    }
-
-    #[cfg(not(unix))]
-    pub(crate) fn uid(&self) -> Result<u32> {
-        Ok(0)
-    }
-}
-
 impl Drop for BuildLock {
     fn drop(&mut self) {
         let _ = self.file.unlock();
@@ -302,84 +285,6 @@ pub fn publish_new_index(root: &Path) -> Result<()> {
         let _ = dir.sync_all();
     }
     Ok(())
-}
-
-/// Open a copy-on-write clone of the published index for the delta writer.
-///
-/// Every gate here is fail-safe, not fail-hard: anything that is not a
-/// provably clean, same-owner, unlinked, v12 database answers `Ok(None)` and
-/// the caller rebuilds in full. The hard provenance checks still abort, but
-/// they ran before the lock was acquired too. `lock` proves the caller holds
-/// the build lock: the clone is mutated under the same serialization.
-pub(crate) fn open_delta_clone(
-    root: &Path,
-    lock: &BuildLock,
-    delta_files: usize,
-    total_files: usize,
-) -> Result<Option<Connection>> {
-    let dir = eg_dir(root);
-    let index_db = db_path(root);
-    let index_db_new = db_new_path(root);
-    // Ratio gate: replacing more than a quarter of the corpus through row-level
-    // updates costs more than a fresh replacement database.
-    if total_files == 0 || delta_files * 4 > total_files || !index_db.exists() {
-        return Ok(None);
-    }
-    // Safe fallback triggers: wrong owner, world-writable directory, a
-    // hard-linked index (a clone would fork someone else's bytes), or a schema
-    // the binary does not fully own.
-    if !validate_clone_gate(root, &dir, &index_db, lock)? {
-        return Ok(None);
-    }
-    // Copy-on-write clone: APFS/Btrfs/XFS make this a reflink, near O(1).
-    // Every failure is fail-safe: drop the clone, answer None, rebuild in full.
-    let discard = || {
-        let _ = fs::remove_file(&index_db_new);
-        Ok::<_, EgError>(None)
-    };
-    if let Err(copy_err) = fs::copy(&index_db, &index_db_new) {
-        if matches!(
-            copy_err.kind(),
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-        ) {
-            return discard();
-        }
-        return Err(copy_err.into());
-    }
-    let conn = match Connection::open_with_flags(&index_db_new, OpenFlags::SQLITE_OPEN_READ_WRITE) {
-        Ok(conn) => conn,
-        Err(_) => return discard(),
-    };
-    // Build-speed pragmas are safe on a disposable clone: the published index
-    // is untouched, and the rename below publishes only a committed file.
-    let setup = "PRAGMA foreign_keys = ON;
-         PRAGMA journal_mode = OFF;
-         PRAGMA synchronous = OFF;
-         PRAGMA temp_store = MEMORY;
-         PRAGMA cache_size = -32768;";
-    if harden_connection(&conn).is_err() || conn.execute_batch(setup).is_err() {
-        drop(conn);
-        return discard();
-    }
-    Ok(Some(conn))
-}
-
-/// Unlink a disposable in-progress index after a delta rollback; the
-/// published index stays intact.
-pub(crate) fn discard_new_index(root: &Path) -> Result<()> {
-    let new = db_new_path(root);
-    match fs::symlink_metadata(&new) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(EgError::Internal(format!(
-            "refusing to unlink symlinked index: {}",
-            new.display()
-        ))),
-        Ok(_) => {
-            fs::remove_file(&new)?;
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.into()),
-    }
 }
 
 #[cfg(test)]
@@ -445,7 +350,6 @@ pub(crate) mod test_support {
 #[cfg(test)]
 pub(crate) use test_support::temp_root;
 
-mod delta;
 mod inserts;
 mod memory_fts;
 #[cfg(test)]
@@ -467,13 +371,12 @@ mod sql;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use open::open_readonly_hardened;
 pub use open::{
     check_schema_version, evict_mcp_cache, open_cached_for_mcp, open_for_query, try_open_index,
     CachedConnection, IndexOpenError,
 };
-pub(crate) use open::{harden_connection, open_readonly_hardened}; // harden_connection: attach path
 
-pub(crate) use delta::{apply_delta, DeltaOutcome, DeltaPayload};
 pub(crate) use inserts::*;
 pub(crate) use memory_fts::*;
 pub(crate) use memory_query::*;
