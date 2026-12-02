@@ -1,6 +1,5 @@
 //! Persistent judge coprocess adapter for `eg reuse --judge` under `eg mcp`.
-//! Delegates to the unified `judge_proc::serve_lines` slot so `reuse`, `embed`,
-//! and `judge_hint` share one `eg-judge serve` child process.
+//! Delegates to the unified `judge_proc::serve_lines` slot for `eg-judge serve`.
 
 use super::child::TIMEOUT;
 use super::Setup;
