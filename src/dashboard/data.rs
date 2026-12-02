@@ -4,11 +4,12 @@
 pub(crate) mod memories;
 mod reuse;
 mod summary;
+pub mod types;
 
-pub use memories::{collect_memories, resolve_store, store_ids};
+pub use memories::collect_memories;
 pub use reuse::collect_reuse_candidates;
-pub(crate) use summary::annotate_worktree_main;
 pub use summary::compute_summary;
+pub use types::*;
 
 // Journal ingest lives in the child module; the re-exports below keep every
 // existing `data::` path and every child module's `super::` path unchanged.
@@ -21,12 +22,46 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-use serde_json::Value;
+/// Read journal entries for one refresh cycle, filtering ephemeral scratch
+/// roots in global mode.
+pub fn read_entries(log_path: &Path, global: bool) -> Vec<serde_json::Value> {
+    let mut entries = read_usage_entries(log_path);
+    if global {
+        entries.retain(|entry| !crate::journal::liveness::entry_is_ephemeral(entry));
+    }
+    entries
+}
 
-pub struct AggregatedData {
-    pub summary: Value,
-    pub reuse: Value,
-    pub memories: Value,
+/// Collect a complete typed snapshot for all three dashboard tabs.
+pub fn collect_snapshot(root: Option<&Path>, log_path: &Path, global: bool) -> DashboardSnapshot {
+    let entries = read_entries(log_path, global);
+    let summary = compute_summary(&entries);
+    let reuse = collect_reuse_candidates(root, &entries).unwrap_or_else(|e| ReuseData {
+        summary: ReuseSummary {
+            degraded: true,
+            errors: vec![DataError {
+                source: "-".to_string(),
+                stage: "collect".to_string(),
+                message: e.to_string(),
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let memories = collect_memories(root, &entries).unwrap_or_else(|e| MemoriesData {
+        notes: Vec::new(),
+        degraded: true,
+        errors: vec![DataError {
+            source: "-".to_string(),
+            stage: "collect".to_string(),
+            message: e.to_string(),
+        }],
+    });
+    DashboardSnapshot {
+        summary,
+        reuse,
+        memories,
+    }
 }
 
 /// Read one line window without materializing the whole file: skip to the
@@ -128,7 +163,7 @@ mod cache_tests {
         let (errors, blocked) = retain_untracked(&mut repos, &HashMap::new());
         assert!(repos.is_empty());
         assert_eq!(blocked, 1);
-        assert_eq!(errors[0]["stage"], "security");
+        assert_eq!(errors[0].stage, "security");
         remove_tree(&dir);
     }
 
@@ -159,9 +194,9 @@ mod cache_tests {
             "repo_name": "repo",
             "tool": "reuse",
         })];
-        let (_, summary, _) = collect_reuse_candidates(Some(&repo), &entries).unwrap();
-        assert_eq!(summary["degraded"], true, "{summary}");
-        assert_eq!(summary["errors"][0]["stage"], "security", "{summary}");
+        let reuse = collect_reuse_candidates(Some(&repo), &entries).unwrap();
+        assert!(reuse.summary.degraded);
+        assert_eq!(reuse.summary.errors[0].stage, "security");
         remove_tree(&dir);
     }
 

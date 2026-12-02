@@ -6,8 +6,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
-use serde_json::{json, Value};
+use serde_json::Value;
 
+use crate::dashboard::data::types::{
+    PrewriteSearchRow, ResolvedTwins, ReuseCandidateRow, ReuseData, ReuseSummary, SymbolLoc,
+};
 use crate::error::Result;
 use crate::query::reuse::{DetectorId, ReuseCandidate};
 
@@ -17,24 +20,12 @@ mod usage;
 use super::read_snippet;
 use usage::{aggregate_candidate_usage, decorate_usage};
 
-/// A resolved source location for a reuse candidate or its canonical twin:
-/// backed by the symbol index when the qualname exists, an estimate from the
-/// extraction header otherwise.
-struct Loc {
-    file: String,
-    start: i64,
-    end: i64,
-    loc: i64,
-}
-
-impl Loc {
-    /// Estimate for a symbol with no index row: the extraction header plus a
-    /// 10-line body assumption.
+impl SymbolLoc {
     fn estimated(file: String, line: i64) -> Self {
         Self {
             file,
-            start: line,
-            end: line + 10,
+            line_start: line,
+            line_end: line + 10,
             loc: 10,
         }
     }
@@ -42,10 +33,7 @@ impl Loc {
 
 /// Resolve one qualname's location from the index (exact match, then suffix
 /// match), falling back to `estimate` when the symbols table has no row.
-fn symbol_loc(conn: &Connection, qualname: &str, estimate: Loc) -> Loc {
-    // `_`/`%` in a qualname stay literals, and the exact-or-suffix winner is
-    // deterministic (exact first, then earliest line, then file path) because
-    // rowid order differs between fresh and incremental builds.
+fn symbol_loc(conn: &Connection, qualname: &str, estimate: SymbolLoc) -> SymbolLoc {
     let Ok(mut stmt) = conn.prepare(
         "SELECT file_path, line_start, line_end FROM symbols
          WHERE qualname = ?1 OR qualname LIKE ?2 ESCAPE '\\'
@@ -62,26 +50,21 @@ fn symbol_loc(conn: &Connection, qualname: &str, estimate: Loc) -> Loc {
             Ok((fp, ls, le))
         },
     ) {
-        Ok((file, start, end)) => Loc {
-            loc: (end - start + 1).max(1),
+        Ok((file, line_start, line_end)) => SymbolLoc {
+            loc: (line_end - line_start + 1).max(1),
             file,
-            start,
-            end,
+            line_start,
+            line_end,
         },
         Err(_) => estimate,
     }
 }
 
-/// One cached detector scan: candidates plus the corpus-wide total, keyed by
-/// the index files it read. The journal is NOT part of the key — prewrite
-/// metrics are recomputed per request — so appending a journal line never
-/// forces a 2.2 s rescan.
 struct ScanCache {
     key: u64,
     computed_at: std::time::Instant,
-    candidates: Vec<Value>,
+    candidates: Vec<ReuseCandidateRow>,
     total_candidates: usize,
-    /// True pool per repository label (pre-25-cap): pairs with the sampled count.
     repo_pools: std::collections::BTreeMap<String, usize>,
 }
 
@@ -113,9 +96,11 @@ fn cache_enabled() -> bool {
     std::env::var("ENGRAM_DASHBOARD_NO_CACHE").as_deref() != Ok("1")
 }
 
-/// One completed scan: decorated candidates, the corpus-wide pool total, and
-/// the per-repository pools behind them.
-type ScanOutcome = (Vec<Value>, usize, std::collections::BTreeMap<String, usize>);
+type ScanOutcome = (
+    Vec<ReuseCandidateRow>,
+    usize,
+    std::collections::BTreeMap<String, usize>,
+);
 
 fn cached_scan(
     repos: &HashMap<String, PathBuf>,
@@ -141,9 +126,7 @@ fn cached_scan(
             }
         }
     }
-    // Compute outside the lock; publish only a complete scan. The scan walks
-    // the sorted path set, so candidate order is deterministic across polls.
-    let mut candidates_json = Vec::new();
+    let mut candidates = Vec::new();
     let mut total = 0usize;
     let mut pools = std::collections::BTreeMap::new();
     let mut paths: Vec<&String> = repos.keys().collect();
@@ -154,33 +137,26 @@ fn cached_scan(
             .get(path)
             .map(String::as_str)
             .unwrap_or(path.as_str());
-        total += collect_repo_candidates(r_name, r_root, &mut candidates_json, &mut pools);
+        total += collect_repo_candidates(r_name, r_root, &mut candidates, &mut pools);
     }
     if cache_enabled() {
         if let Ok(mut guard) = cell.lock() {
             *guard = Some(ScanCache {
                 key,
                 computed_at: std::time::Instant::now(),
-                candidates: candidates_json.clone(),
+                candidates: candidates.clone(),
                 total_candidates: total,
                 repo_pools: pools.clone(),
             });
         }
     }
-    ((candidates_json, total, pools), false, 0)
+    ((candidates, total, pools), false, 0)
 }
 
-/// Attach usage from the current journal to cached candidates. The scan cache
-/// is keyed on index files only, so usage is applied after the cache on every
-/// request instead of being frozen into the cached JSON.
-pub fn collect_reuse_candidates(
-    root: Option<&Path>,
-    entries: &[Value],
-) -> Result<(Vec<Value>, Value, Vec<Value>)> {
+/// Collect reuse candidates, summary metrics, and pre-write search telemetry.
+pub fn collect_reuse_candidates(root: Option<&Path>, entries: &[Value]) -> Result<ReuseData> {
     let mut repos: HashMap<String, PathBuf> = HashMap::new();
     discover_repos(root, entries, "index.db", &mut repos);
-    // Keys are repository paths; labels are assigned over the sorted set so
-    // same-basename checkouts stay distinct rows with distinct labels.
     let mut paths: Vec<String> = repos.keys().cloned().collect();
     paths.sort();
     let mut taken = std::collections::HashSet::new();
@@ -191,16 +167,11 @@ pub fn collect_reuse_candidates(
     let (errors, blocked) = super::retain_untracked(&mut repos, &labels);
 
     let usage = aggregate_candidate_usage(entries);
-    let ((mut candidates_json, total_corpus_candidates, repo_pools), cache_hit, cache_age_ms) =
+    let ((mut candidates, total_corpus_candidates, repo_pools), cache_hit, cache_age_ms) =
         cached_scan(&repos, &labels);
-    decorate_usage(&mut candidates_json, &usage);
+    decorate_usage(&mut candidates, &usage);
 
-    // Consolidation closure: pair every historically surfaced twin against
-    // the current scan. A surfaced pair absent from the current index was
-    // resolved (merged away) — the improvement the surfaced N× badge can
-    // never show on its own.
-    let resolved = usage::resolved_vs_current(&candidates_json, &usage, &repo_pools);
-
+    let resolved = usage::resolved_vs_current(&candidates, &usage, &repo_pools);
     let prewrite_searches = collect_prewrite_searches(entries);
     let prewrite_count = entries
         .iter()
@@ -212,42 +183,33 @@ pub fn collect_reuse_candidates(
         })
         .count();
 
-    let mut summary =
-        summarize_reuse_metrics(&candidates_json, total_corpus_candidates, prewrite_count);
-    let judge = usage::aggregate_judge_usage(entries);
-    summary["judge"] = json!({
-        "runs": judge.runs,
-        "reviewed": judge.reviewed,
-        "rejected": judge.rejected,
-        "failed": judge.failed,
-        "rejected_loc": judge.rejected_loc,
-    });
-    summary["cache_hit"] = json!(cache_hit);
-    summary["cache_age_ms"] = json!(cache_age_ms);
-    // Repos absent from the map were gated or unreadable: unmeasured, not zero.
-    summary["repo_candidate_pools"] = json!(repo_pools);
-    summary["resolved_twins"] = json!({
-        "resolved": resolved.resolved,
-        "surfaced": resolved.surface_distinct,
-    });
-    summary["degraded"] = json!(blocked > 0);
-    summary["errors"] = json!(errors);
-    Ok((candidates_json, summary, prewrite_searches))
+    let mut summary = summarize_reuse_metrics(&candidates, total_corpus_candidates, prewrite_count);
+    summary.judge = usage::aggregate_judge_usage(entries);
+    summary.cache_hit = cache_hit;
+    summary.cache_age_ms = cache_age_ms;
+    summary.repo_candidate_pools = repo_pools;
+    summary.resolved_twins = ResolvedTwins {
+        resolved: resolved.resolved,
+        surfaced: resolved.surface_distinct,
+    };
+    summary.degraded = blocked > 0;
+    summary.errors = errors;
+
+    Ok(ReuseData {
+        candidates,
+        summary,
+        prewrite_searches,
+    })
 }
 
-/// Per-repository sample cap for the dashboard scan: a pool at or below the
-/// cap means the sample is complete, so an absent surfaced pair genuinely
-/// proves a resolution. Above the cap, absence proves nothing.
 pub(super) const SAMPLE_CAP: usize = 25;
 
 fn collect_repo_candidates(
     r_name: &str,
     r_root: &Path,
-    out: &mut Vec<Value>,
+    out: &mut Vec<ReuseCandidateRow>,
     pools: &mut std::collections::BTreeMap<String, usize>,
 ) -> usize {
-    // The dashboard opens index.db directly; apply the same provenance gate as
-    // every CLI/MCP query so a tracked, attacker-authored index is not read.
     if crate::db::reject_tracked_eg_dir(r_root).is_err() {
         return 0;
     }
@@ -260,18 +222,12 @@ fn collect_repo_candidates(
             Err(_) => return 0,
         };
     for c in candidates {
-        out.push(format_candidate_json(r_name, r_root, &conn, &c));
+        out.push(format_candidate(r_name, r_root, &conn, &c));
     }
-    // Pools are keyed by the repository PATH (the same key the summary's
-    // repo_aggs uses), never by display label: two same-basename checkouts
-    // must not read each other's pools.
     pools.insert(r_root.to_string_lossy().into_owned(), total);
     total
 }
 
-/// Evidence chip text for one candidate: the detector-specific noun plus the
-/// shared items. The narrative title/summary fields were removed from the
-/// payload; the UI derives its label from `detector`.
 fn format_shared_evidence(c: &ReuseCandidate) -> String {
     let evidence_kind = match c.detector {
         DetectorId::D1 => "shared callees",
@@ -300,30 +256,34 @@ fn resolve_candidate_snippets(
     r_root: &Path,
     conn: &Connection,
     c: &ReuseCandidate,
-) -> (Loc, Loc, String, String) {
-    let cand_loc = symbol_loc(conn, &c.symbol, Loc::estimated(c.file.clone(), c.line));
+) -> (SymbolLoc, SymbolLoc, String, String) {
+    let cand_loc = symbol_loc(
+        conn,
+        &c.symbol,
+        SymbolLoc::estimated(c.file.clone(), c.line),
+    );
     let can_loc = symbol_loc(
         conn,
         &c.canonical,
-        Loc::estimated(c.canonical_file.clone(), c.canonical_line),
+        SymbolLoc::estimated(c.canonical_file.clone(), c.canonical_line),
     );
     let cand_snippet = crate::walk::contained_path(r_root, &cand_loc.file)
-        .map(|p| read_snippet(&p, cand_loc.start, cand_loc.end, 30))
+        .map(|p| read_snippet(&p, cand_loc.line_start, cand_loc.line_end, 30))
         .unwrap_or_default();
     let can_snippet = crate::walk::contained_path(r_root, &can_loc.file)
-        .map(|p| read_snippet(&p, can_loc.start, can_loc.end, 30))
+        .map(|p| read_snippet(&p, can_loc.line_start, can_loc.line_end, 30))
         .unwrap_or_default();
     (cand_loc, can_loc, cand_snippet, can_snippet)
 }
 
-fn format_candidate_json(
+fn format_candidate(
     r_name: &str,
     r_root: &Path,
     conn: &Connection,
     c: &ReuseCandidate,
-) -> Value {
+) -> ReuseCandidateRow {
     let shared_evidence = format_shared_evidence(c);
-    let (cand_loc, can_loc, cand_snippet, can_snippet) =
+    let (cand_loc, can_loc, candidate_snippet, canonical_snippet) =
         resolve_candidate_snippets(r_root, conn, c);
     let ctx = crate::query::QueryCtx { conn, root: r_root };
     let stale = crate::query::file_changed(&ctx, &c.file)
@@ -333,56 +293,43 @@ fn format_candidate_json(
     } else {
         c.confidence
     };
-    let mut reasons: Vec<&str> = c.reasons.iter().map(|r| r.as_str()).collect();
+    let mut reasons: Vec<String> = c.reasons.iter().map(|r| r.as_str().to_string()).collect();
     if stale {
-        reasons.push("stale-index");
+        reasons.push("stale-index".to_string());
     }
 
     let loc_saving = cand_loc.loc;
     let symbol = crate::query::reuse::sanitize(&c.symbol);
     let canonical = crate::query::reuse::sanitize(&c.canonical);
-    let narrative = format!(
+    let prevention_narrative = format!(
         "Consolidating '{}' into authoritative '{}' ([callers={}]) deletes ~{} duplicate lines and eliminates drift between twin implementations.",
         symbol, canonical, c.canonical_callers, loc_saving
     );
 
-    json!({
-        "id": format!("{}:{}->{}", r_name, symbol, canonical),
-        "repo": r_name,
-        "detector": c.detector.as_str(),
-        "symbol": symbol,
-        "canonical": canonical,
-        "canonical_callers": c.canonical_callers,
-        "canonical_file": crate::query::reuse::sanitize(&c.canonical_file),
-        "canonical_line": c.canonical_line,
-        // D3/D4 emit no overlap metric: their match is an evidence class, not
-        // a measured percentage. The UI renders a label from `detector`.
-        "overlap_pct": c.overlap_pct,
-        "overlap_applicable": c.overlap_pct.is_some(),
-        "confidence": confidence.as_str(),
-        "reasons": reasons,
-        "shared_evidence": shared_evidence,
-        "candidate_info": json!({
-            "file": cand_loc.file,
-            "line_start": cand_loc.start,
-            "line_end": cand_loc.end,
-            "loc": cand_loc.loc,
-        }),
-        "canonical_info": json!({
-            "file": can_loc.file,
-            "line_start": can_loc.start,
-            "line_end": can_loc.end,
-            "loc": can_loc.loc,
-        }),
-        "candidate_snippet": cand_snippet,
-        "canonical_snippet": can_snippet,
-        "loc_saving": loc_saving,
-        "prevention_narrative": narrative,
-        "repo_path": r_root.to_string_lossy(),
-    })
+    ReuseCandidateRow {
+        id: format!("{r_name}:{symbol}->{canonical}"),
+        repo: r_name.to_string(),
+        repo_path: r_root.to_string_lossy().into_owned(),
+        detector: c.detector.as_str().to_string(),
+        symbol,
+        canonical,
+        canonical_callers: c.canonical_callers,
+        overlap_pct: c.overlap_pct,
+        confidence: confidence.as_str().to_string(),
+        reasons,
+        shared_evidence,
+        candidate_info: cand_loc,
+        canonical_info: can_loc,
+        candidate_snippet,
+        canonical_snippet,
+        loc_saving,
+        prevention_narrative,
+        reuse_count: 0,
+        last_reused_ts: None,
+    }
 }
 
-fn collect_prewrite_searches(entries: &[Value]) -> Vec<Value> {
+fn collect_prewrite_searches(entries: &[Value]) -> Vec<PrewriteSearchRow> {
     let mut out = Vec::new();
     for e in entries.iter().rev() {
         let tool = e.get("tool").and_then(Value::as_str).unwrap_or("");
@@ -394,15 +341,31 @@ fn collect_prewrite_searches(entries: &[Value]) -> Vec<Value> {
             .get("terms")
             .or_else(|| args.get("paths"))
             .and_then(Value::as_str)
-            .unwrap_or("");
-        out.push(json!({
-            "ts": e.get("ts").unwrap_or(&Value::Null),
-            "repo_name": e.get("repo_name").unwrap_or(&Value::Null),
-            "tool": tool,
-            "terms": terms,
-            "shown": e.get("shown").or_else(|| e.get("result_count")).unwrap_or(&json!(0)),
-            "latency_us": e.get("latency_us").unwrap_or(&json!(0)),
-        }));
+            .unwrap_or("")
+            .to_string();
+        let shown = e
+            .get("shown")
+            .or_else(|| e.get("result_count"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize;
+        let latency_ms = e
+            .get("latency_us")
+            .and_then(Value::as_f64)
+            .filter(|&u| u >= 0.0)
+            .map(|u| u / 1000.0);
+        out.push(PrewriteSearchRow {
+            ts: e.get("ts").and_then(Value::as_f64),
+            repo: e.get("repo").and_then(Value::as_str).map(str::to_string),
+            repo_name: e
+                .get("repo_name")
+                .and_then(Value::as_str)
+                .unwrap_or("-")
+                .to_string(),
+            tool: tool.to_string(),
+            terms,
+            shown,
+            latency_ms,
+        });
         if out.len() >= 40 {
             break;
         }
@@ -411,65 +374,40 @@ fn collect_prewrite_searches(entries: &[Value]) -> Vec<Value> {
 }
 
 fn summarize_reuse_metrics(
-    candidates_json: &[Value],
+    candidates: &[ReuseCandidateRow],
     total_corpus_candidates: usize,
     prewrite_count: usize,
-) -> Value {
-    let sample_cands = candidates_json.len();
-    let total_cands = total_corpus_candidates.max(sample_cands);
-    let sample_loc: i64 = candidates_json
-        .iter()
-        .map(|c| c.get("loc_saving").and_then(Value::as_i64).unwrap_or(0))
-        .sum();
+) -> ReuseSummary {
+    let sample_cands = candidates.len();
+    let total_candidates = total_corpus_candidates.max(sample_cands);
+    let sample_loc: i64 = candidates.iter().map(|c| c.loc_saving).sum();
     let avg_callers = if sample_cands > 0 {
-        let callers_sum: i64 = candidates_json
-            .iter()
-            .map(|c| {
-                c.get("canonical_callers")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0)
-            })
-            .sum();
+        let callers_sum: i64 = candidates.iter().map(|c| c.canonical_callers).sum();
         (callers_sum as f64 / sample_cands as f64 * 10.0).round() / 10.0
     } else {
         0.0
     };
-    let prev_loc = if sample_cands > 0 && total_cands > sample_cands {
-        (sample_loc as f64 * (total_cands as f64 / sample_cands as f64)).round() as i64
+    let preventable_loc = if sample_cands > 0 && total_candidates > sample_cands {
+        (sample_loc as f64 * (total_candidates as f64 / sample_cands as f64)).round() as i64
     } else {
         sample_loc
     };
 
-    // Sample-floor counts for every detector type present, not just D1-D4:
-    // coverage detectors (D5/D1L/DT) appear in the candidate list and the
-    // filter pills must agree with what is shown.
     let mut detector_counts = std::collections::BTreeMap::<String, usize>::new();
-    for candidate in candidates_json {
-        if let Some(detector) = candidate.get("detector").and_then(Value::as_str) {
-            *detector_counts.entry(detector.to_string()).or_default() += 1;
-        }
+    for candidate in candidates {
+        *detector_counts
+            .entry(candidate.detector.clone())
+            .or_default() += 1;
     }
 
-    json!({
-        "schema_version": 4,
-        "total_candidates": total_cands,
-        // Extrapolated from the sampled candidates; flag it in-band so a
-        // consumer cannot quote it as a measured figure.
-        "preventable_loc": prev_loc,
-        "preventable_loc_estimated": true,
-        "prewrite_count": prewrite_count,
-        "judge": {
-            "runs": 0,
-            "reviewed": 0,
-            "rejected": 0,
-            "failed": 0,
-        },
-        "avg_callers": avg_callers,
-        "avg_callers_estimated": true,
-        // Counts come from the sampled candidate list, not the whole corpus.
-        "detector_counts": detector_counts,
-        "detector_counts_estimated": true,
-    })
+    ReuseSummary {
+        total_candidates,
+        preventable_loc,
+        prewrite_count,
+        avg_callers,
+        detector_counts,
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

@@ -4,22 +4,23 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
+use crate::dashboard::data::types::SummaryData;
 use crate::error::ExitClass;
 use crate::repo::UNATTRIBUTED;
 
 mod payload;
 
-pub fn compute_summary(entries: &[Value]) -> Value {
+pub fn compute_summary(entries: &[Value]) -> SummaryData {
     if entries.is_empty() {
-        return payload::empty_summary();
+        return SummaryData::default();
     }
     let mut state = SummaryState::with_capacity(entries.len());
     for e in entries {
         state.record_entry(e);
     }
-    payload::summary_json(state, entries)
+    payload::summary_data(state, entries)
 }
 
 /// One classification table for every consumer: the summary fold, the
@@ -270,10 +271,6 @@ fn main_display(main: &str) -> String {
         .unwrap_or_else(|| main.to_string())
 }
 
-/// The provenance stamp lives beside the payload assembly; the summary
-/// module keeps the re-export so existing `data::` call sites stay stable.
-pub(crate) use payload::annotate_worktree_main;
-
 #[derive(Default)]
 struct ToolAgg {
     calls: usize,
@@ -423,6 +420,7 @@ fn record_entry_into(agg: &mut RepoAgg, facts: EntryFacts, ts: f64, worktree: bo
 #[cfg(test)]
 mod stream5_tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn reuse_saved_tokens_and_shown_null_fallback_parity() {
@@ -444,13 +442,10 @@ mod stream5_tests {
         let expected_reuse = crate::journal::estimated_tokens_saved("reuse", 3, 3, 1)
             + crate::journal::estimated_tokens_saved("reuse", 2, 2, 1);
         let expected_callers = crate::journal::estimated_tokens_saved("callers", 4, 4, 1);
-        assert_eq!(payload["tool_aggs"]["reuse"]["shown"], 5);
-        assert_eq!(
-            payload["tool_aggs"]["reuse"]["saved_tokens"],
-            expected_reuse
-        );
-        assert_eq!(payload["tool_aggs"]["callers"]["shown"], 4);
-        assert_eq!(payload["saved_tokens"], expected_reuse + expected_callers);
+        assert_eq!(payload.tool_aggs["reuse"].shown, 5);
+        assert_eq!(payload.tool_aggs["reuse"].saved_tokens, expected_reuse);
+        assert_eq!(payload.tool_aggs["callers"].shown, 4);
+        assert_eq!(payload.saved_tokens, expected_reuse + expected_callers);
         crate::db::test_support::remove_tree(&dir);
     }
 }

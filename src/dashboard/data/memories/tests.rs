@@ -3,6 +3,7 @@
 //! original inline test bodies are unchanged.
 
 use super::*;
+use serde_json::json;
 
 #[test]
 fn global_store_is_not_nested_under_a_second_engram_dir() {
@@ -36,7 +37,6 @@ fn tracked_store_is_reported_not_read() {
     assert!(added.success());
     let store = Store {
         name: "repo".to_string(),
-        repo_root: repo.clone(),
         db_path: repo.join(".engram/memory.db"),
         store_id: "tracked".to_string(),
         guard_root: Some(repo),
@@ -44,8 +44,8 @@ fn tracked_store_is_reported_not_read() {
     let mut notes = Vec::new();
     let mut errs = Vec::new();
     let err = collect_store_notes(&store, &HashMap::new(), &mut notes, &mut errs).unwrap_err();
-    assert_eq!(err["stage"], "security", "{err}");
-    assert!(err["message"].as_str().unwrap().contains("git-tracked"));
+    assert_eq!(err.stage, "security");
+    assert!(err.message.contains("git-tracked"));
     assert!(notes.is_empty());
     crate::db::test_support::remove_tree(&dir);
 }
@@ -54,7 +54,6 @@ fn tracked_store_is_reported_not_read() {
 fn refs_without_an_index_are_unverified_not_broken() {
     let store = Store {
         name: "global".to_string(),
-        repo_root: PathBuf::from("/nonexistent-eg-global"),
         db_path: PathBuf::from("/nonexistent-eg-global/memory.db"),
         store_id: "global".to_string(),
         guard_root: None,
@@ -73,9 +72,10 @@ fn refs_without_an_index_are_unverified_not_broken() {
         anchored_at: 0,
         is_current: true,
     };
-    let note = format_note_json(&store, row, None, &HashMap::new());
-    assert_eq!(note["ref_status"], "unverified");
-    assert_eq!(note["resolved_refs"][0]["status"], "unverified");
+    let note = format_note_cached_for_test(&store, row, None, &HashMap::new());
+    assert_eq!(note.ref_status, "unverified");
+    assert_eq!(note.resolved_refs[0].status, "unverified");
+    assert_eq!(note.repo_path, None);
 }
 
 #[test]
@@ -124,15 +124,12 @@ fn write_session_note(root: &Path, key: &str, body: &str, expires_at: i64, now: 
 
 /// The first note matching `key` (and `rev` when given); panics otherwise, so
 /// a store that failed to contribute rows fails the test loudly.
-fn find_note<'a>(payload: &'a Value, key: &str, rev: Option<i64>) -> &'a Value {
-    payload["notes"]
-        .as_array()
-        .unwrap()
+fn find_note<'a>(payload: &'a MemoriesData, key: &str, rev: Option<i64>) -> &'a MemoryNoteRow {
+    payload
+        .notes
         .iter()
-        .find(|n| {
-            n["key"].as_str() == Some(key) && rev.is_none_or(|r| n["rev"].as_i64() == Some(r))
-        })
-        .unwrap_or_else(|| panic!("missing note {key} (rev {rev:?}) in {}", payload["notes"]))
+        .find(|n| n.key == key && rev.is_none_or(|r| n.rev == r))
+        .unwrap_or_else(|| panic!("missing note {key} (rev {rev:?})"))
 }
 
 #[test]
@@ -157,14 +154,13 @@ fn dashboard_memories_marks_expired_session_notes_as_not_current() {
     );
 
     let payload = collect_memories(Some(&root), &[]).unwrap();
+    let live = find_note(&payload, "live-session", None);
+    assert!(live.is_current);
     assert_eq!(
-        find_note(&payload, "live-session", None)["is_current"],
-        true
+        live.repo_path.as_deref(),
+        Some(root.to_string_lossy().as_ref())
     );
-    assert_eq!(
-        find_note(&payload, "expired-session", None)["is_current"],
-        false
-    );
+    assert!(!find_note(&payload, "expired-session", None).is_current);
     crate::db::test_support::remove_tree(&dir);
 }
 
@@ -198,7 +194,7 @@ fn v1_store_without_expires_column_still_collects() {
     // No binding error: rows collect with `is_current` decided by the
     // supersession predicate alone (the v1 store has no TTL concept).
     let payload = collect_memories(Some(&root), &[]).unwrap();
-    assert_eq!(find_note(&payload, "v1-live", Some(2))["is_current"], true);
-    assert_eq!(find_note(&payload, "v1-live", Some(1))["is_current"], false);
+    assert!(find_note(&payload, "v1-live", Some(2)).is_current);
+    assert!(!find_note(&payload, "v1-live", Some(1)).is_current);
     crate::db::test_support::remove_tree(&dir);
 }

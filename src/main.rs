@@ -94,14 +94,13 @@ fn run(cli: cli::Cli, no_journal: bool, journaled: bool) -> Result<i32, EgError>
         return Ok(0);
     }
     if let cli::Cmd::Dashboard {
-        port,
-        host,
-        open,
         local,
+        refresh_ms,
+        no_color,
         global: _,
     } = cmd
     {
-        engram::dashboard::run_dashboard(root.as_deref(), &host, port, open, local)?;
+        engram::dashboard::run_dashboard(root.as_deref(), local, refresh_ms, no_color)?;
         return Ok(0);
     }
     let req = service::CommandRequest::from_cli(cmd)?;

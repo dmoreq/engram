@@ -1,8 +1,7 @@
-//! Interactive telemetry, anti-reinvention, and memory dashboard module.
-//! Zero-dependency native Rust HTTP 1.1 server.
+//! Interactive terminal telemetry, anti-reinvention, and memory dashboard.
 
 pub mod data;
-pub mod server;
+pub mod tui;
 
 use std::path::Path;
 
@@ -10,10 +9,9 @@ use crate::error::Result;
 
 pub fn run_dashboard(
     root: Option<&Path>,
-    host: &str,
-    port: u16,
-    open: bool,
     local: bool,
+    refresh_ms: u64,
+    no_color: bool,
 ) -> Result<()> {
-    server::serve_dashboard(root, host, port, open, local)
+    tui::run_tui(root, local, refresh_ms, no_color)
 }

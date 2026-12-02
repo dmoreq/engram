@@ -10,62 +10,38 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
-use serde_json::{json, Value};
+use serde_json::Value;
 
+use crate::dashboard::data::types::{DataError, MemoriesData, MemoryNoteRow, ResolvedRefRow};
 use crate::db;
 use crate::error::Result;
 
-/// One discovered memory store. `store_id` is the canonical `memory.db` path:
-/// a stable address, unlike the display name a request must never be keyed by.
 struct Store {
     name: String,
-    repo_root: PathBuf,
     db_path: PathBuf,
     store_id: String,
     /// Repo root whose `.engram/` owns this store; `None` for the global store.
     guard_root: Option<PathBuf>,
 }
 
-pub fn collect_memories(root: Option<&Path>, entries: &[Value]) -> Result<Value> {
+pub fn collect_memories(root: Option<&Path>, entries: &[Value]) -> Result<MemoriesData> {
     let stores = discover_memory_stores(root, entries);
     let recalls_map = aggregate_recalls(entries);
-    let mut notes_json = Vec::new();
+    let mut notes = Vec::new();
     let mut errors = Vec::new();
 
     for store in &stores {
-        if let Err(err) = collect_store_notes(store, &recalls_map, &mut notes_json, &mut errors) {
+        if let Err(err) = collect_store_notes(store, &recalls_map, &mut notes, &mut errors) {
             errors.push(err);
         }
     }
 
     let degraded = !errors.is_empty();
-    Ok(json!({
-        "schema_version": 2,
-        "notes": notes_json,
-        "degraded": degraded,
-        "errors": errors,
-    }))
-}
-
-/// Resolve one `store_id` from the same discovery the panel uses. Touch uses
-/// this so a name can never pick a different store than the one on screen.
-pub fn resolve_store(
-    root: Option<&Path>,
-    entries: &[Value],
-    store_id: &str,
-) -> Option<(String, PathBuf, PathBuf)> {
-    discover_memory_stores(root, entries)
-        .into_iter()
-        .find(|s| s.store_id == store_id)
-        .map(|s| (s.name, s.repo_root, s.db_path))
-}
-
-/// Every addressable store id, for a 404 that tells the operator what exists.
-pub fn store_ids(root: Option<&Path>, entries: &[Value]) -> Vec<String> {
-    discover_memory_stores(root, entries)
-        .into_iter()
-        .map(|s| s.store_id)
-        .collect()
+    Ok(MemoriesData {
+        notes,
+        degraded,
+        errors,
+    })
 }
 
 /// The global root IS the `.engram` directory: its store sits directly under
@@ -87,31 +63,27 @@ fn discover_memory_stores(root: Option<&Path>, entries: &[Value]) -> Vec<Store> 
 
     // `db_path` is explicit: the global root already IS the `.engram`
     // directory, so re-joining `.engram` here doubled the home path.
-    let mut push =
-        |name: String, repo_root: PathBuf, db_path: PathBuf, guard_root: Option<PathBuf>| {
-            let store_id = store_id_for(&db_path);
-            if seen.insert(store_id.clone(), ()).is_none() {
-                stores.push(Store {
-                    name,
-                    repo_root,
-                    db_path,
-                    store_id,
-                    guard_root,
-                });
-            }
-        };
+    let mut push = |name: String, db_path: PathBuf, guard_root: Option<PathBuf>| {
+        let store_id = store_id_for(&db_path);
+        if seen.insert(store_id.clone(), ()).is_none() {
+            stores.push(Store {
+                name,
+                db_path,
+                store_id,
+                guard_root,
+            });
+        }
+    };
 
     if let Ok(g_dir) = db::global_eg_dir() {
         let g_db = global_store_db(&g_dir);
         if g_db.is_file() {
-            push("global".to_string(), g_dir, g_db, None);
+            push("global".to_string(), g_db, None);
         }
     }
 
     let mut locals: HashMap<String, PathBuf> = HashMap::new();
     super::discover_repos(root, entries, "memory.db", &mut locals);
-    // Keys are repository paths; labels are assigned over the sorted set so
-    // same-basename checkouts stay distinct stores with distinct labels.
     let mut paths: Vec<String> = locals.keys().cloned().collect();
     paths.sort();
     let mut taken = std::collections::HashSet::new();
@@ -119,7 +91,7 @@ fn discover_memory_stores(root: Option<&Path>, entries: &[Value]) -> Vec<Store> 
         if let Some(repo) = locals.remove(&path) {
             let name = super::display_name_for(Path::new(&path), &mut taken);
             let db_path = repo.join(".engram").join("memory.db");
-            push(name, repo.clone(), db_path, Some(repo));
+            push(name, db_path, Some(repo));
         }
     }
 
@@ -161,27 +133,14 @@ fn aggregate_recalls(entries: &[Value]) -> HashMap<String, (usize, f64)> {
     recalls_map
 }
 
-fn resolved_ref_to_json(r: &str, res: &crate::db::ResolvedRef) -> Value {
-    json!({
-        "ref": r,
-        "verified": res.status.is_verified(),
-        "status": res.status.as_str(),
-        "type": res.kind,
-        "location": res.detail,
-    })
-}
-
-#[cfg(test)]
-pub(crate) fn resolve_single_ref(
-    r: &str,
-    index_conn: Option<&Connection>,
-    root: Option<&Path>,
-    anchor: i64,
-) -> Value {
-    resolved_ref_to_json(
-        r,
-        &crate::db::resolve_ref_detail(index_conn, root, r, anchor),
-    )
+fn resolved_ref_row(r: &str, res: &crate::db::ResolvedRef) -> ResolvedRefRow {
+    ResolvedRefRow {
+        raw_ref: r.to_string(),
+        verified: res.status.is_verified(),
+        status: res.status.as_str().to_string(),
+        kind: res.kind.to_string(),
+        location: res.detail.clone(),
+    }
 }
 
 fn resolve_note_refs_pairs(
@@ -219,29 +178,29 @@ struct MemoryRow {
 }
 
 #[cfg(test)]
-fn format_note_json(
+fn format_note_cached_for_test(
     store: &Store,
     row: MemoryRow,
     index_conn: Option<&Connection>,
     recalls_map: &HashMap<String, (usize, f64)>,
-) -> Value {
+) -> MemoryNoteRow {
     let mut ref_cache = HashMap::new();
-    format_note_json_cached(store, row, index_conn, recalls_map, &mut ref_cache)
+    format_note_cached(store, row, index_conn, recalls_map, &mut ref_cache)
 }
 
-fn format_note_json_cached(
+fn format_note_cached(
     store: &Store,
     row: MemoryRow,
     index_conn: Option<&Connection>,
     recalls_map: &HashMap<String, (usize, f64)>,
     ref_cache: &mut HashMap<String, crate::db::ResolvedRef>,
-) -> Value {
+) -> MemoryNoteRow {
     let tags: Vec<String> = row
         .tags_raw
         .split_whitespace()
         .map(|s| s.to_string())
         .collect();
-    let refs_list: Vec<String> = row
+    let refs: Vec<String> = row
         .refs_raw
         .split_whitespace()
         .map(|s| s.to_string())
@@ -249,70 +208,68 @@ fn format_note_json_cached(
 
     let (recall_count, last_recalled_ts) = recalls_map.get(&row.key).copied().unwrap_or((0, 0.0));
 
-    // Staleness is measured against the last verify, falling back to the
-    // creation date for notes that were never anchored.
     let anchor = row.anchored_at.max(row.created_at);
     let pairs = resolve_note_refs_pairs(
-        &refs_list,
+        &refs,
         index_conn,
         store.guard_root.as_deref(),
         anchor,
         ref_cache,
     );
-    let resolved_refs: Vec<Value> = pairs
+    let resolved_refs: Vec<ResolvedRefRow> = pairs
         .iter()
-        .map(|(r, res)| resolved_ref_to_json(r, res))
+        .map(|(r, res)| resolved_ref_row(r, res))
         .collect();
-    let ref_status = if resolved_refs
-        .iter()
-        .any(|r| r.get("status").and_then(Value::as_str) == Some("broken"))
-    {
+    let ref_status = if resolved_refs.iter().any(|r| r.status == "broken") {
         "broken"
-    } else if resolved_refs
-        .iter()
-        .any(|r| r.get("status").and_then(Value::as_str) == Some("modified"))
-    {
+    } else if resolved_refs.iter().any(|r| r.status == "modified") {
         "modified"
-    } else if resolved_refs
-        .iter()
-        .any(|r| r.get("status").and_then(Value::as_str) == Some("unverified"))
-    {
+    } else if resolved_refs.iter().any(|r| r.status == "unverified") {
         "unverified"
     } else if !resolved_refs.is_empty() {
         "valid"
     } else {
         "none"
-    };
+    }
+    .to_string();
 
-    json!({
-        "id": row.id,
-        "store": store.name,
-        "store_id": store.store_id,
-        "key": row.key,
-        "rev": row.rev,
-        "kind": row.kind,
-        "scope": row.scope,
-        "body": row.body,
-        "tags": tags,
-        "refs": refs_list,
-        "resolved_refs": resolved_refs,
-        "ref_status": ref_status,
-        "source": row.source,
-        "created_at": row.created_at,
-        "anchored_at": row.anchored_at,
-        "is_current": row.is_current,
-        "recall_count": recall_count,
-        "last_recalled_ts": last_recalled_ts,
-    })
+    MemoryNoteRow {
+        id: row.id,
+        store: store.name.clone(),
+        store_id: store.store_id.clone(),
+        repo_path: store
+            .guard_root
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+        key: row.key,
+        rev: row.rev,
+        kind: row.kind,
+        scope: row.scope,
+        body: row.body,
+        tags,
+        refs,
+        resolved_refs,
+        ref_status,
+        source: row.source,
+        created_at: row.created_at,
+        anchored_at: row.anchored_at,
+        is_current: row.is_current,
+        recall_count,
+        last_recalled_ts,
+    }
 }
 
 fn collect_store_notes(
     store: &Store,
     recalls_map: &HashMap<String, (usize, f64)>,
-    out: &mut Vec<Value>,
-    errors: &mut Vec<Value>,
-) -> std::result::Result<(), Value> {
-    let err = |stage: &str, message: String| json!({ "store": store.name, "store_id": store.store_id, "stage": stage, "message": message });
+    out: &mut Vec<MemoryNoteRow>,
+    errors: &mut Vec<DataError>,
+) -> std::result::Result<(), DataError> {
+    let err = |stage: &str, message: String| DataError {
+        source: store.name.clone(),
+        stage: stage.to_string(),
+        message,
+    };
     if let Some(root) = &store.guard_root {
         crate::db::reject_symlink(&root.join(".engram"), ".engram directory")
             .map_err(|e| err("security", e.to_string()))?;
@@ -388,7 +345,7 @@ fn collect_store_notes(
     let mut ref_cache: HashMap<String, crate::db::ResolvedRef> = HashMap::new();
     for row in mapped {
         match row {
-            Ok(row) => out.push(format_note_json_cached(
+            Ok(row) => out.push(format_note_cached(
                 store,
                 row,
                 index_conn.as_ref(),
@@ -422,17 +379,19 @@ mod disk_ref_tests {
             .unwrap();
         let mtime = crate::db::check_disk_ref(&root, "docs/spec.md").unwrap().1;
 
-        let valid = resolve_single_ref("docs/spec.md", Some(&iconn), Some(&root), mtime);
-        assert_eq!(valid["status"], "valid");
-        assert_eq!(valid["verified"], true);
+        let valid = crate::db::resolve_ref_detail(Some(&iconn), Some(&root), "docs/spec.md", mtime);
+        assert_eq!(valid.status.as_str(), "valid");
+        assert!(valid.status.is_verified());
 
-        let modified = resolve_single_ref("page.html", Some(&iconn), Some(&root), mtime - 10);
-        assert_eq!(modified["status"], "modified");
-        assert_eq!(modified["verified"], true);
+        let modified =
+            crate::db::resolve_ref_detail(Some(&iconn), Some(&root), "page.html", mtime - 10);
+        assert_eq!(modified.status.as_str(), "modified");
+        assert!(modified.status.is_verified());
 
-        let broken = resolve_single_ref("docs/missing.md", Some(&iconn), Some(&root), mtime);
-        assert_eq!(broken["status"], "broken");
-        assert_eq!(broken["verified"], false);
+        let broken =
+            crate::db::resolve_ref_detail(Some(&iconn), Some(&root), "docs/missing.md", mtime);
+        assert_eq!(broken.status.as_str(), "broken");
+        assert!(!broken.status.is_verified());
 
         remove_tree(&root);
     }
