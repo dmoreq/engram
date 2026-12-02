@@ -34,8 +34,8 @@ pub(super) fn run_mem_get(
 
     let stores = resolve_memory_stores(root_arg, surface)?;
     for (is_global, conn) in [
-        (false, stores.local.as_deref()),
-        (true, stores.global.as_deref()),
+        (false, stores.local.as_ref()),
+        (true, stores.global.as_ref()),
     ] {
         let Some(conn) = conn else { continue };
         if let Some((row, revs)) =
@@ -322,58 +322,32 @@ pub(super) fn open_query_for_surface(
     Ok((root, conn))
 }
 
-/// Read-only memory connection wrapper so CLI and MCP share a single query path.
-pub(super) enum MemConn {
-    Owned(rusqlite::Connection),
-    Cached(crate::db::CachedMemoryConnection),
-}
-
-impl std::ops::Deref for MemConn {
-    type Target = rusqlite::Connection;
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Owned(c) => c,
-            Self::Cached(c) => c,
-        }
-    }
-}
-
-/// Open a read-only memory store (`Query` gate), using the MCP connection cache
-/// when invoked from `Surface::Mcp`.
+/// Open a read-only memory store (`Query` gate).
 pub(super) fn open_mem_query_conn(
     root_arg: Option<&Path>,
     global: bool,
-    surface: Surface,
-) -> Result<MemConn> {
+    _surface: Surface,
+) -> Result<rusqlite::Connection> {
     if global {
-        return Ok(match surface {
-            Surface::Mcp => MemConn::Cached(crate::db::open_cached_memory_for_mcp(None)?),
-            Surface::Cli => MemConn::Owned(crate::db::open_global_memory_query()?),
-        });
+        return crate::db::open_global_memory_query();
     }
     let root = crate::walk::discover_root(root_arg)?;
-    Ok(match surface {
-        Surface::Mcp => MemConn::Cached(crate::db::open_cached_memory_for_mcp(Some(&root))?),
-        Surface::Cli => MemConn::Owned(crate::db::open_memory_query(&root)?),
-    })
+    crate::db::open_memory_query(&root)
 }
 
 pub(super) use crate::db::StoreMode as MemoryMode;
 
 /// The single mem-command connection gate: `global` routes to the home-dir
 /// store, otherwise the project store under `root_arg`, both in `store_mode`.
-/// Evicts the MCP memory cache before mutating.
 pub(super) fn open_mem_conn(
     root_arg: Option<&Path>,
     global: bool,
     store_mode: crate::db::StoreMode,
 ) -> Result<rusqlite::Connection> {
     if global {
-        crate::db::evict_memory_mcp_cache(None);
         crate::db::open_memory(crate::db::StoreLocation::Global, store_mode)
     } else {
         let root = crate::walk::discover_root(root_arg)?;
-        crate::db::evict_memory_mcp_cache(Some(&root));
         crate::db::open_memory(crate::db::StoreLocation::Local(&root), store_mode)
     }
 }

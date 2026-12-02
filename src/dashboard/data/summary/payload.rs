@@ -233,7 +233,7 @@ fn recent_graph_window(entries: &[Value]) -> Vec<RecentQueryRow> {
     entries
         .iter()
         .rev()
-        .filter(|e| is_graph_tool(e.get("tool").and_then(Value::as_str).unwrap_or("")))
+        .filter(|e| classify(e.get("tool").and_then(Value::as_str).unwrap_or("")).graph)
         .take(200)
         .map(|e| {
             let tool = e

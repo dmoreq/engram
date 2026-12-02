@@ -1,5 +1,5 @@
 //! Read-only index open path: the skew/corruption gate chain shared by the
-//! CLI, MCP, audit, and tests. No write primitives live here (write-path
+//! CLI, MCP, dashboard, and tests. No write primitives live here (write-path
 //! gate: only top-level `db.rs` may write).
 
 use std::fs;
@@ -74,7 +74,7 @@ pub fn check_schema_version(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Non-aborting index open for read-only observers (`eg audit`). Unlike
+/// Non-aborting index open for read-only observers (`eg dashboard`). Unlike
 /// [`open_for_query`], a missing, symlinked, corrupt, or skewed index is a
 /// value the caller can report per repository instead of an exit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

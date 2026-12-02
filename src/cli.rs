@@ -156,7 +156,6 @@ pub enum Cmd {
         #[arg(long)]
         explain: bool,
         /// Include allowlisted candidates and report the suppressed count
-        /// Include allowlisted candidates and report the suppressed count
         #[arg(long)]
         show_suppressed: bool,
         /// Ask a local eg-judge binary to arbitrate gray-zone candidates

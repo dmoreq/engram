@@ -98,6 +98,19 @@ pub(super) fn percent(n: usize, d: usize) -> String {
     }
 }
 
+/// `(p50, p95, avg)` in milliseconds; `None` when `lat_ms` is empty.
+pub(crate) fn percentiles_ms(lat_ms: &mut [f64]) -> (Option<f64>, Option<f64>, Option<f64>) {
+    if lat_ms.is_empty() {
+        return (None, None, None);
+    }
+    lat_ms.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = lat_ms.len();
+    let p50 = lat_ms[(0.50 * n as f64).ceil() as usize - 1];
+    let p95 = lat_ms[(0.95 * n as f64).ceil() as usize - 1];
+    let avg = lat_ms.iter().sum::<f64>() / n as f64;
+    (Some(p50), Some(p95), Some(avg))
+}
+
 pub(super) fn percentile(lat: &[u64], q: f64) -> String {
     if lat.is_empty() {
         return "-".to_string();

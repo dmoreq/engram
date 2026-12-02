@@ -1,6 +1,6 @@
 //! Build telemetry carried on the `build` usage line.
 //!
-//! The `build` object lets `eg audit` evaluate each build shape against its own
+//! The `build` object lets `eg usage` and `eg dashboard` evaluate each build shape against its own
 //! latency budget instead of averaging a no-op rebuild with a full one. `mode`
 //! is `"noop"` (nothing to do), `"delta"` (a cloned-database delta commit), or
 //! `"full"` (whole-index replacement).

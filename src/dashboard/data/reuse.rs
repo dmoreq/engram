@@ -234,9 +234,6 @@ fn format_shared_evidence(c: &ReuseCandidate) -> String {
         DetectorId::D2 => "shared tokens",
         DetectorId::D3 => "client bypass",
         DetectorId::D4 => "details",
-        DetectorId::D5 => "class methods",
-        DetectorId::D1L => "unresolved callees",
-        DetectorId::DT => "shared test tokens",
     };
     if c.detector == DetectorId::D3 {
         return c

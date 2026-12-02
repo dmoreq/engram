@@ -46,7 +46,6 @@ fn emit(out: crate::query::QueryOutput) -> Result<ArmOut> {
         shown: Some(out.shown),
         stdout: crate::query::render_output(&out),
         stderr,
-        exit_code: None,
     })
 }
 
@@ -82,12 +81,11 @@ pub fn execute(
     let latency_us = started.elapsed().as_micros() as u64;
     let (stdout, stderr, exit_code, shown) = match outcome {
         Ok(arm) => {
-            let code = arm.exit_code.unwrap_or(0);
             if journal {
                 // record_result for the query shapes ran inside the arm.
-                crate::journal::finalize_repo(resolved_repo.as_ref(), code, latency_us);
+                crate::journal::finalize_repo(resolved_repo.as_ref(), 0, latency_us);
             }
-            (arm.stdout, arm.stderr, code, arm.shown)
+            (arm.stdout, arm.stderr, 0, arm.shown)
         }
         Err(e) => {
             let mut stdout = String::new();
@@ -128,9 +126,6 @@ pub struct ArmOut {
     pub stdout: String,
     pub stderr: String,
     pub shown: Option<usize>,
-    /// Optional process exit for arms whose document is still valid on a
-    /// non-zero code (audit's no-data and `--fail-on` paths).
-    pub exit_code: Option<i32>,
 }
 
 impl ArmOut {
@@ -140,7 +135,6 @@ impl ArmOut {
             stdout,
             stderr,
             shown: None,
-            exit_code: None,
         }
     }
 
@@ -151,7 +145,6 @@ impl ArmOut {
             shown: Some(out.shown),
             stdout: join_lines(out.lines),
             stderr: out.stderr,
-            exit_code: None,
         }
     }
 }

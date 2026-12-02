@@ -39,7 +39,7 @@ pub(crate) fn classify(tool: &str) -> ToolClass {
     ToolClass {
         graph: matches!(
             tool,
-            "callers" | "callees" | "path" | "context" | "impact" | "symbols" | "imports" | "build"
+            "callers" | "callees" | "context" | "impact" | "symbols" | "imports" | "build"
         ),
         reuse: matches!(tool, "search" | "reuse"),
         memory: tool.starts_with("mem_"),
@@ -49,10 +49,6 @@ pub(crate) fn classify(tool: &str) -> ToolClass {
             "mem_write" | "mem_touch" | "mem_delete" | "mem_gc" | "mem_import" | "mem_reindex"
         ),
     }
-}
-
-fn is_graph_tool(tool: &str) -> bool {
-    classify(tool).graph
 }
 
 // Parsing moved beside the payload assembly; the fold phases reach it
@@ -237,21 +233,7 @@ impl SummaryState {
     }
 }
 
-/// `None` when there are no samples: an unmeasured percentile must serialize
-/// as null, never as a fabricated 0.0ms.
-type PercentileTriple = (Option<f64>, Option<f64>, Option<f64>);
-
-fn compute_percentiles(latencies: &mut [f64]) -> PercentileTriple {
-    if latencies.is_empty() {
-        return (None, None, None);
-    }
-    latencies.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let n = latencies.len();
-    let p50 = latencies[(0.50 * n as f64).ceil() as usize - 1];
-    let p95 = latencies[(0.95 * n as f64).ceil() as usize - 1];
-    let avg = latencies.iter().sum::<f64>() / n as f64;
-    (Some(p50), Some(p95), Some(avg))
-}
+use crate::journal::percentiles_ms as compute_percentiles;
 
 /// Aggregation key for one entry: a linked worktree folds into its main
 /// repository, every other entry keeps its own repository key.

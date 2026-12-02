@@ -258,7 +258,7 @@ mod tests {
 
     fn tie_candidate(canonical_file: &str, canonical_line: i64) -> ReuseCandidate {
         ReuseCandidate {
-            detector: DetectorId::D5,
+            detector: DetectorId::D1,
             symbol: "pkg.Alpha".into(),
             file: "src/a.py".into(),
             line: 1,

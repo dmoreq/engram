@@ -131,7 +131,7 @@ pub fn report(root: &Path) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// Read-only index facts shared by `eg doctor` and `eg audit`. No pruning,
+/// Read-only index facts for `eg doctor`. No pruning,
 /// no writes, no cache: the caller owns the connection lifetime.
 pub struct IndexSnapshot {
     pub integrity: String,
@@ -296,8 +296,7 @@ fn row_changed(
     false
 }
 
-/// Probe `.engram/build.lock` without acquiring it: read-only observers
-/// (`eg doctor`, `eg audit`) use this to detect an active build.
+/// Probe `.engram/build.lock` without acquiring it: `eg doctor` uses this to detect an active build.
 pub(crate) fn build_lock_held(root: &Path) -> bool {
     let lock = db::eg_dir(root).join("build.lock");
     if !std::fs::symlink_metadata(&lock).is_ok_and(|m| m.is_file()) {
