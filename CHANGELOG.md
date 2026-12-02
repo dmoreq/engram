@@ -14,6 +14,12 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.3.2] - 2026-12-02
+
+### Changed
+- **Terminal Dashboard (`eg dashboard`)**: Replaced the embedded HTTP/HTML/CSS/JS web dashboard with a pure-Rust Ratatui + Crossterm terminal UI (`--local`, `--refresh-ms`, `--no-color`) backed by typed in-process data models, eliminating all listening sockets and web assets.
+- **Codebase Cleanup**: Removed dead dashboard touch leftovers (`AggregatedData`, `resolve_store`, `store_ids`, `resolve_single_ref`), deduplicated memory revision write/validation helpers (`note_digest`, `is_active_duplicate`, `normalize_body_and_meta`), and removed stale `#[allow(dead_code)]` attributes.
+
 ## [1.3.1] - 2026-11-30
 
 ### Added
