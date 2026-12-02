@@ -75,10 +75,12 @@ pub(super) fn display_name_for(
 
 /// Drop repos whose `.engram/` is tracked/symlinked; return security errors
 /// keyed by each repo's display label.
+use super::types::DataError;
+
 pub(super) fn retain_untracked(
     repos: &mut HashMap<String, PathBuf>,
     labels: &HashMap<String, String>,
-) -> (Vec<Value>, usize) {
+) -> (Vec<DataError>, usize) {
     let mut errors = Vec::new();
     let mut blocked = 0usize;
     repos.retain(|path, repo| {
@@ -89,9 +91,11 @@ pub(super) fn retain_untracked(
             Err(err) => {
                 blocked += 1;
                 let name = labels.get(path).map(String::as_str).unwrap_or(path);
-                errors.push(serde_json::json!({
-                    "repo": name, "stage": "security", "message": err.to_string(),
-                }));
+                errors.push(DataError {
+                    source: name.to_string(),
+                    stage: "security".to_string(),
+                    message: err.to_string(),
+                });
                 false
             }
         }

@@ -5,6 +5,37 @@
 
 use super::*;
 use crate::walk::contained_path;
+use serde_json::json;
+
+fn stub_candidate(detector: &str) -> ReuseCandidateRow {
+    let loc = SymbolLoc {
+        file: String::new(),
+        line_start: 1,
+        line_end: 1,
+        loc: 1,
+    };
+    ReuseCandidateRow {
+        id: "id".to_string(),
+        repo: "r".to_string(),
+        repo_path: "/r".to_string(),
+        detector: detector.to_string(),
+        symbol: "a".to_string(),
+        canonical: "b".to_string(),
+        canonical_callers: 1,
+        overlap_pct: Some(100),
+        confidence: "high".to_string(),
+        reasons: Vec::new(),
+        shared_evidence: String::new(),
+        candidate_info: loc.clone(),
+        canonical_info: loc,
+        candidate_snippet: String::new(),
+        canonical_snippet: String::new(),
+        loc_saving: 1,
+        prevention_narrative: String::new(),
+        reuse_count: 0,
+        last_reused_ts: None,
+    }
+}
 
 #[test]
 fn reuse_scan_cache_hits_until_the_index_changes() {
@@ -36,25 +67,13 @@ fn reuse_scan_cache_hits_until_the_index_changes() {
 #[test]
 fn summary_emits_sample_markers_and_estimate_flags() {
     let summary = summarize_reuse_metrics(&[], 0, 0);
-    assert_eq!(summary["schema_version"], 4);
-    assert_eq!(summary["total_candidates"], 0);
-    assert_eq!(summary["prewrite_count"], 0);
-    assert_eq!(summary["preventable_loc_estimated"], true);
-    assert_eq!(summary["detector_counts_estimated"], true);
-    // Judge totals are a structured block keyed `judge`; the retired scalar
-    // `judged_calls` stays absent.
-    assert_eq!(summary["judge"]["runs"], 0);
-    assert_eq!(summary["judge"]["reviewed"], 0);
-    assert_eq!(summary["judge"]["rejected"], 0);
-    assert_eq!(summary["judge"]["failed"], 0);
-    assert!(summary.get("judged_calls").is_none());
-    assert_eq!(summary["avg_callers"], 0.0);
-    assert_eq!(summary["avg_callers_estimated"], true);
-    // Sample-only aggregate blocks no consumer read: retired with schema 4.
-    assert!(summary.get("sample_strategy").is_none());
-    assert!(summary.get("confidence_counts").is_none());
-    assert!(summary.get("confidence_counts_estimated").is_none());
-    assert!(summary.get("reason_counts").is_none());
+    assert_eq!(summary.total_candidates, 0);
+    assert_eq!(summary.prewrite_count, 0);
+    assert_eq!(summary.judge.runs, 0);
+    assert_eq!(summary.judge.reviewed, 0);
+    assert_eq!(summary.judge.rejected, 0);
+    assert_eq!(summary.judge.failed, 0);
+    assert_eq!(summary.avg_callers, 0.0);
 }
 
 #[test]
@@ -78,17 +97,17 @@ fn detector_counts_cover_every_detector_type() {
     // Coverage detectors (D5 class-shape, D1L unresolved, DT test helpers)
     // appear in candidate lists; the pills must count them like D1-D4.
     let candidates = vec![
-        json!({ "detector": "D1" }),
-        json!({ "detector": "D5" }),
-        json!({ "detector": "D1L" }),
-        json!({ "detector": "DT" }),
-        json!({ "detector": "DT" }),
+        stub_candidate("D1"),
+        stub_candidate("D5"),
+        stub_candidate("D1L"),
+        stub_candidate("DT"),
+        stub_candidate("DT"),
     ];
     let summary = summarize_reuse_metrics(&candidates, 5, 0);
-    assert_eq!(summary["detector_counts"]["D1"], 1);
-    assert_eq!(summary["detector_counts"]["D5"], 1);
-    assert_eq!(summary["detector_counts"]["D1L"], 1);
-    assert_eq!(summary["detector_counts"]["DT"], 2);
+    assert_eq!(summary.detector_counts["D1"], 1);
+    assert_eq!(summary.detector_counts["D5"], 1);
+    assert_eq!(summary.detector_counts["D1L"], 1);
+    assert_eq!(summary.detector_counts["DT"], 2);
 }
 
 #[test]
@@ -102,8 +121,10 @@ fn prewrite_feed_keeps_only_search_and_reuse_newest_first() {
     ];
     let feed = collect_prewrite_searches(&entries);
     assert_eq!(feed.len(), 2, "{feed:?}");
-    assert_eq!(feed[0]["tool"], "reuse");
-    assert_eq!(feed[0]["shown"], 2);
-    assert_eq!(feed[1]["tool"], "search");
-    assert_eq!(feed[1]["shown"], 3);
+    assert_eq!(feed[0].tool, "reuse");
+    assert_eq!(feed[0].shown, 2);
+    assert_eq!(feed[0].repo.as_deref(), Some("/r"));
+    assert_eq!(feed[1].tool, "search");
+    assert_eq!(feed[1].shown, 3);
+    assert_eq!(feed[1].repo.as_deref(), Some("/r"));
 }

@@ -210,20 +210,17 @@ pub enum Cmd {
         #[arg(long)]
         compact: bool,
     },
-    /// Serve interactive telemetry, anti-reinvention, and memory dashboard
+    /// Launch interactive terminal telemetry, anti-reinvention, and memory dashboard
     Dashboard {
-        /// Port to bind the local dashboard web server (default: 7890)
-        #[arg(long, default_value_t = 7890)]
-        port: u16,
-        /// Host address to bind (default: 127.0.0.1)
-        #[arg(long, default_value = "127.0.0.1")]
-        host: String,
-        /// Open dashboard in default web browser automatically
-        #[arg(long)]
-        open: bool,
         /// Scope dashboard telemetry exclusively to current repository (.engram/)
         #[arg(long)]
         local: bool,
+        /// Auto-refresh interval in milliseconds (default: 5000, 0 disables)
+        #[arg(long, default_value_t = 5000)]
+        refresh_ms: u64,
+        /// Disable ANSI colors in the terminal UI
+        #[arg(long)]
+        no_color: bool,
         /// Deprecated alias: global is now the default mode across all repositories
         #[arg(long)]
         global: bool,
