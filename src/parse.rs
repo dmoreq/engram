@@ -82,7 +82,6 @@ impl Lang {
 }
 
 /// Lib API used by tests and fixtures.
-#[allow(dead_code)]
 pub struct ParsedFile {
     pub tree: Tree,
     pub error_nodes: usize,
@@ -130,7 +129,6 @@ impl ParserSlot {
 }
 
 /// Test/fixture helper: parse and count error nodes in one call.
-#[allow(dead_code)]
 pub fn parse_source(src: &[u8], lang: Lang) -> Result<ParsedFile> {
     let tree = ParserSlot::new().parse(src, lang)?;
     let stats = syntax_stats(tree.root_node());

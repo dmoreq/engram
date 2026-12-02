@@ -91,7 +91,6 @@ pub struct Resolution {
     pub module_stars: Vec<ResolvedModuleStar>,
     /// Kept for the lib surface (integration tests assert builtin_dropped);
     /// the binary's meta total is the per-file SQL sum instead.
-    #[allow(dead_code)]
     pub stats: ExtractStats,
     /// Unresolved edge sites as (fresh-file index, written name, kind, line).
     /// Amendment 15/19: lets the fast path re-extract exactly the carried
@@ -375,12 +374,10 @@ pub struct FileInput<'a> {
     pub src: &'a [u8],
 }
 
-#[allow(dead_code)]
 pub fn extract_file(file_idx: usize, rel: &str, src: &[u8], parsed: &ParsedFile) -> FileExtraction {
     extract_file_with_crate(file_idx, rel, src, parsed, None)
 }
 
-#[allow(dead_code)]
 pub fn extract_file_with_crate(
     file_idx: usize,
     rel: &str,
