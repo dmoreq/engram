@@ -30,11 +30,7 @@ pub(super) fn collect_param_types(
     let mut cursor = params.walk();
     for p in params.children(&mut cursor) {
         push_param_local(w, p, scope, is_method_receiver);
-        match w.fx.lang {
-            Lang::Rust => push_rust_param(w, p, scope),
-            Lang::TypeScript | Lang::Tsx | Lang::JavaScript => push_ts_param(w, p, scope),
-            Lang::Python => push_typed_param(w, p, scope),
-        }
+        push_annotated_param(w, p, scope);
     }
 }
 
@@ -56,58 +52,46 @@ fn push_param_local(
     w.push_local(scope, var);
 }
 
-/// Rust: `x: Foo`, `x: &Foo`, `x: &mut Foo`. `self`/`&self` parameters
-/// carry no type and are skipped.
-fn push_rust_param(w: &mut Walker<'_, '_, '_>, p: Node<'_>, scope: &str) {
-    if p.kind() != "parameter" {
-        return;
-    }
-    let (Some(pattern), Some(ty)) = (
-        p.child_by_field_name("pattern"),
-        p.child_by_field_name("type"),
-    ) else {
-        return;
+fn push_annotated_param(w: &mut Walker<'_, '_, '_>, p: Node<'_>, scope: &str) {
+    let (name, ty) = match (w.fx.lang, p.kind()) {
+        (Lang::Rust, "parameter") => {
+            let (Some(pat), Some(ty)) = (
+                p.child_by_field_name("pattern"),
+                p.child_by_field_name("type"),
+            ) else {
+                return;
+            };
+            let Some(var) = pattern_name(pat, w.src) else {
+                return;
+            };
+            (var, unwrap_ref_type(ty))
+        }
+        (
+            Lang::TypeScript | Lang::Tsx | Lang::JavaScript,
+            "required_parameter" | "optional_parameter",
+        ) => {
+            let (Some(pat), Some(ty)) = (
+                p.child_by_field_name("pattern"),
+                p.child_by_field_name("type"),
+            ) else {
+                return;
+            };
+            (text(pat, w.src), ty)
+        }
+        (Lang::Python, "typed_parameter" | "typed_default_parameter") => {
+            let ident = p.child_by_field_name("name").or_else(|| {
+                (0..p.child_count())
+                    .filter_map(|i| p.child(i))
+                    .find(|ch| ch.kind() == "identifier")
+            });
+            let (Some(ident), Some(ty)) = (ident, p.child_by_field_name("type")) else {
+                return;
+            };
+            (text(ident, w.src), ty)
+        }
+        _ => return,
     };
-    let Some(var) = pattern_name(pattern, w.src) else {
-        return;
-    };
-    let Some(chain) = dotted_chain(unwrap_ref_type(ty), w.src) else {
-        return;
-    };
-    push_param_type(w.fx, var, Some(chain), scope);
-}
-
-/// TS: required_parameter / optional_parameter carry pattern + type.
-fn push_ts_param(w: &mut Walker<'_, '_, '_>, p: Node<'_>, scope: &str) {
-    if !matches!(p.kind(), "required_parameter" | "optional_parameter") {
-        return;
-    }
-    let Some(ty) = p.child_by_field_name("type") else {
-        return;
-    };
-    let Some(ident) = p.child_by_field_name("pattern") else {
-        return;
-    };
-    push_param_type(w.fx, text(ident, w.src), dotted_chain(ty, w.src), scope);
-}
-
-/// typed_parameter has NO 'name' field (positional identifier);
-/// typed_default_parameter does. The annotation lives in the 'type' field,
-/// wrapped in a 'type' node.
-fn push_typed_param(w: &mut Walker<'_, '_, '_>, p: Node<'_>, scope: &str) {
-    if !matches!(p.kind(), "typed_parameter" | "typed_default_parameter") {
-        return;
-    }
-    let ident = p.child_by_field_name("name").or_else(|| {
-        (0..p.child_count())
-            .filter_map(|i| p.child(i))
-            .find(|ch| ch.kind() == "identifier")
-    });
-    let ty = p.child_by_field_name("type");
-    let (Some(ident), Some(ty)) = (ident, ty) else {
-        return;
-    };
-    push_param_type(w.fx, text(ident, w.src), dotted_chain(ty, w.src), scope);
+    push_param_type(w.fx, name, dotted_chain(ty, w.src), scope);
 }
 
 /// Record one typed parameter when its annotation resolves to a dotted chain.
@@ -143,7 +127,7 @@ pub(super) fn collect_arrow_params(
                     push_arrow_binding(w.fx, scope, var, range);
                 }
                 if w.fx.lang.is_ts_js() {
-                    push_ts_param(w, p, scope);
+                    push_annotated_param(w, p, scope);
                 }
             }
         } else {

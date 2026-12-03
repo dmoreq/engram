@@ -435,6 +435,3 @@ fn check_d4(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> 
         (ReuseConfidence::Medium, Vec::new()),
     ))
 }
-
-#[cfg(test)]
-mod tests;

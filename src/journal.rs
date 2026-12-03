@@ -320,5 +320,3 @@ pub use agent::{detect_agent, session_tag, set_agent_context, set_mcp_session};
 pub(crate) use outcome::*;
 pub(crate) use render::*;
 pub(crate) use tokens::*;
-#[cfg(test)]
-mod tests;

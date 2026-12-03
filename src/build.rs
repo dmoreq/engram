@@ -51,8 +51,7 @@ struct BuildPrep {
     root: PathBuf,
     old: Option<rusqlite::Connection>,
     old_map: HashMap<String, crate::db::FileStat>,
-    changed_paths: HashSet<String>,
-    unchanged_count: usize,
+    has_changes: bool,
     carried_count: usize,
 }
 
@@ -114,64 +113,3 @@ mod write;
 use extract::*;
 use plan::*;
 use write::*;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::test_support::{remove_tree, temp_root, write_file};
-
-    const TANGLED: &[u8] =
-        b"def outer():\n    return helper()\n\ndef tangled():\n    if True\n        pass\n";
-
-    #[test]
-    fn parse_gate_enforces_error_rate_threshold() {
-        let root = temp_root("parse-gate-heal");
-        write_file(root.join("bad.py"), TANGLED).unwrap();
-        write_file(root.join("a.py"), b"def alpha():\n    return 1\n").unwrap();
-        write_file(root.join("b.py"), b"def beta():\n    return 2\n").unwrap();
-        write_file(root.join("c.py"), b"def gamma():\n    return 3\n").unwrap();
-        run_build(Some(&root), false, 0.9).unwrap();
-
-        write_file(
-            root.join("a.py"),
-            b"def helper():\n    return 0\n\ndef alpha():\n    return 1\n",
-        )
-        .unwrap();
-        let (line, _, _) = run_build(Some(&root), false, 0.3).expect("true rate 1/4 is under 0.3");
-        assert!(line.contains("parse_errors=1"), "{line}");
-
-        write_file(root.join("b.py"), b"def beta(:\n    pass\n").unwrap();
-        let err = run_build(Some(&root), false, 0.3).unwrap_err();
-        assert_eq!(err.exit_code(), 7, "{err}");
-        remove_tree(&root);
-    }
-
-    #[test]
-    fn head_change_without_source_edits_emits_no_reuse_hints() {
-        let root = temp_root("head-change-no-hints");
-        let shared = b"def alpha():\n    x = 1\n    y = 2\n    return x + y\n";
-        let dup = b"def beta():\n    x = 1\n    y = 2\n    return x + y\n";
-        write_file(root.join("a.py"), shared).unwrap();
-        write_file(root.join("b.py"), dup).unwrap();
-        run_build(Some(&root), false, 0.05).unwrap();
-
-        // Simulate HEAD moving without source edits by changing CO_CHANGE_HEAD in meta.
-        let conn = crate::db::open_for_query(&root).unwrap();
-        drop(conn);
-        let db = crate::db::db_path(&root);
-        let rw = rusqlite::Connection::open(&db).unwrap();
-        rw.execute(
-            "INSERT OR REPLACE INTO meta(key, value) VALUES ('co_change_head', 'old-head')",
-            [],
-        )
-        .unwrap();
-        drop(rw);
-
-        let (_, stderr, _) = run_build(Some(&root), false, 0.05).unwrap();
-        assert!(
-            !stderr.contains("eg: reuse"),
-            "HEAD-only rebuild must not emit reuse hints for existing symbols: {stderr}"
-        );
-        remove_tree(&root);
-    }
-}

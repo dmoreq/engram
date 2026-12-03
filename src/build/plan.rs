@@ -125,15 +125,14 @@ pub(super) fn prepare_build(
         Some(c) => crate::db::old_files(c)?,
         None => Default::default(),
     };
-    let (changed_paths, unchanged_count) = classify(&stats, &old_map);
+    let has_changes = has_any_change(&stats, &old_map);
     Ok(BuildPrep {
         opts,
         stats,
         root: root.to_path_buf(),
         old,
         old_map,
-        changed_paths,
-        unchanged_count,
+        has_changes,
         carried_count: 0,
     })
 }
@@ -164,13 +163,13 @@ pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
         .count();
     let rate_ok = prep.stats.files.is_empty()
         || old_errors as f64 / prep.stats.files.len() as f64 <= prep.opts.max_parse_error_rate;
-    if prep.changed_paths.is_empty() && !deleted && rate_ok {
+    if !prep.has_changes && !deleted && rate_ok {
         let head_matches = crate::db::meta_get(c, crate::db::meta_keys::CO_CHANGE_HEAD).as_deref()
             == Some(crate::db::read_head_sha(&prep.root).as_str());
         if !head_matches {
             return Ok(None);
         }
-        prep.carried_count = prep.unchanged_count;
+        prep.carried_count = prep.stats.files.len();
         let totals = old_meta_totals(c)?;
         crate::journal::record_result(
             crate::journal::OutcomeCounts::uniform(prep.stats.files.len()),
@@ -199,29 +198,16 @@ fn old_meta_totals(old: &rusqlite::Connection) -> Result<MetaTotals> {
     })
 }
 
-fn classify(
+fn has_any_change(
     stats: &crate::walk::WalkStats,
     old_map: &HashMap<String, crate::db::FileStat>,
-) -> (HashSet<String>, usize) {
-    let mut changed = HashSet::new();
-    let mut unchanged = 0usize;
-    for f in &stats.files {
-        match old_map.get(&f.rel) {
-            Some(stat) if stat.mtime == f.mtime && stat.size == f.size as i64 => {
-                unchanged += 1;
-            }
-            Some(stat) if stat.size == f.size as i64 => match crate::walk::read_bounded(&f.abs) {
-                Ok(bytes) if crate::hash::fnv1a64(&bytes) as i64 == stat.content_hash => {
-                    unchanged += 1;
-                }
-                _ => {
-                    changed.insert(f.rel.clone());
-                }
-            },
-            _ => {
-                changed.insert(f.rel.clone());
-            }
-        }
-    }
-    (changed, unchanged)
+) -> bool {
+    stats.files.iter().any(|f| match old_map.get(&f.rel) {
+        Some(stat) if stat.mtime == f.mtime && stat.size == f.size as i64 => false,
+        Some(stat) if stat.size == f.size as i64 => crate::walk::read_bounded(&f.abs)
+            .map_or(true, |bytes| {
+                crate::hash::fnv1a64(&bytes) as i64 != stat.content_hash
+            }),
+        _ => true,
+    })
 }

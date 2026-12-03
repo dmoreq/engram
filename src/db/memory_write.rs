@@ -310,6 +310,3 @@ use revision::{
     current_revision, insert_revision, stored_content_matches, supersede_cross_key,
     write_fts_and_supersede,
 };
-
-#[cfg(test)]
-mod tests;

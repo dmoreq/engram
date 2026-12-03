@@ -3,33 +3,41 @@
 
 use super::*;
 
-fn record_reexport_clause(
+fn push_clause_specifiers(
     clause_node: Node<'_>,
+    spec_kind: &str,
     module: &str,
     src: &[u8],
     fx: &mut FileExtraction,
+    skip_same_alias: bool,
+    import_line: Option<usize>,
 ) {
-    let mut clause = clause_node.walk();
-    for spec in clause_node.children(&mut clause) {
-        if spec.kind() != "export_specifier" {
+    let mut cursor = clause_node.walk();
+    for spec in clause_node.children(&mut cursor) {
+        if spec.kind() != spec_kind {
             continue;
         }
         let Some(name_node) = spec.child_by_field_name("name") else {
             continue;
         };
-        let exported = text(name_node, src);
-        let bound = spec
-            .child_by_field_name("alias")
-            .map(|a| text(a, src))
-            .unwrap_or_else(|| exported.clone());
+        let name = text(name_node, src);
+        let alias = spec.child_by_field_name("alias").map(|a| text(a, src));
+        if skip_same_alias && alias.as_deref().is_none_or(|a| a == name) {
+            continue;
+        }
+        let bound = alias.unwrap_or_else(|| name.clone());
         fx.bindings.aliases.push((
             String::new(),
             bound,
             ImportTarget::Symbol {
                 module: module.to_string(),
-                name: exported,
+                name: name.clone(),
             },
         ));
+        if let Some(line) = import_line {
+            fx.import_edges
+                .push(ImportEdgeCandidate::symbol(line, module.to_string(), name));
+        }
     }
 }
 
@@ -57,7 +65,6 @@ fn record_barrel_reexport(
                         path: module.clone(),
                     },
                 ));
-                fx.module_root_export = true;
             }
             continue;
         }
@@ -68,41 +75,17 @@ fn record_barrel_reexport(
             continue;
         }
         if child.kind() == "export_clause" {
-            record_reexport_clause(child, &module, src, fx);
+            push_clause_specifiers(child, "export_specifier", &module, src, fx, false, None);
         }
     }
 }
 
 fn record_local_export_aliases(node: Node<'_>, src: &[u8], fx: &mut FileExtraction) {
-    // Local `export { local as renamed }`: bind `renamed` to `(fx.module, local)`.
     let mut clause_cur = node.walk();
     for child in node.children(&mut clause_cur) {
-        if child.kind() != "export_clause" {
-            continue;
-        }
-        let mut spec_cur = child.walk();
-        for spec in child.children(&mut spec_cur) {
-            if spec.kind() != "export_specifier" {
-                continue;
-            }
-            let (Some(name_node), Some(alias_node)) = (
-                spec.child_by_field_name("name"),
-                spec.child_by_field_name("alias"),
-            ) else {
-                continue;
-            };
-            let local = text(name_node, src);
-            let renamed = text(alias_node, src);
-            if renamed != local {
-                fx.bindings.aliases.push((
-                    String::new(),
-                    renamed,
-                    ImportTarget::Symbol {
-                        module: fx.module.clone(),
-                        name: local,
-                    },
-                ));
-            }
+        if child.kind() == "export_clause" {
+            let module = fx.module.clone();
+            push_clause_specifiers(child, "export_specifier", &module, src, fx, true, None);
         }
     }
 }
@@ -236,33 +219,15 @@ fn namespace_import_binding(
 }
 
 fn named_import_bindings(part: Node<'_>, src: &[u8], ctx: ImportCtx<'_>, fx: &mut FileExtraction) {
-    let mut cursor = part.walk();
-    for spec in part.children(&mut cursor) {
-        if spec.kind() != "import_specifier" {
-            continue;
-        }
-        let Some(name_node) = spec.child_by_field_name("name") else {
-            continue;
-        };
-        let name = text(name_node, src);
-        let bound = spec
-            .child_by_field_name("alias")
-            .map(|a| text(a, src))
-            .unwrap_or_else(|| name.clone());
-        fx.bindings.aliases.push((
-            String::new(),
-            bound,
-            ImportTarget::Symbol {
-                module: ctx.module.to_string(),
-                name: name.clone(),
-            },
-        ));
-        fx.import_edges.push(ImportEdgeCandidate::symbol(
-            ctx.line,
-            ctx.module.to_string(),
-            name,
-        ));
-    }
+    push_clause_specifiers(
+        part,
+        "import_specifier",
+        ctx.module,
+        src,
+        fx,
+        false,
+        Some(ctx.line),
+    );
 }
 
 /// TS/JS source extensions in resolution order, derived from the master
