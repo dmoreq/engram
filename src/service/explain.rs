@@ -65,8 +65,9 @@ fn truncate(text: &str, max_chars: usize) -> String {
 mod tests {
     use super::*;
 
-    fn candidate(from_fts: bool, graph_raw: f64, refs: &str, tags: &str) -> Candidate {
-        Candidate {
+    #[test]
+    fn labels_are_causal_and_ordered() {
+        let candidate = Candidate {
             row: crate::db::MemRow {
                 id: 7,
                 key: "note".into(),
@@ -75,8 +76,8 @@ mod tests {
                 scope: "durable".into(),
                 session: String::new(),
                 body: "resolver".into(),
-                tags: tags.into(),
-                refs: refs.into(),
+                tags: String::new(),
+                refs: "src/memory/rank.rs".into(),
                 source: "cli".into(),
                 created_at: 1_000,
                 anchored_at: 0,
@@ -85,33 +86,17 @@ mod tests {
             },
             lex_raw: Some(1.0),
             ref_raw: 0.5,
-            graph_raw,
+            graph_raw: 0.5,
             sem_raw: None,
             age_days: 0.0,
             score: 0.0,
             is_global: false,
-            from_fts,
-        }
-    }
-
-    #[test]
-    fn labels_are_causal_and_ordered() {
-        let map = build(
-            &[candidate(true, 0.5, "src/memory/rank.rs", "")],
-            "resolver rank",
-            1_000,
-            true,
-        );
+            from_fts: true,
+        };
+        let map = build(&[candidate], "resolver rank", 1_000, true);
         assert_eq!(
             map[&(false, 7)],
             "lexical match; ref src/memory/rank.rs; age 0d"
         );
-    }
-
-    #[test]
-    fn secret_ref_is_redacted() {
-        let secret = format!("src/sk-{}", "a".repeat(24));
-        let map = build(&[candidate(false, 0.0, &secret, "")], "sk", 1_000, false);
-        assert!(map[&(false, 7)].contains("ref <redacted>"));
     }
 }

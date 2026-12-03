@@ -1,15 +1,13 @@
-//! Command dispatch: routes each `CommandRequest` family to its executor
+//! Command dispatch: routes each `cli::Cmd` family to its executor
 //! and adapts query/graph/traversal results into rendered `ArmOut` text.
+
+use crate::cli::{Cmd, MemAction};
 
 use super::*;
 
-pub(super) fn run(
-    req: &CommandRequest,
-    root_arg: Option<&Path>,
-    surface: Surface,
-) -> Result<ArmOut> {
-    match req {
-        CommandRequest::Build {
+pub(super) fn run(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<ArmOut> {
+    match cmd {
+        Cmd::Build {
             force,
             max_parse_error_rate,
         } => {
@@ -22,21 +20,100 @@ pub(super) fn run(
                 shown: Some(shown),
             })
         }
-        CommandRequest::Doctor { invalidate } => run_doctor(root_arg, *invalidate),
-        CommandRequest::Usage { quality, global } => run_usage(root_arg, *quality, *global),
-        CommandRequest::MemWrite { .. } => run_mem_write(req, root_arg, surface),
-        CommandRequest::MemTouch { .. } => run_mem_touch(req, root_arg),
-        CommandRequest::MemQuery { .. } => run_mem_query(req, root_arg, surface),
-        CommandRequest::MemGet { .. } => run_mem_get(req, root_arg, surface),
-        CommandRequest::MemDelete { .. } => run_mem_delete(req, root_arg),
-        CommandRequest::MemGc { .. } => run_mem_gc(req, root_arg),
-        CommandRequest::MemExport { .. } => run_mem_export(req, root_arg, surface),
-        CommandRequest::MemImport { .. } => run_mem_import(req, root_arg, surface),
-        _ => run_query(req, root_arg, surface),
+        Cmd::Doctor { invalidate } => run_doctor(root_arg, *invalidate),
+        Cmd::Usage { quality, global } => run_usage(root_arg, *quality, *global),
+        Cmd::Mem { action } => match action {
+            MemAction::Write {
+                key,
+                body,
+                kind,
+                tags,
+                refs,
+                scope,
+                ttl,
+                supersedes,
+                global,
+                touch,
+                confirm,
+            } => run_mem_write(
+                key,
+                body,
+                kind,
+                tags,
+                refs,
+                scope,
+                *ttl,
+                supersedes.as_deref(),
+                *global,
+                *touch,
+                *confirm,
+                root_arg,
+                surface,
+            ),
+            MemAction::Touch { key, global } => run_mem_touch(key, *global, root_arg),
+            MemAction::Query {
+                terms,
+                all,
+                reference,
+                kind,
+                scope,
+                limit,
+                include_superseded,
+                global,
+                since,
+                until,
+                local,
+                explain,
+                max_bytes,
+            } => run_mem_query(
+                terms,
+                *all,
+                kind.as_deref(),
+                scope.as_deref(),
+                *limit,
+                *include_superseded,
+                *global,
+                reference.as_deref(),
+                since.as_deref(),
+                until.as_deref(),
+                *local,
+                *explain,
+                *max_bytes,
+                root_arg,
+                surface,
+            ),
+            MemAction::Get {
+                key,
+                global,
+                include_superseded,
+            } => run_mem_get(key, *global, *include_superseded, root_arg, surface),
+            MemAction::Delete { key, global } => run_mem_delete(key, *global, root_arg),
+            MemAction::Gc { global } => run_mem_gc(*global, root_arg),
+            MemAction::Export {
+                limit,
+                global,
+                since,
+                until,
+                scan,
+            } => run_mem_export(
+                *limit,
+                *global,
+                since.as_deref(),
+                until.as_deref(),
+                *scan,
+                root_arg,
+            ),
+            MemAction::Import {
+                path,
+                force,
+                global,
+            } => run_mem_import(path, *force, *global, root_arg),
+        },
+        _ => run_query(cmd, root_arg, surface),
     }
 }
 
-pub(super) fn run_doctor(root_arg: Option<&Path>, invalidate: bool) -> Result<ArmOut> {
+fn run_doctor(root_arg: Option<&Path>, invalidate: bool) -> Result<ArmOut> {
     let root = crate::walk::discover_root(root_arg)?;
     let lines = if invalidate {
         crate::doctor::invalidate(&root)?
@@ -46,7 +123,7 @@ pub(super) fn run_doctor(root_arg: Option<&Path>, invalidate: bool) -> Result<Ar
     Ok(ArmOut::plain(join_lines(lines), String::new()))
 }
 
-pub(super) fn run_usage(root_arg: Option<&Path>, quality: bool, global: bool) -> Result<ArmOut> {
+fn run_usage(root_arg: Option<&Path>, quality: bool, global: bool) -> Result<ArmOut> {
     if global {
         let lines = crate::journal::global_summary(quality)?;
         return Ok(ArmOut::plain(join_lines(lines), String::new()));
@@ -68,86 +145,51 @@ pub(super) fn run_usage(root_arg: Option<&Path>, quality: bool, global: bool) ->
     }
 }
 
-fn validate_reuse_args(req: &CommandRequest) -> Result<()> {
-    let CommandRequest::Reuse {
-        limit,
-        min_confidence,
-        ..
-    } = req
-    else {
-        unreachable!()
+fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<ArmOut> {
+    let impact_kinds = match cmd {
+        Cmd::Impact { edges, .. } => Some(crate::query::parse_edge_kinds(edges)?),
+        Cmd::Reuse {
+            limit,
+            min_confidence,
+            ..
+        } => {
+            if *limit > 100 {
+                return Err(EgError::Usage("limit must be 0..=100".to_string()));
+            }
+            if !min_confidence.is_empty()
+                && crate::query::reuse::ReuseConfidence::parse(min_confidence).is_none()
+            {
+                return Err(EgError::Usage(
+                    "min-confidence must be low|provisional|medium|high".to_string(),
+                ));
+            }
+            None
+        }
+        _ => None,
     };
-    // 0 is the count-only convention: summary totals, empty payload.
-    if *limit > 100 {
-        return Err(EgError::Usage("limit must be 0..=100".to_string()));
-    }
-    if !min_confidence.is_empty()
-        && crate::query::reuse::ReuseConfidence::parse(min_confidence).is_none()
-    {
-        return Err(EgError::Usage(
-            "min-confidence must be low|provisional|medium|high".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn execute_reuse(
-    req: &CommandRequest,
-    ctx: &crate::query::QueryCtx<'_>,
-) -> Result<crate::query::LineQuery> {
-    let CommandRequest::Reuse {
-        paths,
-        limit,
-        min_confidence,
-        explain,
-        show_suppressed,
-        judge,
-    } = req
-    else {
-        unreachable!()
-    };
-    let min_conf = if min_confidence.is_empty() {
-        crate::query::reuse::ReuseConfidence::Low
-    } else {
-        crate::query::reuse::ReuseConfidence::parse(min_confidence).ok_or_else(|| {
-            EgError::Usage("min-confidence must be low|provisional|medium|high".to_string())
-        })?
-    };
-    crate::query::run_reuse(
-        ctx,
-        crate::query::reuse::ReuseRunArgs {
-            paths: paths.clone(),
-            limit: *limit,
-            min_confidence: min_conf,
-            explain: *explain,
-            show_suppressed: *show_suppressed,
-            judge: *judge,
-        },
-    )
-}
-
-/// Index-only query arms: graph traversal, analysis, and inventory.
-fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) -> Result<ArmOut> {
-    if matches!(req, CommandRequest::Reuse { .. }) {
-        validate_reuse_args(req)?;
-    }
     let (root, conn) = open_query_for_surface(root_arg, surface)?;
     let ctx = crate::query::QueryCtx {
         conn: &conn,
         root: &root,
     };
-    match req {
-        CommandRequest::Callers { name, limit, depth } => emit(crate::query::callers(
+    match cmd {
+        Cmd::Callers { name, limit, depth } => emit(crate::query::callers(
             &ctx,
             name,
-            graph_opts(*limit, *depth),
+            crate::query::GraphQueryOpts {
+                limit: *limit,
+                depth: *depth,
+            },
         )?),
-        CommandRequest::Callees { name, limit, depth } => emit(crate::query::callees(
+        Cmd::Callees { name, limit, depth } => emit(crate::query::callees(
             &ctx,
             name,
-            graph_opts(*limit, *depth),
+            crate::query::GraphQueryOpts {
+                limit: *limit,
+                depth: *depth,
+            },
         )?),
-        CommandRequest::Context {
+        Cmd::Context {
             name,
             limit,
             body,
@@ -161,21 +203,21 @@ fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) ->
                 max_lines: *max_lines,
             },
         )?)),
-        CommandRequest::Imports { file, limit } => emit(crate::query::imports(&ctx, file, *limit)?),
-        CommandRequest::Impact {
+        Cmd::Imports { file, limit } => emit(crate::query::imports(&ctx, file, *limit)?),
+        Cmd::Impact {
             file,
             diff,
             staged,
             sites,
             depth,
-            edges,
             co_change,
             limit,
+            ..
         } => {
             let opts = crate::query::ImpactOpts {
                 sites: *sites,
                 depth: *depth,
-                kinds: edges.clone(),
+                kinds: impact_kinds.unwrap_or_default(),
                 co_change: *co_change,
             };
             if *diff {
@@ -195,7 +237,7 @@ fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) ->
                 }
             }
         }
-        CommandRequest::Unresolved { names, path, limit } => {
+        Cmd::Unresolved { names, path, limit } => {
             let out = if *names {
                 crate::query::unresolved_names(&ctx, path.as_deref(), *limit)?
             } else {
@@ -203,7 +245,7 @@ fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) ->
             };
             Ok(ArmOut::from_line_query(out))
         }
-        CommandRequest::Symbols {
+        Cmd::Symbols {
             file,
             outline,
             limit,
@@ -213,11 +255,37 @@ fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) ->
             *limit,
             crate::query::SymbolsOpts { outline: *outline },
         )?)),
-        CommandRequest::Reuse { .. } => Ok(ArmOut::from_line_query(execute_reuse(req, &ctx)?)),
-        CommandRequest::Search { terms, limit } => Ok(ArmOut::from_line_query(
-            crate::query::search(&ctx, terms, *limit)?,
-        )),
-        CommandRequest::Stats { path } => {
+        Cmd::Reuse {
+            paths,
+            limit,
+            min_confidence,
+            explain,
+            show_suppressed,
+            judge,
+        } => {
+            let min_conf = if min_confidence.is_empty() {
+                crate::query::reuse::ReuseConfidence::Low
+            } else {
+                crate::query::reuse::ReuseConfidence::parse(min_confidence).ok_or_else(|| {
+                    EgError::Usage("min-confidence must be low|provisional|medium|high".to_string())
+                })?
+            };
+            Ok(ArmOut::from_line_query(crate::query::run_reuse(
+                &ctx,
+                crate::query::reuse::ReuseRunArgs {
+                    paths: paths.clone(),
+                    limit: *limit,
+                    min_confidence: min_conf,
+                    explain: *explain,
+                    show_suppressed: *show_suppressed,
+                    judge: *judge,
+                },
+            )?))
+        }
+        Cmd::Search { terms, limit } => Ok(ArmOut::from_line_query(crate::query::search(
+            &ctx, terms, *limit,
+        )?)),
+        Cmd::Stats { path } => {
             let line = crate::insights::stats(&ctx, path.as_deref())?;
             crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
             Ok(ArmOut {
@@ -226,20 +294,12 @@ fn run_query(req: &CommandRequest, root_arg: Option<&Path>, surface: Surface) ->
                 shown: Some(1),
             })
         }
-        _ => unreachable!("run_query called with a non-query request"),
+        _ => unreachable!("run_query called with a non-query command"),
     }
 }
 
-/// Shared graph-traversal knobs for `callers`/`callees`.
-fn graph_opts(limit: usize, depth: usize) -> crate::query::GraphQueryOpts {
-    crate::query::GraphQueryOpts { limit, depth }
-}
-
-fn run_mem_gc(req: &CommandRequest, root_arg: Option<&Path>) -> Result<ArmOut> {
-    let CommandRequest::MemGc { global } = req else {
-        unreachable!("run_mem_gc called with a non-gc request")
-    };
-    let mut conn = open_mem_conn(root_arg, *global, crate::db::StoreMode::Mutation)?;
+fn run_mem_gc(global: bool, root_arg: Option<&Path>) -> Result<ArmOut> {
+    let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Mutation)?;
     let (expired, superseded, durable) = crate::db::memory_gc(&mut conn, crate::db::unix_now())?;
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
     Ok(ArmOut::plain(

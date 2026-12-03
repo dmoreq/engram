@@ -30,15 +30,7 @@ impl ArgReader<'_> {
         self.0.get(key).and_then(|v| v.as_str()).map(str::to_string)
     }
 
-    /// Strict String reader for new params: absent/null is `None`, a string is
-    /// accepted, and any other JSON type is a usage error instead of a silent
-    /// filter drop.
     fn s_opt_spec(&self, tool: &str, name: &str) -> Result<Option<String>> {
-        if !matches!(param_spec(tool, name)?.kind, ParamKind::Str) {
-            return Err(EgError::Internal(format!(
-                "argument '{name}' of tool '{tool}' is not declared as Str"
-            )));
-        }
         match self.0.get(name) {
             None | Some(serde_json::Value::Null) => Ok(None),
             Some(serde_json::Value::String(s)) => Ok(Some(s.clone())),
@@ -46,14 +38,7 @@ impl ArgReader<'_> {
         }
     }
 
-    /// Strict Bool reader for new params: absent/null is `false`, a bool is
-    /// accepted, and any other JSON type is a usage error.
     fn b_spec(&self, tool: &str, name: &str) -> Result<bool> {
-        if !matches!(param_spec(tool, name)?.kind, ParamKind::Bool) {
-            return Err(EgError::Internal(format!(
-                "argument '{name}' of tool '{tool}' is not declared as Bool"
-            )));
-        }
         match self.0.get(name) {
             None | Some(serde_json::Value::Null) => Ok(false),
             Some(serde_json::Value::Bool(b)) => Ok(*b),
@@ -159,7 +144,7 @@ fn unknown_tool(tool: &str) -> EgError {
     EgError::Usage(format!("unknown tool '{tool}'"))
 }
 
-pub fn from_tool_args(tool: &str, args: &serde_json::Value) -> Result<CommandRequest> {
+pub fn from_tool_args(tool: &str, args: &serde_json::Value) -> Result<crate::cli::Cmd> {
     let a = ArgReader(args);
     if tool.starts_with("mem_") {
         from_mem_tool(tool, &a)
@@ -168,9 +153,10 @@ pub fn from_tool_args(tool: &str, args: &serde_json::Value) -> Result<CommandReq
     }
 }
 
-fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
+fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
+    use crate::cli::Cmd;
     match tool {
-        "build" => Ok(CommandRequest::Build {
+        "build" => Ok(Cmd::Build {
             force: a.b_spec(tool, "force")?,
             max_parse_error_rate: a.f_spec(
                 tool,
@@ -183,18 +169,18 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             let limit = a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?;
             let depth = a.n_spec(tool, "depth", crate::query::DEFAULT_DEPTH)?;
             Ok(if tool == "callers" {
-                CommandRequest::Callers { name, limit, depth }
+                Cmd::Callers { name, limit, depth }
             } else {
-                CommandRequest::Callees { name, limit, depth }
+                Cmd::Callees { name, limit, depth }
             })
         }
-        "context" => Ok(CommandRequest::Context {
+        "context" => Ok(Cmd::Context {
             name: a.req("name")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_CONTEXT_LIMIT)?,
             body: a.b_spec(tool, "body")?,
             max_lines: a.n_spec(tool, "max_lines", crate::query::DEFAULT_BODY_MAX_LINES)?,
         }),
-        "imports" => Ok(CommandRequest::Imports {
+        "imports" => Ok(Cmd::Imports {
             file: a.req("file")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
         }),
@@ -213,56 +199,51 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             if staged && !diff {
                 return Err(EgError::Usage("staged requires diff=true".to_string()));
             }
-            Ok(CommandRequest::Impact {
+            let edges_raw = a
+                .s_opt_spec(tool, "edges")?
+                .unwrap_or_else(|| crate::query::DEFAULT_IMPACT_EDGES.to_string());
+            let _ = crate::query::parse_edge_kinds(&edges_raw)?;
+            Ok(Cmd::Impact {
                 file,
                 diff,
                 staged,
                 sites: a.b_spec(tool, "sites")?,
                 depth: a.n_spec(tool, "depth", crate::query::DEFAULT_DEPTH)?,
-                edges: crate::query::parse_edge_kinds(
-                    &a.s_opt_spec(tool, "edges")?
-                        .unwrap_or_else(|| crate::query::DEFAULT_IMPACT_EDGES.to_string()),
-                )?,
+                edges: edges_raw,
                 co_change: a.b_spec(tool, "co_change")?,
                 limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
             })
         }
-        "symbols" => Ok(CommandRequest::Symbols {
+        "symbols" => Ok(Cmd::Symbols {
             file: a.req("file")?,
             outline: a.b_spec(tool, "outline")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
         }),
-        "reuse" => parse_reuse_tool(tool, a),
-        "search" => Ok(CommandRequest::Search {
+        "reuse" => {
+            if a.0
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .is_some_and(|n| n > 100)
+            {
+                return Err(EgError::Usage("limit must be 0..=100".to_string()));
+            }
+            Ok(Cmd::Reuse {
+                paths: a.str_array("paths")?,
+                limit: a.n_spec(tool, "limit", crate::query::DEFAULT_REUSE_LIMIT)?,
+                min_confidence: a
+                    .s_opt_spec(tool, "min_confidence")?
+                    .unwrap_or_else(|| "low".to_string()),
+                explain: a.b_spec(tool, "explain")?,
+                show_suppressed: a.b_spec(tool, "show_suppressed")?,
+                judge: a.b_spec(tool, "judge")?,
+            })
+        }
+        "search" => Ok(Cmd::Search {
             terms: a.req("terms")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
         }),
         _ => Err(unknown_tool(tool)),
     }
-}
-
-fn parse_reuse_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
-    if let Some(v) = a.0.get("limit").filter(|v| !v.is_null()) {
-        let limit = v.as_u64().ok_or_else(|| {
-            EgError::Usage(format!(
-                "argument 'limit' must be a non-negative integer, got {v}"
-            ))
-        })?;
-        // 0 is the count-only convention (summary totals, no rows).
-        if limit > 100 {
-            return Err(EgError::Usage("limit must be 0..=100".to_string()));
-        }
-    }
-    Ok(CommandRequest::Reuse {
-        paths: a.str_array("paths")?,
-        limit: a.n_spec(tool, "limit", crate::query::DEFAULT_REUSE_LIMIT)?,
-        min_confidence: a
-            .s_opt_spec(tool, "min_confidence")?
-            .unwrap_or_else(|| "low".to_string()),
-        explain: a.b_spec(tool, "explain")?,
-        show_suppressed: a.b_spec(tool, "show_suppressed")?,
-        judge: a.b_spec(tool, "judge")?,
-    })
 }
 
 fn reject_unknown_mem_keys(tool: &str, args: &serde_json::Value) -> Result<()> {
@@ -283,15 +264,16 @@ fn reject_unknown_mem_keys(tool: &str, args: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
+fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
+    use crate::cli::{Cmd, MemAction};
     reject_unknown_mem_keys(tool, a.0)?;
-    match tool {
-        "mem_write" => Ok(CommandRequest::MemWrite {
+    let action = match tool {
+        "mem_write" => MemAction::Write {
             key: a.req("key")?,
             body: a.req("body")?,
             kind: a.req("kind")?,
-            tags: a.s_opt_spec(tool, "tags")?,
-            refs: a.s_opt_spec(tool, "refs")?,
+            tags: a.s_opt_spec(tool, "tags")?.into_iter().collect(),
+            refs: a.s_opt_spec(tool, "refs")?.into_iter().collect(),
             scope: a
                 .s_opt_spec(tool, "scope")?
                 .unwrap_or_else(|| "durable".to_string()),
@@ -300,29 +282,34 @@ fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             global: a.b_spec(tool, "global")?,
             touch: a.b_spec(tool, "touch")?,
             confirm: a.b_spec(tool, "confirm")?,
-        }),
-        "mem_touch" => Ok(CommandRequest::MemTouch {
+        },
+        "mem_touch" => MemAction::Touch {
             key: a.req("key")?,
             global: a.b_spec(tool, "global")?,
-        }),
-        "mem_query" => from_mem_query(tool, a),
-        "mem_get" => Ok(CommandRequest::MemGet {
+        },
+        "mem_query" => from_mem_query(tool, a)?,
+        "mem_get" => MemAction::Get {
             key: a.req("key")?,
             global: a.b_spec(tool, "global")?,
             include_superseded: a.b_spec(tool, "include_superseded")?,
-        }),
-        _ => Err(unknown_tool(tool)),
-    }
+        },
+        _ => return Err(unknown_tool(tool)),
+    };
+    Ok(Cmd::Mem { action })
 }
 
-fn from_mem_query(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
+fn from_mem_query(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::MemAction> {
     let local = a.b_spec(tool, "local")?;
     let global = a.b_spec(tool, "global")?;
-    super::scope::StoreScope::from_flags(local, global)?;
+    StoreScope::from_flags(local, global)?;
     let since = a.s_opt_spec(tool, "since")?;
     let until = a.s_opt_spec(tool, "until")?;
-    let window =
+    let _ =
         crate::memory::time::parse_time_window(since.as_deref(), until.as_deref(), "mem query")?;
+    let kind = a.s_opt_spec(tool, "kind")?;
+    let _ = crate::memory::parse_kind_filter("mem query", kind.as_deref())?;
+    let scope = a.s_opt_spec(tool, "scope")?;
+    let _ = crate::memory::parse_scope_filter("mem query", scope.as_deref())?;
     let terms = a
         .s_opt_spec(tool, "terms")?
         .map(|t| {
@@ -333,17 +320,11 @@ fn from_mem_query(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             }
         })
         .unwrap_or_default();
-    Ok(CommandRequest::MemQuery {
+    Ok(crate::cli::MemAction::Query {
         terms,
         all: a.b_spec(tool, "all")?,
-        kind: crate::memory::parse_kind_filter(
-            "mem query",
-            a.s_opt_spec(tool, "kind")?.as_deref(),
-        )?,
-        scope: crate::memory::parse_scope_filter(
-            "mem query",
-            a.s_opt_spec(tool, "scope")?.as_deref(),
-        )?,
+        kind,
+        scope,
         limit: a.n_spec(tool, "limit", crate::memory::DEFAULT_MEM_LIMIT)?,
         include_superseded: a.b_spec(tool, "include_superseded")?,
         global,
@@ -351,8 +332,8 @@ fn from_mem_query(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             Some(v) => Some(v),
             None => a.s("reference"),
         },
-        since: window.since,
-        until: window.until,
+        since,
+        until,
         local,
         explain: a.b_spec(tool, "explain")?,
         max_bytes: a.n_opt_spec(tool, "max_bytes")?,

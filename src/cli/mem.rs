@@ -2,7 +2,7 @@
 
 use clap::Subcommand;
 
-#[derive(Subcommand)]
+#[derive(Debug, Subcommand)]
 pub enum MemAction {
     /// Persist a note (agent-authored prose; identical content under the same
     /// key is a no-op, different content opens a new revision)
