@@ -29,7 +29,6 @@ struct ScopeAcc {
     paths: Vec<String>,
     symbols: HashSet<String>,
     matched_files: HashSet<String>,
-    has_dir: bool,
 }
 
 enum TargetOutcome {
@@ -75,10 +74,7 @@ fn resolve_one_target(
     match std::fs::symlink_metadata(&abs) {
         Ok(meta) if meta.file_type().is_symlink() => return Err(unsafe_path(&normalized)),
         Ok(meta) if meta.is_file() => resolve_file(ctx, &normalized, acc)?,
-        Ok(meta) if meta.is_dir() => {
-            acc.has_dir = true;
-            resolve_dir(ctx, &normalized, acc)?;
-        }
+        Ok(meta) if meta.is_dir() => resolve_dir(ctx, &normalized, acc)?,
         Ok(_) => {
             return Err(EgError::Usage(format!(
                 "path must be a file or directory: {}",

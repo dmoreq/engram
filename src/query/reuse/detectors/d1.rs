@@ -12,11 +12,7 @@ fn distinctive_weakness(corpus: &Corpus<'_>, shared_ids: &[i64]) -> f64 {
     }
     let distinctive = shared_ids
         .iter()
-        .filter(|id| {
-            corpus
-                .df_all_excl
-                .is_none_or(|df| df.get(id).copied().unwrap_or(0) <= 2)
-        })
+        .filter(|id| corpus.df_all_excl.get(id).copied().unwrap_or(0) <= 2)
         .count();
     (shared_ids.len().saturating_sub(distinctive)) as f64 / shared_ids.len() as f64
 }
