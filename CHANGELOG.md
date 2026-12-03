@@ -14,6 +14,16 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.4.0] - 2026-12-03
+
+### Changed
+- **Direct CLI/MCP Dispatch**: Collapsed the intermediate `CommandRequest` DTO and `from_cli` / `mem_mut` / `scope` adapters so `cli::Cmd` routes directly through `service::execute` for both CLI and MCP.
+- **Strict Memory Schema v4 & Simplified Hygiene**: Enforced `PRAGMA user_version == 4` on `memory.db`, removed legacy v1–v3 auto-migration and redundant retry/HEAD-parser shims, and simplified `mem write` ref hygiene while preserving symlink/escape/.tmp/.engram/abs-path guards.
+- **Dashboard & Codebase Consolidation**: Simplified `eg dashboard` to 3 tabs (`Overview`, `Reuse`, `Memories`) using native ANSI colors, unified `extract/` and `query/` helpers, and brought `src/` under 30,000 LOC (29,897 LOC vs 39,608 LOC baseline).
+
+### Removed
+- **Pre-write `--propose` / `--callees` & Persistent `eg-judge serve`**: Removed `eg reuse --propose` / `--callees` (use `eg search` + `eg reuse`) and replaced the persistent `eg-judge serve` MCP coprocess with one-shot `eg-judge` execution.
+
 ## [1.3.3] - 2026-12-03
 
 ### Changed
