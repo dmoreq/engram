@@ -88,7 +88,6 @@ pub enum CommandRequest {
         global: bool,
         touch: bool,
         confirm: bool,
-        expected_rev: Option<i64>,
     },
     MemQuery {
         terms: Vec<String>,
@@ -108,7 +107,6 @@ pub enum CommandRequest {
     MemTouch {
         key: String,
         global: bool,
-        expected_rev: Option<i64>,
     },
     MemGet {
         key: String,
@@ -118,7 +116,6 @@ pub enum CommandRequest {
     MemDelete {
         key: String,
         global: bool,
-        expected_rev: Option<i64>,
     },
     MemGc {
         global: bool,
@@ -133,9 +130,6 @@ pub enum CommandRequest {
     MemImport {
         path: String,
         force: bool,
-        global: bool,
-    },
-    MemReindex {
         global: bool,
     },
 }

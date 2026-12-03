@@ -160,7 +160,6 @@ impl CommandRequest {
             CommandRequest::MemGc { .. } => "mem_gc",
             CommandRequest::MemExport { .. } => "mem_export",
             CommandRequest::MemImport { .. } => "mem_import",
-            CommandRequest::MemReindex { .. } => "mem_reindex",
         }
     }
 
@@ -262,7 +261,6 @@ impl CommandRequest {
             | CommandRequest::MemGet { .. }
             | CommandRequest::MemDelete { .. }
             | CommandRequest::MemGc { .. }
-            | CommandRequest::MemReindex { .. }
             | CommandRequest::MemExport { .. }
             | CommandRequest::MemImport { .. } => self.mem_journal_args(),
         }

@@ -196,7 +196,7 @@ pub enum Cmd {
         global: bool,
     },
     /// Project memory: agent-authored notes persisted in .engram/memory.db
-    /// (write/query/touch/get/delete/export/import/gc/reindex). Notes are
+    /// (write/query/touch/get/delete/export/import/gc). Notes are
     /// candidates, never proof.
     #[command(alias = "memory")]
     Mem {

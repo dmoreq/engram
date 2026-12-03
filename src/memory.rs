@@ -28,41 +28,30 @@ pub const MAX_MEM_LIMIT: usize = 100;
 /// `mem query --max-bytes` bounds (clamped at service boundary).
 pub const MIN_MEM_MAX_BYTES: usize = 128;
 pub const MAX_MEM_MAX_BYTES: usize = 32768;
-/// Hard byte cap for ambient `memory:` blocks in `eg context` and `eg impact`.
-pub const AMBIENT_MEMORY_CAP_BYTES: usize = 512;
 
-/// Cap an ambient `memory:` line block to at most `cap_bytes` total bytes
-/// (including `\n` separators between lines). Truncates the first line on a
-/// UTF-8 char boundary if it alone exceeds `cap_bytes`; drops later lines that
-/// would exceed the remaining budget.
-pub fn cap_ambient_memory_lines(lines: Vec<String>, cap_bytes: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut used = 0usize;
-    for line in lines {
-        let sep = usize::from(!out.is_empty());
-        if used + sep + line.len() <= cap_bytes {
-            used += sep + line.len();
-            out.push(line);
-        } else if out.is_empty() {
-            if cap_bytes <= 3 {
-                let mut end = cap_bytes.min(line.len());
-                while end > 0 && !line.is_char_boundary(end) {
-                    end -= 1;
-                }
-                out.push(line[..end].to_string());
-            } else {
-                let mut end = (cap_bytes - 3).min(line.len());
-                while end > 0 && !line.is_char_boundary(end) {
-                    end -= 1;
-                }
-                out.push(format!("{}...", &line[..end]));
-            }
-            break;
+fn ends_with_delim(haystack: &str, needle: &str) -> bool {
+    haystack.strip_suffix(needle).is_some_and(|prefix| {
+        if haystack.contains('/') {
+            prefix.ends_with('/')
         } else {
-            break;
+            prefix.ends_with("::") || prefix.ends_with('.')
         }
+    })
+}
+
+/// Check if a note's `refs` matches a target path or symbol.
+pub fn ref_matches_target(refs: &str, target: &str) -> bool {
+    let target = target.trim();
+    if target.is_empty() {
+        return false;
     }
-    out
+    let target_norm = target.trim_start_matches("./");
+    refs.split_whitespace().any(|r| {
+        let r_norm = r.trim_start_matches("./");
+        r_norm == target_norm
+            || ends_with_delim(r_norm, target_norm)
+            || ends_with_delim(target_norm, r_norm)
+    })
 }
 
 pub const MAX_KEY_BYTES: usize = 200;
@@ -188,15 +177,11 @@ pub mod hygiene;
 pub mod secret;
 pub mod time;
 pub use time::{parse_time_bound, validate_window, TimeWindow};
-mod graph;
-mod guard;
 pub(crate) mod judge_proc;
 mod note;
 mod rank;
 mod tokens;
 
-pub(crate) use graph::*;
-pub(crate) use guard::*;
 pub(crate) use note::*;
 pub(crate) use rank::*;
 pub(crate) use tokens::*;
@@ -473,7 +458,7 @@ mod tests {
             (false, "crate::memory::guard", "memory"),
             (false, "a.b.c", "b"),
         ] {
-            assert_eq!(guard::ref_matches_target(r, t), want, "{r} vs {t}");
+            assert_eq!(ref_matches_target(r, t), want, "{r} vs {t}");
         }
     }
 }

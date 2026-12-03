@@ -17,15 +17,7 @@ impl CommandRequest {
         };
         match action {
             MemAction::Write { .. } => Self::mem_write_request(action),
-            MemAction::Touch {
-                key,
-                global,
-                expected_rev,
-            } => Ok(CommandRequest::MemTouch {
-                key,
-                global,
-                expected_rev: Self::parse_expected_rev(expected_rev)?,
-            }),
+            MemAction::Touch { key, global } => Ok(CommandRequest::MemTouch { key, global }),
             MemAction::Query { .. } => Self::mem_query_request(action),
             MemAction::Get {
                 key,
@@ -36,15 +28,7 @@ impl CommandRequest {
                 global,
                 include_superseded,
             }),
-            MemAction::Delete {
-                key,
-                global,
-                expected_rev,
-            } => Ok(CommandRequest::MemDelete {
-                key,
-                global,
-                expected_rev: Self::parse_expected_rev(expected_rev)?,
-            }),
+            MemAction::Delete { key, global } => Ok(CommandRequest::MemDelete { key, global }),
             MemAction::Export { .. } => Self::mem_export_request(action),
             MemAction::Import {
                 path,
@@ -56,7 +40,6 @@ impl CommandRequest {
                 global,
             }),
             MemAction::Gc { global } => Ok(CommandRequest::MemGc { global }),
-            MemAction::Reindex { global } => Ok(CommandRequest::MemReindex { global }),
         }
     }
 
@@ -74,7 +57,6 @@ impl CommandRequest {
             global,
             touch,
             confirm,
-            expected_rev,
         } = action
         else {
             unreachable!("mem_write_request called with a non-write action")
@@ -91,20 +73,7 @@ impl CommandRequest {
             global,
             touch,
             confirm,
-            expected_rev: Self::parse_expected_rev(expected_rev)?,
         })
-    }
-
-    fn parse_expected_rev(raw: Option<u64>) -> Result<Option<i64>> {
-        match raw {
-            None => Ok(None),
-            Some(0) => Err(crate::error::EgError::Usage(
-                "expected_rev must be >= 1".to_string(),
-            )),
-            Some(v) => i64::try_from(v)
-                .map(Some)
-                .map_err(|_| crate::error::EgError::Usage("expected_rev out of range".to_string())),
-        }
     }
 
     /// Collapse `--tags a b` and `--tags a --tags b` into the one
@@ -187,23 +156,10 @@ impl CommandRequest {
         match self {
             CommandRequest::MemWrite { .. } => mem_write_args(self),
             CommandRequest::MemQuery { .. } => mem_query_args(self),
-            CommandRequest::MemTouch {
-                key,
-                global,
-                expected_rev,
+            CommandRequest::MemTouch { key, global }
+            | CommandRequest::MemDelete { key, global } => {
+                vec![("key", key.clone()), ("global", global.to_string())]
             }
-            | CommandRequest::MemDelete {
-                key,
-                global,
-                expected_rev,
-            } => vec![
-                ("key", key.clone()),
-                ("global", global.to_string()),
-                (
-                    "expected_rev",
-                    expected_rev.map_or_else(String::new, |r| r.to_string()),
-                ),
-            ],
             CommandRequest::MemGet {
                 key,
                 global,
@@ -214,7 +170,6 @@ impl CommandRequest {
                 ("include_superseded", include_superseded.to_string()),
             ],
             CommandRequest::MemGc { global } => vec![("global", global.to_string())],
-            CommandRequest::MemReindex { global } => vec![("global", global.to_string())],
             CommandRequest::MemExport {
                 limit,
                 global,

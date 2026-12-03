@@ -157,7 +157,6 @@ mod mem_import;
 mod mem_mut;
 mod mem_ops;
 mod mem_query;
-mod mem_reindex;
 mod mem_write;
 mod request;
 mod run;
@@ -169,7 +168,6 @@ use mem_import::*;
 use mem_mut::*;
 use mem_ops::*;
 use mem_query::*;
-use mem_reindex::*;
 use mem_write::*;
 use run::*;
 
@@ -258,7 +256,6 @@ mod tests {
                 global: false,
                 touch: false,
                 confirm: false,
-                expected_rev: None,
             },
             CommandRequest::MemQuery {
                 terms: vec!["x".into()],
@@ -278,7 +275,6 @@ mod tests {
             CommandRequest::MemTouch {
                 key: "k".into(),
                 global: false,
-                expected_rev: None,
             },
             CommandRequest::MemGet {
                 key: "k".into(),
@@ -288,7 +284,6 @@ mod tests {
             CommandRequest::MemDelete {
                 key: "k".into(),
                 global: false,
-                expected_rev: None,
             },
             CommandRequest::MemGc { global: false },
             CommandRequest::MemExport {
@@ -303,7 +298,6 @@ mod tests {
                 force: false,
                 global: false,
             },
-            CommandRequest::MemReindex { global: false },
         ]
     }
 
@@ -321,7 +315,6 @@ mod tests {
                         | CommandRequest::MemGc { .. }
                         | CommandRequest::MemExport { .. }
                         | CommandRequest::MemImport { .. }
-                        | CommandRequest::MemReindex { .. }
                 )
             })
             .map(CommandRequest::tool_name)

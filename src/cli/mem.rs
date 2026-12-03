@@ -46,9 +46,6 @@ pub enum MemAction {
         /// Confirm an allowlist write (`reuse-allow/...`) or override durable ref hygiene checks
         #[arg(long)]
         confirm: bool,
-        /// Optimistic concurrency check: succeed only if the active revision matches
-        #[arg(long)]
-        expected_rev: Option<u64>,
     },
     /// Rank current notes for the terms (bm25 + ref-token overlap + recency)
     Query {
@@ -98,9 +95,6 @@ pub enum MemAction {
         /// Touch in the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Optimistic concurrency check: succeed only if the active revision matches
-        #[arg(long)]
-        expected_rev: Option<u64>,
     },
     /// Show the current note for one exact key plus its revision count
     Get {
@@ -120,9 +114,6 @@ pub enum MemAction {
         /// Delete from the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Optimistic concurrency check: succeed only if the active revision matches
-        #[arg(long)]
-        expected_rev: Option<u64>,
     },
     /// Write current notes to stdout as JSONL; the caveat goes to stderr so
     /// pipelines parse stdout
@@ -159,12 +150,6 @@ pub enum MemAction {
     /// older than the 30-day retention clock, then report counts
     Gc {
         /// Run GC on the cross-project global memory store (~/.engram/memory.db)
-        #[arg(long)]
-        global: bool,
-    },
-    /// Rebuild the derived Unicode memory index (derived data only; notes are untouched)
-    Reindex {
-        /// Rebuild the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
     },

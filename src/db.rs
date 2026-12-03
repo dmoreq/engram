@@ -358,8 +358,6 @@ mod memory_query;
 mod memory_store;
 #[cfg(test)]
 mod memory_tests;
-#[cfg(test)]
-mod memory_v2_tests;
 mod memory_write;
 mod meta;
 pub(crate) use meta::{clean_git_command, git_cmd};
@@ -378,7 +376,6 @@ pub use open::{
 };
 
 pub(crate) use inserts::*;
-pub(crate) use memory_fts::*;
 pub(crate) use memory_query::*;
 pub(crate) use memory_store::map_memory_err;
 pub(crate) use memory_store::*;

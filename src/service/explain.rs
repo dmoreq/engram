@@ -12,7 +12,7 @@ pub(super) fn build(
     candidates: &[Candidate],
     query_terms: &str,
     now: i64,
-    index_present: bool,
+    _index_present: bool,
 ) -> HashMap<(bool, i64), String> {
     let query: BTreeSet<String> = crate::memory::mem_tokens(query_terms).into_iter().collect();
     let mut map = HashMap::new();
@@ -29,10 +29,6 @@ pub(super) fn build(
             }
         } else if let Some(tag) = matching_tag(candidate, &query) {
             labels.push(format!("tag {}", truncate(&tag, 40)));
-        }
-        if index_present && candidate.graph_raw > 0.0 {
-            let depth = (-candidate.graph_raw.log2()).round().clamp(0.0, 3.0) as i32;
-            labels.push(format!("graph depth {depth}"));
         }
         let age_days = (now - candidate.row.anchor()).max(0) / 86_400;
         labels.push(format!("age {age_days}d"));
@@ -108,14 +104,8 @@ mod tests {
         );
         assert_eq!(
             map[&(false, 7)],
-            "lexical match; ref src/memory/rank.rs; graph depth 1; age 0d"
+            "lexical match; ref src/memory/rank.rs; age 0d"
         );
-    }
-
-    #[test]
-    fn graph_label_requires_an_index() {
-        let map = build(&[candidate(true, 0.5, "", "")], "resolver", 1_000, false);
-        assert!(!map[&(false, 7)].contains("graph"));
     }
 
     #[test]

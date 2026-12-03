@@ -285,7 +285,6 @@ pub fn memory_get_with_options(
 
 /// Hard-delete every revision of one key plus their FTS rows, one
 /// transaction. Returns None for an unknown key (nothing deleted).
-#[cfg(test)]
 pub fn memory_delete(conn: &mut Connection, key: &str) -> Result<Option<i64>> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)

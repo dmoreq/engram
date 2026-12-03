@@ -90,10 +90,6 @@ fn impact_diff_classifies_symbols_separates_tests_and_surfaces_memory_and_reuse(
     assert!(!stdout.contains("test_unrelated"), "{stdout}");
     assert!(stdout.contains("impacted callers:"), "{stdout}");
     assert!(
-        stdout.contains("memory: [decision] core-contract:"),
-        "{stdout}"
-    );
-    assert!(
         stdout.contains("service.py:3 service.run_a (hop 1)"),
         "{stdout}"
     );
