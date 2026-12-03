@@ -112,7 +112,7 @@ pub use callgraph::{callees, callers, context, imports, ContextOpts, GraphQueryO
 /// request is built, not at query time.
 pub(crate) use impact::parse_edge_kinds;
 pub use impact::{impact, impact_cochange, impact_diff, ImpactOpts};
-pub use reuse::{run_reuse, run_reuse_proposal};
+pub use reuse::run_reuse;
 
 /// One resolved name candidate: (path, line, qualname). Defined in `error`
 /// beside the `Ambiguous` payload it fills; re-exported here so the query

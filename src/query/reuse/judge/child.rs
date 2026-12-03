@@ -6,17 +6,16 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::proc as judge_proc;
 use super::{Setup, VerdictDecision};
-use crate::memory::judge_proc;
 
-/// Judge latency guard: one cold Metal start plus a warm batch of pairs, the
-/// same deadline the coprocess applies per verdict.
+/// Judge latency guard: one cold Metal start plus a warm batch of pairs.
 pub(super) const TIMEOUT: Duration = Duration::from_millis(20_000);
 const MAX_INPUT: usize = 256 * 1024;
 pub(super) const MAX_OUTPUT: usize = 256 * 1024;
 
 /// One NDJSON line per pair, in candidate order.
-pub(super) fn build_payload(_setup: &Setup, pairs: &[(String, String)]) -> Option<Vec<u8>> {
+pub(super) fn build_payload(pairs: &[(String, String)]) -> Option<Vec<u8>> {
     let mut payload = Vec::new();
     for (left, right) in pairs {
         let line = serde_json::json!({"text_a": left, "text_b": right});

@@ -56,8 +56,6 @@ pub enum CommandRequest {
         paths: Vec<String>,
         limit: usize,
         min_confidence: String,
-        propose: Option<String>,
-        callees: Vec<String>,
         explain: bool,
         show_suppressed: bool,
         judge: bool,

@@ -3,7 +3,6 @@
 //! Deterministic structural duplicate detectors.
 
 mod allowlist;
-mod candidate;
 mod corpus;
 mod detectors;
 mod finalize;
@@ -12,9 +11,8 @@ mod guards;
 mod index;
 mod judge;
 mod opts;
-mod proposal;
-mod status;
 mod target;
+use target as status;
 mod tokens;
 mod types;
 
@@ -29,15 +27,13 @@ use crate::query::QueryCtx;
 
 use corpus::{load_callees, load_symbols, precompute_d1_callee_ids, select_targets};
 use detectors::{Corpus, DETECTORS};
-use index::{CorpusIndex, INVERTED_INDEX_MIN_SYMBOLS};
+use index::CorpusIndex;
 use opts::ReuseOpts;
 
 pub(crate) use detectors::is_raw_client;
 pub use detectors::DetectorId;
 use tokens::{build_name_stoplist, build_stoplist};
-pub use types::{
-    Freshness, FreshnessMode, ReasonCode, ReuseConfidence, ReuseCounts, ReuseMode, UnknownReason,
-};
+pub use types::{Freshness, FreshnessMode, ReasonCode, ReuseConfidence, ReuseCounts, ReuseMode};
 
 /// Analysis output before confidence filtering and display truncation.
 pub(super) struct ReuseReport {
@@ -158,7 +154,6 @@ pub fn detect_hints(ctx: &QueryCtx<'_>, new_names: &HashSet<String>) -> Result<V
     }
     let opts = ReuseOpts::for_hints();
     let scope = status::ResolvedScope {
-        kind: status::ScopeKind::Symbols,
         paths: Vec::new(),
         symbols: new_names.clone(),
         files: Vec::new(),
@@ -182,16 +177,6 @@ pub struct ReuseRunArgs {
     pub judge: bool,
 }
 
-pub struct ProposalRunArgs {
-    pub signature: String,
-    pub callees: Vec<String>,
-    pub limit: usize,
-    pub min_confidence: ReuseConfidence,
-    pub explain: bool,
-    pub show_suppressed: bool,
-    pub judge: bool,
-}
-
 pub(crate) use finalize::reuse_hints_for_paths;
 
 /// Run `eg reuse` across the whole repository or specified paths.
@@ -202,36 +187,19 @@ pub fn run_reuse(ctx: &QueryCtx<'_>, args: ReuseRunArgs) -> Result<crate::query:
     finalize::finalize(report, &opts)
 }
 
-/// Phase 2 proposal entry point. Paths are rejected by the caller; the repo
-/// scope supplies the freshness checker for canonical files.
-pub fn run_reuse_proposal(
-    ctx: &QueryCtx<'_>,
-    args: ProposalRunArgs,
-) -> Result<crate::query::LineQuery> {
-    let opts = ReuseOpts::from_proposal_args(args)?;
-    let scope = target::resolve_scope(ctx, &[])?;
-    let report = analyze_corpus_with(ctx, &opts, &scope)?;
-    finalize::finalize(report, &opts)
-}
-
-/// Analysis entry point: load the corpus, run guards/detectors or the
-/// proposal matcher, and attach per-pair freshness. Display truncation
-/// belongs to `finalize`.
+/// Analysis entry point: load the corpus, run guards/detectors, and attach
+/// per-pair freshness. Display truncation belongs to `finalize`.
 pub(super) fn analyze_corpus_with(
     ctx: &QueryCtx<'_>,
     opts: &ReuseOpts,
     scope: &status::ResolvedScope,
 ) -> Result<ReuseReport> {
-    let (mut pool, _total, guarded_out) = if opts.mode == ReuseMode::Propose {
-        (proposal::analyze(ctx.conn, opts)?, 0, 0)
-    } else {
-        analyze_corpus(
-            ctx.conn,
-            scope.path_filter(),
-            scope.target_names(),
-            crate::query::MAX_LIMIT,
-        )?
-    };
+    let (mut pool, _total, guarded_out) = analyze_corpus(
+        ctx.conn,
+        scope.path_filter(),
+        scope.target_names(),
+        crate::query::MAX_LIMIT,
+    )?;
     let allowed = if pool.is_empty() {
         HashSet::new()
     } else {
@@ -270,14 +238,7 @@ pub(super) fn analyze_corpus_with(
     // Without --judge the call is a no-op, so the reorder costs nothing on
     // the default path. `for_hints()` forces min_confidence Low, so hints are
     // unaffected.
-    let judge_note = judge::apply(
-        ctx,
-        &mut pool,
-        opts.judge,
-        opts.mode,
-        opts.proposal_signature.as_deref(),
-        &allowed,
-    );
+    let judge_note = judge::apply(ctx, &mut pool, opts.judge, &allowed);
     let below_threshold = pool
         .iter()
         .filter(|c| c.confidence.rank() < opts.min_confidence.rank())
@@ -307,7 +268,7 @@ pub(crate) fn analyze_corpus(
     target_names: Option<&HashSet<String>>,
     limit: usize,
 ) -> Result<(Vec<ReuseCandidate>, usize, usize)> {
-    let mut symbols = load_symbols(conn, false)?;
+    let mut symbols = load_symbols(conn)?;
     if symbols.len() < 2 {
         return Ok((Vec::new(), 0, 0));
     }
@@ -346,8 +307,7 @@ pub(crate) fn analyze_corpus(
             .then_with(|| a.file_path.cmp(&b.file_path))
             .then_with(|| a.line_start.cmp(&b.line_start))
     });
-    let index = (symbols.len() > INVERTED_INDEX_MIN_SYMBOLS && targets.len() >= 16)
-        .then(|| CorpusIndex::build(&symbols));
+    let index = Some(CorpusIndex::build(&symbols));
     let corpus = Corpus {
         symbols: &symbols,
         index: index.as_ref(),

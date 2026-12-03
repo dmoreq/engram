@@ -100,14 +100,14 @@ pub(crate) fn find_best_d1(target: &SymbolData, corpus: &Corpus<'_>) -> Option<R
                 || candidate.callee_ids.contains(&target.id)
             {
                 corpus.guard();
-                return ControlFlow::Continue(None);
+                return None;
             }
             if c_ids.len() < 3 {
-                return ControlFlow::Continue(None);
+                return None;
             }
             let shared_ids: Vec<i64> = target_ids.intersection(c_ids).copied().collect();
             if shared_ids.len() < 2 {
-                return ControlFlow::Continue(None);
+                return None;
             }
             // GUARD-BAL: reject < 0.30, low in [0.30, 0.50), provisional >= 0.50.
             let min_len = target_ids.len().min(c_ids.len());
@@ -115,16 +115,16 @@ pub(crate) fn find_best_d1(target: &SymbolData, corpus: &Corpus<'_>) -> Option<R
             let bal = min_len as f64 / max_len as f64;
             if bal < 0.30 {
                 corpus.guard();
-                return ControlFlow::Continue(None);
+                return None;
             }
             let ratio = (shared_ids.len() as f64 / c_ids.len() as f64)
                 .max(shared_ids.len() as f64 / target_ids.len() as f64);
             if ratio < 0.80 {
-                return ControlFlow::Continue(None);
+                return None;
             }
-            ControlFlow::Continue(Some(score_d1_match(
+            Some(score_d1_match(
                 target, candidate, corpus, shared_ids, ratio, bal,
-            )))
+            ))
         },
         |ids| shared_names(corpus, &ids),
     )

@@ -28,17 +28,13 @@ pub(super) struct SymbolData {
     /// family whose names survived the stoplist.
     pub(super) d1_callee_ids: HashSet<i64>,
     pub(super) inbound_callers: i64,
-    pub(super) tokens: HashSet<String>,
     pub(super) type_tokens: HashSet<String>,
     /// Tokens from the symbol's own name, separate from its signature. Two
     /// functions that only share a parameter shape must not read as twins.
     pub(super) name_tokens: HashSet<String>,
 }
 
-pub(super) fn load_symbols(
-    conn: &Connection,
-    include_all_tokens: bool,
-) -> Result<HashMap<i64, SymbolData>> {
+pub(super) fn load_symbols(conn: &Connection) -> Result<HashMap<i64, SymbolData>> {
     // Caller counts are folded from the call edges `load_resolved_callees`
     // already reads: the previous per-row `CALLER_COUNT_SQL` subquery repeated
     // 5,000 correlated counts on large corpora.
@@ -55,8 +51,7 @@ pub(super) fn load_symbols(
         let file_path: String = r.get(4)?;
         let lang_family = language_family(&file_path);
         let signature: String = r.get(7)?;
-        let (tokens, type_tokens, name_tokens) =
-            tokenize_name_sig(&name, &signature, include_all_tokens);
+        let (type_tokens, name_tokens) = tokenize_name_sig(&name, &signature);
         Ok(SymbolData {
             id: r.get(0)?,
             name,
@@ -72,7 +67,6 @@ pub(super) fn load_symbols(
             callee_ids: HashSet::new(),
             d1_callee_ids: HashSet::new(),
             inbound_callers: 0,
-            tokens,
             type_tokens,
             name_tokens,
         })
