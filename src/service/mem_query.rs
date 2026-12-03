@@ -24,24 +24,45 @@ impl StoreScope {
 }
 
 /// Ranked search or the explicit `--all` listing.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_mem_query(
-    terms: &[String],
-    all: bool,
-    kind: Option<&str>,
-    scope: Option<&str>,
-    limit: usize,
-    include_superseded: bool,
-    global: bool,
-    reference: Option<&str>,
-    since: Option<&str>,
-    until: Option<&str>,
-    local: bool,
-    explain: bool,
-    max_bytes: Option<usize>,
+    action: &MemAction,
     root_arg: Option<&Path>,
     surface: Surface,
 ) -> Result<ArmOut> {
+    let MemAction::Query {
+        terms,
+        all,
+        reference,
+        kind,
+        scope,
+        limit,
+        include_superseded,
+        global,
+        since,
+        until,
+        local,
+        explain,
+        max_bytes,
+    } = action
+    else {
+        unreachable!("run_mem_query called with non-Query action");
+    };
+    let (all, limit, include_superseded, global, local, explain, max_bytes) = (
+        *all,
+        *limit,
+        *include_superseded,
+        *global,
+        *local,
+        *explain,
+        *max_bytes,
+    );
+    let (kind, scope, reference, since, until) = (
+        kind.as_deref(),
+        scope.as_deref(),
+        reference.as_deref(),
+        since.as_deref(),
+        until.as_deref(),
+    );
     let store_scope = StoreScope::from_flags(local, global)?;
     let window = crate::memory::time::parse_time_window(since, until, "mem query")?;
     let parsed_kind = crate::memory::parse_kind_filter("mem query", kind)?;

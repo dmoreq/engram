@@ -435,29 +435,8 @@ fn direct_class_attr_type(t: &Tables, class_qn: &str, attr: &str) -> Option<Stri
 
 /// MRO-aware field / `@property` type lookup for `self.field` and `obj.field`.
 pub(super) fn resolve_self_attr_type(t: &Tables, class_qn: &str, attr: &str) -> Option<String> {
-    if let Some(found) = direct_class_attr_type(t, class_qn, attr) {
-        return Some(found);
-    }
-    let mut level = t.class_bases.get(class_qn)?.clone();
-    let mut seen: HashSet<String> = HashSet::from([class_qn.to_string()]);
-    for _ in 0..5 {
-        let mut next: Vec<String> = Vec::new();
-        let mut found: Vec<String> = Vec::new();
-        for qn in &level {
-            if !seen.insert(qn.clone()) {
-                continue;
-            }
-            if let Some(target) = direct_class_attr_type(t, qn, attr) {
-                found.push(target);
-            } else if let Some(bases) = t.class_bases.get(qn) {
-                next.extend(bases.iter().cloned());
-            }
-        }
-        match found.len() {
-            1 => return found.into_iter().next(),
-            0 if !next.is_empty() => level = next,
-            _ => return None,
-        }
-    }
-    None
+    let found = mro_bfs(t, class_qn, |qn| {
+        direct_class_attr_type(t, qn, attr).into_iter().collect()
+    });
+    (found.len() == 1).then(|| found.into_iter().next().unwrap())
 }

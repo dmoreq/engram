@@ -37,22 +37,29 @@ fn validate_write_preconditions(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_mem_write(
-    key: &str,
-    body: &str,
-    kind: &str,
-    tags: &[String],
-    refs: &[String],
-    scope: &str,
-    ttl: Option<u64>,
-    supersedes: Option<&str>,
-    global: bool,
-    touch: bool,
-    confirm: bool,
+    action: &MemAction,
     root_arg: Option<&Path>,
     surface: Surface,
 ) -> Result<ArmOut> {
+    let MemAction::Write {
+        key,
+        body,
+        kind,
+        tags,
+        refs,
+        scope,
+        ttl,
+        supersedes,
+        global,
+        touch,
+        confirm,
+    } = action
+    else {
+        unreachable!("run_mem_write called with non-Write action");
+    };
+    let (ttl, global, touch, confirm) = (*ttl, *global, *touch, *confirm);
+    let supersedes = supersedes.as_deref();
     let parsed_scope =
         validate_write_preconditions(key, scope, supersedes, global, confirm, surface)?;
     let (root, index_conn) = if !global {
