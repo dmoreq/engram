@@ -166,7 +166,6 @@ Real-time anti-reinvention engine. Detects cross-file and intra-file duplicate f
 
 ```bash
 eg reuse [PATHS]... [--limit <N>] [--min-confidence <low|provisional|medium|high>] [--explain]
-eg reuse --propose "<signature>" [--callees <a,b>] [--explain]
 ```
 
 | Option / Argument | Default | Description |
@@ -174,19 +173,15 @@ eg reuse --propose "<signature>" [--callees <a,b>] [--explain]
 | `[PATHS]...` | Empty (repo) | File, directory, `file:line`, or unique symbol name to inspect. Multiple paths form a union. |
 | `--limit <N>` | `10` | Maximum candidate pairs displayed (0 to 100; 0 = count-only). |
 | `--min-confidence <tier>` | `low` | Minimum confidence shown: `low`, `provisional`, `medium`, or `high`. |
-| `--propose <signature>` | — | Pre-finalize proposal matched against indexed symbols; paths are rejected. |
-| `--callees <a,b>` | — | Proposed callee names used with `--propose`. |
 | `--show-suppressed` | `false` | Include allowlisted candidates and report the suppressed count. |
 | `--judge` | `false` | Ask a local `eg-judge` binary to arbitrate gray-zone candidates. |
 | `--explain` | `false` | Append `detector=...; reasons=[...]` to each candidate line. |
 
 Path targets are validated before the scan: absolute paths, `..`, backslashes, and symlinks exit `2`; missing or unindexed targets exit `1`. A `file:line` target selects the innermost production function or method containing that line. Directory targets match at a path-component boundary. When a target or canonical file changed since the build, the candidate is downgraded and the output carries a reuse-specific freshness header.
 
-Proposal mode never creates a file. It matches the proposed name tokens and callees against resolved index data and returns only existing canonical symbols.
-
 Allowlist notes use the key `reuse-allow/<target>-><canonical>` in the local memory store; `--global` is rejected and imported notes cannot create allowlist keys. High-confidence pairs are never suppressed. A note with `--refs` is ignored after any referenced file changes or disappears from the index. `--show-suppressed` keeps the candidate visible and adds `N suppressed` to the summary.
 
-Judge mode is best-effort. It arbitrates gray-band candidates AFTER judging but BEFORE the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, so `--min-confidence medium` no longer starves the judge. The CLI runs one `eg-judge` subprocess per call (one checkpoint load, up to 40 pairs, 256 KiB stdin/stdout cap, 20 s deadline); `eg mcp` holds one persistent `eg-judge serve` child for the session (per-verdict line protocol, ~60 ms warm) and falls back to the one-shot batch when the child cannot serve. A missing binary, model, timeout, malformed output, or unknown verdict leaves the static result unchanged and prints one `eg: judge unavailable:` stderr note; a batch with no judgeable candidates prints `eg: judge: 0 judgeable candidates`. Set `EG_JUDGE_BIN` and `EG_JUDGE_MODEL` to pin the executable and checkpoint directory; the child runs with a cleared environment and passes source through stdin as `{"code_a","code_b"}`, never through argv. A `recipe.json` next to the checkpoint is passed through as `--recipe` automatically. Successful runs add a `judge` object (`reviewed`/`rejected`/`failed`/`rejected_loc`) to the reuse journal line, which `eg usage --quality` aggregates and `/api/reuse` exposes as `summary.judge`.
+Judge mode is best-effort. It arbitrates gray-band candidates AFTER judging but BEFORE the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, so `--min-confidence medium` no longer starves the judge. Both CLI and MCP run one `eg-judge` subprocess per call (one checkpoint load, up to 40 pairs, 256 KiB stdin/stdout cap, 20 s deadline). A missing binary, model, timeout, malformed output, or unknown verdict leaves the static result unchanged and prints one `eg: judge unavailable:` stderr note; a batch with no judgeable candidates prints `eg: judge: 0 judgeable candidates`. Set `EG_JUDGE_BIN` and `EG_JUDGE_MODEL` to pin the executable and checkpoint directory; the child runs with a cleared environment and passes source through stdin as `{"code_a","code_b"}`, never through argv. A `recipe.json` next to the checkpoint is passed through as `--recipe` automatically. Successful runs add a `judge` object (`reviewed`/`rejected`/`failed`/`rejected_loc`) to the reuse journal line, which `eg usage --quality` aggregates and the dashboard's Reuse tab exposes.
 
 #### Detectors
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Identifies functions sharing $\ge 80\%$ of their called functions (symmetric containment with size guard).

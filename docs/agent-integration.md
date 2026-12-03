@@ -110,7 +110,7 @@ By default, `eg mcp` exposes 13 high-ROI tools focused on navigation, anti-reinv
 | `imports` | `file`, `limit?` | Outbound resolved imports |
 | `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
 | `search` | `terms`, `limit?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
-| `reuse` | `paths?`, `limit?`, `min_confidence?`, `propose?`, `callees?`, `explain?`, `show_suppressed?`, `judge?` | Anti-reinvention scan, pre-write proposal, allowlist visibility, and optional judge |
+| `reuse` | `paths?`, `limit?`, `min_confidence?`, `explain?`, `show_suppressed?`, `judge?` | Anti-reinvention scan, allowlist visibility, and optional judge |
 | `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `scope?`, `ttl?`, `supersedes?`, `touch?`, `global?`, `confirm?` | Persist architectural decisions and gotchas; durable `--refs` enforce write-time path hygiene unless `confirm=true`; `touch=true` re-asserts the invocation's TTL (`expires_at`) instead of the verify anchor; `confirm=true` is required for `reuse-allow/` over MCP |
 | `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `max_bytes?` | Zero-token layered memory search; Unicode-aware with optional `--max-bytes` budget |
 | `mem_touch` | `key`, `global?` | Refresh `anchored_at` (last verified) without revision churn |
