@@ -335,8 +335,6 @@ mod tests {
             },
             lex_raw: Some(lex),
             ref_raw: r#ref,
-            graph_raw: 0.0,
-            sem_raw: None,
             age_days: age,
             score: 0.0,
             is_global: false,

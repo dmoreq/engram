@@ -62,7 +62,7 @@ pub(super) fn run_mem_write(
     };
     let tags_joined = (!tags.is_empty()).then(|| tags.join(" "));
     let refs_joined = (!refs.is_empty()).then(|| refs.join(" "));
-    let hygiene_out = crate::memory::hygiene::validate_and_normalize_refs(
+    let clean_refs = crate::memory::hygiene::validate_and_normalize_refs(
         refs_joined.as_deref(),
         root.as_deref(),
         index_conn.as_deref(),
@@ -74,7 +74,7 @@ pub(super) fn run_mem_write(
         key,
         kind,
         tags: tags_joined.as_deref(),
-        refs: hygiene_out.refs.as_deref(),
+        refs: clean_refs.as_deref(),
         scope,
         body,
         ttl,
@@ -83,15 +83,8 @@ pub(super) fn run_mem_write(
     let outcome = write_note(&mut conn, &note, surface, supersedes, touch)?;
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
     let line = outcome_line(&outcome, &note.key);
-    let mut stdout = format!("{}\n{line}\n", crate::memory::MEMORY_CAVEAT);
-    if hygiene_out.changed {
-        stdout.push_str(&format!("normalized refs: {}\n", note.refs));
-    }
+    let stdout = format!("{}\n{line}\n", crate::memory::MEMORY_CAVEAT);
     let mut stderr = String::new();
-    for w in hygiene_out.warnings {
-        stderr.push_str(&w);
-        stderr.push('\n');
-    }
     if !global && !note.refs.is_empty() {
         for r in note.refs.split_whitespace() {
             let resolved =

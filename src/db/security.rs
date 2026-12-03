@@ -5,32 +5,17 @@
 
 use super::*;
 
-/// Restrict a confinement directory to its owner (`0700`) on Unix: the global
-/// store holds private notes and telemetry, so a permissive umask must not
-/// expose it to other local accounts.
+/// Restrict a confinement directory or file (`0700` dir, `0600` file) on Unix
+/// so a permissive umask does not expose private notes or telemetry.
 #[cfg(unix)]
-pub(crate) fn harden_dir_mode(path: &Path) -> Result<()> {
+pub(crate) fn harden_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     Ok(())
 }
 
 #[cfg(not(unix))]
-pub(crate) fn harden_dir_mode(_: &Path) -> Result<()> {
-    Ok(())
-}
-
-/// Restrict one confinement file (`0600`) on Unix: `usage.log` and `memory.db`
-/// carry repository paths and agent-authored notes.
-#[cfg(unix)]
-pub(crate) fn harden_file_mode(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn harden_file_mode(_: &Path) -> Result<()> {
+pub(crate) fn harden_mode(_: &Path, _: u32) -> Result<()> {
     Ok(())
 }
 
@@ -73,7 +58,7 @@ pub(crate) fn reject_unsafe_journal(root: &Path) -> Result<()> {
 /// several developers can share one working tree.
 pub(crate) fn ensure_global_dir(path: &Path) -> Result<()> {
     ensure_dir_validated(path, "global .engram directory", true)?;
-    harden_dir_mode(path)
+    harden_mode(path, 0o700)
 }
 
 /// Provenance gate for repo-local state. A repository that commits `.engram/`

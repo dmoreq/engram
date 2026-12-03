@@ -48,15 +48,13 @@ FTS5 tables, and one internal state table:
   identical replay is idempotent instead of a new revision.
 - `superseded_by`, `superseded_at` — cross-key and same-key replacement chain (a non-null value marks a superseded revision until GC retention expires).
 - `memories_fts_v2` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens, so Vietnamese tones fold and `đ` maps to `d`.
-- `memory_meta` — `fts_epoch` (tokenizer contract) and `fts_v2_complete` (reconcile marker).
 
 `refs` stay out of the FTS text; the reference signal covers them separately.
-A write open reconciles missing FTS rows in 5,000-row chunks and upgrades v1/v2/v3 stores cleanly to `MEMORY_SCHEMA_VERSION = 4` by dropping legacy `memories_fts` and `memories_pending`.
 
-`PRAGMA user_version` carries `MEMORY_SCHEMA_VERSION` and a compiled
-required-structure manifest is checked at open. An older store that still has
-every required column and the FTS table opens read-write (additive evolution).
-A newer store, or one missing required structure, exits `5`.
+`PRAGMA user_version` is strictly gated against `MEMORY_SCHEMA_VERSION = 4`:
+only `user_version == 4` opens (after `user_version == 0` initializes
+`schema/memory.sql` on write open). Any other version exits `5` with restore
+or reset guidance (`eg mem export` / remove `.engram/memory.db`).
 
 Secondary indexes live in the same file (not in `schema/indexes.sql`): memory
 writes are single-row transactions with no bulk-insert phase to post-index.

@@ -6,8 +6,6 @@ use std::io::Read;
 
 use super::*;
 
-type ParsedNote = (crate::memory::NoteFrontmatter, String);
-
 /// Import one file (or stdin) into the memory store. `force` is required to
 /// overwrite a key whose local content differs; identical content is a no-op.
 pub(super) fn run_mem_import(
@@ -17,7 +15,8 @@ pub(super) fn run_mem_import(
     root_arg: Option<&Path>,
 ) -> Result<ArmOut> {
     let text = read_input(path)?;
-    let parsed = parse_jsonl(&text)?;
+    let now = crate::db::unix_now();
+    let parsed = parse_jsonl(&text, now)?;
     if parsed.len() > crate::memory::MAX_IMPORT_NOTES {
         return Err(EgError::Usage(format!(
             "mem import: {} notes exceeds the {}-note cap",
@@ -27,16 +26,14 @@ pub(super) fn run_mem_import(
     }
     reject_duplicate_keys(&parsed)?;
 
-    let now = crate::db::unix_now();
-    let mut normalized = Vec::with_capacity(parsed.len());
     let mut expired = 0usize;
-    for (fm, body) in &parsed {
-        let note = crate::memory::normalize_import_note(fm, body, now)?;
+    let mut normalized = Vec::with_capacity(parsed.len());
+    for note in parsed {
         if note.expired {
             expired += 1;
-            continue;
+        } else {
+            normalized.push(note);
         }
-        normalized.push(note);
     }
     if normalized.is_empty() && expired == 0 {
         return Err(EgError::NoResults(
@@ -152,9 +149,8 @@ fn read_input(path: &str) -> Result<String> {
     std::fs::read_to_string(resolved).map_err(|e| EgError::Internal(format!("io error: {e}")))
 }
 
-/// JSONL parser: one exported note object per line. The shipped export omits
-/// `format`, so it is injected before the shared front-matter parser runs.
-fn parse_jsonl(text: &str) -> Result<Vec<ParsedNote>> {
+/// JSONL parser: one exported note object per line.
+fn parse_jsonl(text: &str, now: i64) -> Result<Vec<crate::memory::NormalizedImport>> {
     let mut out = Vec::new();
     for (index, raw) in text.lines().enumerate() {
         let raw = raw.trim();
@@ -164,24 +160,7 @@ fn parse_jsonl(text: &str) -> Result<Vec<ParsedNote>> {
         let value: serde_json::Value = serde_json::from_str(raw).map_err(|e| {
             EgError::Usage(format!("mem import: line {}: invalid JSON: {e}", index + 1))
         })?;
-        let body = value
-            .get("body")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| {
-                EgError::Usage(format!("mem import: line {}: missing 'body'", index + 1))
-            })?
-            .to_string();
-        let mut obj = value;
-        if obj.get("format").is_none() {
-            if let Some(map) = obj.as_object_mut() {
-                map.insert(
-                    "format".to_string(),
-                    serde_json::Value::String(crate::memory::IMPORT_FORMAT.to_string()),
-                );
-            }
-        }
-        let frontmatter = crate::memory::NoteFrontmatter::from_json(&obj)?;
-        out.push((frontmatter, body));
+        out.push(crate::memory::parse_import_json(&value, index + 1, now)?);
     }
     if out.is_empty() {
         return Err(EgError::Usage("mem import: no notes found".to_string()));
@@ -191,10 +170,10 @@ fn parse_jsonl(text: &str) -> Result<Vec<ParsedNote>> {
 
 /// A key may appear at most once per import; a second appearance is ambiguous
 /// (two revisions in one batch) and is rejected before any write.
-fn reject_duplicate_keys(parsed: &[ParsedNote]) -> Result<()> {
+fn reject_duplicate_keys(parsed: &[crate::memory::NormalizedImport]) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
-    for (frontmatter, _) in parsed {
-        let key = frontmatter.key.trim();
+    for note in parsed {
+        let key = note.key.trim();
         if !seen.insert(key.to_string()) {
             return Err(EgError::Usage(format!(
                 "mem import: duplicate key '{key}' in one import"

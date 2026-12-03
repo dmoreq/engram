@@ -319,11 +319,6 @@ pub(crate) mod test_support {
         fs::rename(from, to)
     }
 
-    /// Unlink one fixture file (test-only write primitive).
-    pub(crate) fn unlink_fixture(path: impl AsRef<Path>) -> std::io::Result<()> {
-        fs::remove_file(path)
-    }
-
     /// A git command for fixtures with every `GIT_*` variable stripped.
     pub(crate) fn stripped_git() -> std::process::Command {
         crate::db::meta::clean_git_command(None, &[])
@@ -351,7 +346,6 @@ pub(crate) mod test_support {
 pub(crate) use test_support::temp_root;
 
 mod inserts;
-mod memory_fts;
 #[cfg(test)]
 mod memory_gc_tests;
 mod memory_query;

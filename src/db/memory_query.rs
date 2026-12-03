@@ -80,12 +80,8 @@ pub(crate) fn memory_row_is_current(row: &MemRow, filter: &MemFilter) -> bool {
 /// the two row-by-row equal).
 /// Column list for `mem_row`, falling back to `0 AS anchored_at` on unmigrated
 /// v1 read-only stores so reads never exit 6 on a missing column.
-pub(crate) fn mem_row_sql(conn: &Connection) -> &'static str {
-    if column_present(conn, "memories", "anchored_at").unwrap_or(false) {
-        MEM_ROW_SQL
-    } else {
-        "id, key, rev, kind, scope, session, body, tags, refs, source, created_at, expires_at, superseded_by, 0 AS anchored_at"
-    }
+pub(crate) fn mem_row_sql(_conn: &Connection) -> &'static str {
+    MEM_ROW_SQL
 }
 
 pub fn memory_current_rows(
