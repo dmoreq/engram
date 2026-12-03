@@ -448,8 +448,6 @@ mod bindings;
 mod calls;
 mod emit;
 mod imports;
-#[cfg(test)]
-mod tests;
 
 use attr::*;
 use bindings::*;

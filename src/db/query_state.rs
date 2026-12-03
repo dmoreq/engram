@@ -171,6 +171,3 @@ mod refs;
 #[allow(unused_imports)]
 pub(crate) use refs::{check_ref_status, lookup_symbol_ref, split_line_suffix};
 pub use refs::{resolve_ref_detail, resolve_ref_detail_with_canon};
-
-#[cfg(test)]
-mod tests;

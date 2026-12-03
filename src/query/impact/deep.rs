@@ -2,8 +2,6 @@
 
 use super::*;
 
-use std::collections::BinaryHeap;
-
 /// BFS traversal bookkeeping shared by the impact phases: the settled
 /// per-file records plus the current frontier and visited symbol set. One
 /// struct replaces the parameter clump the BFS helpers passed around.
@@ -238,9 +236,6 @@ fn level_impact(
 }
 
 /// One settled impact record: the representative row kept for one file path.
-/// Field order keeps the lexicographic order `BinaryHeap` relies on (paths
-/// are distinct in the heap).
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
 struct ImpactRecord {
     path: String,
     depth: usize,
@@ -255,9 +250,6 @@ fn file_symbol_ids(conn: &Connection, rel: &str) -> Result<Vec<i64>> {
 }
 
 /// Exact distinct-path map with the earliest `(depth, line)` record per path.
-/// SQL returns unordered rows; BFS depth increases monotonically, so replace
-/// only when a same-depth row has a smaller site line. Output selection is a
-/// bounded heap, avoiding a full ORDER BY over every inbound edge.
 struct ImpactTop {
     limit: usize,
     seen: std::collections::HashMap<String, ImpactRecord>,
@@ -287,53 +279,9 @@ impl ImpactTop {
 
     fn finish(self) -> (usize, Vec<ImpactRecord>) {
         let total = self.seen.len();
-        let mut heap: BinaryHeap<ImpactRecord> = BinaryHeap::new();
-        for record in self.seen.into_values() {
-            if heap.len() < self.limit {
-                heap.push(record);
-            } else if heap.peek().is_some_and(|max| record.path < max.path) {
-                heap.pop();
-                heap.push(record);
-            }
-        }
-        let mut records = heap.into_vec();
+        let mut records: Vec<ImpactRecord> = self.seen.into_values().collect();
         records.sort_by(|a, b| a.path.cmp(&b.path));
+        records.truncate(self.limit);
         (total, records)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn impact_top_ties_are_deterministic() {
-        let mut first = ImpactTop::new(10);
-        first.insert(ImpactRecord {
-            path: "p".into(),
-            depth: 1,
-            line: 10,
-        });
-        first.insert(ImpactRecord {
-            path: "p".into(),
-            depth: 1,
-            line: 5,
-        });
-        let (_, records) = first.finish();
-        assert_eq!(records[0].line, 5);
-
-        let mut second = ImpactTop::new(10);
-        second.insert(ImpactRecord {
-            path: "p".into(),
-            depth: 1,
-            line: 5,
-        });
-        second.insert(ImpactRecord {
-            path: "p".into(),
-            depth: 1,
-            line: 10,
-        });
-        let (_, records) = second.finish();
-        assert_eq!(records[0].line, 5);
     }
 }

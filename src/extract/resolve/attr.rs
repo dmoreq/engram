@@ -71,6 +71,14 @@ pub(super) fn resolve_attr_with_type_ref(
     (out, None)
 }
 
+fn walk_field_chain(t: &Tables, start_class: &str, fields: &[String]) -> Option<String> {
+    let mut cur = start_class.to_string();
+    for field in fields {
+        cur = resolve_self_attr_type(t, &cur, field)?;
+    }
+    Some(cur)
+}
+
 /// A typed local receiver shadows a same-named module even when the method
 /// miss leaves the call unresolved. Supports multi-hop `obj.field.m()`.
 pub(super) fn receiver_typing(
@@ -82,10 +90,7 @@ pub(super) fn receiver_typing(
     if chain.len() < 2 {
         return None;
     }
-    let mut cur_class = base_class?.to_string();
-    for field in &chain[1..chain.len() - 1] {
-        cur_class = resolve_self_attr_type(ctx.t, &cur_class, field)?;
-    }
+    let cur_class = walk_field_chain(ctx.t, base_class?, &chain[1..chain.len() - 1])?;
     Some(mro_outcome(ctx.t, &cur_class, method))
 }
 
@@ -152,13 +157,10 @@ pub(super) fn resolve_receiver_method(
             return Some(mro_outcome(ctx.t, class_qn, method));
         }
         if chain.len() >= 3 && (chain[0] == "self" || chain[0] == "this") {
-            let mut cur_class = class_qn.clone();
-            for field in &chain[1..chain.len() - 1] {
-                let Some(next_class) = resolve_self_attr_type(ctx.t, &cur_class, field) else {
-                    return Some(Outcome::Unresolved);
-                };
-                cur_class = next_class;
-            }
+            let Some(cur_class) = walk_field_chain(ctx.t, class_qn, &chain[1..chain.len() - 1])
+            else {
+                return Some(Outcome::Unresolved);
+            };
             return Some(mro_outcome(ctx.t, &cur_class, method));
         }
         return Some(Outcome::Unresolved);

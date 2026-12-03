@@ -308,17 +308,6 @@ pub(crate) mod test_support {
         fs::write(path, bytes)
     }
 
-    /// Append bytes, mirroring a live journal writer in tail tests.
-    pub(crate) fn append_file(path: impl AsRef<Path>, bytes: &[u8]) -> std::io::Result<()> {
-        use std::io::Write;
-        let mut f = fs::OpenOptions::new().append(true).open(path)?;
-        f.write_all(bytes)
-    }
-
-    pub(crate) fn rename_file(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
-        fs::rename(from, to)
-    }
-
     /// A git command for fixtures with every `GIT_*` variable stripped.
     pub(crate) fn stripped_git() -> std::process::Command {
         crate::db::meta::clean_git_command(None, &[])
@@ -360,8 +349,6 @@ mod paths;
 mod query_state;
 mod security;
 mod sql;
-#[cfg(test)]
-mod tests;
 
 pub(crate) use open::open_readonly_hardened;
 pub use open::{

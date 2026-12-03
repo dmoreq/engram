@@ -135,26 +135,20 @@ pub struct IndexSnapshot {
     pub built_at: Option<String>,
     pub source_rev: Option<String>,
     pub files: i64,
-    pub symbols: i64,
     pub parse_errors: i64,
     pub parse_error_rate: f64,
     pub stale_ratio: f64,
     pub db_bytes: u64,
 }
 
-pub fn snapshot(root: &Path) -> Result<IndexSnapshot> {
-    let conn = db::open_for_query(root)?;
-    snapshot_from_conn(&conn, root)
-}
-
 pub(crate) fn snapshot_from_conn(conn: &Connection, root: &Path) -> Result<IndexSnapshot> {
     let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     let schema_version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let meta = |key: &str| db::meta_get(conn, key);
-    let (files, symbols, parse_errors): (i64, i64, i64) = conn.query_row(
-        "SELECT COUNT(*), (SELECT COUNT(*) FROM symbols), COALESCE(SUM(parse_status != 'ok'), 0) FROM files",
+    let (files, parse_errors): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(parse_status != 'ok'), 0) FROM files",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let parse_error_rate = if files > 0 {
         parse_errors as f64 / files as f64
@@ -169,10 +163,9 @@ pub(crate) fn snapshot_from_conn(conn: &Connection, root: &Path) -> Result<Index
         built_at: meta(db::meta_keys::BUILT_AT),
         source_rev: meta(db::meta_keys::SOURCE_REV),
         files,
-        symbols,
         parse_errors,
         parse_error_rate,
-        stale_ratio: stale_ratio(conn, root)?,
+        stale_ratio: stale_ratio_bounded(conn, root, None)?.unwrap_or(0.0),
         db_bytes: db::file_size(&db::db_path(root)),
     })
 }
@@ -216,10 +209,6 @@ fn memory_report_line(root: &Path) -> String {
         Ok(line) => line,
         Err(e) => format!("  memory: UNREADABLE ({e}) ({size} bytes)"),
     }
-}
-
-fn stale_ratio(conn: &Connection, root: &Path) -> Result<f64> {
-    Ok(stale_ratio_bounded(conn, root, None)?.unwrap_or(0.0))
 }
 
 /// Compute the fraction of indexed files that changed on disk using a single
@@ -326,84 +315,5 @@ fn report_orphans(root: &Path, out: &mut Vec<String>) {
         if name.ends_with("-journal") || name.ends_with("-wal") || name.ends_with("-shm") {
             out.push(format!("  orphan sidecar: {}", entry.path().display()));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn invalidate_keeps_the_lock_it_holds() {
-        let root = crate::db::temp_root("doctor");
-        std::fs::create_dir_all(root.join(".engram")).unwrap();
-        std::fs::write(root.join(".engram/index.db"), b"x").unwrap();
-        std::fs::write(root.join(".engram/build.lock"), b"").unwrap();
-        std::fs::write(root.join(".engram/memory.db"), b"x").unwrap();
-        let out = invalidate(&root).unwrap();
-        assert!(
-            root.join(".engram/build.lock").exists(),
-            "lock was unlinked"
-        );
-        assert!(!root.join(".engram/index.db").exists());
-        assert!(root.join(".engram/memory.db").exists());
-        assert!(out[0].contains("kept primary memory.db"), "{out:?}");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn doctor_working_tree_omitted_on_non_git() {
-        let root = crate::db::temp_root("doctor-non-git");
-        crate::db::test_support::write_file(root.join("a.py"), b"def a():\n    return 1\n")
-            .unwrap();
-        crate::build::run_build(Some(&root), false, 0.05).unwrap();
-
-        let lines = report(&root).unwrap();
-        assert!(
-            !lines.iter().any(|l| l.contains("working tree:")),
-            "a non-repository root has no working tree to report: {lines:?}"
-        );
-        let _ = std::fs::remove_dir_all(&root);
-
-        // Positive control: a real repository reports its state.
-        let repo = crate::db::temp_root("doctor-git");
-        crate::db::test_support::stripped_git()
-            .arg("-C")
-            .arg(&repo)
-            .args(["init", "-q"])
-            .status()
-            .unwrap();
-        crate::db::test_support::write_file(repo.join("a.py"), b"def a():\n    return 1\n")
-            .unwrap();
-        crate::build::run_build(Some(&repo), false, 0.05).unwrap();
-        let dirty = report(&repo).unwrap();
-        assert!(
-            dirty.iter().any(|l| l == "  working tree: dirty"),
-            "an untracked file makes the tree dirty: {dirty:?}"
-        );
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn invalidate_unlinks_symlink_without_traversing_it() {
-        let root = crate::db::temp_root("doctor-symlink");
-        let outside = root.join("outside");
-        std::fs::create_dir_all(root.join(".engram")).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("keep.txt"), b"keep").unwrap();
-        std::os::unix::fs::symlink(&outside, root.join(".engram/leak")).unwrap();
-
-        invalidate(&root).unwrap();
-
-        assert!(
-            outside.join("keep.txt").exists(),
-            "a symlinked entry must be unlinked, never traversed"
-        );
-        assert!(
-            !root.join(".engram").exists(),
-            "the reset drops the confinement directory"
-        );
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

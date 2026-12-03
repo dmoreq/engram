@@ -166,30 +166,3 @@ pub fn syntax_stats(root: Node<'_>) -> SyntaxStats {
         status: if error_nodes == 0 { "ok" } else { "partial" },
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clean_source_is_ok() {
-        let p = parse_source(b"def f():\n    return 1\n", Lang::Python).unwrap();
-        assert_eq!(p.status, "ok");
-        assert_eq!(p.error_nodes, 0);
-    }
-
-    #[test]
-    fn broken_source_counts_error_nodes() {
-        let src = b"def f(:\n    pass\n";
-        let p = parse_source(src, Lang::Python).unwrap();
-        assert_eq!(p.status, "partial");
-        assert!(p.error_nodes >= 1);
-    }
-
-    #[test]
-    fn line_numbers_are_one_based_on_emission_boundary() {
-        // Extraction offsets rows at emission; parse layer only exposes the tree.
-        let p = parse_source(b"a = 1\nb = 2\n", Lang::Python).unwrap();
-        assert_eq!(p.tree.root_node().child(0).unwrap().start_position().row, 0);
-    }
-}

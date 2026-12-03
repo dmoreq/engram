@@ -43,6 +43,16 @@ fn has_symlink_along(base: &Path, rel: &Path) -> bool {
     false
 }
 
+fn relativize_contained(p: &Path, root: &Path) -> Option<String> {
+    if let Ok(rel) = p.strip_prefix(root) {
+        return (!rel.as_os_str().is_empty()).then(|| rel.to_string_lossy().into_owned());
+    }
+    let root_canon = std::fs::canonicalize(root).ok()?;
+    let p_canon = std::fs::canonicalize(p).ok()?;
+    let rel = p_canon.strip_prefix(&root_canon).ok()?;
+    (!rel.as_os_str().is_empty()).then(|| rel.to_string_lossy().into_owned())
+}
+
 /// Validate `--refs` for `mem write`.
 pub fn validate_and_normalize_refs(
     refs: Option<&str>,
@@ -59,7 +69,8 @@ pub fn validate_and_normalize_refs(
     if tokens.is_empty() {
         return Ok(Some(String::new()));
     }
-    for tok in &tokens {
+    let mut out = Vec::with_capacity(tokens.len());
+    for tok in tokens {
         if is_unsafe_ref_token(tok) {
             return Err(reject_hygiene(
                 "invalid_ref_token",
@@ -67,6 +78,7 @@ pub fn validate_and_normalize_refs(
             ));
         }
         let clean = crate::db::split_line_suffix(tok);
+        let suffix = &tok[clean.len()..];
         if global || is_symbol_ref(clean, index_conn) {
             if global && scope == MemScope::Durable && !confirm && Path::new(clean).is_absolute() {
                 return Err(reject_hygiene(
@@ -76,17 +88,16 @@ pub fn validate_and_normalize_refs(
                     ),
                 ));
             }
+            out.push(tok.to_string());
             continue;
         }
-        let p = Path::new(clean);
-        if !p.is_absolute() && root.is_some_and(|r| has_symlink_along(r, p)) {
-            return Err(reject_hygiene(
-                "symlink_escape",
-                format!("ref '{clean}' traverses a symlink"),
-            ));
-        }
-        if scope == MemScope::Durable && !confirm {
-            if p.is_absolute() {
+        let mut p = Path::new(clean);
+        let mut owned_rel = String::new();
+        if p.is_absolute() {
+            if let Some(rel) = root.and_then(|r| relativize_contained(p, r)) {
+                owned_rel = rel;
+                p = Path::new(&owned_rel);
+            } else if scope == MemScope::Durable && !confirm {
                 return Err(reject_hygiene(
                     "external_path",
                     format!(
@@ -94,6 +105,14 @@ pub fn validate_and_normalize_refs(
                     ),
                 ));
             }
+        }
+        if !p.is_absolute() && root.is_some_and(|r| has_symlink_along(r, p)) {
+            return Err(reject_hygiene(
+                "symlink_escape",
+                format!("ref '{clean}' traverses a symlink"),
+            ));
+        }
+        if scope == MemScope::Durable && !confirm {
             if let Some(Component::Normal(first)) =
                 p.components().find(|c| !matches!(c, Component::CurDir))
             {
@@ -111,8 +130,13 @@ pub fn validate_and_normalize_refs(
                 }
             }
         }
+        if owned_rel.is_empty() {
+            out.push(tok.to_string());
+        } else {
+            out.push(format!("{owned_rel}{suffix}"));
+        }
     }
-    Ok(Some(tokens.join(" ")))
+    Ok(Some(out.join(" ")))
 }
 
 #[cfg(test)]

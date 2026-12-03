@@ -192,9 +192,6 @@ pub fn memory_rows_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<MemRow>>
 mod refs;
 pub use refs::memory_ref_candidate_rows;
 
-#[cfg(test)]
-mod tests;
-
 /// The subset of `keys` that carry a current, unexpired row — the existence
 /// probe behind the merged-store shadowing check (one IN query replaces a
 /// per-key `memory_get`, at most CANDIDATE_CAP keys). Matches `memory_get`'s

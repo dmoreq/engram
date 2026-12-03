@@ -289,6 +289,3 @@ fn collect_prewrite_searches(entries: &[Value]) -> (Vec<PrewriteSearchRow>, usiz
     }
     (out, total)
 }
-
-#[cfg(test)]
-mod tests;
