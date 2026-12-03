@@ -2,12 +2,13 @@
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::Span;
-use ratatui::widgets::{Cell, Row, Table, TableState};
+use ratatui::widgets::{Cell, Row};
 use ratatui::Frame;
 
 use super::super::state::AppState;
-use super::super::theme::{fmt_ms, fmt_num, fmt_pct, truncate, Theme};
-use super::{boxed, render_kpis, KpiCard, KpiTone};
+use super::{
+    fmt_ms, fmt_num, fmt_pct, render_kpis, render_table, truncate, KpiCard, KpiTone, Theme,
+};
 
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let s = &state.snapshot.summary;
@@ -96,7 +97,6 @@ fn render_tools(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) 
     let mut tools: Vec<_> = state.snapshot.summary.tool_aggs.iter().collect();
     tools.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
 
-    let header = Row::new(["Tool", "Calls", "Err", "p50", "p95", "Saved"]).style(theme.muted());
     let rows: Vec<Row> = if tools.is_empty() {
         vec![Row::new([Cell::from("No tool calls recorded")])]
     } else {
@@ -115,7 +115,11 @@ fn render_tools(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) 
             .collect()
     };
 
-    let table = Table::new(
+    render_table(
+        frame,
+        area,
+        "Tools",
+        &["Tool", "Calls", "Err", "p50", "p95", "Saved"],
         rows,
         [
             Constraint::Min(12),
@@ -125,17 +129,15 @@ fn render_tools(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) 
             Constraint::Length(6),
             Constraint::Length(8),
         ],
-    )
-    .header(header)
-    .block(boxed("Tools", theme));
-    frame.render_widget(table, area);
+        None,
+        theme,
+    );
 }
 
 fn render_repos_area(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let repos = state.filtered_repos();
     let sel_idx = state.selected[0];
 
-    let header = Row::new(["Repo", "Calls", "Rel%", "Hit%", "Mem%", "Saved"]).style(theme.muted());
     let rows: Vec<Row> = if repos.is_empty() {
         vec![Row::new([Cell::from("No repositories recorded")])]
     } else {
@@ -154,7 +156,12 @@ fn render_repos_area(frame: &mut Frame, area: Rect, state: &AppState, theme: &Th
             .collect()
     };
 
-    let table = Table::new(
+    let selected = (!repos.is_empty()).then(|| sel_idx.min(repos.len() - 1));
+    render_table(
+        frame,
+        area,
+        "Repositories",
+        &["Repo", "Calls", "Rel%", "Hit%", "Mem%", "Saved"],
         rows,
         [
             Constraint::Min(12),
@@ -164,23 +171,15 @@ fn render_repos_area(frame: &mut Frame, area: Rect, state: &AppState, theme: &Th
             Constraint::Length(6),
             Constraint::Length(8),
         ],
-    )
-    .header(header)
-    .row_highlight_style(theme.selected_row())
-    .block(boxed("Repositories", theme));
-
-    let mut ts = TableState::default();
-    if !repos.is_empty() {
-        ts.select(Some(sel_idx.min(repos.len() - 1)));
-    }
-    frame.render_stateful_widget(table, area, &mut ts);
+        selected,
+        theme,
+    );
 }
 
 fn render_agents(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let mut agents: Vec<_> = state.snapshot.summary.agent_aggs.iter().collect();
     agents.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
 
-    let header = Row::new(["Agent", "Calls", "Err", "Rel%", "Saved"]).style(theme.muted());
     let rows: Vec<Row> = if agents.is_empty() {
         vec![Row::new([Cell::from("No agents recorded")])]
     } else {
@@ -198,7 +197,11 @@ fn render_agents(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
             .collect()
     };
 
-    let table = Table::new(
+    render_table(
+        frame,
+        area,
+        "Agents",
+        &["Agent", "Calls", "Err", "Rel%", "Saved"],
         rows,
         [
             Constraint::Min(12),
@@ -207,15 +210,13 @@ fn render_agents(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
             Constraint::Length(7),
             Constraint::Length(8),
         ],
-    )
-    .header(header)
-    .block(boxed("Agents", theme));
-    frame.render_widget(table, area);
+        None,
+        theme,
+    );
 }
 
 fn render_recent(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let recent = state.filtered_recent_queries();
-    let header = Row::new(["Tool", "Repo", "Shown", "ms", "Status"]).style(theme.muted());
     let rows: Vec<Row> = if recent.is_empty() {
         vec![Row::new([Cell::from("No recent graph queries")])]
     } else {
@@ -242,7 +243,11 @@ fn render_recent(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
             .collect()
     };
 
-    let table = Table::new(
+    render_table(
+        frame,
+        area,
+        "Recent Graph Queries",
+        &["Tool", "Repo", "Shown", "ms", "Status"],
         rows,
         [
             Constraint::Length(10),
@@ -251,8 +256,7 @@ fn render_recent(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
             Constraint::Length(7),
             Constraint::Length(8),
         ],
-    )
-    .header(header)
-    .block(boxed("Recent Graph Queries", theme));
-    frame.render_widget(table, area);
+        None,
+        theme,
+    );
 }

@@ -1,13 +1,15 @@
 //! Memory-store aggregation for the dashboard memories panel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::dashboard::data::types::{DataError, MemoriesData, MemoryNoteRow};
 use crate::db;
-use crate::error::Result;
+use crate::journal::UsageEntry;
+
+use super::ingest::collect_valid_repos;
 
 struct Store {
     name: String,
@@ -15,27 +17,16 @@ struct Store {
     guard_root: Option<PathBuf>,
 }
 
-pub fn collect_memories(root: Option<&Path>, entries: &[Value]) -> Result<MemoriesData> {
-    let stores = discover_memory_stores(root, entries);
+pub(super) fn collect_memories(root: Option<&Path>, entries: &[UsageEntry]) -> MemoriesData {
+    let (stores, mut errors) = discover_memory_stores(root, entries);
     let recalls_map = aggregate_recalls(entries);
     let mut notes = Vec::new();
-    let mut errors = Vec::new();
-
     for store in &stores {
         if let Err(err) = collect_store_notes(store, &recalls_map, &mut notes) {
             errors.push(err);
         }
     }
-
-    Ok(MemoriesData {
-        notes,
-        degraded: !errors.is_empty(),
-        errors,
-    })
-}
-
-fn global_store_db(g_dir: &Path) -> PathBuf {
-    g_dir.join("memory.db")
+    MemoriesData { notes, errors }
 }
 
 fn store_id_for(db_path: &Path) -> String {
@@ -45,12 +36,15 @@ fn store_id_for(db_path: &Path) -> String {
         .into_owned()
 }
 
-fn discover_memory_stores(root: Option<&Path>, entries: &[Value]) -> Vec<Store> {
+fn discover_memory_stores(
+    root: Option<&Path>,
+    entries: &[UsageEntry],
+) -> (Vec<Store>, Vec<DataError>) {
     let mut stores = Vec::new();
-    let mut seen_db = std::collections::HashSet::new();
+    let mut seen_db = HashSet::new();
 
     if let Ok(g_dir) = db::global_eg_dir() {
-        let g_db = global_store_db(&g_dir);
+        let g_db = g_dir.join("memory.db");
         if g_db.is_file() && seen_db.insert(store_id_for(&g_db)) {
             stores.push(Store {
                 name: "global".to_string(),
@@ -60,36 +54,30 @@ fn discover_memory_stores(root: Option<&Path>, entries: &[Value]) -> Vec<Store> 
         }
     }
 
-    let mut repos: HashMap<String, PathBuf> = HashMap::new();
-    super::discover_repos(root, entries, "memory.db", &mut repos);
-    let mut sorted_repos: Vec<(&String, &PathBuf)> = repos.iter().collect();
-    sorted_repos.sort_by(|a, b| a.0.cmp(b.0));
-
-    let mut taken = std::collections::HashSet::new();
-    taken.insert("global".to_string());
-    for (_, repo_path) in sorted_repos {
-        let db_path = repo_path.join(".engram").join("memory.db");
+    let (repos, errors) = collect_valid_repos(root, entries, "memory.db", true);
+    for repo in repos {
+        let db_path = repo.root.join(".engram").join("memory.db");
         if !seen_db.insert(store_id_for(&db_path)) {
             continue;
         }
         stores.push(Store {
-            name: super::display_name_for(repo_path, &mut taken),
+            name: repo.label,
             db_path,
-            guard_root: Some(repo_path.clone()),
+            guard_root: Some(repo.root),
         });
     }
-    stores
+    (stores, errors)
 }
 
-fn aggregate_recalls(entries: &[Value]) -> HashMap<String, usize> {
-    let mut recalls: HashMap<String, usize> = HashMap::new();
+fn aggregate_recalls(entries: &[UsageEntry]) -> HashMap<String, usize> {
+    let mut recalls = HashMap::new();
     for e in entries {
-        let tool = e.get("tool").and_then(Value::as_str).unwrap_or("");
-        if tool != "mem_get" && tool != "mem_touch" {
+        if e.tool != "mem_get" && e.tool != "mem_touch" {
             continue;
         }
         if let Some(key) = e
-            .get("args")
+            .args
+            .as_ref()
             .and_then(|a| a.get("key"))
             .and_then(Value::as_str)
         {
@@ -109,12 +97,6 @@ fn collect_store_notes(
         stage: stage.to_string(),
         message,
     };
-
-    if let Some(root) = &store.guard_root {
-        db::reject_symlink(&root.join(".engram"), ".engram directory")
-            .and_then(|()| db::reject_tracked_eg_dir(root))
-            .map_err(|e| err("security", e.to_string()))?;
-    }
 
     db::reject_symlink(&store.db_path, "memory store")
         .map_err(|e| err("security", e.to_string()))?;

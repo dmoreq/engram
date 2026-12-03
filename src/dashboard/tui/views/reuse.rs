@@ -2,12 +2,11 @@
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Cell, Paragraph, Row};
 use ratatui::Frame;
 
 use super::super::state::AppState;
-use super::super::theme::{fmt_ms, fmt_num, truncate, Theme};
-use super::{boxed, render_kpis, KpiCard, KpiTone};
+use super::{boxed, fmt_ms, fmt_num, render_kpis, render_table, truncate, KpiCard, KpiTone, Theme};
 
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let sum = &state.snapshot.reuse.summary;
@@ -38,12 +37,12 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         KpiCard {
             label: "Judge / Health",
             value: format!("{}/{} rev", sum.judge.reviewed, sum.judge.runs),
-            sub: if sum.degraded {
+            sub: if !sum.errors.is_empty() {
                 format!("degraded ({} err)", sum.errors.len())
             } else {
                 format!("rejected {}", sum.judge.rejected)
             },
-            tone: if sum.degraded {
+            tone: if !sum.errors.is_empty() {
                 KpiTone::Err
             } else {
                 KpiTone::Normal
@@ -99,18 +98,6 @@ fn render_candidates_table(
     cands: &[&crate::dashboard::data::types::ReuseCandidateRow],
     theme: &Theme,
 ) {
-    let header = Row::new([
-        "Conf",
-        "Det",
-        "Symbol",
-        "Canonical",
-        "Overlap",
-        "LOC",
-        "Repo",
-        "Surfaced",
-    ])
-    .style(theme.muted());
-
     let rows: Vec<Row> = if cands.is_empty() {
         let msg = if state.snapshot.reuse.candidates.is_empty() {
             "No duplicate candidates"
@@ -149,7 +136,21 @@ fn render_candidates_table(
             .collect()
     };
 
-    let table = Table::new(
+    let selected = (!cands.is_empty()).then(|| state.selected[1].min(cands.len() - 1));
+    render_table(
+        frame,
+        area,
+        "Duplicate & Anti-Reinvention Candidates",
+        &[
+            "Conf",
+            "Det",
+            "Symbol",
+            "Canonical",
+            "Overlap",
+            "LOC",
+            "Repo",
+            "Surfaced",
+        ],
         rows,
         [
             Constraint::Length(7),
@@ -161,21 +162,13 @@ fn render_candidates_table(
             Constraint::Length(12),
             Constraint::Length(8),
         ],
-    )
-    .header(header)
-    .row_highlight_style(theme.selected_row())
-    .block(boxed("Duplicate & Anti-Reinvention Candidates", theme));
-
-    let mut ts = TableState::default();
-    if !cands.is_empty() {
-        ts.select(Some(state.selected[1].min(cands.len() - 1)));
-    }
-    frame.render_stateful_widget(table, area, &mut ts);
+        selected,
+        theme,
+    );
 }
 
 fn render_prewrite_table(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let pre = state.filtered_prewrite();
-    let header = Row::new(["Tool", "Terms", "Repo", "Shown", "ms"]).style(theme.muted());
     let rows: Vec<Row> = if pre.is_empty() {
         vec![Row::new([Cell::from("No pre-write searches")])]
     } else {
@@ -192,7 +185,11 @@ fn render_prewrite_table(frame: &mut Frame, area: Rect, state: &AppState, theme:
             .collect()
     };
 
-    let table = Table::new(
+    render_table(
+        frame,
+        area,
+        "Recent Pre-Write Searches",
+        &["Tool", "Terms", "Repo", "Shown", "ms"],
         rows,
         [
             Constraint::Length(8),
@@ -201,8 +198,7 @@ fn render_prewrite_table(frame: &mut Frame, area: Rect, state: &AppState, theme:
             Constraint::Length(6),
             Constraint::Length(7),
         ],
-    )
-    .header(header)
-    .block(boxed("Recent Pre-Write Searches", theme));
-    frame.render_widget(table, area);
+        None,
+        theme,
+    );
 }

@@ -1,56 +1,81 @@
-//! Journal ingest for the dashboard panels: repo discovery, live-event
-//! filtering, and stamp-cached bounded full reads.
+//! Journal ingest and repository validation shared across dashboard panels.
 
-use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read as _};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use serde_json::Value;
+use crate::journal::{read_usage_log, UsageEntry};
 
 use super::types::DataError;
 
-pub(super) const MAX_LINE_BYTES: usize = 256 * 1024;
+pub(super) struct ValidRepo {
+    pub label: String,
+    pub root: PathBuf,
+}
 
-pub(super) fn discover_repos(
+pub(super) fn collect_valid_repos(
     root: Option<&Path>,
-    entries: &[Value],
+    entries: &[UsageEntry],
     db_rel: &str,
-    repos: &mut HashMap<String, PathBuf>,
-) {
+    reserve_global: bool,
+) -> (Vec<ValidRepo>, Vec<DataError>) {
+    let mut repos: HashMap<String, PathBuf> = HashMap::new();
     if let Some(r) = root {
         if r.join(".engram").join(db_rel).is_file() {
             repos.insert(r.to_string_lossy().into_owned(), r.to_path_buf());
         }
-        return;
-    }
-    for e in entries {
-        let Some(r) = e.get("repo").and_then(Value::as_str) else {
-            continue;
-        };
-        let worktree = e.get("worktree").and_then(Value::as_bool).unwrap_or(false);
-        let (bucket, _) = crate::repo::canonical_repo_bucket(r, worktree);
-        if repos.contains_key(&bucket) {
-            continue;
+    } else {
+        for e in entries {
+            let Some(r) = e.repo.as_deref() else {
+                continue;
+            };
+            let (bucket, _) = crate::repo::canonical_repo_bucket(r, e.worktree);
+            if repos.contains_key(&bucket) {
+                continue;
+            }
+            let p = PathBuf::from(&bucket);
+            if p.join(".engram").join(db_rel).is_file() {
+                repos.insert(bucket, p);
+            }
         }
-        let p = PathBuf::from(&bucket);
-        if p.join(".engram").join(db_rel).is_file() {
-            repos.entry(bucket).or_insert(p);
+        if let Ok(cwd) = std::env::current_dir() {
+            if cwd.join(".engram").join(db_rel).is_file() {
+                let key = cwd.to_string_lossy().into_owned();
+                repos.entry(key).or_insert(cwd);
+            }
         }
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        if cwd.join(".engram").join(db_rel).is_file() {
-            let key = cwd.to_string_lossy().into_owned();
-            repos.entry(key).or_insert(cwd);
+
+    let mut sorted: Vec<(String, PathBuf)> = repos.into_iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut taken = HashSet::new();
+    if reserve_global {
+        taken.insert("global".to_string());
+    }
+
+    let mut valid = Vec::new();
+    let mut errors = Vec::new();
+    for (_key, repo_root) in sorted {
+        let label = display_name_for(&repo_root, &mut taken);
+        let gate = crate::db::reject_symlink(&repo_root.join(".engram"), ".engram directory")
+            .and_then(|()| crate::db::reject_tracked_eg_dir(&repo_root));
+        match gate {
+            Ok(()) => valid.push(ValidRepo {
+                label,
+                root: repo_root,
+            }),
+            Err(err) => errors.push(DataError {
+                source: label,
+                stage: "security".to_string(),
+                message: err.to_string(),
+            }),
         }
     }
+    (valid, errors)
 }
 
-pub(super) fn display_name_for(
-    path: &Path,
-    taken: &mut std::collections::HashSet<String>,
-) -> String {
+fn display_name_for(path: &Path, taken: &mut HashSet<String>) -> String {
     let comps: Vec<String> = path
         .components()
         .filter_map(|c| c.as_os_str().to_str())
@@ -65,40 +90,6 @@ pub(super) fn display_name_for(
     let full = path.to_string_lossy().into_owned();
     taken.insert(full.clone());
     full
-}
-
-pub(super) fn retain_untracked(
-    repos: &mut HashMap<String, PathBuf>,
-    labels: &HashMap<String, String>,
-) -> (Vec<DataError>, usize) {
-    let mut errors = Vec::new();
-    let mut blocked = 0usize;
-    repos.retain(|path, repo| {
-        let gate = crate::db::reject_symlink(&repo.join(".engram"), ".engram directory")
-            .and_then(|()| crate::db::reject_tracked_eg_dir(repo));
-        match gate {
-            Ok(()) => true,
-            Err(err) => {
-                blocked += 1;
-                let name = labels.get(path).map(String::as_str).unwrap_or(path);
-                errors.push(DataError {
-                    source: name.to_string(),
-                    stage: "security".to_string(),
-                    message: err.to_string(),
-                });
-                false
-            }
-        }
-    });
-    (errors, blocked)
-}
-
-pub fn live_event(trimmed: &str) -> Option<Value> {
-    if trimmed.len() > MAX_LINE_BYTES {
-        return None;
-    }
-    let val = serde_json::from_str::<Value>(trimmed).ok()?;
-    crate::journal::liveness::repo_is_live(val.get("repo").and_then(Value::as_str)).then_some(val)
 }
 
 type GenStamp = (u64, u128);
@@ -117,86 +108,29 @@ fn generation_stamp(path: &Path) -> Option<GenStamp> {
     Some((meta.len(), mtime))
 }
 
-fn read_generation_capped(path: &Path, entries: &mut Vec<Value>) {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return;
-    };
-    if !meta.is_file() {
-        return;
-    }
-    let Ok(file) = File::open(path) else {
-        return;
-    };
-    let mut reader = BufReader::new(file);
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        let Ok(n) = (&mut reader)
-            .take((MAX_LINE_BYTES + 1) as u64)
-            .read_until(b'\n', &mut buf)
-        else {
-            break;
-        };
-        if n == 0 {
-            break;
-        }
-        if buf.len() > MAX_LINE_BYTES {
-            // Drain the rest of the oversized line in bounded chunks without growing `buf`.
-            if !buf.ends_with(b"\n") {
-                loop {
-                    let Ok(avail) = reader.fill_buf() else {
-                        return;
-                    };
-                    if avail.is_empty() {
-                        return;
-                    }
-                    if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
-                        reader.consume(pos + 1);
-                        break;
-                    }
-                    let len = avail.len();
-                    reader.consume(len);
-                }
-            }
-            continue;
-        }
-        let s = String::from_utf8_lossy(&buf);
-        let trimmed = s.trim();
-        if !trimmed.is_empty() {
-            if let Some(val) = live_event(trimmed) {
-                entries.push(val);
-            }
-        }
-    }
-}
-
 struct EntryCache {
     path: PathBuf,
     stamps: (Option<GenStamp>, Option<GenStamp>),
-    entries: Arc<Vec<Value>>,
+    entries: Arc<Vec<UsageEntry>>,
 }
 
-fn entry_cache() -> &'static std::sync::Mutex<Option<EntryCache>> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<EntryCache>>> =
-        std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+fn entry_cache() -> &'static Mutex<Option<EntryCache>> {
+    static CACHE: OnceLock<Mutex<Option<EntryCache>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
 }
 
-pub fn read_usage_entries(log_path: &Path) -> Vec<Value> {
+pub(super) fn read_usage_entries_cached(log_path: &Path) -> Arc<Vec<UsageEntry>> {
     let parent = log_path.parent().unwrap_or_else(|| Path::new("."));
     let rotated_path = parent.join("usage.log.1");
     let stamps = (generation_stamp(&rotated_path), generation_stamp(log_path));
     if let Ok(guard) = entry_cache().lock() {
         if let Some(cached) = guard.as_ref() {
             if cached.path == log_path && cached.stamps == stamps {
-                return (*cached.entries).clone();
+                return Arc::clone(&cached.entries);
             }
         }
     }
-    let mut entries = Vec::new();
-    read_generation_capped(&rotated_path, &mut entries);
-    read_generation_capped(log_path, &mut entries);
-    let arc = Arc::new(entries);
+    let arc = Arc::new(read_usage_log(log_path).unwrap_or_default());
     if (generation_stamp(&rotated_path), generation_stamp(log_path)) == stamps {
         if let Ok(mut guard) = entry_cache().lock() {
             *guard = Some(EntryCache {
@@ -206,5 +140,5 @@ pub fn read_usage_entries(log_path: &Path) -> Vec<Value> {
             });
         }
     }
-    Arc::try_unwrap(arc).unwrap_or_else(|shared| (*shared).clone())
+    arc
 }

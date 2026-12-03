@@ -1,17 +1,111 @@
-//! Shared TUI chrome (header, KPI cards, error banner, footer) and view dispatch.
+//! Shared TUI chrome (theme, formatters, header, KPI cards, table helper, footer) and view dispatch.
 
 pub mod memories;
 pub mod overview;
 pub mod reuse;
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::Modifier;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::Frame;
 
+pub(crate) use crate::journal::format_number_with_commas as fmt_num;
+
 use super::state::{AppState, Tab};
-use super::theme::{Theme, ASCII_BORDERS};
+
+pub const ASCII_BORDERS: border::Set<'static> = border::Set {
+    top_left: "+",
+    top_right: "+",
+    bottom_left: "+",
+    bottom_right: "+",
+    vertical_left: "|",
+    vertical_right: "|",
+    horizontal_top: "-",
+    horizontal_bottom: "-",
+};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    pub no_color: bool,
+}
+
+impl Theme {
+    pub fn resolve(no_color: bool) -> Self {
+        Self { no_color }
+    }
+
+    pub fn border(&self) -> Style {
+        if self.no_color {
+            Style::default()
+        } else {
+            Style::default().fg(Color::DarkGray)
+        }
+    }
+
+    pub fn muted(&self) -> Style {
+        if self.no_color {
+            Style::default()
+        } else {
+            Style::default().fg(Color::Gray)
+        }
+    }
+
+    pub fn accent(&self) -> Style {
+        if self.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    pub fn warn(&self) -> Style {
+        if self.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    pub fn err(&self) -> Style {
+        if self.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+        }
+    }
+
+    pub fn selected_row(&self) -> Style {
+        Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+    }
+}
+
+pub fn fmt_pct(v: Option<f64>) -> String {
+    v.map_or_else(|| "-".to_string(), |n| format!("{n:.1}%"))
+}
+
+pub fn fmt_ms(v: Option<f64>) -> String {
+    v.map_or_else(|| "-".to_string(), |n| format!("{n:.1}"))
+}
+
+pub fn truncate(s: &str, max: usize) -> String {
+    if max == 0 {
+        return String::new();
+    }
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(3)).collect();
+    if max >= 3 {
+        out.push_str("...");
+    }
+    out
+}
 
 pub struct KpiCard<'a> {
     pub label: &'a str,
@@ -31,7 +125,7 @@ pub enum KpiTone {
 pub fn render(frame: &mut Frame, state: &AppState) {
     let theme = Theme::resolve(state.no_color);
     let area = frame.area();
-    frame.render_widget(Block::default().style(theme.base()), area);
+    frame.render_widget(Block::default(), area);
 
     let banner_msg = active_banner(state);
     let banner_h = if banner_msg.is_some() { 3 } else { 0 };
@@ -84,8 +178,7 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
         Span::styled(format!("[{mode}] "), theme.muted()),
     ];
     for tab in Tab::ALL {
-        let active = tab == state.tab;
-        let style = if active {
+        let style = if tab == state.tab {
             theme.accent().add_modifier(Modifier::UNDERLINED)
         } else {
             theme.muted()
@@ -102,16 +195,17 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
         theme.muted(),
     ));
 
-    let block = boxed("", theme);
-    frame.render_widget(Paragraph::new(Line::from(spans)).block(block), area);
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).block(boxed("", theme)),
+        area,
+    );
 }
 
 fn render_banner(frame: &mut Frame, area: Rect, msg: &str, theme: &Theme) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_set(ASCII_BORDERS)
-        .border_style(theme.err())
-        .style(theme.surface());
+        .border_style(theme.err());
     let p = Paragraph::new(Span::styled(msg.to_string(), theme.err()))
         .block(block)
         .wrap(Wrap { trim: true });
@@ -150,7 +244,7 @@ pub fn render_kpis(frame: &mut Frame, area: Rect, cards: &[KpiCard<'_>], theme: 
 
     for (rect, card) in cols.iter().zip(cards.iter()) {
         let val_style = match card.tone {
-            KpiTone::Normal => theme.surface().add_modifier(Modifier::BOLD),
+            KpiTone::Normal => Style::default().add_modifier(Modifier::BOLD),
             KpiTone::Accent => theme.accent(),
             KpiTone::Warn => theme.warn(),
             KpiTone::Err => theme.err(),
@@ -164,12 +258,41 @@ pub fn render_kpis(frame: &mut Frame, area: Rect, cards: &[KpiCard<'_>], theme: 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn render_table<'a, I>(
+    frame: &mut Frame,
+    area: Rect,
+    title: &'a str,
+    headers: &[&'a str],
+    rows: Vec<Row<'a>>,
+    widths: I,
+    selected: Option<usize>,
+    theme: &Theme,
+) where
+    I: IntoIterator<Item = Constraint>,
+{
+    let header = Row::new(headers.iter().copied()).style(theme.muted());
+    let table = Table::new(rows, widths)
+        .header(header)
+        .block(boxed(title, theme));
+    if let Some(sel) = selected {
+        let mut ts = TableState::default();
+        ts.select(Some(sel));
+        frame.render_stateful_widget(
+            table.row_highlight_style(theme.selected_row()),
+            area,
+            &mut ts,
+        );
+    } else {
+        frame.render_widget(table, area);
+    }
+}
+
 pub fn boxed<'a>(title: &'a str, theme: &Theme) -> Block<'a> {
     let mut b = Block::default()
         .borders(Borders::ALL)
         .border_set(ASCII_BORDERS)
-        .border_style(theme.border())
-        .style(theme.surface());
+        .border_style(theme.border());
     if !title.is_empty() {
         b = b.title(Span::styled(format!(" {title} "), theme.accent()));
     }

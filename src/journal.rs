@@ -1,21 +1,28 @@
 //! Usage journal: one JSONL line per journaled invocation appended to
 //! `.engram/usage.log`. Best-effort by contract: a failed journal write is
 //! silently ignored and can never alter a command's output or exit code.
-//! The line is serialized by serde_json (the MCP boundary dependency); the
-//! summary reader extracts only the fixed keys we write.
 
 use std::cell::RefCell;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde::Serialize;
 
-mod reuse;
-pub use reuse::{
+mod agent;
+mod entry;
+mod render;
+mod tokens;
+
+use agent::env_tag;
+pub use agent::{detect_agent, session_tag, set_agent_context, set_mcp_session};
+pub(crate) use entry::{read_usage_log, record_result, repo_is_ephemeral, UsageEntry};
+pub use entry::{
     set_candidate_ids, set_freshness, set_judge_counts, set_judged, set_mode, set_reuse_counts,
-    JudgeJournalCounts, ReuseFreshness, ReuseJournalCounts,
+    JudgeJournalCounts, OutcomeCounts, ReuseFreshness, ReuseJournalCounts,
 };
+pub use render::{global_summary, summary};
+pub use tokens::*;
 
 /// Rotate `usage.log` to `usage.log.1` past this size (one prior generation).
 pub(crate) const ROTATE_BYTES: u64 = 5 * 1024 * 1024;
@@ -24,17 +31,15 @@ pub fn usage_log_path(root: &Path) -> PathBuf {
     crate::db::eg_dir(root).join("usage.log")
 }
 
-/// Journal opt-out contract: env `ENGRAM_NO_JOURNAL=1` (checked in `begin`) or
-/// the global `--no-journal` flag (checked in `main` — it skips `begin`).
 pub(super) struct Pending {
     surface: &'static str,
     tool: String,
     pub(super) args: serde_json::Map<String, serde_json::Value>,
-    result_count: usize,
-    shown: usize,
-    total: usize,
-    ambiguous: usize,
-    stale: bool,
+    pub(super) result_count: usize,
+    pub(super) shown: usize,
+    pub(super) total: usize,
+    pub(super) ambiguous: usize,
+    pub(super) stale: bool,
     session: String,
     arm: String,
     agent: String,
@@ -43,7 +48,35 @@ pub(super) struct Pending {
     pub(super) mode: &'static str,
     pub(super) truncated: bool,
     pub(super) reuse_counts: Option<ReuseJournalCounts>,
-    pub(super) freshness: Option<Value>,
+    pub(super) freshness: Option<ReuseFreshness>,
+}
+
+#[derive(Serialize)]
+struct PendingRecord<'a> {
+    ts: i64,
+    surface: &'static str,
+    tool: &'a str,
+    args: &'a serde_json::Map<String, serde_json::Value>,
+    mode: &'static str,
+    truncated: bool,
+    reuse: Option<ReuseJournalCounts>,
+    freshness: Option<ReuseFreshness>,
+    result_count: usize,
+    shown: usize,
+    total: usize,
+    ambiguous: usize,
+    exit_code: i32,
+    latency_us: u64,
+    stale: bool,
+    engram_version: &'static str,
+    session: &'a str,
+    arm: &'a str,
+    agent: &'a str,
+    repo: &'a str,
+    repo_name: Option<&'a str>,
+    worktree: bool,
+    judged: bool,
+    judge: Option<JudgeJournalCounts>,
 }
 
 thread_local! {
@@ -64,18 +97,13 @@ fn no_journal_requested() -> bool {
 }
 
 /// Disable journaling for this process without mutating the environment.
-/// Used by the MCP server when `--no-journal` is requested.
 pub fn disable() {
     DISABLED.with(|d| d.set(true));
 }
 
-/// Key/value arguments one journaled invocation carries: built by the
-/// `service` layer's `journal_args` helpers and rendered into the usage
-/// line's `args` object by `begin`.
 pub type JournalArgs = Vec<(&'static str, String)>;
 
-/// Arm the journal for this invocation. No-op when the env opt-out is set;
-/// the `--no-journal` flag is enforced by the caller skipping `begin`.
+/// Arm the journal for this invocation. No-op when opted out.
 pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
     if DISABLED.with(|d| d.get()) || no_journal_requested() {
         return;
@@ -94,7 +122,7 @@ pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
             total: 0,
             ambiguous: 0,
             stale: false,
-            session: crate::journal::session_tag(),
+            session: session_tag(),
             arm: env_tag("ENGRAM_ARM"),
             agent: detect_agent(),
             judged: false,
@@ -107,16 +135,11 @@ pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
     });
 }
 
-/// Serialize and append the usage line. Called once per process after the
-/// outcome is known; I/O failures are swallowed. A `None` root or an
-/// identityless root skips the write (no `.engram/` location exists).
 pub fn finalize(root: Option<&Path>, exit_code: i32, latency_us: u64) {
     let repo = root.map(crate::repo::RepoRef::from_root);
     finalize_repo(repo.as_ref(), exit_code, latency_us);
 }
 
-/// Append the usage line using an already-resolved [`crate::repo::RepoRef`],
-/// avoiding redundant canonicalization and `.git` probing.
 pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32, latency_us: u64) {
     let Some(pending) = PENDING.with(|p| p.borrow_mut().take()) else {
         return;
@@ -125,68 +148,43 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
         return;
     };
     let root = repo.map(crate::repo::RepoRef::root);
-    let repo_name = repo.map(|r| r.name().to_string());
-    let is_worktree = repo.is_some_and(crate::repo::RepoRef::is_worktree);
-    let reuse = pending
-        .reuse_counts
-        .map(|c| {
-            serde_json::json!({
-                "provisional": c.provisional,
-                "low": c.low,
-                "medium": c.medium,
-                "high": c.high,
-                "suppressed": c.suppressed,
-                "guarded_out": c.guarded_out,
-                "below_threshold": c.below_threshold,
-                "omitted": c.omitted,
-                "capped": c.capped,
-                "truncated": c.truncated,
-            })
-        })
-        .unwrap_or(Value::Null);
-
-    let line = serde_json::json!({
-        "ts": crate::db::unix_now(),
-        "surface": pending.surface,
-        "tool": pending.tool,
-        "args": Value::Object(pending.args),
-        "mode": pending.mode,
-        "truncated": pending.truncated,
-        "reuse": reuse,
-        "freshness": pending.freshness.unwrap_or(Value::Null),
-        "result_count": pending.result_count,
-        "shown": pending.shown,
-        "total": pending.total,
-        "ambiguous": pending.ambiguous,
-        "exit_code": exit_code,
-        "latency_us": latency_us,
-        "stale": pending.stale,
-        "engram_version": env!("CARGO_PKG_VERSION"),
-        "session": pending.session,
-        "arm": pending.arm,
-        "agent": pending.agent,
-        "repo": repo_path,
-        "repo_name": repo_name,
-        "worktree": is_worktree,
-        "judged": pending.judged,
-        "judge": pending.judge.map(|j| {
-            serde_json::json!({
-                "reviewed": j.reviewed,
-                "rejected": j.rejected,
-                "failed": j.failed,
-                "rejected_loc": j.rejected_loc,
-            })
-        }).unwrap_or(Value::Null),
-    });
-    let line_str = format!("{line}\n");
-    // Never append to tracked, attacker-authored state.
+    let record = PendingRecord {
+        ts: crate::db::unix_now(),
+        surface: pending.surface,
+        tool: &pending.tool,
+        args: &pending.args,
+        mode: pending.mode,
+        truncated: pending.truncated,
+        reuse: pending.reuse_counts,
+        freshness: pending.freshness,
+        result_count: pending.result_count,
+        shown: pending.shown,
+        total: pending.total,
+        ambiguous: pending.ambiguous,
+        exit_code,
+        latency_us,
+        stale: pending.stale,
+        engram_version: env!("CARGO_PKG_VERSION"),
+        session: &pending.session,
+        arm: &pending.arm,
+        agent: &pending.agent,
+        repo: &repo_path,
+        repo_name: repo.map(crate::repo::RepoRef::name),
+        worktree: repo.is_some_and(crate::repo::RepoRef::is_worktree),
+        judged: pending.judged,
+        judge: pending.judge,
+    };
+    let Ok(mut line_str) = serde_json::to_string(&record) else {
+        return;
+    };
+    line_str.push('\n');
     if root.is_some_and(|r| crate::db::reject_tracked_eg_dir(r).is_err()) {
         return;
     }
     if let Some(root) = root {
         append_line(&usage_log_path(root), &line_str);
     }
-    if !liveness::repo_is_ephemeral(&repo_path) {
+    if !repo_is_ephemeral(&repo_path) {
         if let Some(global_log) = global_log_if_writable() {
             append_line(&global_log, &line_str);
         }
@@ -221,10 +219,6 @@ pub fn record_global_error(surface: &'static str, tool: &str, exit_code: i32) {
 }
 
 fn append_line(path: &Path, line: &str) {
-    // Write confinement: the journal is derived state and may only grow a
-    // regular file under a real `.engram/` directory. A symlinked directory or log
-    // would append attacker-chosen content outside the repo (the read path
-    // already rejects non-regular files).
     let dir_exists = match path.parent().map(fs::symlink_metadata) {
         Some(Ok(meta)) => {
             if !meta.is_dir() {
@@ -252,25 +246,17 @@ fn append_line(path: &Path, line: &str) {
                 }
             }
             recreate_journal(path, eg_created_here);
-            // create(true), not create_new(true): a concurrent appender may
-            // have recreated the journal between our miss and this open, and
-            // discarding the line would lose telemetry.
-            let opened = match OpenOptions::new().create(true).append(true).open(path) {
-                Ok(file) => file,
-                Err(_) => return,
+            let Ok(file) = OpenOptions::new().create(true).append(true).open(path) else {
+                return;
             };
-            // Owner-only mode: the journal carries repository paths and tool usage.
             let _ = crate::db::harden_mode(path, 0o600);
-            opened
+            file
         }
         Err(_) => return,
     };
     let _ = file.write_all(line.as_bytes());
 }
 
-/// Seed the `.engram` gitignore marker on the recreate path, but only when THIS
-/// append created the directory: a pre-existing `.engram` is owned by
-/// build/doctor (or the user) and appending must not touch its marker.
 fn recreate_journal(path: &Path, eg_created_here: bool) {
     if !eg_created_here {
         return;
@@ -287,18 +273,12 @@ fn recreate_journal(path: &Path, eg_created_here: bool) {
 }
 
 fn rotate_if_needed(path: &Path, max: u64) {
-    // Serialize size-check and rename against concurrent appenders: two
-    // processes rotating the same oversize log would double-rename and lose
-    // the lines appended between the two renames. Lock the inode the fstat
-    // reads, so the check and the rename share one holder.
     let Ok(file) = OpenOptions::new().read(true).open(path) else {
         return;
     };
     match file.try_lock() {
         Ok(()) => {}
-        // Another appender owns the rotation window; its rename covers us.
-        Err(std::fs::TryLockError::WouldBlock) => return,
-        Err(std::fs::TryLockError::Error(_)) => return,
+        Err(std::fs::TryLockError::WouldBlock | std::fs::TryLockError::Error(_)) => return,
     }
     let oversized = file.metadata().map(|m| m.len() > max).unwrap_or(false);
     if !oversized {
@@ -308,15 +288,3 @@ fn rotate_if_needed(path: &Path, max: u64) {
     rotated.push(".1");
     let _ = fs::rename(path, PathBuf::from(rotated));
 }
-
-mod agent;
-pub(crate) mod liveness;
-mod outcome;
-mod render;
-mod tokens;
-
-use agent::env_tag;
-pub use agent::{detect_agent, session_tag, set_agent_context, set_mcp_session};
-pub(crate) use outcome::*;
-pub(crate) use render::*;
-pub(crate) use tokens::*;
