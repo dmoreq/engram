@@ -147,7 +147,6 @@ pub(super) fn mem_ranked(
     joined_terms: &str,
     filter: &crate::db::MemFilter,
     is_global: bool,
-    index_conn: Option<&rusqlite::Connection>,
 ) -> Result<Vec<crate::memory::Candidate>> {
     let query = crate::memory::mem_query_terms(joined_terms);
     let query_tokens_vec = crate::memory::mem_tokens(joined_terms);
@@ -187,7 +186,7 @@ pub(super) fn mem_ranked(
         by_id.insert(row.id, row);
     }
 
-    if hit_map.is_empty() && index_conn.is_none() {
+    if hit_map.is_empty() {
         return Ok(Vec::new());
     }
 
@@ -207,50 +206,14 @@ pub(super) fn mem_ranked(
         filter,
         is_global,
     };
-    let mut candidates: Vec<crate::memory::Candidate> = hit_map
+    let candidates: Vec<crate::memory::Candidate> = hit_map
         .into_iter()
         .filter_map(|(id, lex_raw)| {
             mem_candidate(by_id.get(&id)?, lex_raw, &ctx, fts_ids.contains(&id))
         })
         .collect();
 
-    if let Some(index) = index_conn {
-        apply_graph_expansion(index, conn, &ctx, &mut candidates);
-    }
     Ok(candidates)
-}
-
-/// Best-effort graph expansion: any index error already degraded to an empty
-/// expansion inside `graph_expand`, so lexical ranking survives.
-fn apply_graph_expansion(
-    index: &rusqlite::Connection,
-    conn: &rusqlite::Connection,
-    ctx: &RankCtx<'_>,
-    candidates: &mut Vec<crate::memory::Candidate>,
-) {
-    let known_ids: std::collections::HashSet<i64> = candidates.iter().map(|c| c.row.id).collect();
-    let expansion = crate::memory::graph_expand(
-        index,
-        conn,
-        ctx.query_tokens,
-        ctx.filter,
-        &known_ids,
-        crate::memory::CANDIDATE_CAP,
-    );
-    for candidate in candidates.iter_mut() {
-        candidate.graph_raw = expansion
-            .scores
-            .get(&candidate.row.id)
-            .copied()
-            .unwrap_or(0.0);
-    }
-    for (row, decay) in expansion.extra {
-        let Some(mut candidate) = mem_candidate(&row, None, ctx, false) else {
-            continue;
-        };
-        candidate.graph_raw = decay;
-        candidates.push(candidate);
-    }
 }
 
 /// One ranked candidate: the current-row filter (same rules as the `--all`

@@ -87,7 +87,6 @@ pub fn impact_diff(
 
     let seed_ids: Vec<i64> = modified.iter().map(|m| m.row.id).collect();
     let callers = traverse_reverse_callers(qctx.conn, &seed_ids, depth, &kind_sql)?;
-    let guards = collect_guard_notes(qctx.root, &modified);
     let mod_files = collect_indexed_modified_files(qctx.conn, &modified)?;
     let reuse_hints =
         crate::query::reuse::reuse_hints_for_paths(qctx, &mod_files, REUSE_SUMMARY_LIMIT);
@@ -103,8 +102,7 @@ pub fn impact_diff(
         Vec::new()
     };
 
-    let (lines, shown) =
-        format_diff_output(&modified, &callers, &guards, &reuse_hints, &co_hits, limit);
+    let (lines, shown) = format_diff_output(&modified, &callers, &reuse_hints, &co_hits, limit);
     crate::journal::record_result(crate::journal::OutcomeCounts::of(shown, shown), false, 0);
     Ok(LineQuery::new(lines, String::new(), shown))
 }
@@ -362,24 +360,6 @@ fn traverse_reverse_callers(
     Ok(hits)
 }
 
-fn collect_guard_notes(
-    root: &Path,
-    modified: &[ModifiedSymbol],
-) -> Vec<crate::memory::GuardedNote> {
-    let mut paths: Vec<&str> = Vec::new();
-    let mut syms: Vec<&str> = Vec::new();
-    for m in modified {
-        if !paths.contains(&m.row.file_path.as_str()) {
-            paths.push(&m.row.file_path);
-        }
-        syms.push(&m.row.qualname);
-        if let Some((_, tail)) = m.row.qualname.rsplit_once('.') {
-            syms.push(tail);
-        }
-    }
-    crate::memory::find_guarding_notes_filtered(root, &paths, &syms, &["decision", "gotcha"], 5)
-}
-
 fn collect_indexed_modified_files(
     conn: &Connection,
     modified: &[ModifiedSymbol],
@@ -418,21 +398,12 @@ fn format_modified_section(
 fn format_caller_section(
     header: &str,
     items: &[&CallerHit],
-    guards: &[crate::memory::GuardedNote],
     limit: usize,
     lines: &mut Vec<String>,
 ) -> usize {
     lines.push(header.to_string());
-    for g in guards {
-        lines.push(format!(
-            "  memory: [{}] {}: {}",
-            sanitize(&g.kind),
-            sanitize(&g.key),
-            sanitize(&g.summary)
-        ));
-    }
     let shown = items.len().min(limit);
-    if shown == 0 && guards.is_empty() {
+    if shown == 0 {
         lines.push("  (none)".to_string());
     } else {
         for item in items.iter().take(limit) {
@@ -451,7 +422,6 @@ fn format_caller_section(
 fn format_diff_output(
     modified: &[ModifiedSymbol],
     callers: &[CallerHit],
-    guards: &[crate::memory::GuardedNote],
     reuse_hints: &[String],
     co_hits: &[super::cochange::CoChangeHit],
     limit: usize,
@@ -465,11 +435,10 @@ fn format_diff_output(
     let tests_shown = format_caller_section(
         "affected tests (static candidates):",
         &tests,
-        &[],
         limit,
         &mut lines,
     );
-    let prod_shown = format_caller_section("impacted callers:", &prod, guards, limit, &mut lines);
+    let prod_shown = format_caller_section("impacted callers:", &prod, limit, &mut lines);
 
     if !reuse_hints.is_empty() {
         lines.push("reuse:".to_string());

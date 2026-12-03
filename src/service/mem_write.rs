@@ -55,7 +55,6 @@ pub(super) fn run_mem_write(
         global,
         touch,
         confirm,
-        expected_rev,
     } = req
     else {
         unreachable!("run_mem_write called with a non-write request")
@@ -91,30 +90,12 @@ pub(super) fn run_mem_write(
         ttl: *ttl,
     })?;
     let mut conn = open_mem_conn(root_arg, *global, MemoryMode::Store)?;
-    // Advisory only: a near-duplicate under another key suggests --supersedes.
-    // Same-key updates and explicit --supersedes already express intent.
-    let consolidation = if supersedes.is_none() {
-        crate::memory::find_consolidation_match(&conn, &note)
-    } else {
-        None
-    };
-    let outcome = write_note(
-        &mut conn,
-        &note,
-        surface,
-        supersedes.as_deref(),
-        *touch,
-        *expected_rev,
-    )?;
+    let outcome = write_note(&mut conn, &note, surface, supersedes.as_deref(), *touch)?;
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
     let line = outcome_line(&outcome, &note.key);
     let mut stdout = format!("{}\n{line}\n", crate::memory::MEMORY_CAVEAT);
     if hygiene_out.changed {
         stdout.push_str(&format!("normalized refs: {}\n", note.refs));
-    }
-    if let Some(m) = consolidation {
-        stdout.push_str(&m.hint_line(&note.key));
-        stdout.push('\n');
     }
     let mut stderr = String::new();
     for w in hygiene_out.warnings {
@@ -141,13 +122,9 @@ fn write_note(
     surface: Surface,
     supersedes: Option<&str>,
     touch: bool,
-    expected_rev: Option<i64>,
 ) -> Result<crate::db::MemWriteOutcome> {
     let session = crate::journal::session_tag();
     let now = crate::db::unix_now();
-    // Skip embedding when the active revision already has the same content
-    // hash: `memory_write` will return `Duplicate` or `Touched` without
-    // inserting a new row.
     crate::db::memory_write(
         conn,
         &crate::db::MemNoteInput {
@@ -167,7 +144,6 @@ fn write_note(
             created_at: None,
             supersedes,
             touch,
-            expected_rev,
         },
         now,
     )

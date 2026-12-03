@@ -46,7 +46,7 @@ pub(crate) fn classify(tool: &str) -> ToolClass {
         mem_read: matches!(tool, "mem_query" | "mem_get" | "mem_export"),
         mem_write: matches!(
             tool,
-            "mem_write" | "mem_touch" | "mem_delete" | "mem_gc" | "mem_import" | "mem_reindex"
+            "mem_write" | "mem_touch" | "mem_delete" | "mem_gc" | "mem_import"
         ),
     }
 }

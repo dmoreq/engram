@@ -236,7 +236,6 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_bool!("global", "Write to global ~/.engram/memory.db"),
             p_bool!("touch", "Refresh created_at + re-assert TTL (expires_at) on matching content_hash"),
             p_bool!("confirm", "Required for reuse-allow/ & durable ref overrides"),
-            p_int!("expected_rev", 1, None, false, "Require matching active rev"),
         ],
         compact: true,
     },
@@ -266,7 +265,6 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
         params: &[
             KEY_PARAM,
             p_bool!("global", "Touch in global store"),
-            p_int!("expected_rev", 1, None, false, "Succeed only if active revision matches"),
         ],
         compact: true,
     },

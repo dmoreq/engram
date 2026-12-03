@@ -285,18 +285,6 @@ fn reject_unknown_mem_keys(tool: &str, args: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-fn read_expected_rev(a: &ArgReader<'_>, tool: &str) -> Result<Option<i64>> {
-    match a.n_opt_spec(tool, "expected_rev")? {
-        None => Ok(None),
-        Some(0) => Err(EgError::Usage(format!(
-            "{tool}: 'expected_rev' must be >= 1"
-        ))),
-        Some(v) => i64::try_from(v)
-            .map(Some)
-            .map_err(|_| EgError::Usage(format!("{tool}: 'expected_rev' out of range"))),
-    }
-}
-
 fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
     reject_unknown_mem_keys(tool, a.0)?;
     match tool {
@@ -314,12 +302,10 @@ fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
             global: a.b_spec(tool, "global")?,
             touch: a.b_spec(tool, "touch")?,
             confirm: a.b_spec(tool, "confirm")?,
-            expected_rev: read_expected_rev(a, tool)?,
         }),
         "mem_touch" => Ok(CommandRequest::MemTouch {
             key: a.req("key")?,
             global: a.b_spec(tool, "global")?,
-            expected_rev: read_expected_rev(a, tool)?,
         }),
         "mem_query" => from_mem_query(tool, a),
         "mem_get" => Ok(CommandRequest::MemGet {

@@ -426,7 +426,7 @@ fn open_memory_query_path(
     if !probe.tables.contains("memories_fts_v2") {
         return Err(EgError::MemorySchema {
             detail: format!(
-                "memory.db schema v{} is missing memories_fts_v2 — run `eg mem reindex` or {MEMORY_RESTORE_HINT}",
+                "memory.db schema v{} is missing memories_fts_v2 — run `eg mem gc` or {MEMORY_RESTORE_HINT}",
                 probe.version
             ),
         });

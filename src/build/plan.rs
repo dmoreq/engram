@@ -2,9 +2,6 @@
 
 use super::*;
 
-mod hints;
-pub(in crate::build) use hints::*;
-
 /// Finalize the full build: mine/reuse co-changes, write the atomic index,
 /// journal telemetry, and emit reuse/memory hints.
 pub(super) fn finish_index(
@@ -72,10 +69,8 @@ pub(super) fn finish_index(
     );
     let stderr_hints =
         incremental_reuse_hints(prep, &resolution, &old_sym_qualnames, is_incremental);
-    let mem_hints = incremental_memory_hints(prep, is_incremental);
     let mut stderr = skipped_notice(&prep.stats);
     stderr.push_str(&stderr_hints);
-    stderr.push_str(&mem_hints);
     Ok((stdout_line, stderr, total_files))
 }
 

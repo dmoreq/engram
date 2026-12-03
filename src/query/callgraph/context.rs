@@ -141,39 +141,6 @@ fn format_def_line(def: &DefRow) -> String {
     )
 }
 
-fn append_memory_guards(root: &std::path::Path, def: &DefRow, out: &mut Vec<String>) {
-    // Rust qualnames use '.', not '::' — the dot-rsplit works for every
-    // language's dotted qualname; the old '::' split returned the whole name
-    // for Rust and missed the method for memory-note guards.
-    let last_segment = def
-        .qualname
-        .rsplit_once('.')
-        .map(|(_, s)| s.to_string())
-        .unwrap_or_else(|| def.qualname.clone());
-    let guards = crate::memory::find_guarding_notes_filtered(
-        root,
-        &[&def.path],
-        &[&def.qualname, last_segment.as_str()],
-        &["decision", "gotcha"],
-        2,
-    );
-    let memory_lines = crate::memory::cap_ambient_memory_lines(
-        guards
-            .iter()
-            .map(|g| {
-                format!(
-                    "memory: [{}] {}: {}",
-                    sanitize(&g.kind),
-                    sanitize(&g.key),
-                    sanitize(&g.summary)
-                )
-            })
-            .collect(),
-        crate::memory::AMBIENT_MEMORY_CAP_BYTES,
-    );
-    out.extend(memory_lines);
-}
-
 fn append_section(label: &str, section: Section<'_>, out: &mut Vec<String>) {
     out.push(format!(
         "{label} (showing {} of {}):",
@@ -194,7 +161,6 @@ fn format_context_lines(
         out.push(header);
     }
     out.push(format_def_line(def));
-    append_memory_guards(ctx.root, def, &mut out);
 
     if matches!(
         SymbolKind::parse(&def.kind),

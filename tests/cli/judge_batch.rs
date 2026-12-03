@@ -181,6 +181,5 @@ fn mem_hint_appends_judge_similarity_when_opted_in() {
         .unwrap();
     assert_eq!(control.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&control.stdout);
-    assert!(stdout.contains("eg: mem hint:"), "{stdout}");
     assert!(!stdout.contains("(similarity="), "{stdout}");
 }

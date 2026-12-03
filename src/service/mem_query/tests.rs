@@ -96,24 +96,3 @@ fn render_mem_list_caps_at_note_boundary_and_appends_footer() {
         out.stdout
     );
 }
-
-#[test]
-fn cap_ambient_memory_lines_enforces_512_byte_hard_cap() {
-    let long = format!("memory: [decision] big-key: {}", "x".repeat(600));
-    let capped = crate::memory::cap_ambient_memory_lines(
-        vec![long],
-        crate::memory::AMBIENT_MEMORY_CAP_BYTES,
-    );
-    assert_eq!(capped.len(), 1);
-    assert!(capped[0].len() <= crate::memory::AMBIENT_MEMORY_CAP_BYTES);
-    assert!(capped[0].ends_with("..."));
-
-    let two = vec![
-        format!("memory: [decision] k1: {}", "a".repeat(260)),
-        format!("memory: [gotcha] k2: {}", "b".repeat(260)),
-    ];
-    let capped_two =
-        crate::memory::cap_ambient_memory_lines(two, crate::memory::AMBIENT_MEMORY_CAP_BYTES);
-    assert_eq!(capped_two.len(), 1);
-    assert!(capped_two[0].len() <= crate::memory::AMBIENT_MEMORY_CAP_BYTES);
-}
