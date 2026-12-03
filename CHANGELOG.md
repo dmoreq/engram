@@ -14,7 +14,7 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
-## [1.4.0] - 2026-12-03
+## [1.3.4] - 2026-12-03
 
 ### Changed
 - **Direct CLI/MCP Dispatch**: Collapsed the intermediate `CommandRequest` DTO and `from_cli` / `mem_mut` / `scope` adapters so `cli::Cmd` routes directly through `service::execute` for both CLI and MCP.
