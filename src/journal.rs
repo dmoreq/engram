@@ -260,7 +260,7 @@ fn append_line(path: &Path, line: &str) {
                 Err(_) => return,
             };
             // Owner-only mode: the journal carries repository paths and tool usage.
-            let _ = crate::db::harden_file_mode(path);
+            let _ = crate::db::harden_mode(path, 0o600);
             opened
         }
         Err(_) => return,

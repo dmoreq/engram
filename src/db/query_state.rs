@@ -137,23 +137,12 @@ impl RefStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefFailureKind {
-    MissingCodePath,
-    MissingDocOrReport,
-    EphemeralTmpPath,
-    ExternalAbsPath,
-    MissingSymbol,
-    SymlinkOrEscape,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRef {
     pub status: RefStatus,
     pub kind: &'static str,
     pub detail: String,
     pub mtime_secs: Option<i64>,
-    pub failure_kind: Option<RefFailureKind>,
 }
 
 impl ResolvedRef {
@@ -174,16 +163,13 @@ impl ResolvedRef {
             kind: self.kind,
             detail: self.detail.clone(),
             mtime_secs: self.mtime_secs,
-            failure_kind: self.failure_kind,
         }
     }
 }
 
 mod refs;
 #[allow(unused_imports)]
-pub(crate) use refs::{
-    check_ref_status, check_ref_status_with_root, lookup_symbol_ref, split_line_suffix,
-};
+pub(crate) use refs::{check_ref_status, lookup_symbol_ref, split_line_suffix};
 pub use refs::{resolve_ref_detail, resolve_ref_detail_with_canon};
 
 #[cfg(test)]

@@ -76,25 +76,30 @@ fn has_openai_key(text: &str) -> bool {
     })
 }
 
-fn has_github_token(text: &str) -> bool {
-    const CLASSIC: [&str; 5] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
-    for prefix in CLASSIC {
-        if text.match_indices(prefix).any(|(idx, _)| {
-            boundary(text, idx)
-                && run_len(text, idx + prefix.len(), |c| c.is_ascii_alphanumeric(), 20)
-        }) {
-            return true;
-        }
-    }
-    text.match_indices("github_pat_").any(|(idx, _)| {
-        boundary(text, idx)
-            && run_len(
-                text,
-                idx + "github_pat_".len(),
-                |c| c.is_ascii_alphanumeric() || c == '_',
-                22,
-            )
+fn has_prefixed_run(
+    text: &str,
+    prefixes: &[&str],
+    allowed: impl Fn(char) -> bool,
+    min: usize,
+) -> bool {
+    prefixes.iter().any(|prefix| {
+        text.match_indices(prefix)
+            .any(|(idx, _)| boundary(text, idx) && run_len(text, idx + prefix.len(), &allowed, min))
     })
+}
+
+fn has_github_token(text: &str) -> bool {
+    has_prefixed_run(
+        text,
+        &["ghp_", "gho_", "ghu_", "ghs_", "ghr_"],
+        |c| c.is_ascii_alphanumeric(),
+        20,
+    ) || has_prefixed_run(
+        text,
+        &["github_pat_"],
+        |c| c.is_ascii_alphanumeric() || c == '_',
+        22,
+    )
 }
 
 fn has_aws_access_key(text: &str) -> bool {
@@ -162,20 +167,12 @@ fn has_private_key(text: &str) -> bool {
 }
 
 fn has_slack_token(text: &str) -> bool {
-    for prefix in ["xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-"] {
-        if text.match_indices(prefix).any(|(idx, _)| {
-            boundary(text, idx)
-                && run_len(
-                    text,
-                    idx + prefix.len(),
-                    |c| c.is_ascii_alphanumeric() || c == '-',
-                    10,
-                )
-        }) {
-            return true;
-        }
-    }
-    false
+    has_prefixed_run(
+        text,
+        &["xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-"],
+        |c| c.is_ascii_alphanumeric() || c == '-',
+        10,
+    )
 }
 
 fn has_bearer_token(text: &str) -> bool {

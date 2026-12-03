@@ -86,8 +86,6 @@ mod tests {
             },
             lex_raw: Some(1.0),
             ref_raw: 0.5,
-            graph_raw: 0.5,
-            sem_raw: None,
             age_days: 0.0,
             score: 0.0,
             is_global: false,

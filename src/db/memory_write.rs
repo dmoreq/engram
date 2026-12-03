@@ -110,57 +110,26 @@ pub(super) fn is_already_exists(e: &rusqlite::Error) -> bool {
     )
 }
 
-fn is_unique_violation(e: &rusqlite::Error) -> bool {
-    matches!(
-        e,
-        rusqlite::Error::SqliteFailure(ffi, _)
-            if ffi.code == rusqlite::ffi::ErrorCode::ConstraintViolation
-    )
-}
-
-/// Insert one note under BEGIN IMMEDIATE: the write lock is taken BEFORE the
-/// current rev is read and held across read-compute-insert, so racing writers
-/// serialize on busy_timeout (or exit 4) and never compute the same rev. The
-/// FTS delta (delete superseded rowid, insert the new one) runs in the same
-/// transaction. A retried write with identical content is a successful no-op.
-/// Expired-session notes above [`OPPORTUNISTIC_GC_THRESHOLD`] trigger an
-/// opportunistic gc on the next write.
 pub fn memory_write(
     conn: &mut Connection,
     note: &MemNoteInput<'_>,
     now: i64,
 ) -> Result<MemWriteOutcome> {
-    // One in-transaction retry on a UNIQUE(key, rev) failure (a defect by
-    // construction — rev is computed inside the lock — but never exit 2/5).
-    let mut last_error = None;
-    for _ in 0..2 {
-        match try_write_revision(conn, note, now)? {
-            WriteAttempt::Written(outcome) => {
-                if matches!(outcome, MemWriteOutcome::Written { .. }) {
-                    let _ = opportunistic_gc(conn, now);
-                }
-                return Ok(outcome);
-            }
-            WriteAttempt::Retry(e) => last_error = Some(e),
-        }
+    let outcome = write_revision_once(conn, note, now)?;
+    if matches!(outcome, MemWriteOutcome::Written { .. }) {
+        let _ = opportunistic_gc(conn, now);
     }
-    match last_error {
-        Some(e) => Err(map_memory_err(e)),
-        None => Err(EgError::Internal(
-            "memory write: no attempt completed".to_string(),
-        )),
-    }
+    Ok(outcome)
 }
 
 /// Expired-session or stale superseded/retired notes above this count trigger
 /// an opportunistic gc after a committed write.
 const OPPORTUNISTIC_GC_THRESHOLD: i64 = 50;
-const GC_RETENTION_SECS: i64 = 30 * 24 * 3600;
 
 /// Best-effort prune when the expired or stale superseded/retired backlog grows
 /// past the threshold. Runs post-commit and never fails the write.
 fn opportunistic_gc(conn: &mut Connection, now: i64) -> Result<()> {
-    let cutoff = now - GC_RETENTION_SECS;
+    let cutoff = now - crate::memory::RETENTION_DAYS * 86_400;
     let expired: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM memories WHERE expires_at > 0 AND expires_at <= ?1",
@@ -260,16 +229,11 @@ fn index_new_revision(
     Ok(new_id)
 }
 
-enum WriteAttempt {
-    Written(MemWriteOutcome),
-    Retry(rusqlite::Error),
-}
-
-fn try_write_revision(
+fn write_revision_once(
     conn: &mut Connection,
     note: &MemNoteInput<'_>,
     now: i64,
-) -> Result<WriteAttempt> {
+) -> Result<MemWriteOutcome> {
     let (hash, fts_unicode) = note_digest(note);
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -290,9 +254,7 @@ fn try_write_revision(
                 )
                 .map_err(map_memory_err)?;
                 tx.commit().map_err(map_memory_err)?;
-                return Ok(WriteAttempt::Written(MemWriteOutcome::Touched {
-                    rev: row.rev,
-                }));
+                return Ok(MemWriteOutcome::Touched { rev: row.rev });
             }
             // Idempotent replay: nothing written for THIS key — but a
             // cross-key supersession requested on the same call must never be
@@ -301,27 +263,20 @@ fn try_write_revision(
                 supersede_cross_key(&tx, row.id, now, target)?;
             }
             tx.commit().map_err(map_memory_err)?;
-            return Ok(WriteAttempt::Written(MemWriteOutcome::Duplicate {
-                rev: row.rev,
-            }));
+            return Ok(MemWriteOutcome::Duplicate { rev: row.rev });
         }
     }
     let new_rev = current.as_ref().map_or(1, |row| row.rev + 1);
-    if let Err(e) = insert_revision(&tx, note, now, hash, new_rev) {
-        if is_unique_violation(&e) {
-            return Ok(WriteAttempt::Retry(e));
-        }
-        return Err(map_memory_err(e));
-    }
+    insert_revision(&tx, note, now, hash, new_rev).map_err(map_memory_err)?;
     let new_id = index_new_revision(&tx, &current, now, &fts_unicode)?;
     if let Some(target) = note.supersedes {
         supersede_cross_key(&tx, new_id, now, target)?;
     }
     tx.commit().map_err(map_memory_err)?;
-    Ok(WriteAttempt::Written(MemWriteOutcome::Written {
+    Ok(MemWriteOutcome::Written {
         rev: new_rev,
         superseded_rev: current.as_ref().map(|row| row.rev),
-    }))
+    })
 }
 
 /// Refresh `anchored_at = now` on the current active revision of `key`,

@@ -263,8 +263,6 @@ fn mem_candidate(
         row: row.clone(),
         lex_raw,
         ref_raw,
-        graph_raw: 0.0,
-        sem_raw: None,
         age_days,
         score: 0.0,
         is_global: ctx.is_global,
