@@ -1,7 +1,8 @@
 //! Shared TUI chrome (theme, formatters, header, KPI cards, table helper, footer) and view dispatch.
 
+pub mod efficiency;
 pub mod memories;
-pub mod overview;
+pub mod pulse;
 pub mod reuse;
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -112,6 +113,7 @@ pub struct KpiCard<'a> {
     pub value: String,
     pub sub: String,
     pub tone: KpiTone,
+    pub sub_style: Option<Style>,
 }
 
 #[derive(Clone, Copy)]
@@ -145,7 +147,8 @@ pub fn render(frame: &mut Frame, state: &AppState) {
     }
 
     match state.tab {
-        Tab::Overview => overview::render(frame, chunks[2], state, &theme),
+        Tab::Pulse => pulse::render(frame, chunks[2], state, &theme),
+        Tab::Efficiency => efficiency::render(frame, chunks[2], state, &theme),
         Tab::Reuse => reuse::render(frame, chunks[2], state, &theme),
         Tab::Memories => memories::render(frame, chunks[2], state, &theme),
     }
@@ -186,10 +189,13 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
         spans.push(Span::styled(format!(" {} ", tab.label()), style));
         spans.push(Span::raw(" "));
     }
+    let agent = state.agent_filter.as_deref().unwrap_or("All");
     spans.push(Span::styled(
         format!(
-            "| repo: {} | {} ",
+            "| win: {} | repo: {} | agent: {agent} | surf: {} | {} ",
+            state.window.label(),
             state.active_repo_label(),
+            state.surface_filter.label(),
             state.status_text
         ),
         theme.muted(),
@@ -220,11 +226,15 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
         )
     } else {
         let extra = match state.tab {
-            Tab::Overview => "",
+            Tab::Pulse => "  [m] metric",
+            Tab::Efficiency => "",
             Tab::Reuse => "  [d] detector",
             Tab::Memories => "  [Enter] detail  [/] search  [g] global",
         };
-        format!(" [1/2/3/Tab] view  [j/k] row{extra}  [f] repo  [c] clear  [r] refresh  [q] quit")
+        format!(
+            " [1-4/Tab] view  [t] win({})  [f] repo  [a] agent  [s] surf  [j/k] row{extra}  [c] clear  [r] refresh  [q] quit",
+            state.window.label()
+        )
     };
     frame.render_widget(Paragraph::new(Span::styled(text, theme.muted())), area);
 }
@@ -249,10 +259,11 @@ pub fn render_kpis(frame: &mut Frame, area: Rect, cards: &[KpiCard<'_>], theme: 
             KpiTone::Warn => theme.warn(),
             KpiTone::Err => theme.err(),
         };
+        let sub_style = card.sub_style.unwrap_or_else(|| theme.muted());
         let lines = vec![
             Line::from(Span::styled(card.label, theme.muted())),
             Line::from(Span::styled(card.value.as_str(), val_style)),
-            Line::from(Span::styled(card.sub.as_str(), theme.muted())),
+            Line::from(Span::styled(card.sub.as_str(), sub_style)),
         ];
         frame.render_widget(Paragraph::new(lines).block(boxed("", theme)), *rect);
     }

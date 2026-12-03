@@ -107,7 +107,7 @@ fn collect_store_notes(
     .map_err(|e| err("open", e.to_string()))?;
     let mut stmt = conn
         .prepare(
-            "SELECT key, rev, kind, scope, body, tags, refs
+            "SELECT key, rev, kind, scope, body, tags, refs, created_at, anchored_at, expires_at
              FROM memories
              WHERE superseded_by IS NULL AND (expires_at = 0 OR expires_at > ?1)
              ORDER BY key ASC, rev DESC",
@@ -134,6 +134,9 @@ fn collect_store_notes(
                 body: r.get(4)?,
                 tags: tags_raw.split_whitespace().map(str::to_string).collect(),
                 refs: refs_raw.split_whitespace().map(str::to_string).collect(),
+                created_at: r.get(7)?,
+                anchored_at: r.get(8)?,
+                expires_at: r.get(9)?,
             })
         })
         .map_err(|e| err("query", e.to_string()))?;

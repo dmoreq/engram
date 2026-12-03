@@ -11,13 +11,46 @@ use super::{boxed, fmt_num, render_kpis, render_table, truncate, KpiCard, KpiTon
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let mem = &state.snapshot.memories;
     let notes = state.filtered_notes();
+    let durable = notes.iter().filter(|n| n.scope == "durable").count();
+    let session = notes.len().saturating_sub(durable);
+    let recalled = notes.iter().filter(|n| n.recall_count > 0).count();
+    let cold = notes.len().saturating_sub(recalled);
+    let recall_pct = if notes.is_empty() {
+        0.0
+    } else {
+        100.0 * recalled as f64 / notes.len() as f64
+    };
+    let count_kind = |k: &str| notes.iter().filter(|n| n.kind == k).count();
 
     let cards = [
         KpiCard {
             label: "Notes Shown",
             value: fmt_num(notes.len()),
-            sub: format!("total {}", fmt_num(mem.notes.len())),
+            sub: format!("durable {durable} | session {session}"),
             tone: KpiTone::Normal,
+            sub_style: None,
+        },
+        KpiCard {
+            label: "Recall Utilization",
+            value: format!("{recall_pct:.1}%"),
+            sub: format!("recalled {recalled} | cold {cold}"),
+            tone: if recalled > 0 {
+                KpiTone::Accent
+            } else {
+                KpiTone::Normal
+            },
+            sub_style: None,
+        },
+        KpiCard {
+            label: "Kind Mix",
+            value: format!("d:{} g:{}", count_kind("decision"), count_kind("gotcha")),
+            sub: format!(
+                "conv:{} fact:{}",
+                count_kind("convention"),
+                count_kind("fact")
+            ),
+            tone: KpiTone::Normal,
+            sub_style: None,
         },
         KpiCard {
             label: "Store Health",
@@ -27,12 +60,13 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
                 "ok"
             }
             .to_string(),
-            sub: format!("{} errors", mem.errors.len()),
+            sub: format!("{} errors (total {})", mem.errors.len(), mem.notes.len()),
             tone: if !mem.errors.is_empty() {
                 KpiTone::Err
             } else {
                 KpiTone::Accent
             },
+            sub_style: None,
         },
     ];
 
@@ -55,7 +89,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     render_notes_table(frame, rows[2], state, &notes, theme);
 
     if state.detail_open && !notes.is_empty() {
-        let idx = state.selected[2].min(notes.len() - 1);
+        let idx = state.selected[3].min(notes.len() - 1);
         render_note_detail(frame, rows[3], notes[idx], state.detail_scroll, theme);
     }
 }
@@ -106,6 +140,7 @@ fn render_notes_table(
     notes: &[&crate::dashboard::data::types::MemoryNoteRow],
     theme: &Theme,
 ) {
+    let now = crate::db::unix_now();
     let rows: Vec<Row> = if notes.is_empty() {
         let msg = if state.snapshot.memories.notes.is_empty() {
             "No memory notes recorded"
@@ -117,29 +152,37 @@ fn render_notes_table(
         notes
             .iter()
             .map(|n| {
+                let age_days = now.saturating_sub(n.created_at).max(0) / 86_400;
+                let age = if age_days == 0 {
+                    "today".to_string()
+                } else {
+                    format!("{age_days}d")
+                };
                 Row::new([
-                    Cell::from(truncate(&n.key, 28)),
+                    Cell::from(truncate(&n.key, 26)),
                     Cell::from(n.kind.as_str()),
                     Cell::from(n.scope.as_str()),
                     Cell::from(format!("{} r{}", truncate(&n.store, 12), n.rev)),
+                    Cell::from(age),
                     Cell::from(fmt_num(n.recall_count)),
                 ])
             })
             .collect()
     };
 
-    let selected = (!notes.is_empty()).then(|| state.selected[2].min(notes.len() - 1));
+    let selected = (!notes.is_empty()).then(|| state.selected[3].min(notes.len() - 1));
     render_table(
         frame,
         area,
         "Memory Notes",
-        &["Key", "Kind", "Scope", "Store", "Recalls"],
+        &["Key", "Kind", "Scope", "Store", "Age", "Recalls"],
         rows,
         [
-            Constraint::Min(18),
+            Constraint::Min(16),
             Constraint::Length(10),
             Constraint::Length(8),
-            Constraint::Length(16),
+            Constraint::Length(14),
+            Constraint::Length(6),
             Constraint::Length(8),
         ],
         selected,
