@@ -59,37 +59,27 @@ partially migrated tree.
 The whole build holds one advisory `flock` on `.engram/build.lock`. A second
 build exits `4` immediately and reports the holder's pid.
 
-### Incremental fast path
+### No-op fast path & atomic rebuild
 
-Unchanged files (same FNV-1a hash, size, and mtime) carry their rows from the
-previous database **with their ids**, so carried call edges stay valid without
-re-extracting their sources.
+When an existing `.engram/index.db` matches the repository's current file paths,
+sizes, mtimes, and FNV-1a hashes (with matching schema, grammar, signature, and
+metrics versions), `eg build` exits via a no-op fast path without modifying the
+database.
 
-A changed file is re-extracted and its resolved interface — symbols,
-inheritance, class-field types, module exports, star re-exports — is compared
-with the previous index:
-
-- an identical interface (a body-only edit) touches no other file;
-- a different interface propagates to structural dependents (subclasses, field
-  holders, barrel importers) and one hop of inbound callers, bounded to eight
-  rounds before the build falls back to a full rebuild.
-
-A carried file is also re-extracted when a newly added or renamed symbol matches
-one of its unresolved call sites, or when the grammar, signature, or metrics
-version changed.
-
-The build prints `carried=N` and a per-phase wall-time breakdown. `--force`
-skips the fast path and re-extracts everything.
+Otherwise, `eg build` runs a parallel extraction and resolution pass over the
+repository, writes a fresh `.engram/index.db.new`, calls `fsync`, and atomically
+swaps it into `.engram/index.db`. `--force` skips the no-op check and rebuilds
+unconditionally.
 
 ## Query engines
 
 | Surface | Module | Mechanism |
 |---|---|---|
-| `callers`, `callees`, `path`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges, depth `1..10`; `context --body [--max-lines N]` slices bounded AST bodies |
+| `callers`, `callees`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges, depth `1..10`; `context --body [--max-lines N]` slices bounded AST bodies |
 | `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with `--diff [--staged]` test/caller separation and optional `--co-change` git history augmentation |
 | `imports`, `symbols`, `unresolved` | `src/query/analysis/` | Direct table scans with deterministic ordering (`symbols` emits `[NL]` line counts) |
 | `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, and caller-count ranking |
-| `reuse` | `src/query/reuse/` | Seven static duplicate detectors over the symbol corpus (D1–D4, D5, D1L, DT) plus opt-in `--judge` gray-band arbitration |
+| `reuse` | `src/query/reuse/` | Four static duplicate detectors over the symbol corpus (D1–D4) plus opt-in `--judge` gray-band arbitration |
 | `stats`, `doctor` | `src/insights.rs`, `src/doctor.rs` | Meta counters and integrity/staleness probes |
 
 Every ordering ends with deterministic tie-breakers (`qualname`, `file_path`,

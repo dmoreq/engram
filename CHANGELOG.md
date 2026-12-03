@@ -14,6 +14,16 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.3.3] - 2026-12-03
+
+### Changed
+- **Build Engine Simplification**: Replaced incremental row carry-forward and delta propagation with a no-op fast path when no files changed and a clean parallel atomic rebuild otherwise.
+- **Staleness & Telemetry Deduplication**: Unified file freshness checks across `eg reuse` and query staleness, shared latency percentile aggregation, and removed dead detector variants and redundant MCP cache layers.
+- **Installer Consolidation**: Deduplicated JSONC comment stripping, JSON/TOML MCP configuration upserts, and post-install verification loops across all supported agents in `scripts/install.sh`.
+
+### Removed
+- **Ambient Memory & Write-Time Consolidation**: Removed ambient `memory:` blocks from `eg context`, `eg impact`, and `eg build`, 3-hop call-graph expansion in `eg mem query`, write-time Jaccard consolidation hints, `--expected-rev` optimistic locking, and `eg mem reindex` while preserving `MEMORY_SCHEMA_VERSION = 4` store compatibility.
+
 ## [1.3.2] - 2026-12-02
 
 ### Changed

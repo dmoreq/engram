@@ -111,14 +111,9 @@ eg mem write resolver-confidence-tiers --kind decision \
 ```
 
 #### 2. Code-Anchored References & Stale Alerts
-Grounded in the citation-lock principles of [Agent Zero Memory](https://arxiv.org/abs/2608.29606), the `--refs` flag anchors the note to specific AST symbols or file paths as an immutable provenance pointer. If a subsequent commit alters or moves the referenced symbol, `eg mem query` and `eg context` automatically flag the note with a `[stale-ref]` alert, preventing stale architectural assumptions.
+Grounded in the citation-lock principles of [Agent Zero Memory](https://arxiv.org/abs/2608.29606), the `--refs` flag anchors the note to specific AST symbols or file paths as an immutable provenance pointer. If a subsequent commit alters or moves the referenced symbol, `eg mem query` automatically flags the note with a `[stale-ref]` alert, preventing stale architectural assumptions.
 
-#### 2b. Duplicate Guard & Graph Expansion
-Before writing, `eg mem write` verifies note novelty via Jaccard token similarity against existing notes. At 80% or more similarity, it appends an advisory hint naming the existing key and suggests `--supersedes` to prevent memory bloat while preserving execution flow.
-
-Operationalizing [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes 0 LLM tokens. When `.engram/index.db` exists, it follows resolved `calls` edges outward from the query's symbols (depth up to 3, decay `0.5^depth`). Notes anchored to downstream callees surface automatically without requiring exact lexical overlap. If the index is missing, the query safely falls back to plain FTS5 ranking.
-
-#### 2c. Time-Bounded Recall, Explanations, and Scope
+#### 2b. Time-Bounded Recall, Explanations, and Scope
 Bound a handoff or regression window with half-open UTC bounds. Dates accept `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`; `@<unix-seconds>` is available for scripts:
 
 ```bash
@@ -126,7 +121,7 @@ eg mem query --all --since 2026-11-11 --until 2026-11-12
 eg mem export --since @1794441600 > handoff.jsonl
 ```
 
-Add `--explain` to a ranked query to see why each note matched. Labels are causal and bounded: `lexical match`, `ref src/memory/rank.rs`, `graph depth 2`, and `age 3d`; scores and note bodies are never printed:
+Add `--explain` to a ranked query to see why each note matched. Labels are causal and bounded: `lexical match`, `ref src/memory/rank.rs`, and `age 3d`; scores and note bodies are never printed:
 
 ```bash
 eg mem query resolver --explain
@@ -139,7 +134,7 @@ eg mem query deploy --local
 eg mem query "bo nho"
 ```
 
-`eg mem reindex` rebuilds the derived Unicode index without touching notes. `eg mem export --scan` reports suspected secrets on stderr and still exits 0; stdout stays valid JSONL for restore.
+`eg mem export --scan` reports suspected secrets on stderr and still exits 0; stdout stays valid JSONL for restore.
 
 #### 3. Record Multi-Agent Task Handoffs
 When wrapping up a session or passing tasks between agents, write a scoped task note:
@@ -218,8 +213,8 @@ Reach for these commands when primary navigation does not answer the question:
 | Unresolved edges | `eg unresolved [--names] [--path <dir>]` — per-file counts or `[internal]` / external call sites |
 | Repository totals | `eg stats [--path <dir>]` — build-time summary of files, symbols, edges, and parse errors |
 | Telemetry & quality | `eg usage [--global] [--quality]` — query counts, latency percentiles, `Cache-Weighted Equivalent` token savings, and reuse stats |
-| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global] [--expected-rev <N>]`, `eg mem delete <key> [--global] [--expected-rev <N>]` |
-| Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded revisions), `eg mem reindex [--global]`, `eg mem export [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--force] [--global]` |
+| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global]`, `eg mem delete <key> [--global]` |
+| Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded revisions), `eg mem export [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--force] [--global]` |
 
 ---
 
