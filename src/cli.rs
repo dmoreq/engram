@@ -24,7 +24,7 @@ pub struct Cli {
     pub cmd: Cmd,
 }
 
-#[derive(Subcommand)]
+#[derive(Debug, Subcommand)]
 pub enum Cmd {
     /// Index the repository into .engram/index.db (full atomic replacement)
     Build {

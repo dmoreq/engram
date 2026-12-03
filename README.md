@@ -112,8 +112,6 @@ eg callers read_bounded --depth 2
 
 # 4. USP 2: Verify zero duplicate functions after edits
 eg reuse
-# Optional: propose before writing
-eg reuse --propose "def parse_token(value)" --callees normalize
 # Optional: append detector and reason codes to each candidate
 eg reuse --explain
 

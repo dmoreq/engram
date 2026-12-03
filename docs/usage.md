@@ -77,8 +77,6 @@ eg reuse
 eg reuse src/walk.rs src/parse.rs
 # Scope to the symbol containing one line:
 eg reuse src/walk.rs:42
-# Propose a signature before writing it:
-eg reuse --propose "def parse_token(value)" --callees normalize
 # Show detector and reason codes:
 eg reuse --explain
 ```

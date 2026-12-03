@@ -252,7 +252,7 @@ fn global_memory_write_and_query_roundtrip() {
 
     // Before creation, query returns NoMemory
     assert!(matches!(
-        open_global_memory_query().unwrap_err(),
+        open_memory(StoreLocation::Global, StoreMode::Query).unwrap_err(),
         EgError::NoMemory(_)
     ));
 
@@ -268,7 +268,7 @@ fn global_memory_write_and_query_roundtrip() {
     drop(conn);
 
     // Read back with query
-    let q_conn = open_global_memory_query().unwrap();
+    let q_conn = open_memory(StoreLocation::Global, StoreMode::Query).unwrap();
     let (row, revs) = memory_get(&q_conn, "global-pref").unwrap().unwrap();
     assert_eq!(row.key, "global-pref");
     assert_eq!(row.body, "rust minimal");

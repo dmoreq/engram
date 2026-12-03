@@ -439,7 +439,3 @@ fn open_memory_query_path(
 pub fn open_memory_query(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Query)
 }
-
-pub fn open_global_memory_query() -> Result<Connection> {
-    open_memory(StoreLocation::Global, StoreMode::Query)
-}
