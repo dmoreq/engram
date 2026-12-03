@@ -89,12 +89,18 @@ pub(crate) fn format_number_with_commas(n: usize) -> String {
     result
 }
 
-pub(super) fn percent(n: usize, d: usize) -> String {
+pub(crate) fn percent(n: usize, d: usize) -> String {
     if d == 0 {
         "-".to_string()
     } else {
         format!("{:.1}%", 100.0 * n as f64 / d as f64)
     }
+}
+
+fn percentile_idx(len: usize, q: f64) -> usize {
+    ((len as f64 * q).ceil() as usize)
+        .saturating_sub(1)
+        .min(len - 1)
 }
 
 /// `(p50, p95, avg)` in milliseconds; `None` when `lat_ms` is empty.
@@ -104,18 +110,15 @@ pub(crate) fn percentiles_ms(lat_ms: &mut [f64]) -> (Option<f64>, Option<f64>, O
     }
     lat_ms.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let n = lat_ms.len();
-    let p50 = lat_ms[(0.50 * n as f64).ceil() as usize - 1];
-    let p95 = lat_ms[(0.95 * n as f64).ceil() as usize - 1];
+    let p50 = lat_ms[percentile_idx(n, 0.50)];
+    let p95 = lat_ms[percentile_idx(n, 0.95)];
     let avg = lat_ms.iter().sum::<f64>() / n as f64;
     (Some(p50), Some(p95), Some(avg))
 }
 
-pub(super) fn percentile(lat: &[u64], q: f64) -> String {
-    if lat.is_empty() {
-        return "-".to_string();
+pub(crate) fn format_ms(v: Option<f64>) -> String {
+    match v {
+        Some(n) => format!("{n:.1}ms"),
+        None => "-".to_string(),
     }
-    let idx = ((lat.len() as f64 * q).ceil() as usize)
-        .saturating_sub(1)
-        .min(lat.len() - 1);
-    format!("{:.1}ms", lat[idx] as f64 / 1000.0)
 }

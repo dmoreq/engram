@@ -1,7 +1,6 @@
 //! Interactive terminal UI (Ratatui + Crossterm) for the engram dashboard.
 
 pub mod state;
-pub mod theme;
 pub mod views;
 
 use std::io::{self, Stdout};
@@ -129,6 +128,7 @@ pub fn run_tui(root: Option<&Path>, local: bool, refresh_ms: u64, no_color: bool
 
     let interval = (refresh_ms > 0).then(|| Duration::from_millis(refresh_ms.max(250)));
     let mut last_tick = Instant::now();
+    let mut dirty = true;
 
     loop {
         while let Ok(msg) = rx.try_recv() {
@@ -142,6 +142,7 @@ pub fn run_tui(root: Option<&Path>, local: bool, refresh_ms: u64, no_color: bool
                     state.error_banner = Some(err);
                 }
             }
+            dirty = true;
         }
 
         if let Some(iv) = interval {
@@ -152,28 +153,38 @@ pub fn run_tui(root: Option<&Path>, local: bool, refresh_ms: u64, no_color: bool
             }
         }
 
-        guard
-            .terminal
-            .draw(|f| views::render(f, &state))
-            .map_err(|e| EgError::Internal(format!("terminal draw failed: {e}")))?;
+        if dirty {
+            guard
+                .terminal
+                .draw(|f| views::render(f, &state))
+                .map_err(|e| EgError::Internal(format!("terminal draw failed: {e}")))?;
+            dirty = false;
+        }
 
         if event::poll(Duration::from_millis(100))
             .map_err(|e| EgError::Internal(format!("terminal poll failed: {e}")))?
         {
-            if let Event::Key(key) = event::read()
+            match event::read()
                 .map_err(|e| EgError::Internal(format!("terminal read failed: {e}")))?
             {
-                match state.handle_key(key) {
-                    KeyAction::Quit => break,
-                    KeyAction::Refresh => {
-                        if !in_flight {
-                            in_flight = true;
-                            last_tick = Instant::now();
-                            spawn_fetch_worker(&ctx, tx.clone());
+                Event::Key(key) => {
+                    match state.handle_key(key) {
+                        KeyAction::Quit => break,
+                        KeyAction::Refresh => {
+                            if !in_flight {
+                                in_flight = true;
+                                last_tick = Instant::now();
+                                spawn_fetch_worker(&ctx, tx.clone());
+                            }
                         }
+                        KeyAction::None => {}
                     }
-                    KeyAction::None => {}
+                    dirty = true;
                 }
+                Event::Resize(_, _) => {
+                    dirty = true;
+                }
+                _ => {}
             }
         }
     }

@@ -28,8 +28,6 @@ pub struct SummaryData {
     pub saved_dollars: f64,
     pub cache_weighted_dollars_low: f64,
     pub cache_weighted_dollars_high: f64,
-    pub graph_calls: usize,
-    pub graph_errors: usize,
     pub graph_reliability_pct: f64,
     pub session_count: usize,
     pub memory_session_count: usize,
@@ -53,8 +51,6 @@ impl Default for SummaryData {
             saved_dollars: 0.0,
             cache_weighted_dollars_low: 0.0,
             cache_weighted_dollars_high: 0.0,
-            graph_calls: 0,
-            graph_errors: 0,
             graph_reliability_pct: 100.0,
             session_count: 0,
             memory_session_count: 0,
@@ -83,9 +79,7 @@ pub struct RepoAggRow {
     pub errors: usize,
     pub reliability_pct: f64,
     pub saved_tokens: usize,
-    pub search_calls: usize,
     pub search_hit_rate_pct: Option<f64>,
-    pub memory_reads: usize,
     pub memory_read_hit_rate_pct: Option<f64>,
 }
 
@@ -124,7 +118,6 @@ pub struct ReuseSummary {
     pub avg_callers: f64,
     pub detector_counts: BTreeMap<String, usize>,
     pub cache_hit: bool,
-    pub degraded: bool,
     pub errors: Vec<DataError>,
 }
 
@@ -155,7 +148,6 @@ pub struct PrewriteSearchRow {
 #[derive(Debug, Clone, Default)]
 pub struct MemoriesData {
     pub notes: Vec<MemoryNoteRow>,
-    pub degraded: bool,
     pub errors: Vec<DataError>,
 }
 

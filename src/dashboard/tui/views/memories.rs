@@ -2,12 +2,11 @@
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Cell, Paragraph, Row, Wrap};
 use ratatui::Frame;
 
 use super::super::state::AppState;
-use super::super::theme::{fmt_num, truncate, Theme};
-use super::{boxed, render_kpis, KpiCard, KpiTone};
+use super::{boxed, fmt_num, render_kpis, render_table, truncate, KpiCard, KpiTone, Theme};
 
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let mem = &state.snapshot.memories;
@@ -22,9 +21,14 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         },
         KpiCard {
             label: "Store Health",
-            value: if mem.degraded { "degraded" } else { "ok" }.to_string(),
+            value: if !mem.errors.is_empty() {
+                "degraded"
+            } else {
+                "ok"
+            }
+            .to_string(),
             sub: format!("{} errors", mem.errors.len()),
-            tone: if mem.degraded {
+            tone: if !mem.errors.is_empty() {
                 KpiTone::Err
             } else {
                 KpiTone::Accent
@@ -102,7 +106,6 @@ fn render_notes_table(
     notes: &[&crate::dashboard::data::types::MemoryNoteRow],
     theme: &Theme,
 ) {
-    let header = Row::new(["Key", "Kind", "Scope", "Store", "Recalls"]).style(theme.muted());
     let rows: Vec<Row> = if notes.is_empty() {
         let msg = if state.snapshot.memories.notes.is_empty() {
             "No memory notes recorded"
@@ -125,7 +128,12 @@ fn render_notes_table(
             .collect()
     };
 
-    let table = Table::new(
+    let selected = (!notes.is_empty()).then(|| state.selected[2].min(notes.len() - 1));
+    render_table(
+        frame,
+        area,
+        "Memory Notes",
+        &["Key", "Kind", "Scope", "Store", "Recalls"],
         rows,
         [
             Constraint::Min(18),
@@ -134,16 +142,9 @@ fn render_notes_table(
             Constraint::Length(16),
             Constraint::Length(8),
         ],
-    )
-    .header(header)
-    .row_highlight_style(theme.selected_row())
-    .block(boxed("Memory Notes", theme));
-
-    let mut ts = TableState::default();
-    if !notes.is_empty() {
-        ts.select(Some(state.selected[2].min(notes.len() - 1)));
-    }
-    frame.render_stateful_widget(table, area, &mut ts);
+        selected,
+        theme,
+    );
 }
 
 fn render_note_detail(
