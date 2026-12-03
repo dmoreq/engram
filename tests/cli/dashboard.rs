@@ -6,7 +6,7 @@ use ratatui::Terminal;
 
 use engram::dashboard::data::collect_snapshot;
 use engram::dashboard::tui::resolve_dashboard_context;
-use engram::dashboard::tui::state::{AppState, KeyAction, RefFilter, Tab};
+use engram::dashboard::tui::state::{AppState, KeyAction, Tab};
 use engram::dashboard::tui::views;
 
 use super::common::*;
@@ -129,7 +129,7 @@ fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
     term.draw(|f| views::render(f, &state)).unwrap();
     let mem_txt = buffer_text(&term);
     assert!(mem_txt.contains("dash-note"), "{mem_txt}");
-    assert!(mem_txt.contains("Note & Resolved Refs"), "{mem_txt}");
+    assert!(mem_txt.contains("Note Detail"), "{mem_txt}");
 
     // Refresh snapshot preserves active tab, detail_open, and filters.
     state.handle_key(key(KeyCode::Char('f')));
@@ -149,7 +149,6 @@ fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
     state.handle_key(key(KeyCode::Esc));
     assert!(!state.search_mode);
     state.handle_key(key(KeyCode::Char('c')));
-    assert_eq!(state.ref_filter, RefFilter::All);
     assert!(state.mem_search.is_empty());
 
     // Narrow 80x24 viewport renders without panic.

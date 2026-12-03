@@ -54,7 +54,6 @@ pub fn resolve_dashboard_context(root: Option<&Path>, local: bool) -> Result<Das
         db::global_usage_log_path().unwrap_or_else(|_| PathBuf::from("usage.log"))
     };
 
-    let _ = crate::journal::prune_startup_entries_all(&log_path, !local);
     Ok(DashboardContext {
         root_path,
         log_path,
@@ -136,11 +135,9 @@ pub fn run_tui(root: Option<&Path>, local: bool, refresh_ms: u64, no_color: bool
             in_flight = false;
             match msg {
                 WorkerMsg::Snapshot(snap) => {
-                    state.apply_snapshot(*snap, format!("updated ({})", state.snapshot_age_hint()));
+                    state.apply_snapshot(*snap, "updated (live)".to_string());
                 }
                 WorkerMsg::Error(err) => {
-                    state.is_loading = false;
-                    state.is_refreshing = false;
                     state.status_text = "error".to_string();
                     state.error_banner = Some(err);
                 }
@@ -151,7 +148,6 @@ pub fn run_tui(root: Option<&Path>, local: bool, refresh_ms: u64, no_color: bool
             if !in_flight && last_tick.elapsed() >= iv {
                 in_flight = true;
                 last_tick = Instant::now();
-                state.is_refreshing = true;
                 spawn_fetch_worker(&ctx, tx.clone());
             }
         }
@@ -183,10 +179,4 @@ pub fn run_tui(root: Option<&Path>, local: bool, refresh_ms: u64, no_color: bool
     }
 
     Ok(())
-}
-
-impl AppState {
-    fn snapshot_age_hint(&self) -> &'static str {
-        "live"
-    }
 }

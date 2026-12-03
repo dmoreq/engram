@@ -18,8 +18,6 @@ mod ingest;
 pub use ingest::read_usage_entries;
 use ingest::{discover_repos, display_name_for, retain_untracked};
 
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
 
 /// Read journal entries for one refresh cycle, filtering ephemeral scratch
@@ -27,7 +25,12 @@ use std::path::Path;
 pub fn read_entries(log_path: &Path, global: bool) -> Vec<serde_json::Value> {
     let mut entries = read_usage_entries(log_path);
     if global {
-        entries.retain(|entry| !crate::journal::liveness::entry_is_ephemeral(entry));
+        entries.retain(|entry| {
+            !entry
+                .get("repo")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(crate::journal::liveness::repo_is_ephemeral)
+        });
     }
     entries
 }
@@ -62,49 +65,6 @@ pub fn collect_snapshot(root: Option<&Path>, log_path: &Path, global: bool) -> D
         reuse,
         memories,
     }
-}
-
-/// Read one line window without materializing the whole file: skip to the
-/// start line, then take at most `max_lines` lines. Lines are read through
-/// the same capped reader as every journal ingest, so an oversized line
-/// cannot grow the window; it shows as an empty numbered row.
-pub fn read_snippet(file_path: &Path, line_start: i64, line_end: i64, max_lines: usize) -> String {
-    if !file_path.is_file() {
-        return String::new();
-    }
-    let Ok(file) = File::open(file_path) else {
-        return String::new();
-    };
-    let mut reader = BufReader::new(file);
-    let start = (line_start.max(1) - 1) as usize;
-    let end = (line_end.max(line_start) as usize).max(start + 1);
-    let mut out = Vec::new();
-    let mut line_no = 0usize;
-    loop {
-        let text = match ingest::read_line_capped(&mut reader) {
-            Ok(ingest::CappedLine::Line(text, _)) => text,
-            // An oversized line still occupies a line number; its body is
-            // elided so the window stays bounded.
-            Ok(ingest::CappedLine::Skipped(_)) => String::new(),
-            Ok(ingest::CappedLine::Torn) | Ok(ingest::CappedLine::Eof) | Err(_) => break,
-        };
-        line_no += 1;
-        if line_no <= start {
-            continue;
-        }
-        if out.len() >= max_lines {
-            out.push(format!(
-                " ... ({} more lines)",
-                end.saturating_sub(start + out.len())
-            ));
-            break;
-        }
-        if start + out.len() >= end {
-            break;
-        }
-        out.push(format!("{:4} | {}", start + out.len() + 1, text));
-    }
-    out.join("\n")
 }
 
 #[cfg(test)]
@@ -223,6 +183,23 @@ mod cache_tests {
         assert_eq!(entries.len(), 3, "{entries:?}");
         assert_eq!(entries[0]["ts"], 1700000001.0);
         assert_eq!(entries[2]["ts"], 1700000003.0);
+        remove_tree(&dir);
+    }
+
+    #[test]
+    fn oversized_line_without_newline_is_skipped_without_unbounded_alloc() {
+        let dir = temp_root("dashboard-oversized-line");
+        let repo = dir.to_string_lossy().into_owned();
+        let mut payload = vec![b'x'; ingest::MAX_LINE_BYTES + 128];
+        payload.push(b'\n');
+        payload.extend_from_slice(
+            format!("{{\"ts\":1700000004.0,\"tool\":\"build\",\"repo\":\"{repo}\",\"repo_name\":\"r\"}}\n").as_bytes(),
+        );
+        let log = dir.join("usage.log");
+        write_file(&log, &payload).unwrap();
+        let entries = read_usage_entries(&log);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["ts"], 1700000004.0);
         remove_tree(&dir);
     }
 }

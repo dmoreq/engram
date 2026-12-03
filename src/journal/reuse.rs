@@ -21,12 +21,10 @@ pub struct ReuseJournalCounts {
 /// Record which candidates this invocation surfaced, so the dashboard can
 /// count per-candidate usage from the retained journal.
 pub fn set_candidate_ids(list: &str) {
-    super::PENDING.with(|pending| {
-        if let Some(entry) = pending.borrow_mut().as_mut() {
-            entry
-                .args
-                .insert("candidates".to_string(), Value::String(list.to_string()));
-        }
+    super::with_pending(|entry| {
+        entry
+            .args
+            .insert("candidates".to_string(), Value::String(list.to_string()));
     });
 }
 
@@ -40,35 +38,29 @@ pub struct ReuseFreshness {
 }
 
 pub fn set_freshness(freshness: ReuseFreshness) {
-    super::PENDING.with(|pending| {
-        if let Some(entry) = pending.borrow_mut().as_mut() {
-            entry.freshness = Some(serde_json::json!({
-                "state": freshness.state,
-                "changed_files": freshness.changed_files,
-                "checked_files": freshness.checked_files,
-                "unknown_count": freshness.unknown_count,
-                "unknown_reason": freshness.unknown_reason,
-            }));
-        }
+    super::with_pending(|entry| {
+        entry.freshness = Some(serde_json::json!({
+            "state": freshness.state,
+            "changed_files": freshness.changed_files,
+            "checked_files": freshness.checked_files,
+            "unknown_count": freshness.unknown_count,
+            "unknown_reason": freshness.unknown_reason,
+        }));
     });
 }
 
 /// Record which reuse surface produced the line.
 pub fn set_mode(mode: crate::query::reuse::ReuseMode) {
-    super::PENDING.with(|pending| {
-        if let Some(entry) = pending.borrow_mut().as_mut() {
-            entry.mode = mode.as_str();
-        }
+    super::with_pending(|entry| {
+        entry.mode = mode.as_str();
     });
 }
 
 /// Record the typed reuse counts. The caller sets the mode separately so scan
 /// and proposal lines cannot silently overwrite each other.
 pub fn set_judged(value: bool) {
-    super::PENDING.with(|pending| {
-        if let Some(entry) = pending.borrow_mut().as_mut() {
-            entry.judged = value;
-        }
+    super::with_pending(|entry| {
+        entry.judged = value;
     });
 }
 
@@ -85,18 +77,14 @@ pub struct JudgeJournalCounts {
 }
 
 pub fn set_judge_counts(counts: JudgeJournalCounts) {
-    super::PENDING.with(|pending| {
-        if let Some(entry) = pending.borrow_mut().as_mut() {
-            entry.judge = Some(counts);
-        }
+    super::with_pending(|entry| {
+        entry.judge = Some(counts);
     });
 }
 
 pub fn set_reuse_counts(counts: ReuseJournalCounts) {
-    super::PENDING.with(|pending| {
-        if let Some(entry) = pending.borrow_mut().as_mut() {
-            entry.truncated = counts.truncated;
-            entry.reuse_counts = Some(counts);
-        }
+    super::with_pending(|entry| {
+        entry.truncated = counts.truncated;
+        entry.reuse_counts = Some(counts);
     });
 }

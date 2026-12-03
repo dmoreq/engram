@@ -101,13 +101,6 @@ fn check_disk_ref_inner(
     Some((meta.len(), mtime_secs, is_dir))
 }
 
-/// Check whether `r` is a safe repo-relative file or directory under `root`
-/// (not a symlink, contained in `root`), returning `(size_bytes, mtime_secs)`.
-#[cfg(test)]
-pub(crate) fn check_disk_ref(root: &Path, r: &str) -> Option<(u64, i64)> {
-    check_disk_ref_inner(root, None, r).map(|(size, mtime, _)| (size, mtime))
-}
-
 pub(crate) fn check_ref_status(
     index_conn: &rusqlite::Connection,
     r: &str,

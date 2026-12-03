@@ -29,7 +29,7 @@ pub enum KpiTone {
 }
 
 pub fn render(frame: &mut Frame, state: &AppState) {
-    let theme = Theme::resolve(state.dark, state.no_color);
+    let theme = Theme::resolve(state.no_color);
     let area = frame.area();
     frame.render_widget(Block::default().style(theme.base()), area);
 
@@ -81,10 +81,7 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
     let mode = if state.is_global { "global" } else { "local" };
     let mut spans = vec![
         Span::styled(" engram ", theme.accent()),
-        Span::styled(
-            format!("[{} | {mode}] ", state.snapshot.summary.window),
-            theme.muted(),
-        ),
+        Span::styled(format!("[{mode}] "), theme.muted()),
     ];
     for tab in Tab::ALL {
         let active = tab == state.tab;
@@ -98,9 +95,8 @@ fn render_header(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
     }
     spans.push(Span::styled(
         format!(
-            "| repo: {} | {} | {} ",
+            "| repo: {} | {} ",
             state.active_repo_label(),
-            if state.dark { "dark" } else { "light" },
             state.status_text
         ),
         theme.muted(),
@@ -130,13 +126,11 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
         )
     } else {
         let extra = match state.tab {
-            Tab::Overview => " [Enter] worktrees",
-            Tab::Reuse => " [Enter] snippets  [d] detector",
-            Tab::Memories => " [Enter] refs  [/] search  [g] global  [s] ref-status",
+            Tab::Overview => "",
+            Tab::Reuse => "  [d] detector",
+            Tab::Memories => "  [Enter] detail  [/] search  [g] global",
         };
-        format!(
-            " [1/2/3/Tab] view  [j/k] row{extra}  [f] repo  [c] clear  [r] refresh  [t] theme  [q] quit"
-        )
+        format!(" [1/2/3/Tab] view  [j/k] row{extra}  [f] repo  [c] clear  [r] refresh  [q] quit")
     };
     frame.render_widget(Paragraph::new(Span::styled(text, theme.muted())), area);
 }

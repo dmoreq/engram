@@ -2,7 +2,7 @@
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::Span;
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Cell, Row, Table, TableState};
 use ratatui::Frame;
 
 use super::super::state::AppState;
@@ -134,21 +134,6 @@ fn render_tools(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) 
 fn render_repos_area(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let repos = state.filtered_repos();
     let sel_idx = state.selected[0];
-    let selected_wt = if state.detail_open {
-        repos.get(sel_idx).filter(|(_, r)| !r.worktrees.is_empty())
-    } else {
-        None
-    };
-
-    let (table_area, wt_area) = if selected_wt.is_some() && area.height >= 10 {
-        let split = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Min(5), Constraint::Length(5)])
-            .split(area);
-        (split[0], Some(split[1]))
-    } else {
-        (area, None)
-    };
 
     let header = Row::new(["Repo", "Calls", "Rel%", "Hit%", "Mem%", "Saved"]).style(theme.muted());
     let rows: Vec<Row> = if repos.is_empty() {
@@ -157,9 +142,8 @@ fn render_repos_area(frame: &mut Frame, area: Rect, state: &AppState, theme: &Th
         repos
             .iter()
             .map(|(_, r)| {
-                let marker = if r.worktrees.is_empty() { "" } else { "+" };
                 Row::new([
-                    Cell::from(format!("{}{}", truncate(&r.display, 16), marker)),
+                    Cell::from(truncate(&r.display, 16)),
                     Cell::from(fmt_num(r.calls)),
                     Cell::from(fmt_pct(Some(r.reliability_pct))),
                     Cell::from(fmt_pct(r.search_hit_rate_pct)),
@@ -189,19 +173,7 @@ fn render_repos_area(frame: &mut Frame, area: Rect, state: &AppState, theme: &Th
     if !repos.is_empty() {
         ts.select(Some(sel_idx.min(repos.len() - 1)));
     }
-    frame.render_stateful_widget(table, table_area, &mut ts);
-
-    if let (Some(wa), Some((_, repo))) = (wt_area, selected_wt) {
-        let summary: Vec<String> = repo
-            .worktrees
-            .iter()
-            .map(|(name, w)| format!("{name}: {} calls ({} err)", w.calls, w.errors))
-            .collect();
-        let p = Paragraph::new(Span::styled(summary.join(" | "), theme.muted()))
-            .block(boxed("Worktrees", theme))
-            .wrap(Wrap { trim: true });
-        frame.render_widget(p, wa);
-    }
+    frame.render_stateful_widget(table, area, &mut ts);
 }
 
 fn render_agents(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {

@@ -34,56 +34,11 @@ impl Tab {
     }
 
     pub fn next(self) -> Self {
-        match self {
-            Tab::Overview => Tab::Reuse,
-            Tab::Reuse => Tab::Memories,
-            Tab::Memories => Tab::Overview,
-        }
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
     }
 
     pub fn prev(self) -> Self {
-        match self {
-            Tab::Overview => Tab::Memories,
-            Tab::Reuse => Tab::Overview,
-            Tab::Memories => Tab::Reuse,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefFilter {
-    All,
-    Broken,
-    Modified,
-    Valid,
-}
-
-impl RefFilter {
-    pub fn label(self) -> &'static str {
-        match self {
-            RefFilter::All => "All",
-            RefFilter::Broken => "Broken",
-            RefFilter::Modified => "Modified",
-            RefFilter::Valid => "Valid",
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            RefFilter::All => RefFilter::Broken,
-            RefFilter::Broken => RefFilter::Modified,
-            RefFilter::Modified => RefFilter::Valid,
-            RefFilter::Valid => RefFilter::All,
-        }
-    }
-
-    pub fn matches(self, status: &str) -> bool {
-        match self {
-            RefFilter::All => true,
-            RefFilter::Broken => status == "broken",
-            RefFilter::Modified => status == "modified",
-            RefFilter::Valid => status == "valid",
-        }
+        Self::ALL[(self.index() + Self::ALL.len() - 1) % Self::ALL.len()]
     }
 }
 
@@ -101,14 +56,10 @@ pub struct AppState {
     pub repo_filter: Option<String>,
     pub detector_filter: Option<String>,
     pub include_global: bool,
-    pub ref_filter: RefFilter,
     pub mem_search: String,
     pub search_mode: bool,
     pub detail_open: bool,
-    pub dark: bool,
     pub no_color: bool,
-    pub is_loading: bool,
-    pub is_refreshing: bool,
     pub status_text: String,
     pub error_banner: Option<String>,
     pub snapshot: DashboardSnapshot,
@@ -124,14 +75,10 @@ impl AppState {
             repo_filter: None,
             detector_filter: None,
             include_global: true,
-            ref_filter: RefFilter::All,
             mem_search: String::new(),
             search_mode: false,
             detail_open: false,
-            dark: true,
             no_color,
-            is_loading: true,
-            is_refreshing: false,
             status_text: "loading...".to_string(),
             error_banner: None,
             snapshot: DashboardSnapshot::default(),
@@ -142,8 +89,6 @@ impl AppState {
 
     pub fn apply_snapshot(&mut self, snap: DashboardSnapshot, status: String) {
         self.snapshot = snap;
-        self.is_loading = false;
-        self.is_refreshing = false;
         self.status_text = status;
         self.error_banner = None;
         if let Some(ref rf) = self.repo_filter {
@@ -260,7 +205,6 @@ impl AppState {
                         || (self.include_global && n.repo_path.is_none())
                 }
             })
-            .filter(|n| self.ref_filter.matches(&n.ref_status))
             .filter(|n| {
                 if q.is_empty() {
                     return true;
@@ -292,39 +236,19 @@ impl AppState {
         }
     }
 
-    fn cycle_repo_filter(&mut self) {
-        let choices = self.repo_choices();
-        if choices.is_empty() {
-            self.repo_filter = None;
-            return;
-        }
-        self.repo_filter = match &self.repo_filter {
-            None => Some(choices[0].0.clone()),
-            Some(cur) => {
-                let pos = choices.iter().position(|(k, _)| k == cur);
-                pos.and_then(|i| choices.get(i + 1))
-                    .map(|(next, _)| next.clone())
+    fn cycle_opt(current: &mut Option<String>, choices: &[String]) {
+        *current = if choices.is_empty() {
+            None
+        } else {
+            match current {
+                None => Some(choices[0].clone()),
+                Some(cur) => choices
+                    .iter()
+                    .position(|x| x == cur)
+                    .and_then(|i| choices.get(i + 1))
+                    .cloned(),
             }
         };
-        self.detail_scroll = 0;
-        self.clamp_selection();
-    }
-
-    fn cycle_detector_filter(&mut self) {
-        let choices = self.detector_choices();
-        if choices.is_empty() {
-            self.detector_filter = None;
-            return;
-        }
-        self.detector_filter = match &self.detector_filter {
-            None => Some(choices[0].clone()),
-            Some(cur) => {
-                let pos = choices.iter().position(|d| d == cur);
-                pos.and_then(|i| choices.get(i + 1)).cloned()
-            }
-        };
-        self.detail_scroll = 0;
-        self.clamp_selection();
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> KeyAction {
@@ -358,24 +282,27 @@ impl AppState {
             KeyCode::BackTab => self.switch_tab(self.tab.prev()),
             KeyCode::Char('j') | KeyCode::Down => self.move_selection(1),
             KeyCode::Char('k') | KeyCode::Up => self.move_selection(-1),
-            KeyCode::Enter | KeyCode::Char(' ') => {
+            KeyCode::Enter | KeyCode::Char(' ') if self.tab == Tab::Memories => {
                 self.detail_open = !self.detail_open;
                 self.detail_scroll = 0;
             }
-            KeyCode::PageDown => {
-                self.detail_scroll = self.detail_scroll.saturating_add(4);
-            }
-            KeyCode::PageUp => {
-                self.detail_scroll = self.detail_scroll.saturating_sub(4);
-            }
-            KeyCode::Char('f') => self.cycle_repo_filter(),
-            KeyCode::Char('d') if self.tab == Tab::Reuse => self.cycle_detector_filter(),
-            KeyCode::Char('g') if self.tab == Tab::Memories => {
-                self.include_global = !self.include_global;
+            KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(4),
+            KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(4),
+            KeyCode::Char('f') => {
+                let choices: Vec<String> =
+                    self.repo_choices().into_iter().map(|(k, _)| k).collect();
+                Self::cycle_opt(&mut self.repo_filter, &choices);
+                self.detail_scroll = 0;
                 self.clamp_selection();
             }
-            KeyCode::Char('s') if self.tab == Tab::Memories => {
-                self.ref_filter = self.ref_filter.next();
+            KeyCode::Char('d') if self.tab == Tab::Reuse => {
+                let choices = self.detector_choices();
+                Self::cycle_opt(&mut self.detector_filter, &choices);
+                self.detail_scroll = 0;
+                self.clamp_selection();
+            }
+            KeyCode::Char('g') if self.tab == Tab::Memories => {
+                self.include_global = !self.include_global;
                 self.clamp_selection();
             }
             KeyCode::Char('/') => {
@@ -386,13 +313,10 @@ impl AppState {
                 self.repo_filter = None;
                 self.detector_filter = None;
                 self.include_global = true;
-                self.ref_filter = RefFilter::All;
                 self.mem_search.clear();
                 self.clamp_selection();
             }
-            KeyCode::Char('t') => self.dark = !self.dark,
             KeyCode::Char('r') => {
-                self.is_refreshing = true;
                 self.status_text = "refreshing...".to_string();
                 return KeyAction::Refresh;
             }
@@ -414,8 +338,7 @@ impl AppState {
         }
         let idx = self.tab.index();
         let cur = self.selected[idx] as isize;
-        let next = (cur + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
-        self.selected[idx] = next;
+        self.selected[idx] = (cur + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
         self.detail_scroll = 0;
     }
 }

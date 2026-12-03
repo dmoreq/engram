@@ -1,4 +1,4 @@
-//! Memories tab: KPI cards, search + ref-status filters, notes table, and resolved_refs detail pane.
+//! Memories tab: KPI cards, search + scope filters, notes table, and note detail pane.
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -12,10 +12,6 @@ use super::{boxed, render_kpis, KpiCard, KpiTone};
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let mem = &state.snapshot.memories;
     let notes = state.filtered_notes();
-    let broken_mod = notes
-        .iter()
-        .filter(|n| n.ref_status == "broken" || n.ref_status == "modified")
-        .count();
 
     let cards = [
         KpiCard {
@@ -23,16 +19,6 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             value: fmt_num(notes.len()),
             sub: format!("total {}", fmt_num(mem.notes.len())),
             tone: KpiTone::Normal,
-        },
-        KpiCard {
-            label: "Broken / Modified",
-            value: fmt_num(broken_mod),
-            sub: format!("filter: {}", state.ref_filter.label()),
-            tone: if broken_mod > 0 {
-                KpiTone::Err
-            } else {
-                KpiTone::Accent
-            },
         },
         KpiCard {
             label: "Store Health",
@@ -46,20 +32,14 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         },
     ];
 
-    let constraints = if state.detail_open && !notes.is_empty() {
-        vec![
-            Constraint::Length(5),
-            Constraint::Length(3),
-            Constraint::Min(6),
-            Constraint::Length(11),
-        ]
-    } else {
-        vec![
-            Constraint::Length(5),
-            Constraint::Length(3),
-            Constraint::Min(8),
-        ]
-    };
+    let mut constraints = vec![
+        Constraint::Length(5),
+        Constraint::Length(3),
+        Constraint::Min(6),
+    ];
+    if state.detail_open && !notes.is_empty() {
+        constraints.push(Constraint::Length(11));
+    }
 
     let rows = Layout::default()
         .direction(Direction::Vertical)
@@ -108,11 +88,6 @@ fn render_filter_bar(frame: &mut Frame, area: Rect, state: &AppState, theme: &Th
                 theme.muted()
             },
         ),
-        Span::raw("   "),
-        Span::styled(
-            format!("[s] ref_status: {}", state.ref_filter.label()),
-            theme.accent(),
-        ),
     ];
     frame.render_widget(
         Paragraph::new(Line::from(spans)).block(boxed("", theme)),
@@ -127,7 +102,7 @@ fn render_notes_table(
     notes: &[&crate::dashboard::data::types::MemoryNoteRow],
     theme: &Theme,
 ) {
-    let header = Row::new(["Key", "Kind", "Scope", "Ref", "Store", "Recalls"]).style(theme.muted());
+    let header = Row::new(["Key", "Kind", "Scope", "Store", "Recalls"]).style(theme.muted());
     let rows: Vec<Row> = if notes.is_empty() {
         let msg = if state.snapshot.memories.notes.is_empty() {
             "No memory notes recorded"
@@ -139,17 +114,10 @@ fn render_notes_table(
         notes
             .iter()
             .map(|n| {
-                let ref_style = match n.ref_status.as_str() {
-                    "broken" => theme.err(),
-                    "modified" | "unverified" => theme.warn(),
-                    "valid" => theme.accent(),
-                    _ => theme.muted(),
-                };
                 Row::new([
                     Cell::from(truncate(&n.key, 28)),
                     Cell::from(n.kind.as_str()),
                     Cell::from(n.scope.as_str()),
-                    Cell::from(Span::styled(n.ref_status.as_str(), ref_style)),
                     Cell::from(format!("{} r{}", truncate(&n.store, 12), n.rev)),
                     Cell::from(fmt_num(n.recall_count)),
                 ])
@@ -163,7 +131,6 @@ fn render_notes_table(
             Constraint::Min(18),
             Constraint::Length(10),
             Constraint::Length(8),
-            Constraint::Length(11),
             Constraint::Length(16),
             Constraint::Length(8),
         ],
@@ -204,20 +171,14 @@ fn render_note_detail(
         )),
         Line::from(n.body.clone()),
     ];
-    for r in &n.resolved_refs {
-        let st = match r.status.as_str() {
-            "broken" => theme.err(),
-            "modified" | "unverified" => theme.warn(),
-            "valid" => theme.accent(),
-            _ => theme.muted(),
-        };
-        lines.push(Line::from(vec![
-            Span::styled(format!("  [{}] ", r.status), st),
-            Span::raw(format!("{} ({}) {}", r.raw_ref, r.kind, r.location)),
-        ]));
+    if !n.refs.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!("refs: {}", n.refs.join(" ")),
+            theme.muted(),
+        )));
     }
     let p = Paragraph::new(lines)
-        .block(boxed("Note & Resolved Refs", theme))
+        .block(boxed("Note Detail", theme))
         .scroll((scroll, 0))
         .wrap(Wrap { trim: true });
     frame.render_widget(p, area);
