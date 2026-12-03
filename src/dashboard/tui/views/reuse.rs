@@ -11,28 +11,42 @@ use super::{boxed, fmt_ms, fmt_num, render_kpis, render_table, truncate, KpiCard
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let sum = &state.snapshot.reuse.summary;
     let cands = state.filtered_candidates();
+    let filtered_loc: i64 = cands.iter().map(|c| c.loc_saving).sum();
+    let high = cands.iter().filter(|c| c.confidence == "high").count();
+    let med = cands.iter().filter(|c| c.confidence == "medium").count();
+    let prov_low = cands.len().saturating_sub(high + med);
+
     let cards = [
         KpiCard {
             label: "Candidates",
             value: fmt_num(cands.len()),
-            sub: format!("corpus {}", fmt_num(sum.total_candidates)),
-            tone: if cands.is_empty() {
+            sub: format!("high {high} med {med} low {prov_low}"),
+            tone: if high > 0 {
+                KpiTone::Err
+            } else if cands.is_empty() {
                 KpiTone::Accent
             } else {
                 KpiTone::Warn
             },
+            sub_style: None,
         },
         KpiCard {
             label: "Preventable LOC",
-            value: fmt_num(sum.preventable_loc.max(0) as usize),
-            sub: format!("avg callers {:.1}", sum.avg_callers),
+            value: fmt_num(filtered_loc.max(0) as usize),
+            sub: format!(
+                "corpus {} | avg {:.1}x",
+                fmt_num(sum.total_candidates),
+                sum.avg_callers
+            ),
             tone: KpiTone::Normal,
+            sub_style: None,
         },
         KpiCard {
             label: "Pre-Write Searches",
             value: fmt_num(sum.prewrite_count),
             sub: format!("cache {}", if sum.cache_hit { "hit" } else { "scan" }),
             tone: KpiTone::Normal,
+            sub_style: None,
         },
         KpiCard {
             label: "Judge / Health",
@@ -40,13 +54,17 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             sub: if !sum.errors.is_empty() {
                 format!("degraded ({} err)", sum.errors.len())
             } else {
-                format!("rejected {}", sum.judge.rejected)
+                format!(
+                    "rejected {} ({} LOC)",
+                    sum.judge.rejected, sum.judge.rejected_loc
+                )
             },
             tone: if !sum.errors.is_empty() {
                 KpiTone::Err
             } else {
                 KpiTone::Normal
             },
+            sub_style: None,
         },
     ];
 
@@ -136,7 +154,7 @@ fn render_candidates_table(
             .collect()
     };
 
-    let selected = (!cands.is_empty()).then(|| state.selected[1].min(cands.len() - 1));
+    let selected = (!cands.is_empty()).then(|| state.selected[2].min(cands.len() - 1));
     render_table(
         frame,
         area,

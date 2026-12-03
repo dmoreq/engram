@@ -1,5 +1,6 @@
 //! Interactive terminal UI (Ratatui + Crossterm) for the engram dashboard.
 
+pub mod charts;
 pub mod state;
 pub mod views;
 

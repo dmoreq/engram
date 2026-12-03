@@ -1,6 +1,7 @@
 //! Typed view models for the native terminal dashboard.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataError {
@@ -9,18 +10,119 @@ pub struct DataError {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimeWindow {
+    Hours24,
+    #[default]
+    Days7,
+    Days30,
+    All,
+}
+
+impl TimeWindow {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hours24 => "24h",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+            Self::All => "All",
+        }
+    }
+
+    pub fn duration_secs(self) -> Option<f64> {
+        match self {
+            Self::Hours24 => Some(24.0 * 3600.0),
+            Self::Days7 => Some(7.0 * 86_400.0),
+            Self::Days30 => Some(30.0 * 86_400.0),
+            Self::All => None,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Hours24 => Self::Days7,
+            Self::Days7 => Self::Days30,
+            Self::Days30 => Self::All,
+            Self::All => Self::Hours24,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SurfaceFilter {
+    #[default]
+    All,
+    Cli,
+    Mcp,
+}
+
+impl SurfaceFilter {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Cli => "cli",
+            Self::Mcp => "mcp",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Cli,
+            Self::Cli => Self::Mcp,
+            Self::Mcp => Self::All,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistMetric {
+    #[default]
+    Calls,
+    SavedTokens,
+}
+
+impl HistMetric {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Calls => "Calls",
+            Self::SavedTokens => "Saved",
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Calls => Self::SavedTokens,
+            Self::SavedTokens => Self::Calls,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AnalyticsFilter {
+    pub window: TimeWindow,
+    pub repo: Option<String>,
+    pub agent: Option<String>,
+    pub surface: SurfaceFilter,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DashboardSnapshot {
     pub summary: SummaryData,
     pub reuse: ReuseData,
     pub memories: MemoriesData,
+    pub(crate) entries: Arc<Vec<crate::journal::UsageEntry>>,
 }
 
 #[derive(Debug, Clone)]
 pub struct SummaryData {
     pub total_calls: usize,
     pub error_count: usize,
+    pub miss_count: usize,
+    pub stale_count: usize,
+    pub truncated_count: usize,
     pub reliability_pct: f64,
+    pub miss_rate_pct: f64,
+    pub stale_rate_pct: f64,
     pub p50_ms: Option<f64>,
     pub p95_ms: Option<f64>,
     pub avg_ms: Option<f64>,
@@ -43,7 +145,12 @@ impl Default for SummaryData {
         Self {
             total_calls: 0,
             error_count: 0,
+            miss_count: 0,
+            stale_count: 0,
+            truncated_count: 0,
             reliability_pct: 100.0,
+            miss_rate_pct: 0.0,
+            stale_rate_pct: 0.0,
             p50_ms: None,
             p95_ms: None,
             avg_ms: None,
@@ -63,10 +170,76 @@ impl Default for SummaryData {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct DeltaMetric {
+    pub current: f64,
+    pub previous: Option<f64>,
+    pub prev_base: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PeriodDeltas {
+    pub calls: DeltaMetric,
+    pub reliability_pp: DeltaMetric,
+    pub p95_ms: DeltaMetric,
+    pub saved_tokens: DeltaMetric,
+    pub stale_pp: DeltaMetric,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TimeBucket {
+    pub label: String,
+    pub calls: usize,
+    pub saved_tokens: usize,
+    pub incomplete: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct PillarRow {
+    pub pillar: &'static str,
+    pub calls: usize,
+    pub saved_tokens: usize,
+    pub share_pct: f64,
+    pub dollars: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OutcomeFunnel {
+    pub ok: usize,
+    pub empty_miss: usize,
+    pub usage_ambig: usize,
+    pub engine_err: usize,
+    pub stale: usize,
+    pub truncated: usize,
+    pub cli_calls: usize,
+    pub mcp_calls: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct AnomalyRow {
+    pub severity: &'static str,
+    pub signal: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AnalyticsView {
+    pub summary: SummaryData,
+    pub deltas: PeriodDeltas,
+    pub buckets: Vec<TimeBucket>,
+    pub pillars: Vec<PillarRow>,
+    pub funnel: OutcomeFunnel,
+    pub anomalies: Vec<AnomalyRow>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolAggRow {
     pub calls: usize,
     pub errors: usize,
+    pub misses: usize,
+    pub stale: usize,
+    pub miss_rate_pct: f64,
+    pub stale_rate_pct: f64,
     pub p50: Option<f64>,
     pub p95: Option<f64>,
     pub saved_tokens: usize,
@@ -77,7 +250,12 @@ pub struct RepoAggRow {
     pub display: String,
     pub calls: usize,
     pub errors: usize,
+    pub misses: usize,
+    pub stale: usize,
     pub reliability_pct: f64,
+    pub miss_rate_pct: f64,
+    pub stale_rate_pct: f64,
+    pub share_pct: f64,
     pub saved_tokens: usize,
     pub search_hit_rate_pct: Option<f64>,
     pub memory_read_hit_rate_pct: Option<f64>,
@@ -107,6 +285,7 @@ pub struct JudgeSummary {
     pub runs: usize,
     pub reviewed: usize,
     pub rejected: usize,
+    pub rejected_loc: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -117,6 +296,7 @@ pub struct ReuseSummary {
     pub judge: JudgeSummary,
     pub avg_callers: f64,
     pub detector_counts: BTreeMap<String, usize>,
+    pub confidence_counts: BTreeMap<String, usize>,
     pub cache_hit: bool,
     pub errors: Vec<DataError>,
 }
@@ -163,4 +343,7 @@ pub struct MemoryNoteRow {
     pub tags: Vec<String>,
     pub refs: Vec<String>,
     pub recall_count: usize,
+    pub created_at: i64,
+    pub anchored_at: i64,
+    pub expires_at: i64,
 }

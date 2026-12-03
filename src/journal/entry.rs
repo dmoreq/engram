@@ -57,6 +57,8 @@ pub struct JudgeJournalCounts {
 pub(crate) struct UsageEntry {
     pub(crate) tool: String,
     #[serde(default)]
+    pub(crate) surface: Option<String>,
+    #[serde(default)]
     pub(crate) exit_code: i64,
     #[serde(default)]
     pub(crate) result_count: i64,

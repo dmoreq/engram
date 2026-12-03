@@ -139,10 +139,12 @@ pub(super) fn collect_reuse_candidates(root: Option<&Path>, entries: &[UsageEntr
     let mut preventable_loc = 0i64;
     let mut total_callers = 0i64;
     let mut detector_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut confidence_counts: BTreeMap<String, usize> = BTreeMap::new();
     for c in &all_candidates {
         preventable_loc += c.loc_saving;
         total_callers += c.canonical_callers;
         *detector_counts.entry(c.detector.clone()).or_insert(0) += 1;
+        *confidence_counts.entry(c.confidence.clone()).or_insert(0) += 1;
     }
     let avg_callers = if all_candidates.is_empty() {
         0.0
@@ -159,6 +161,7 @@ pub(super) fn collect_reuse_candidates(root: Option<&Path>, entries: &[UsageEntr
             judge,
             avg_callers,
             detector_counts,
+            confidence_counts,
             cache_hit,
             errors,
         },
@@ -199,6 +202,7 @@ fn collect_journal_signals(
                 judge.runs += 1;
                 judge.reviewed += j.reviewed;
                 judge.rejected += j.rejected;
+                judge.rejected_loc += j.rejected_loc;
             }
         }
         if tool == "search" || tool == "reuse" {

@@ -1,35 +1,39 @@
-//! Interactive TUI state, filters, and keyboard navigation.
+//! Interactive TUI state, cross-filters, and keyboard navigation.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::dashboard::data::analytics::compute_analytics;
 use crate::dashboard::data::types::{
-    DashboardSnapshot, MemoryNoteRow, PrewriteSearchRow, RecentQueryRow, RepoAggRow,
-    ReuseCandidateRow,
+    AnalyticsFilter, AnalyticsView, DashboardSnapshot, HistMetric, MemoryNoteRow,
+    PrewriteSearchRow, RecentQueryRow, RepoAggRow, ReuseCandidateRow, SurfaceFilter, TimeWindow,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    Overview,
+    Pulse,
+    Efficiency,
     Reuse,
     Memories,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Overview, Tab::Reuse, Tab::Memories];
+    pub const ALL: [Tab; 4] = [Tab::Pulse, Tab::Efficiency, Tab::Reuse, Tab::Memories];
 
     pub fn index(self) -> usize {
         match self {
-            Tab::Overview => 0,
-            Tab::Reuse => 1,
-            Tab::Memories => 2,
+            Tab::Pulse => 0,
+            Tab::Efficiency => 1,
+            Tab::Reuse => 2,
+            Tab::Memories => 3,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Tab::Overview => "1 Overview",
-            Tab::Reuse => "2 Reuse",
-            Tab::Memories => "3 Memories",
+            Tab::Pulse => "1 Pulse",
+            Tab::Efficiency => "2 Efficiency",
+            Tab::Reuse => "3 Reuse",
+            Tab::Memories => "4 Memories",
         }
     }
 
@@ -53,7 +57,11 @@ pub enum KeyAction {
 pub struct AppState {
     pub tab: Tab,
     pub is_global: bool,
+    pub window: TimeWindow,
     pub repo_filter: Option<String>,
+    pub agent_filter: Option<String>,
+    pub surface_filter: SurfaceFilter,
+    pub hist_metric: HistMetric,
     pub detector_filter: Option<String>,
     pub include_global: bool,
     pub mem_search: String,
@@ -63,16 +71,21 @@ pub struct AppState {
     pub status_text: String,
     pub error_banner: Option<String>,
     pub snapshot: DashboardSnapshot,
-    pub selected: [usize; 3],
+    pub analytics: AnalyticsView,
+    pub selected: [usize; 4],
     pub detail_scroll: u16,
 }
 
 impl AppState {
     pub fn new(is_global: bool, no_color: bool) -> Self {
         Self {
-            tab: Tab::Overview,
+            tab: Tab::Pulse,
             is_global,
+            window: TimeWindow::Days7,
             repo_filter: None,
+            agent_filter: None,
+            surface_filter: SurfaceFilter::All,
+            hist_metric: HistMetric::Calls,
             detector_filter: None,
             include_global: true,
             mem_search: String::new(),
@@ -82,9 +95,24 @@ impl AppState {
             status_text: "loading...".to_string(),
             error_banner: None,
             snapshot: DashboardSnapshot::default(),
-            selected: [0, 0, 0],
+            analytics: AnalyticsView::default(),
+            selected: [0; 4],
             detail_scroll: 0,
         }
+    }
+
+    pub fn analytics_filter(&self) -> AnalyticsFilter {
+        AnalyticsFilter {
+            window: self.window,
+            repo: self.repo_filter.clone(),
+            agent: self.agent_filter.clone(),
+            surface: self.surface_filter,
+        }
+    }
+
+    pub fn recompute_analytics(&mut self) {
+        let now = crate::db::unix_now() as f64;
+        self.analytics = compute_analytics(&self.snapshot.entries, &self.analytics_filter(), now);
     }
 
     pub fn apply_snapshot(&mut self, snap: DashboardSnapshot, status: String) {
@@ -96,6 +124,12 @@ impl AppState {
                 self.repo_filter = None;
             }
         }
+        if let Some(ref af) = self.agent_filter {
+            if !self.snapshot.summary.agent_aggs.contains_key(af) {
+                self.agent_filter = None;
+            }
+        }
+        self.recompute_analytics();
         self.clamp_selection();
     }
 
@@ -111,9 +145,13 @@ impl AppState {
         items
     }
 
+    pub fn agent_choices(&self) -> Vec<String> {
+        self.snapshot.summary.agent_aggs.keys().cloned().collect()
+    }
+
     pub fn active_repo_label(&self) -> String {
         match &self.repo_filter {
-            None => "All repositories".to_string(),
+            None => "All".to_string(),
             Some(k) => self
                 .snapshot
                 .summary
@@ -125,27 +163,16 @@ impl AppState {
     }
 
     pub fn filtered_repos(&self) -> Vec<(&String, &RepoAggRow)> {
-        let mut rows: Vec<_> = self
-            .snapshot
-            .summary
-            .repo_aggs
-            .iter()
-            .filter(|(k, _)| self.repo_filter.as_ref().is_none_or(|rf| rf == *k))
-            .collect();
+        let mut rows: Vec<_> = self.analytics.summary.repo_aggs.iter().collect();
         rows.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
         rows
     }
 
     pub fn filtered_recent_queries(&self) -> Vec<&RecentQueryRow> {
-        self.snapshot
+        self.analytics
             .summary
             .recent_graph_queries
             .iter()
-            .filter(|q| {
-                self.repo_filter
-                    .as_ref()
-                    .is_none_or(|rf| &q.repo == rf || q.repo_main.as_ref() == Some(rf))
-            })
             .take(20)
             .collect()
     }
@@ -220,7 +247,8 @@ impl AppState {
 
     fn current_list_len(&self) -> usize {
         match self.tab {
-            Tab::Overview => self.filtered_repos().len(),
+            Tab::Pulse => self.filtered_repos().len(),
+            Tab::Efficiency => self.analytics.summary.tool_aggs.len(),
             Tab::Reuse => self.filtered_candidates().len(),
             Tab::Memories => self.filtered_notes().len(),
         }
@@ -275,9 +303,10 @@ impl AppState {
 
         match key.code {
             KeyCode::Char('q') => return KeyAction::Quit,
-            KeyCode::Char('1') => self.switch_tab(Tab::Overview),
-            KeyCode::Char('2') => self.switch_tab(Tab::Reuse),
-            KeyCode::Char('3') => self.switch_tab(Tab::Memories),
+            KeyCode::Char('1') => self.switch_tab(Tab::Pulse),
+            KeyCode::Char('2') => self.switch_tab(Tab::Efficiency),
+            KeyCode::Char('3') => self.switch_tab(Tab::Reuse),
+            KeyCode::Char('4') => self.switch_tab(Tab::Memories),
             KeyCode::Tab => self.switch_tab(self.tab.next()),
             KeyCode::BackTab => self.switch_tab(self.tab.prev()),
             KeyCode::Char('j') | KeyCode::Down => self.move_selection(1),
@@ -288,12 +317,32 @@ impl AppState {
             }
             KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(4),
             KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(4),
+            KeyCode::Char('t') => {
+                self.window = self.window.next();
+                self.recompute_analytics();
+                self.clamp_selection();
+            }
             KeyCode::Char('f') => {
                 let choices: Vec<String> =
                     self.repo_choices().into_iter().map(|(k, _)| k).collect();
                 Self::cycle_opt(&mut self.repo_filter, &choices);
                 self.detail_scroll = 0;
+                self.recompute_analytics();
                 self.clamp_selection();
+            }
+            KeyCode::Char('a') => {
+                let choices = self.agent_choices();
+                Self::cycle_opt(&mut self.agent_filter, &choices);
+                self.recompute_analytics();
+                self.clamp_selection();
+            }
+            KeyCode::Char('s') => {
+                self.surface_filter = self.surface_filter.next();
+                self.recompute_analytics();
+                self.clamp_selection();
+            }
+            KeyCode::Char('m') => {
+                self.hist_metric = self.hist_metric.toggle();
             }
             KeyCode::Char('d') if self.tab == Tab::Reuse => {
                 let choices = self.detector_choices();
@@ -311,9 +360,12 @@ impl AppState {
             }
             KeyCode::Char('c') => {
                 self.repo_filter = None;
+                self.agent_filter = None;
+                self.surface_filter = SurfaceFilter::All;
                 self.detector_filter = None;
                 self.include_global = true;
                 self.mem_search.clear();
+                self.recompute_analytics();
                 self.clamp_selection();
             }
             KeyCode::Char('r') => {
