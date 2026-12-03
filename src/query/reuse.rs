@@ -10,9 +10,7 @@ mod freshness;
 mod guards;
 mod index;
 mod judge;
-mod opts;
 mod target;
-use target as status;
 mod tokens;
 mod types;
 
@@ -28,16 +26,53 @@ use crate::query::QueryCtx;
 use corpus::{load_callees, load_symbols, precompute_d1_callee_ids, select_targets};
 use detectors::{Corpus, DETECTORS};
 use index::CorpusIndex;
-use opts::ReuseOpts;
 
 pub(crate) use detectors::is_raw_client;
 pub use detectors::DetectorId;
 use tokens::{build_name_stoplist, build_stoplist};
-pub use types::{Freshness, FreshnessMode, ReasonCode, ReuseConfidence, ReuseCounts, ReuseMode};
+pub use types::{ReasonCode, ReuseConfidence, ReuseCounts};
+
+pub(crate) struct ReuseOpts {
+    pub(super) paths: Vec<String>,
+    pub(super) limit: usize,
+    pub(super) min_confidence: ReuseConfidence,
+    pub(super) explain: bool,
+    pub(super) show_suppressed: bool,
+    pub(super) judge: bool,
+    pub(super) check_freshness: bool,
+}
+
+impl ReuseOpts {
+    pub(super) fn from_run_args(args: ReuseRunArgs) -> Result<Self> {
+        if args.limit > 100 {
+            return Err(EgError::Usage("limit must be 0..=100".to_string()));
+        }
+        Ok(Self {
+            paths: args.paths,
+            limit: args.limit,
+            min_confidence: args.min_confidence,
+            explain: args.explain,
+            show_suppressed: args.show_suppressed,
+            judge: args.judge,
+            check_freshness: true,
+        })
+    }
+
+    pub(super) fn for_hints() -> Self {
+        Self {
+            paths: Vec::new(),
+            limit: 3,
+            min_confidence: ReuseConfidence::Low,
+            explain: false,
+            show_suppressed: false,
+            judge: false,
+            check_freshness: false,
+        }
+    }
+}
 
 /// Analysis output before confidence filtering and display truncation.
 pub(super) struct ReuseReport {
-    pub(super) mode: ReuseMode,
     pub(super) pool: Vec<ReuseCandidate>,
     pub(super) counts: ReuseCounts,
     pub(super) freshness: freshness::FreshnessReport,
@@ -153,7 +188,7 @@ pub fn detect_hints(ctx: &QueryCtx<'_>, new_names: &HashSet<String>) -> Result<V
         return Ok(Vec::new());
     }
     let opts = ReuseOpts::for_hints();
-    let scope = status::ResolvedScope {
+    let scope = target::ResolvedScope {
         paths: Vec::new(),
         symbols: new_names.clone(),
         files: Vec::new(),
@@ -192,7 +227,7 @@ pub fn run_reuse(ctx: &QueryCtx<'_>, args: ReuseRunArgs) -> Result<crate::query:
 pub(super) fn analyze_corpus_with(
     ctx: &QueryCtx<'_>,
     opts: &ReuseOpts,
-    scope: &status::ResolvedScope,
+    scope: &target::ResolvedScope,
 ) -> Result<ReuseReport> {
     let (mut pool, _total, guarded_out) = analyze_corpus(
         ctx.conn,
@@ -225,7 +260,7 @@ pub(super) fn analyze_corpus_with(
     }
     // Evaluate freshness before judge::apply so stale/unknown canonicals are
     // demoted and never promoted by a semantic duplicate verdict.
-    let freshness = if opts.freshness_mode == FreshnessMode::Full {
+    let freshness = if opts.check_freshness {
         freshness::evaluate(ctx, scope, &mut pool)?
     } else {
         freshness::FreshnessReport::default()
@@ -253,7 +288,6 @@ pub(super) fn analyze_corpus_with(
         ..ReuseCounts::default()
     };
     Ok(ReuseReport {
-        mode: opts.mode,
         pool,
         counts,
         freshness,
@@ -307,11 +341,11 @@ pub(crate) fn analyze_corpus(
             .then_with(|| a.file_path.cmp(&b.file_path))
             .then_with(|| a.line_start.cmp(&b.line_start))
     });
-    let index = Some(CorpusIndex::build(&symbols));
+    let index = CorpusIndex::build(&symbols);
     let corpus = Corpus {
         symbols: &symbols,
-        index: index.as_ref(),
-        df_all_excl: Some(&df_all_excl),
+        index: &index,
+        df_all_excl: &df_all_excl,
         guarded_out: Cell::new(0),
     };
     let mut candidates = Vec::new();

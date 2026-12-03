@@ -10,7 +10,7 @@ use crate::query::staleness::{
 
 #[derive(Default)]
 pub(crate) struct FreshnessReport {
-    pub(super) state: Freshness,
+    pub(super) stale: bool,
     pub(super) changed_files: usize,
     pub(super) checked_files: usize,
 }
@@ -86,11 +86,7 @@ pub(super) fn evaluate(
     }
 
     Ok(FreshnessReport {
-        state: if changed_files > 0 {
-            Freshness::Stale
-        } else {
-            Freshness::Fresh
-        },
+        stale: changed_files > 0,
         changed_files,
         checked_files: path_list.len(),
     })

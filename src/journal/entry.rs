@@ -145,9 +145,9 @@ pub fn set_freshness(freshness: ReuseFreshness) {
     });
 }
 
-pub fn set_mode(mode: crate::query::reuse::ReuseMode) {
+pub fn set_mode(mode: &'static str) {
     super::with_pending(|entry| {
-        entry.mode = mode.as_str();
+        entry.mode = mode;
     });
 }
 

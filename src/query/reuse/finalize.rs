@@ -33,6 +33,7 @@ pub(crate) fn reuse_hints_for_paths(
     report
         .pool
         .into_iter()
+        .take(limit)
         .map(|c| {
             format!(
                 "{}:{}-{} {}",
@@ -51,7 +52,11 @@ pub(super) fn finalize(
 ) -> Result<crate::query::LineQuery> {
     let freshness_headers = report.freshness.headers();
     crate::journal::set_freshness(crate::journal::ReuseFreshness {
-        state: report.freshness.state.as_str(),
+        state: if report.freshness.stale {
+            "stale"
+        } else {
+            "fresh"
+        },
         changed_files: report.freshness.changed_files,
         checked_files: report.freshness.checked_files,
         unknown_count: 0,
@@ -112,7 +117,6 @@ pub(super) fn finalize(
             .push_str("eg: tip: rerun with --judge to arbitrate gray-band candidates locally\n");
     }
     let mut query = crate::query::LineQuery::new(out, report.stderr, shown);
-    query.mode = report.mode;
     query.truncated = report.counts.truncated;
     Ok(query)
 }
@@ -136,7 +140,7 @@ fn cap_blocks(blocks: Vec<(&ReuseCandidate, String)>) -> (Vec<(&ReuseCandidate, 
 }
 
 fn record_journal(report: &ReuseReport, emitted: &[(&ReuseCandidate, String)]) {
-    crate::journal::set_mode(report.mode);
+    crate::journal::set_mode("scan");
     crate::journal::set_reuse_counts(crate::journal::ReuseJournalCounts {
         provisional: report.counts.shown_provisional,
         low: report.counts.shown_low,
@@ -159,7 +163,7 @@ fn record_journal(report: &ReuseReport, emitted: &[(&ReuseCandidate, String)]) {
     }
     crate::journal::record_result(
         crate::journal::OutcomeCounts::of(report.counts.shown, report.counts.total),
-        report.freshness.state == Freshness::Stale,
+        report.freshness.stale,
         0,
     );
 }

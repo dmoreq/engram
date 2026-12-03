@@ -1,28 +1,4 @@
-//! Shared Phase 1 reuse types. Only `ReuseMode` and the base confidence tier
-//! are wired first; the remaining types land with the behavior they describe,
-//! so no dead code accumulates.
-
-/// Whether a scan performs freshness I/O. Build hints use `Skip`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FreshnessMode {
-    #[default]
-    Full,
-    Skip,
-}
-
-/// Which reuse surface produced a result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReuseMode {
-    Scan,
-}
-
-impl ReuseMode {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Scan => "scan",
-        }
-    }
-}
+//! Shared reuse confidence, reason, and count types.
 
 /// Ordinal confidence tier. Higher tiers require stricter structural evidence;
 /// they are not calibrated probabilities.
@@ -61,23 +37,6 @@ impl ReuseConfidence {
             Self::Provisional => 1,
             Self::Medium => 2,
             Self::High => 3,
-        }
-    }
-}
-
-/// Per-candidate freshness, derived from the target and canonical files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Freshness {
-    #[default]
-    Fresh,
-    Stale,
-}
-
-impl Freshness {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Fresh => "fresh",
-            Self::Stale => "stale",
         }
     }
 }

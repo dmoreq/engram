@@ -41,13 +41,12 @@ fn make_candidate(
     }
 }
 
-/// Immutable corpus view: symbols and optional index.
+/// Immutable corpus view: symbols, index, and distinct caller counts.
 pub(super) struct Corpus<'a> {
     pub(super) symbols: &'a HashMap<i64, SymbolData>,
-    pub(super) index: Option<&'a CorpusIndex>,
-    /// Distinct callers per resolved destination. `None` in detector unit
-    /// tests, where every resolved shared callee counts as distinctive.
-    pub(super) df_all_excl: Option<&'a HashMap<i64, i64>>,
+    pub(super) index: &'a CorpusIndex,
+    /// Distinct callers per resolved destination.
+    pub(super) df_all_excl: &'a HashMap<i64, i64>,
     /// Explicit guard rejections seen while matching pairs. The scan reports
     /// this as `guarded_out`; it is not part of the candidate pool.
     pub(super) guarded_out: Cell<usize>,
@@ -89,14 +88,12 @@ fn candidate_symbols<'a>(
     kind: PostingKind,
     min_shared: usize,
 ) -> Vec<&'a SymbolData> {
-    match corpus.index {
-        Some(index) => index
-            .candidates(target, kind, min_shared)
-            .into_iter()
-            .filter_map(|id| corpus.symbols.get(&id))
-            .collect(),
-        None => corpus.symbols.values().collect(),
-    }
+    corpus
+        .index
+        .candidates(target, kind, min_shared)
+        .into_iter()
+        .filter_map(|id| corpus.symbols.get(&id))
+        .collect()
 }
 
 /// Closed detector set; `as_str` is the stable journal/dashboard spelling.
@@ -348,42 +345,29 @@ fn check_d3(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> 
     }
     let mut best_wrapper: Option<(&SymbolData, &str)> = None;
     let family = target.lang_family;
-    match corpus.index {
-        Some(index) => {
-            // Each posting is best-canonical first. The first eligible
-            // candidate wins that raw client; stop once the ranking is worse
-            // than the target, because every later entry is also worse.
-            let mut clients: std::collections::BTreeSet<String> = target
-                .all_callees
-                .iter()
-                .filter(|callee| is_raw_client(callee))
-                .map(|callee| normalize_client(callee))
-                .collect();
-            for client in std::mem::take(&mut clients) {
-                let Some(postings) = index.raw_candidates(&client, family) else {
-                    continue;
-                };
-                for id in postings {
-                    let Some(candidate) = corpus.symbols.get(id) else {
-                        continue;
-                    };
-                    if !is_more_canonical(candidate, target) {
-                        corpus.guard();
-                        break;
-                    }
-                    if consider_d3(target, candidate, corpus, &mut best_wrapper) {
-                        break;
-                    }
-                }
+    // Each posting is best-canonical first. The first eligible
+    // candidate wins that raw client; stop once the ranking is worse
+    // than the target, because every later entry is also worse.
+    let clients: std::collections::BTreeSet<String> = target
+        .all_callees
+        .iter()
+        .filter(|callee| is_raw_client(callee))
+        .map(|callee| normalize_client(callee))
+        .collect();
+    for client in clients {
+        let Some(postings) = corpus.index.raw_candidates(&client, family) else {
+            continue;
+        };
+        for id in postings {
+            let Some(candidate) = corpus.symbols.get(id) else {
+                continue;
+            };
+            if !is_more_canonical(candidate, target) {
+                corpus.guard();
+                break;
             }
-        }
-        None => {
-            for candidate in corpus.symbols.values() {
-                if candidate.id == target.id || !is_more_canonical(candidate, target) {
-                    corpus.guard();
-                    continue;
-                }
-                let _ = consider_d3(target, candidate, corpus, &mut best_wrapper);
+            if consider_d3(target, candidate, corpus, &mut best_wrapper) {
+                break;
             }
         }
     }
