@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 const MAX_DIFF_DEPTH: usize = 3;
 const REUSE_SUMMARY_LIMIT: usize = 5;
 
+const SYMBOL_ROW_COLS: &str = "id, kind, qualname, file_path, line_start, line_end, signature";
+
 #[derive(Clone, Debug)]
 struct SymbolRow {
     id: i64,
@@ -19,6 +21,20 @@ struct SymbolRow {
     line_start: i64,
     line_end: i64,
     signature: String,
+}
+
+impl SymbolRow {
+    fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            qualname: r.get(2)?,
+            file_path: r.get(3)?,
+            line_start: r.get(4)?,
+            line_end: r.get(5)?,
+            signature: r.get(6)?,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,17 +191,7 @@ fn query_file_symbols(
          ORDER BY line_start, qualname",
     )?;
     let rows = stmt
-        .query_map([rel_path], |r| {
-            Ok(SymbolRow {
-                id: r.get(0)?,
-                kind: r.get(1)?,
-                qualname: r.get(2)?,
-                file_path: r.get(3)?,
-                line_start: r.get(4)?,
-                line_end: r.get(5)?,
-                signature: r.get(6)?,
-            })
-        })?
+        .query_map([rel_path], SymbolRow::from_row)?
         .collect::<std::result::Result<Vec<_>, _>>()?;
 
     if deleted && ranges.is_empty() {
@@ -239,24 +245,12 @@ fn filter_overlapping_symbols(rows: Vec<SymbolRow>, ranges: &[HunkRange]) -> Vec
 }
 
 fn query_module_symbol(conn: &Connection, rel_path: &str) -> Result<Vec<SymbolRow>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, kind, qualname, file_path, line_start, line_end, signature
-         FROM symbols
-         WHERE file_path = ?1 AND kind = 'module'
-         LIMIT 1",
-    )?;
+    let sql = format!(
+        "SELECT {SYMBOL_ROW_COLS} FROM symbols WHERE file_path = ?1 AND kind = 'module' LIMIT 1"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
-        .query_map([rel_path], |r| {
-            Ok(SymbolRow {
-                id: r.get(0)?,
-                kind: r.get(1)?,
-                qualname: r.get(2)?,
-                file_path: r.get(3)?,
-                line_start: r.get(4)?,
-                line_end: r.get(5)?,
-                signature: r.get(6)?,
-            })
-        })?
+        .query_map([rel_path], SymbolRow::from_row)?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -266,13 +260,7 @@ fn classify_file_symbols(
     rel_path: &str,
     deleted: bool,
 ) -> Option<HashMap<String, String>> {
-    if deleted {
-        return None;
-    }
-    if !Path::new(rel_path)
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)))
-    {
+    if deleted || !crate::query::staleness::safe_index_path(rel_path) {
         return None;
     }
     let lang = crate::parse::Lang::from_rel(rel_path)?;

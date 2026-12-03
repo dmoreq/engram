@@ -60,12 +60,8 @@ pub fn normalize_note(input: NoteInput<'_>) -> Result<NormalizedNote> {
         ttl,
     } = input;
     let key = validate_key(key)?;
-    let kind = MemKind::parse(kind).ok_or_else(|| {
-        EgError::Usage(format!(
-            "mem write: kind must be one of {} (got '{kind}')",
-            MEM_KINDS.map(MemKind::as_str).join("|")
-        ))
-    })?;
+    let kind =
+        parse_kind_filter("mem write", Some(kind))?.expect("Some(kind) yields Some(MemKind)");
     let (tags, refs) = normalize_body_and_meta(body, tags.unwrap_or(""), refs.unwrap_or(""))?;
     let (scope, ttl_secs) = normalize_ttl(scope, ttl)?;
     Ok(NormalizedNote {
