@@ -1,20 +1,22 @@
 //! Usage-log parsing, aggregation, rendering, telemetry, and bounded reads.
 
+use std::io::Read as _;
+use std::path::PathBuf;
+
 use super::*;
 use crate::repo::UNATTRIBUTED;
 
-mod parse;
-// KPI text assembly lives beside the other render submodules; `render.rs`
-// keeps the re-exports so summary call sites and tests stay unchanged.
 mod kpi;
-mod read;
+mod parse;
 mod reuse;
 mod row;
 use kpi::kpi_section;
 pub(crate) use parse::{parse_usage_line, UsageFields};
-pub(crate) use read::*;
+pub(crate) use reuse::parse_judge;
 use reuse::ReuseUsage;
 use row::tool_row;
+
+const MAX_LOG_READ: u64 = 16 * 1024 * 1024;
 
 #[derive(Default)]
 struct RepoAgg {
@@ -41,9 +43,6 @@ struct ToolAgg {
     /// resolution, reported separately from engine health.
     exit1: usize,
     exit2: usize,
-    /// Successful calls only: empty (exit 1) and ambiguous (exit 2) results
-    /// carry no savings — the dashboard summary's Ok-only accounting.
-    ok_calls: usize,
     empty: usize,
     empty_ok: usize,
     empty_error: usize,
@@ -51,8 +50,6 @@ struct ToolAgg {
     ambiguous: usize,
     capped: usize,
     latencies: Vec<u64>,
-    total_shown: usize,
-    total_results: usize,
     saved_tokens: usize,
     reuse_usage: ReuseUsage,
     reuse_truncated: usize,
@@ -87,17 +84,28 @@ pub fn global_summary(quality: bool) -> crate::error::Result<Vec<String>> {
     ))
 }
 
+fn read_one_generation(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_LOG_READ).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn load_usage_lines_from_path(base_log: &Path) -> crate::error::Result<String> {
-    let log = read_usage_log(base_log);
     let mut lines = String::new();
-    for gen in log.generations {
-        if gen.status != GenerationStatus::Read {
+    for suffix in [".1", ""] {
+        let mut os = base_log.to_path_buf().into_os_string();
+        os.push(suffix);
+        let Some(text) = read_one_generation(&PathBuf::from(os)) else {
             continue;
-        }
-        lines.push_str(&gen.text);
-        // A generation boundary is a line boundary. Without this, a rotated
-        // file that does not end in `\n` splices its last record into the
-        // current file's first record.
+        };
+        lines.push_str(&text);
+        // A generation boundary is a line boundary so a rotated file without
+        // trailing `\n` never splices into the current file's first record.
         if !lines.is_empty() && !lines.ends_with('\n') {
             lines.push('\n');
         }
@@ -131,10 +139,7 @@ fn fold_tool(fields: &UsageFields, agg: &mut ToolAgg) {
     // success bills rows and calls into the savings arms.
     match crate::error::ExitClass::of(fields.exit_code) {
         crate::error::ExitClass::Ok => {
-            agg.ok_calls += 1;
-            agg.total_shown += shown;
             let result_count = fields.result_count.max(0) as usize;
-            agg.total_results += result_count;
             agg.saved_tokens += estimated_tokens_saved(&fields.tool, shown, result_count, 1);
         }
         crate::error::ExitClass::Error => agg.errors += 1,
@@ -248,6 +253,17 @@ fn total_calls(aggs: &std::collections::BTreeMap<String, ToolAgg>) -> usize {
     aggs.values().map(|a| a.calls).sum()
 }
 
+fn render_tool_rows(
+    aggs: &std::collections::BTreeMap<String, ToolAgg>,
+    quality: bool,
+) -> Vec<String> {
+    let mut rows: Vec<(&String, &ToolAgg)> = aggs.iter().collect();
+    rows.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
+    rows.into_iter()
+        .map(|(tool, agg)| tool_row(tool, agg, quality))
+        .collect()
+}
+
 fn render_summary(
     aggs: &std::collections::BTreeMap<String, ToolAgg>,
     quality: bool,
@@ -256,13 +272,7 @@ fn render_summary(
     let mut out = vec![format!("eg usage: {total} journaled calls")];
     out.push(resolution_line(aggs));
     out.extend(kpi_section(aggs, ""));
-
-    let mut rows: Vec<(&String, &ToolAgg)> = aggs.iter().collect();
-    rows.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
-    out.extend(
-        rows.into_iter()
-            .map(|(tool, agg)| tool_row(tool, agg, quality)),
-    );
+    out.extend(render_tool_rows(aggs, quality));
     out
 }
 
@@ -358,12 +368,7 @@ fn render_global_summary(
     }
 
     out.push("  ├─ Tool Breakdown:".to_string());
-    let mut rows: Vec<(&String, &ToolAgg)> = aggs.iter().collect();
-    rows.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
-    out.extend(
-        rows.into_iter()
-            .map(|(tool, agg)| tool_row(tool, agg, quality)),
-    );
+    out.extend(render_tool_rows(aggs, quality));
 
     out.extend(recent_errors_section(recent_errors));
     out
@@ -374,11 +379,7 @@ fn active_repos_section(repo_aggs: &std::collections::BTreeMap<String, RepoAgg>)
     let mut repos: Vec<(&String, &RepoAgg)> = repo_aggs.iter().collect();
     repos.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
     for (_, r_agg) in repos {
-        let rel = if r_agg.calls > 0 {
-            100.0 * (r_agg.calls.saturating_sub(r_agg.errors) as f64) / (r_agg.calls as f64)
-        } else {
-            100.0
-        };
+        let rel = kpi::reliability_pct(r_agg.calls, r_agg.errors);
         let wt_tag = if r_agg.worktree { " [worktree]" } else { "" };
         out.push(format!(
             "  │   ├─ {}{wt_tag}: {} calls ({rel:.1}% ok, {} errors)",
@@ -425,7 +426,7 @@ fn format_age_secs(diff: i64) -> String {
 mod tests;
 
 #[cfg(test)]
-mod stream3_tests {
+mod global_tests {
     use super::*;
 
     #[test]
@@ -435,7 +436,6 @@ mod stream3_tests {
             "callers".to_string(),
             ToolAgg {
                 calls: 5,
-                ok_calls: 3,
                 exit1: 1,
                 exit2: 1,
                 ..Default::default()

@@ -76,7 +76,7 @@ pub fn estimated_tokens_saved(
     }
 }
 
-pub(super) fn format_number_with_commas(n: usize) -> String {
+pub(crate) fn format_number_with_commas(n: usize) -> String {
     let s = n.to_string();
     let mut result = String::new();
     let len = s.len();

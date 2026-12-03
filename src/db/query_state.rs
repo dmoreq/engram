@@ -132,14 +132,6 @@ pub enum RefStatus {
 }
 
 impl RefStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Valid => "valid",
-            Self::Modified => "modified",
-            Self::Broken => "broken",
-            Self::Unverified => "unverified",
-        }
-    }
     pub fn is_verified(self) -> bool {
         matches!(self, Self::Valid | Self::Modified)
     }
@@ -188,8 +180,6 @@ impl ResolvedRef {
 }
 
 mod refs;
-#[cfg(test)]
-pub(crate) use refs::check_disk_ref;
 #[allow(unused_imports)]
 pub(crate) use refs::{
     check_ref_status, check_ref_status_with_root, lookup_symbol_ref, split_line_suffix,

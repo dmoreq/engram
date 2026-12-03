@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-mod build_stats;
 mod reuse;
-pub use build_stats::BuildJournalStats;
 pub use reuse::{
     set_candidate_ids, set_freshness, set_judge_counts, set_judged, set_mode, set_reuse_counts,
     JudgeJournalCounts, ReuseFreshness, ReuseJournalCounts,
@@ -46,8 +44,6 @@ pub(super) struct Pending {
     pub(super) truncated: bool,
     pub(super) reuse_counts: Option<ReuseJournalCounts>,
     pub(super) freshness: Option<Value>,
-    /// Build phase timings and delta shape; `None` for every non-build tool.
-    build: Option<BuildJournalStats>,
 }
 
 thread_local! {
@@ -55,11 +51,16 @@ thread_local! {
     static DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The opt-out is `1` in either spelling; any other value leaves journaling on.
+pub(super) fn with_pending(f: impl FnOnce(&mut Pending)) {
+    PENDING.with(|p| {
+        if let Some(pending) = p.borrow_mut().as_mut() {
+            f(pending);
+        }
+    });
+}
+
 fn no_journal_requested() -> bool {
-    ["ENGRAM_NO_JOURNAL"]
-        .iter()
-        .any(|key| std::env::var(key).as_deref() == Ok("1"))
+    std::env::var("ENGRAM_NO_JOURNAL").as_deref() == Ok("1")
 }
 
 /// Disable journaling for this process without mutating the environment.
@@ -94,7 +95,7 @@ pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
             ambiguous: 0,
             stale: false,
             session: crate::journal::session_tag(),
-            arm: env_tag(&["ENGRAM_ARM"]),
+            arm: env_tag("ENGRAM_ARM"),
             agent: detect_agent(),
             judged: false,
             judge: None,
@@ -102,20 +103,7 @@ pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
             truncated: false,
             reuse_counts: None,
             freshness: None,
-            build: None,
         });
-    });
-}
-
-/// Attach build telemetry to the armed `build` invocation. No-op when the
-/// journal is disabled or a different tool armed the line.
-pub fn set_build_stats(stats: BuildJournalStats) {
-    PENDING.with(|p| {
-        if let Some(pending) = p.borrow_mut().as_mut() {
-            if pending.tool == "build" {
-                pending.build = Some(stats);
-            }
-        }
     });
 }
 
@@ -190,10 +178,6 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
             })
         }).unwrap_or(Value::Null),
     });
-    let mut line = line;
-    if let (Some(stats), Some(obj)) = (pending.build, line.as_object_mut()) {
-        obj.insert("build".to_string(), stats.to_json());
-    }
     let line_str = format!("{line}\n");
     // Never append to tracked, attacker-authored state.
     if root.is_some_and(|r| crate::db::reject_tracked_eg_dir(r).is_err()) {
@@ -203,15 +187,18 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
         append_line(&usage_log_path(root), &line_str);
     }
     if !liveness::repo_is_ephemeral(&repo_path) {
-        if let Ok(global_log) = crate::db::global_usage_log_path() {
-            let should_append = global_log
-                .parent()
-                .is_some_and(|p| !crate::db::global_dir_overridden() || p.is_dir());
-            if should_append {
-                append_line(&global_log, &line_str);
-            }
+        if let Some(global_log) = global_log_if_writable() {
+            append_line(&global_log, &line_str);
         }
     }
+}
+
+fn global_log_if_writable() -> Option<PathBuf> {
+    let global_log = crate::db::global_usage_log_path().ok()?;
+    let should_append = global_log
+        .parent()
+        .is_some_and(|p| !crate::db::global_dir_overridden() || p.is_dir());
+    should_append.then_some(global_log)
 }
 
 /// Record a global-only error event (such as an MCP call with no resolvable
@@ -220,15 +207,9 @@ pub fn record_global_error(surface: &'static str, tool: &str, exit_code: i32) {
     if DISABLED.with(|d| d.get()) || no_journal_requested() {
         return;
     }
-    let Ok(global_log) = crate::db::global_usage_log_path() else {
+    let Some(global_log) = global_log_if_writable() else {
         return;
     };
-    let should_append = global_log
-        .parent()
-        .is_some_and(|p| !crate::db::global_dir_overridden() || p.is_dir());
-    if !should_append {
-        return;
-    }
     let line = serde_json::json!({
         "ts": crate::db::unix_now(),
         "surface": surface,
@@ -237,43 +218,6 @@ pub fn record_global_error(surface: &'static str, tool: &str, exit_code: i32) {
         "engram_version": env!("CARGO_PKG_VERSION"),
     });
     append_line(&global_log, &format!("{line}\n"));
-}
-
-/// Replace a pruned log through a same-directory temp file. Kept here because
-/// this file owns the journal write allowlist.
-pub(super) fn rewrite_pruned_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    let parent = path.parent().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "log has no parent")
-    })?;
-    let temp = parent.join(format!(
-        // Nanosecond suffix: two prune attempts within the same second
-        // (same pid, same unix_now) must not collide on create_new.
-        ".usage-prune-{}-{}-{}",
-        std::process::id(),
-        crate::db::unix_now(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temp)?;
-    if let Err(err) = file
-        .write_all(text.as_bytes())
-        .and_then(|_| file.sync_all())
-    {
-        let _ = fs::remove_file(&temp);
-        return Err(err);
-    }
-    drop(file);
-    let _ = crate::db::harden_file_mode(&temp);
-    if let Err(err) = fs::rename(&temp, path) {
-        let _ = fs::remove_file(&temp);
-        return Err(err);
-    }
-    Ok(())
 }
 
 fn append_line(path: &Path, line: &str) {
@@ -368,14 +312,8 @@ fn rotate_if_needed(path: &Path, max: u64) {
 mod agent;
 pub(crate) mod liveness;
 mod outcome;
-mod prune;
 mod render;
 mod tokens;
-
-pub use prune::{
-    prune_ephemeral_entries, prune_ephemeral_entries_all, prune_stale_entries,
-    prune_stale_entries_all, prune_startup_entries_all,
-};
 
 use agent::env_tag;
 pub use agent::{detect_agent, session_tag, set_agent_context, set_mcp_session};

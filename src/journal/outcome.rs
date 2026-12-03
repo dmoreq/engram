@@ -1,8 +1,6 @@
 //! Outcome counters the journal records for one invocation: how many rows the
 //! tool produced, how many were displayed, and how many existed in total.
 
-use super::*;
-
 /// The three same-typed outcome counters `record_result` journals. Named
 /// fields keep `result_count`/`shown`/`total` from being swapped silently at
 /// the call sites.
@@ -37,13 +35,11 @@ impl OutcomeCounts {
 /// Handlers inject the query outcome before the process exits. No-op when the
 /// journal was not armed (disabled, or a non-journaled subcommand).
 pub fn record_result(counts: OutcomeCounts, stale: bool, ambiguous: usize) {
-    PENDING.with(|p| {
-        if let Some(pending) = p.borrow_mut().as_mut() {
-            pending.result_count = counts.result_count;
-            pending.shown = counts.shown;
-            pending.total = counts.total;
-            pending.stale = stale;
-            pending.ambiguous = ambiguous;
-        }
+    super::with_pending(|pending| {
+        pending.result_count = counts.result_count;
+        pending.shown = counts.shown;
+        pending.total = counts.total;
+        pending.stale = stale;
+        pending.ambiguous = ambiguous;
     });
 }

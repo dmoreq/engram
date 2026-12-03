@@ -88,43 +88,11 @@ fn summary_quality_splits_empty_and_cap() {
 fn env_tag_trims_and_caps_at_64() {
     // Safety: test-only env mutation, single-threaded test binary section.
     std::env::set_var("ENGRAM_TEST_TAG", "  r1-task-1  ");
-    assert_eq!(env_tag(&["ENGRAM_TEST_TAG"]), "r1-task-1");
+    assert_eq!(env_tag("ENGRAM_TEST_TAG"), "r1-task-1");
     std::env::set_var("ENGRAM_TEST_TAG", "x".repeat(100));
-    assert_eq!(env_tag(&["ENGRAM_TEST_TAG"]).len(), 64);
+    assert_eq!(env_tag("ENGRAM_TEST_TAG").len(), 64);
     std::env::remove_var("ENGRAM_TEST_TAG");
-    assert_eq!(env_tag(&["ENGRAM_TEST_TAG"]), "");
-}
-
-#[cfg(unix)]
-#[test]
-fn prune_preserves_owner_only_mode() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = crate::db::temp_root("journal-prune-mode");
-    let log = dir.join("usage.log");
-    write_file(
-        &log,
-        b"{\"tool\":\"build\",\"repo\":\"/missing/repo\",\"worktree\":true}\n",
-    )
-    .unwrap();
-    fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(prune_stale_entries(&log).unwrap(), 1);
-    let mode = fs::metadata(&log).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
-    remove_tree(&dir);
-}
-
-#[cfg(unix)]
-#[test]
-fn prune_refuses_symlinked_log() {
-    let dir = crate::db::temp_root("journal-prune-link");
-    let target = dir.join("user-config.json");
-    write_file(&target, b"{\"theme\":\"dark\"}\n").unwrap();
-    let log = dir.join("usage.log");
-    std::os::unix::fs::symlink(&target, &log).unwrap();
-    let pruned = prune_stale_entries(&log).unwrap();
-    assert_eq!(pruned, 0);
-    assert_eq!(fs::read(&target).unwrap(), b"{\"theme\":\"dark\"}\n");
-    remove_tree(&dir);
+    assert_eq!(env_tag("ENGRAM_TEST_TAG"), "");
 }
 
 #[cfg(unix)]

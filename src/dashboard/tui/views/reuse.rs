@@ -1,8 +1,8 @@
-//! Reuse tab: anti-reinvention KPIs, detector pills, candidates, split snippets, and pre-write feed.
+//! Reuse tab: anti-reinvention KPIs, detector pills, candidates, and pre-write feed.
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 use ratatui::Frame;
 
 use super::super::state::AppState;
@@ -16,12 +16,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         KpiCard {
             label: "Candidates",
             value: fmt_num(cands.len()),
-            sub: format!(
-                "corpus {} | resolved {}/{}",
-                fmt_num(sum.total_candidates),
-                sum.resolved_twins.resolved,
-                sum.resolved_twins.surfaced
-            ),
+            sub: format!("corpus {}", fmt_num(sum.total_candidates)),
             tone: if cands.is_empty() {
                 KpiTone::Accent
             } else {
@@ -56,37 +51,20 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         },
     ];
 
-    let body_constraints = if state.detail_open && !cands.is_empty() {
-        vec![
-            Constraint::Length(5),
-            Constraint::Length(3),
-            Constraint::Min(8),
-            Constraint::Length(12),
-        ]
-    } else {
-        vec![
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
             Constraint::Length(5),
             Constraint::Length(3),
             Constraint::Min(8),
             Constraint::Length(8),
-        ]
-    };
-
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints(body_constraints)
+        ])
         .split(area);
 
     render_kpis(frame, rows[0], &cards, theme);
     render_detector_bar(frame, rows[1], state, theme);
     render_candidates_table(frame, rows[2], state, &cands, theme);
-
-    if state.detail_open && !cands.is_empty() {
-        let idx = state.selected[1].min(cands.len() - 1);
-        render_snippet_detail(frame, rows[3], cands[idx], state.detail_scroll, theme);
-    } else {
-        render_prewrite_table(frame, rows[3], state, theme);
-    }
+    render_prewrite_table(frame, rows[3], state, theme);
 }
 
 fn render_detector_bar(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
@@ -193,51 +171,6 @@ fn render_candidates_table(
         ts.select(Some(state.selected[1].min(cands.len() - 1)));
     }
     frame.render_stateful_widget(table, area, &mut ts);
-}
-
-fn render_snippet_detail(
-    frame: &mut Frame,
-    area: Rect,
-    c: &crate::dashboard::data::types::ReuseCandidateRow,
-    scroll: u16,
-    theme: &Theme,
-) {
-    let cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Ratio(1, 2), Constraint::Ratio(1, 2)])
-        .split(area);
-
-    let left_title = format!(
-        "Candidate: {}:{}",
-        truncate(&c.candidate_info.file, 28),
-        c.candidate_info.line_start
-    );
-    let left_body = if c.candidate_snippet.is_empty() {
-        format!("{}\n{}", c.prevention_narrative, c.shared_evidence)
-    } else {
-        format!("{}\n\n{}", c.shared_evidence, c.candidate_snippet)
-    };
-    let left = Paragraph::new(left_body)
-        .block(boxed(&left_title, theme))
-        .scroll((scroll, 0))
-        .wrap(Wrap { trim: false });
-    frame.render_widget(left, cols[0]);
-
-    let right_title = format!(
-        "Canonical: {}:{}",
-        truncate(&c.canonical_info.file, 28),
-        c.canonical_info.line_start
-    );
-    let right_body = if c.canonical_snippet.is_empty() {
-        c.prevention_narrative.clone()
-    } else {
-        c.canonical_snippet.clone()
-    };
-    let right = Paragraph::new(right_body)
-        .block(boxed(&right_title, theme))
-        .scroll((scroll, 0))
-        .wrap(Wrap { trim: false });
-    frame.render_widget(right, cols[1]);
 }
 
 fn render_prewrite_table(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {

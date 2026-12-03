@@ -9,7 +9,7 @@ pub(super) fn finish_index(
     fe: FreshExtract,
     resolution: crate::extract::Resolution,
     parse_secs: f64,
-    resolve_secs: f64,
+    _resolve_secs: f64,
 ) -> Result<(String, String, usize)> {
     let FreshExtract {
         mut rows,
@@ -48,16 +48,6 @@ pub(super) fn finish_index(
         false,
         0,
     );
-    crate::journal::set_build_stats(crate::journal::BuildJournalStats {
-        mode: "full",
-        delta_files: total_files,
-        propagated_files: 0,
-        carried_files: 0,
-        walk_ms: prep.opts.walk_secs * 1000.0,
-        parse_ms: parse_secs * 1000.0,
-        resolve_ms: resolve_secs * 1000.0,
-        db_ms: db_secs * 1000.0,
-    });
     let stdout_line = built_index_line(
         prep,
         &totals,
@@ -187,16 +177,6 @@ pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
             false,
             0,
         );
-        crate::journal::set_build_stats(crate::journal::BuildJournalStats {
-            mode: "noop",
-            delta_files: 0,
-            propagated_files: 0,
-            carried_files: prep.carried_count,
-            walk_ms: prep.opts.walk_secs * 1000.0,
-            parse_ms: 0.0,
-            resolve_ms: 0.0,
-            db_ms: 0.0,
-        });
         return Ok(Some(built_index_line(
             prep,
             &totals,

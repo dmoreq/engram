@@ -32,11 +32,7 @@ pub(super) fn kpi_section(
     let p50 = percentile(&all_lat, 0.5);
     let p95 = percentile(&all_lat, 0.95);
 
-    let reliability_pct = if total > 0 {
-        100.0 * (total.saturating_sub(total_errors) as f64) / (total as f64)
-    } else {
-        100.0
-    };
+    let reliability = reliability_pct(total, total_errors);
     let misses_note = if total_misses > 0 {
         format!(", {total_misses} query misses")
     } else {
@@ -57,7 +53,7 @@ pub(super) fn kpi_section(
     let mut out = vec![
         format!("  ├─ Speed: p50 = {p50} | p95 = {p95}"),
         format!(
-            "  ├─ Reliability: {reliability_pct:.1}% ok ({total_errors} errors{errors_note}, {total_stale} stale reads{misses_note})"
+            "  ├─ Reliability: {reliability:.1}% ok ({total_errors} errors{errors_note}, {total_stale} stale reads{misses_note})"
         ),
         format!(
             "  ├─ Estimated Token Savings: ~{saved_tokens_formatted} raw context tokens avoided (~${dollars:.2})"
@@ -117,4 +113,12 @@ pub(super) fn calculate_telemetry_totals(
     }
 
     (saved_tokens, reuse_hits)
+}
+
+pub(super) fn reliability_pct(calls: usize, errors: usize) -> f64 {
+    if calls > 0 {
+        100.0 * (calls.saturating_sub(errors) as f64) / (calls as f64)
+    } else {
+        100.0
+    }
 }
