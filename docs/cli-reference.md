@@ -218,11 +218,8 @@ eg mem write <KEY> --body <TEXT> --kind <KIND> [OPTIONS]
 | `--ttl <SECS>` | `604800` (7 days)| Expiration lifetime in seconds (only valid with `--scope session`). |
 | `--supersedes <KEY>`| None | Mark the specified key as superseded by this note in one atomic transaction. |
 | `--touch` | `false` | Refresh `created_at` (last asserted) and re-assert the invocation's TTL (`expires_at`) on the active revision when the content hash matches; no new revision. |
-| `--expected-rev <N>` | None | Optimistic concurrency check: abort if the current active revision differs from `N`. |
 | `--confirm` | `false` | Required for `reuse-allow/...` writes over MCP and to override durable ref hygiene checks. |
 | `--global` | `false` | Persist to global store (`~/.engram/memory.db`) instead of repository (`.engram/memory.db`). |
-
-When the new note is at least 80% Jaccard-similar to an existing current note under another key, `mem write` appends an advisory `eg: mem hint:` line suggesting `--supersedes`. The write still succeeds; the hint is never a hard failure.
 
 ---
 
@@ -253,8 +250,7 @@ Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. B
 
 - **Layered Precedence**: Default queries seamlessly search **both** local repository notes and global preferences. Local notes shadow colliding global keys. Global notes are marked with `[global]`. `--local` restricts to the project store and never falls back to global.
 - **Unicode Retrieval**: Notes are indexed in `memories_fts_v2` using `remove_diacritics 2`, so `bo nho` finds `Bộ nhớ` while bare consonant queries such as `nh` do not.
-- **Explain**: `--explain` emits labels such as `lexical match`, `ref src/memory/rank.rs`, `graph depth 2`, and `age 3d`; it never prints bm25 values, normalized scores, weights, or note bodies.
-- **Graph Expansion**: When `.engram/index.db` is readable, query terms seed a bounded traversal of resolved `calls` edges (depth $\le 3$, decay $0.5^{depth}$), so notes attached to downstream callees still surface. A missing or unreadable index silently falls back to plain FTS5 ranking.
+- **Explain**: `--explain` emits labels such as `lexical match`, `ref src/memory/rank.rs`, and `age 3d`; it never prints bm25 values, normalized scores, weights, or note bodies.
 - **Citation-Lock Verification**: Automatically verifies `--refs` anchors against `.engram/index.db`. Broken targets missing from the index are badged with `[stale-ref] [broken-ref]`, while targets modified after note creation are badged with `[stale-ref] [modified-ref]`. Candidates are also retrieved directly by matching code-anchored reference tokens.
 
 ---
@@ -263,13 +259,12 @@ Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. B
 
 | Subcommand | Syntax | Description |
 |---|---|---|
-| `touch` | `eg mem touch <KEY> [--global] [--expected-rev <N>]` | Refresh `anchored_at` (last verified) on the active revision without creating a new revision. |
+| `touch` | `eg mem touch <KEY> [--global]` | Refresh `anchored_at` (last verified) on the active revision without creating a new revision. |
 | `get` | `eg mem get <KEY> [--global] [--include-superseded]` | Fetch current revision (or latest superseded/retired revision with `--include-superseded`) and total revision count for an exact key. |
-| `delete` | `eg mem delete <KEY> [--global] [--expected-rev <N>]` | Hard-delete all revisions and FTS rows for a key. |
+| `delete` | `eg mem delete <KEY> [--global]` | Hard-delete all revisions and FTS rows for a key. |
 | `export` | `eg mem export [--limit <N>] [--global] [--since <TIME>] [--until <TIME>] [--scan]` | Export active notes as JSONL to stdout. `--scan` reports suspected secrets on stderr without changing stdout or the exit code. |
 | `import` | `eg mem import <PATH> [--force] [--global]` | Restore a JSONL export (use `-` for stdin). Conflicting keys are skipped unless `--force` overwrites; imported rows carry `[imported]`. MCP import targets the project store unless `global: true`. |
 | `gc` | `eg mem gc [--global]` | Purge expired session notes and superseded revisions older than 30 days. |
-| `reindex` | `eg mem reindex [--global]` | Rebuild the derived Unicode FTS index (`memories_fts_v2`); notes are primary data and are untouched. |
 
 ---
 

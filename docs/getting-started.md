@@ -51,7 +51,7 @@ Generate the local SQLite AST graph:
 eg build
 ```
 
-`eg` indexes source files into `.engram/index.db`. Initial builds complete in a few hundred milliseconds; subsequent incremental rebuilds take **~0.02s**.
+`eg` indexes source files into `.engram/index.db`. Initial and clean rebuilds complete in a few hundred milliseconds; no-op rebuilds take **~0.02s**.
 
 Verify index health and coverage:
 
