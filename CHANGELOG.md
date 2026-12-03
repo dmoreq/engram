@@ -14,6 +14,13 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.3.5] - 2026-12-03
+
+### Changed
+- **Analytics-Driven Terminal Dashboard (`eg dashboard`)**: Redesigned the Ratatui TUI into four job-focused tabs (`1 Pulse`, `2 Efficiency`, `3 Reuse`, `4 Memories`) with pure-ASCII trend histograms, pillar token-ROI share bars, outcome/surface funnels, and actionable anomaly alerts.
+- **Dynamic In-Memory Cross-Filtering**: Added interactive time-window (`24h`, `7d` default, `30d`, `All`), repository, agent, and surface (`cli`/`mcp`) filters with same-elapsed-time period deltas and small-sample (`< 5`) honesty guards across all KPIs, charts, and tables.
+- **Journal, Reuse & Impact Consolidation**: Unified `usage.log` and dashboard ingestion on typed `serde` models, folded `eg-judge` process transport into `judge.rs`, eliminated redundant mode/corpus wrappers, and unified reverse-BFS impact and MRO resolution helpers.
+
 ## [1.3.4] - 2026-12-03
 
 ### Changed
