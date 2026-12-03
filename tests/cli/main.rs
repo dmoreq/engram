@@ -26,7 +26,6 @@ mod reuse;
 mod reuse_allowlist;
 mod reuse_phase1;
 mod reuse_phase1_guards;
-mod reuse_propose;
 mod robustness;
 mod security_guards;
 mod stats;

@@ -25,7 +25,6 @@ fn make_test_symbol(
         callee_ids: HashSet::new(),
         d1_callee_ids: HashSet::new(),
         inbound_callers: callers,
-        tokens: HashSet::new(),
         type_tokens: HashSet::new(),
         name_tokens: HashSet::new(),
     }
@@ -33,12 +32,9 @@ fn make_test_symbol(
 
 #[test]
 fn d2_rejects_signature_only_twins() {
-    let signature_tokens = ["candidate", "corpus", "option", "reuse", "symbol", "target"];
     let mut canonical = make_test_symbol(1, "mod.check_d3", 1, 5, &[]);
-    canonical.tokens = signature_tokens.iter().map(|t| t.to_string()).collect();
     canonical.name_tokens = ["check"].iter().map(|t| t.to_string()).collect();
     let mut target = make_test_symbol(2, "mod.check_d4", 2, 0, &[]);
-    target.tokens = signature_tokens.iter().map(|t| t.to_string()).collect();
     target.name_tokens = ["check"].iter().map(|t| t.to_string()).collect();
 
     let mut symbols = HashMap::new();
@@ -58,16 +54,13 @@ fn d2_rejects_signature_only_twins() {
 
 #[test]
 fn d2_accepts_twins_that_share_name_tokens() {
-    let shared_tokens = ["render", "memory", "list", "section", "value"];
     let mut canonical = make_test_symbol(1, "ui.render_memory_list", 1, 5, &[]);
-    canonical.tokens = shared_tokens.iter().map(|t| t.to_string()).collect();
     canonical.name_tokens = ["render", "memory", "list"]
         .iter()
         .map(|t| t.to_string())
         .collect();
     canonical.type_tokens = ["section", "value"].iter().map(|t| t.to_string()).collect();
     let mut target = make_test_symbol(2, "ui.render_memory_hit", 2, 0, &[]);
-    target.tokens = shared_tokens.iter().map(|t| t.to_string()).collect();
     target.name_tokens = ["render", "memory", "hit"]
         .iter()
         .map(|t| t.to_string())
@@ -89,9 +82,7 @@ fn d2_accepts_twins_that_share_name_tokens() {
 
 #[test]
 fn d2_rejects_numbered_siblings() {
-    let shared_tokens = ["finder", "best", "candidate", "corpus"];
     let mut canonical = make_test_symbol(1, "mod.find_best_d1", 1, 5, &[]);
-    canonical.tokens = shared_tokens.iter().map(|t| t.to_string()).collect();
     canonical.name_tokens = ["find", "best", "d1"]
         .iter()
         .map(|t| t.to_string())
@@ -101,7 +92,6 @@ fn d2_rejects_numbered_siblings() {
         .map(|t| t.to_string())
         .collect();
     let mut target = make_test_symbol(2, "mod.find_best_d2", 1, 0, &[]);
-    target.tokens = shared_tokens.iter().map(|t| t.to_string()).collect();
     target.name_tokens = ["find", "best", "d2"]
         .iter()
         .map(|t| t.to_string())
@@ -179,11 +169,10 @@ fn resolved_symbol(
     qualname: &str,
     callers: i64,
     callees: &[&str],
-    tokens: &[&str],
+    _tokens: &[&str],
 ) -> SymbolData {
     let mut sym = make_test_symbol(id, qualname, id, callers, callees);
     sym.resolved_callees = sym.all_callees.clone();
-    sym.tokens = tokens.iter().map(|t| t.to_string()).collect();
     sym
 }
 
@@ -270,85 +259,7 @@ fn detector_scan_gate_on_5000_symbols() {
 }
 
 #[test]
-fn inverted_index_preserves_detector_results() {
-    let mut symbols = HashMap::new();
-    for (id, name, callees, tokens) in [
-        (
-            1,
-            "a.pipeline",
-            &["helper_one", "helper_two", "helper_three"][..],
-            &["parse", "token"][..],
-        ),
-        (
-            2,
-            "b.pipeline",
-            &["helper_one", "helper_two", "helper_three"][..],
-            &["parse", "token"][..],
-        ),
-        (
-            3,
-            "c.other",
-            &["helper_one", "helper_two", "different"][..],
-            &["parse", "other"][..],
-        ),
-        (4, "d.single", &["helper_one", "only"][..], &["single"][..]),
-    ] {
-        symbols.insert(id, resolved_symbol(id, name, 0, callees, tokens));
-    }
-    // D1 intersects project symbol IDs, so every named callee needs a real
-    // corpus entry and the callers need matching callee_ids.
-    let mut callee_ids = HashMap::new();
-    for (offset, name) in [
-        "helper_one",
-        "helper_two",
-        "helper_three",
-        "different",
-        "only",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let id = 100 + offset as i64;
-        symbols.insert(
-            id,
-            make_test_symbol(id, &format!("x.{name}"), 90 + offset as i64, 0, &[]),
-        );
-        callee_ids.insert(name, id);
-    }
-    for symbol in symbols.values_mut() {
-        for name in &symbol.resolved_callees {
-            if let Some(id) = callee_ids.get(name.as_str()) {
-                symbol.callee_ids.insert(*id);
-            }
-        }
-    }
-    corpus::precompute_d1_callee_ids(&mut symbols);
-    let index = CorpusIndex::build(&symbols);
-    let flat = Corpus {
-        symbols: &symbols,
-        index: None,
-        df_all_excl: None,
-        guarded_out: Cell::new(0),
-    };
-    let indexed = Corpus {
-        symbols: &symbols,
-        index: Some(&index),
-        df_all_excl: None,
-        guarded_out: Cell::new(0),
-    };
-    for target in symbols.values() {
-        let flat_d1 = find_best_d1(target, &flat).map(|c| c.format_text(false));
-        let indexed_d1 = find_best_d1(target, &indexed).map(|c| c.format_text(false));
-        assert_eq!(flat_d1, indexed_d1, "D1 parity for {}", target.qualname);
-        let flat_d2 = find_best_d2(target, &flat).map(|c| c.format_text(false));
-        let indexed_d2 = find_best_d2(target, &indexed).map(|c| c.format_text(false));
-        assert_eq!(flat_d2, indexed_d2, "D2 parity for {}", target.qualname);
-    }
-}
-
-#[test]
 fn d4_emits_no_measured_overlap_and_keeps_its_rank() {
-    // D4: a 3-line single-caller pass-through wrapper around a canonical symbol.
     let mut canonical = make_test_symbol(1, "mod.canonical", 1, 5, &[]);
     canonical.line_start = 1;
     canonical.line_end = 3;
@@ -371,17 +282,15 @@ fn d4_emits_no_measured_overlap_and_keeps_its_rank() {
         cand.overlap_pct.is_none(),
         "D4 carries an evidence label, not a fabricated percentage"
     );
-    // The historical rank is preserved so the default --limit still surfaces
-    // wrappers; only the displayed metric was removed.
     assert_eq!(cand.sort_rank(), 100);
 }
 
 #[test]
 fn d3_emits_no_measured_overlap() {
-    let mut canonical = make_test_symbol(1, "mod.fetch_json", 1, 5, &["reqwest.Client"]);
+    let mut canonical = make_test_symbol(1, "mod.fetch_json", 1, 5, &["reqwest.get"]);
     canonical.line_start = 1;
     canonical.line_end = 3;
-    let mut target = make_test_symbol(2, "mod.get_data", 2, 1, &["reqwest.Client"]);
+    let mut target = make_test_symbol(2, "mod.get_data", 2, 1, &["reqwest.get"]);
     target.line_start = 5;
     target.line_end = 8;
     target.callee_ids.insert(1);
@@ -396,8 +305,7 @@ fn d3_emits_no_measured_overlap() {
         df_all_excl: None,
         guarded_out: Cell::new(0),
     };
-    if let Some(cand) = check_d3(&symbols[&2], &corpus) {
-        assert!(cand.overlap_pct.is_none(), "D3 carries no percentage");
-        assert_eq!(cand.sort_rank(), 90);
-    }
+    let cand = check_d3(&symbols[&2], &corpus).expect("D3 raw client match");
+    assert!(cand.overlap_pct.is_none(), "D3 carries no percentage");
+    assert_eq!(cand.sort_rank(), 90);
 }

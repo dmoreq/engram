@@ -70,11 +70,8 @@ pub(super) fn run_usage(root_arg: Option<&Path>, quality: bool, global: bool) ->
 
 fn validate_reuse_args(req: &CommandRequest) -> Result<()> {
     let CommandRequest::Reuse {
-        paths,
         limit,
         min_confidence,
-        propose,
-        callees,
         ..
     } = req
     else {
@@ -91,22 +88,6 @@ fn validate_reuse_args(req: &CommandRequest) -> Result<()> {
             "min-confidence must be low|provisional|medium|high".to_string(),
         ));
     }
-    match propose {
-        Some(signature) => {
-            if !paths.is_empty() {
-                return Err(EgError::Usage(
-                    "--propose cannot be combined with paths".to_string(),
-                ));
-            }
-            if signature.trim().is_empty() {
-                return Err(EgError::Usage("propose must be non-empty".to_string()));
-            }
-        }
-        None if !callees.is_empty() => {
-            return Err(EgError::Usage("--callees requires --propose".to_string()));
-        }
-        None => {}
-    }
     Ok(())
 }
 
@@ -118,8 +99,6 @@ fn execute_reuse(
         paths,
         limit,
         min_confidence,
-        propose,
-        callees,
         explain,
         show_suppressed,
         judge,
@@ -134,31 +113,17 @@ fn execute_reuse(
             EgError::Usage("min-confidence must be low|provisional|medium|high".to_string())
         })?
     };
-    match propose {
-        Some(signature) => crate::query::reuse::run_reuse_proposal(
-            ctx,
-            crate::query::reuse::ProposalRunArgs {
-                signature: signature.clone(),
-                callees: callees.clone(),
-                limit: *limit,
-                min_confidence: min_conf,
-                explain: *explain,
-                show_suppressed: *show_suppressed,
-                judge: *judge,
-            },
-        ),
-        None => crate::query::run_reuse(
-            ctx,
-            crate::query::reuse::ReuseRunArgs {
-                paths: paths.clone(),
-                limit: *limit,
-                min_confidence: min_conf,
-                explain: *explain,
-                show_suppressed: *show_suppressed,
-                judge: *judge,
-            },
-        ),
-    }
+    crate::query::run_reuse(
+        ctx,
+        crate::query::reuse::ReuseRunArgs {
+            paths: paths.clone(),
+            limit: *limit,
+            min_confidence: min_conf,
+            explain: *explain,
+            show_suppressed: *show_suppressed,
+            judge: *judge,
+        },
+    )
 }
 
 /// Index-only query arms: graph traversal, analysis, and inventory.

@@ -10,12 +10,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::memory::judge_proc;
 
 mod child;
-mod coprocess;
+mod proc;
 
 use child::{build_payload, parse_verdict, run_child_batch};
+use proc as judge_proc;
 
 /// Batch ceiling: one NDJSON line per judged candidate. Warm verdicts cost
 /// ~60 ms, so 40 pairs still fit the timeout next to the one-time Metal cold
@@ -51,8 +51,6 @@ pub(super) fn apply(
     ctx: &QueryCtx<'_>,
     pool: &mut Vec<ReuseCandidate>,
     enabled: bool,
-    mode: ReuseMode,
-    proposal_signature: Option<&str>,
     allowed: &HashSet<(String, String)>,
 ) -> Option<String> {
     if !enabled {
@@ -62,8 +60,7 @@ pub(super) fn apply(
         Ok(setup) => setup,
         Err(note) => return Some(format!("eg: judge unavailable: {note}")),
     };
-    let (mut indices, mut pairs) =
-        collect_judge_pairs(ctx, pool, mode, proposal_signature, allowed);
+    let (mut indices, mut pairs) = collect_judge_pairs(ctx, pool, allowed);
     if pairs.is_empty() {
         crate::journal::set_judged(false);
         crate::journal::set_judge_counts(crate::journal::JudgeJournalCounts {
@@ -75,11 +72,11 @@ pub(super) fn apply(
         return Some("eg: judge: 0 judgeable candidates".to_string());
     }
     // Keep the batch inside the stdin cap by dropping trailing pairs.
-    let mut payload = build_payload(&setup, &pairs);
+    let mut payload = build_payload(&pairs);
     while payload.is_none() && pairs.len() > 1 {
         pairs.pop();
         indices.pop();
-        payload = build_payload(&setup, &pairs);
+        payload = build_payload(&pairs);
     }
     let Some(payload) = payload else {
         crate::journal::set_judged(false);
@@ -93,11 +90,7 @@ pub(super) fn apply(
             "eg: judge unavailable: judge payload exceeds the cap; static result kept".to_string(),
         );
     };
-    // The MCP coprocess answers one request line per verdict line on a
-    // long-lived child; any failure tears the session down and the one-shot
-    // batch below keeps the result deterministic.
-    let lines =
-        coprocess::judge_batch(&setup, &pairs).or_else(|| run_child_batch(&setup, &payload));
+    let lines = run_child_batch(&setup, &payload);
     let outcome = apply_verdicts(pool, &indices, lines.as_deref(), pairs.len());
     let successes = outcome.reviewed.saturating_sub(outcome.failed);
     crate::journal::set_judged(successes > 0);
@@ -132,8 +125,6 @@ pub(super) fn apply(
 fn collect_judge_pairs(
     ctx: &QueryCtx<'_>,
     pool: &[ReuseCandidate],
-    mode: ReuseMode,
-    proposal_signature: Option<&str>,
     allowed: &HashSet<(String, String)>,
 ) -> (Vec<usize>, Vec<(String, String)>) {
     let canon_root = std::fs::canonicalize(ctx.root).ok();
@@ -141,10 +132,8 @@ fn collect_judge_pairs(
     let mut indices = Vec::new();
     let mut pairs = Vec::new();
     for (index, candidate) in pool.iter().enumerate() {
-        let eligible = is_judgeable(candidate)
-            || (mode == ReuseMode::Propose && candidate.overlap_pct.is_some());
         if pairs.len() >= MAX_JUDGED
-            || !eligible
+            || !is_judgeable(candidate)
             || (!allowed.is_empty() && allowlist::is_allowed(allowed, candidate))
         {
             continue;
@@ -153,7 +142,7 @@ fn collect_judge_pairs(
         // batch continues without it instead of failing every verdict.
         if let Some(pair) = canon_root
             .as_deref()
-            .and_then(|cr| pair_texts(ctx.root, cr, &mut file_cache, candidate, proposal_signature))
+            .and_then(|cr| pair_texts(ctx.root, cr, &mut file_cache, candidate))
         {
             indices.push(index);
             pairs.push(pair);
@@ -191,14 +180,10 @@ fn apply_verdicts(
                 // candidate survives a higher --min-confidence.
                 // Stale/unknown canonicals are never promoted.
                 let candidate = &mut pool[indices[position]];
-                let canonical_stale = candidate.reasons.iter().any(|r| {
-                    matches!(
-                        r,
-                        ReasonCode::StaleIndex
-                            | ReasonCode::FreshnessUnknown
-                            | ReasonCode::UnsafePath
-                    )
-                });
+                let canonical_stale = candidate
+                    .reasons
+                    .iter()
+                    .any(|r| matches!(r, ReasonCode::StaleIndex | ReasonCode::UnsafePath));
                 if !canonical_stale && candidate.confidence.rank() < ReuseConfidence::Medium.rank()
                 {
                     candidate.confidence = ReuseConfidence::Medium;
@@ -248,21 +233,16 @@ fn pair_texts(
     canon_root: &Path,
     file_cache: &mut HashMap<String, Option<Vec<String>>>,
     candidate: &ReuseCandidate,
-    proposal_signature: Option<&str>,
 ) -> Option<(String, String)> {
-    let left = if candidate.file == "<proposal>" {
-        proposal_signature?.to_string()
-    } else {
-        source(
-            root,
-            canon_root,
-            file_cache,
-            &candidate.file,
-            candidate.line,
-            candidate.line_end,
-        )?
-    };
-    let canonical = source(
+    let left = source(
+        root,
+        canon_root,
+        file_cache,
+        &candidate.file,
+        candidate.line,
+        candidate.line_end,
+    )?;
+    let right = source(
         root,
         canon_root,
         file_cache,
@@ -270,34 +250,7 @@ fn pair_texts(
         candidate.canonical_line,
         candidate.canonical_line_end,
     )?;
-    // A proposal pair compares shapes: the proposal side is one signature
-    // line, so a 100-line canonical body would drown the signal. Trim the
-    // canonical side to its declaration; real symbol pairs keep full bodies.
-    let right = if candidate.file == "<proposal>" {
-        signature_excerpt(&canonical)
-    } else {
-        canonical
-    };
     Some((left, right))
-}
-
-/// Trim a symbol body to its declaration: everything up to and including the
-/// line that opens the body (`{`, `=>`, `:`, or ends with `;`), capped at four
-/// lines. A multi-line parameter list survives; the body does not.
-fn signature_excerpt(text: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    for line in text.lines().take(4) {
-        let trimmed = line.trim_end();
-        let opens = trimmed.ends_with('{')
-            || trimmed.ends_with("=>")
-            || trimmed.ends_with(';')
-            || trimmed.ends_with(':');
-        out.push(line);
-        if opens || out.len() == 4 {
-            break;
-        }
-    }
-    out.join("\n")
 }
 
 /// Summed span of the rejected candidates' symbols: the redundant lines the
@@ -428,14 +381,8 @@ mod tests {
 
     #[test]
     fn batch_payload_uses_similarity_shape() {
-        let setup = Setup {
-            binary: PathBuf::from("eg-judge"),
-            model: PathBuf::from("model"),
-            recipe: None,
-            home: None,
-        };
         let pairs = vec![("left".to_string(), "right".to_string())];
-        let payload = build_payload(&setup, &pairs).unwrap();
+        let payload = build_payload(&pairs).unwrap();
         let text = String::from_utf8(payload).unwrap();
         assert!(text.contains("\"text_a\":\"left\""), "{text}");
     }

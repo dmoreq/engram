@@ -10,19 +10,16 @@ pub enum FreshnessMode {
     Skip,
 }
 
-/// Which reuse surface produced a result. Phase 1 has `Scan` only; `Propose`
-/// is added in Phase 2.
+/// Which reuse surface produced a result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReuseMode {
     Scan,
-    Propose,
 }
 
 impl ReuseMode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Scan => "scan",
-            Self::Propose => "propose",
         }
     }
 }
@@ -74,7 +71,6 @@ pub enum Freshness {
     #[default]
     Fresh,
     Stale,
-    Unknown,
 }
 
 impl Freshness {
@@ -82,31 +78,6 @@ impl Freshness {
         match self {
             Self::Fresh => "fresh",
             Self::Stale => "stale",
-            Self::Unknown => "unknown",
-        }
-    }
-}
-
-/// Why a pair's freshness could not be established.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnknownReason {
-    NewFile,
-    HashBudget,
-    WalkError,
-    UnsafePath,
-    StatError,
-    DeletedFile,
-}
-
-impl UnknownReason {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::NewFile => "new-file",
-            Self::HashBudget => "hash-budget",
-            Self::WalkError => "walk-error",
-            Self::UnsafePath => "unsafe-path",
-            Self::StatError => "stat-error",
-            Self::DeletedFile => "deleted-file",
         }
     }
 }
@@ -119,10 +90,7 @@ pub enum ReasonCode {
     ZeroName,
     SizeImbalance,
     StaleIndex,
-    FreshnessUnknown,
     UnsafePath,
-    ProposalPartial,
-    ProposalTokenOnly,
 }
 
 impl ReasonCode {
@@ -133,10 +101,7 @@ impl ReasonCode {
             Self::ZeroName => "zero-name",
             Self::SizeImbalance => "size-imbalance",
             Self::StaleIndex => "stale-index",
-            Self::FreshnessUnknown => "freshness-unknown",
             Self::UnsafePath => "unsafe-path",
-            Self::ProposalPartial => "proposal-partial",
-            Self::ProposalTokenOnly => "proposal-token-only",
         }
     }
 }

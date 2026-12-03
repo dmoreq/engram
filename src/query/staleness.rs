@@ -5,6 +5,36 @@ use super::*;
 
 pub(crate) const HASH_BUDGET: u64 = 16 * 1024 * 1024;
 
+pub(super) type FileMeta = (i64, i64, i64);
+
+pub(super) fn fetch_file_meta(
+    conn: &Connection,
+    paths: &[&str],
+) -> Result<Vec<(String, FileMeta)>> {
+    let mut out = Vec::new();
+    crate::db::for_each_chunk(conn, paths, |conn, placeholders, chunk| {
+        let sql = format!(
+            "SELECT path, mtime, size, content_hash FROM files WHERE path IN ({placeholders})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                (
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ),
+            ))
+        })?;
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
 /// Count result files changed since the build and render the standard header.
 /// Every query surface uses the same wording and the same stat short-circuit.
 pub(super) fn staleness_header(
@@ -17,32 +47,13 @@ pub(super) fn staleness_header(
     let paths: Vec<&str> = files.iter().map(String::as_str).collect();
     let mut changed = 0usize;
     let mut remaining_bytes = HASH_BUDGET;
-    let _ = crate::db::for_each_chunk(ctx.conn, &paths, |conn, placeholders, chunk| {
-        let sql = format!(
-            "SELECT path, mtime, size, content_hash FROM files WHERE path IN ({placeholders})"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-            ))
-        })?;
-        for row in rows {
-            let (path, mtime, size, hash) = row?;
-            if file_meta_changed_budgeted(
-                ctx.root,
-                &path,
-                (mtime, size, hash),
-                &mut remaining_bytes,
-            ) {
+    if let Ok(rows) = fetch_file_meta(ctx.conn, &paths) {
+        for (path, stored) in rows {
+            if file_meta_changed_budgeted(ctx.root, &path, stored, &mut remaining_bytes) {
                 changed += 1;
             }
         }
-        Ok(())
-    });
+    }
     let stale = changed > 0;
     let header = stale.then(|| {
         format!(
@@ -158,7 +169,7 @@ pub(crate) fn file_meta_changed(root: &Path, rel: &str, stored: (i64, i64, i64))
     file_meta_changed_budgeted(root, rel, stored, &mut unlimited)
 }
 
-fn file_meta_changed_budgeted(
+pub(super) fn file_meta_changed_budgeted(
     root: &Path,
     rel: &str,
     stored: (i64, i64, i64),

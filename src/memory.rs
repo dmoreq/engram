@@ -177,7 +177,6 @@ pub mod hygiene;
 pub mod secret;
 pub mod time;
 pub use time::{parse_time_bound, validate_window, TimeWindow};
-pub(crate) mod judge_proc;
 mod note;
 mod rank;
 mod tokens;

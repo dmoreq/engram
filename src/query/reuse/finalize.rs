@@ -27,11 +27,9 @@ pub(crate) fn reuse_hints_for_paths(
     let Ok(scope) = target::resolve_scope(ctx, &opts.paths) else {
         return Vec::new();
     };
-    let Ok(mut report) = analyze_corpus_with(ctx, &opts, &scope) else {
+    let Ok(report) = analyze_corpus_with(ctx, &opts, &scope) else {
         return Vec::new();
     };
-    super::sort_candidates(&mut report.pool);
-    report.pool.truncate(limit);
     report
         .pool
         .into_iter()
@@ -56,20 +54,11 @@ pub(super) fn finalize(
         state: report.freshness.state.as_str(),
         changed_files: report.freshness.changed_files,
         checked_files: report.freshness.checked_files,
-        unknown_count: report.freshness.unknown_count,
-        unknown_reason: report.freshness.unknown_reason.map(|r| r.as_str()),
+        unknown_count: 0,
+        unknown_reason: None,
     });
-    // Filter before sorting: only retained candidates need to be ordered.
-    let extra_below = report
-        .pool
-        .iter()
-        .filter(|c| c.confidence.rank() < opts.min_confidence.rank())
-        .count();
-    report
-        .pool
-        .retain(|c| c.confidence.rank() >= opts.min_confidence.rank());
     super::sort_candidates(&mut report.pool);
-    let below_threshold = report.counts.below_threshold + extra_below;
+    let below_threshold = report.counts.below_threshold;
     let limit_omitted = report.pool.len().saturating_sub(opts.limit);
     report.pool.truncate(opts.limit);
 
@@ -278,7 +267,10 @@ mod tests {
 
     #[test]
     fn finalize_sort_tie_breaks_on_canonical_file_and_line() {
-        let opts = ReuseOpts::new(Vec::new(), 10, ReuseConfidence::Low, false).unwrap();
+        let opts = ReuseOpts {
+            limit: 10,
+            ..ReuseOpts::default()
+        };
         // Identical detector rank, symbol, file, and line; only the canonical
         // identity differs. Without the tie-breakers the stable sort would
         // keep the insertion order and the zeta candidate would stay first.
@@ -308,7 +300,10 @@ mod tests {
 
     #[test]
     fn finalize_emits_scope_tip_when_repo_wide_scan_omits_candidates() {
-        let opts = ReuseOpts::new(Vec::new(), 1, ReuseConfidence::Low, false).unwrap();
+        let opts = ReuseOpts {
+            limit: 1,
+            ..ReuseOpts::default()
+        };
         let report = ReuseReport {
             mode: ReuseMode::Scan,
             pool: vec![

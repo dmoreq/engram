@@ -204,8 +204,6 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_str_arr!("paths", "Files/symbols (default: all)"),
             p_int!("limit", 0, Some(100), false, "Max results; 0 = count-only (default 10)"),
             p_str!("min_confidence", false, "Min: low, provisional, medium, high (default low)"),
-            p_str!("propose", false, "Propose signature; paths not allowed"),
-            p_str_arr!("callees", "Proposed callees (with propose)"),
             p_bool!("explain", "Add detector/reason codes"),
             p_bool!("show_suppressed", "Include allowlisted + count"),
             p_bool!("judge", "Arbitrate gray-zone via eg-judge"),

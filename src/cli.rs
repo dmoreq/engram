@@ -146,12 +146,6 @@ pub enum Cmd {
             value_parser = ["low", "provisional", "medium", "high"]
         )]
         min_confidence: String,
-        /// Propose a signature before writing it; paths are not allowed
-        #[arg(long)]
-        propose: Option<String>,
-        /// Proposed callee names, comma-separated, used with --propose
-        #[arg(long, value_delimiter = ',')]
-        callees: Vec<String>,
         /// Append detector and reason codes to each candidate
         #[arg(long)]
         explain: bool,

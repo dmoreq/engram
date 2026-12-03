@@ -259,8 +259,6 @@ fn parse_reuse_tool(tool: &str, a: &ArgReader<'_>) -> Result<CommandRequest> {
         min_confidence: a
             .s_opt_spec(tool, "min_confidence")?
             .unwrap_or_else(|| "low".to_string()),
-        propose: a.s_opt_spec(tool, "propose")?,
-        callees: a.str_array("callees")?,
         explain: a.b_spec(tool, "explain")?,
         show_suppressed: a.b_spec(tool, "show_suppressed")?,
         judge: a.b_spec(tool, "judge")?,

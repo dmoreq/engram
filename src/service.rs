@@ -229,8 +229,6 @@ mod tests {
                 paths: vec!["f".into()],
                 limit: 10,
                 min_confidence: "low".into(),
-                propose: None,
-                callees: Vec::new(),
                 explain: false,
                 show_suppressed: false,
                 judge: false,

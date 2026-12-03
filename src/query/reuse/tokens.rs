@@ -72,81 +72,9 @@ const STOPLIST: &[&str] = &[
     "warn",
 ];
 
-/// Lowercase stoplist sorted for `binary_search` in `keep_token`.
-const STOPLIST_LOWER: &[&str] = &[
-    "and_then",
-    "any",
-    "array",
-    "as_ref",
-    "as_str",
-    "bool",
-    "boolean",
-    "clone",
-    "cls",
-    "collect",
-    "console",
-    "contains",
-    "def",
-    "default::default",
-    "dict",
-    "eprintln",
-    "err",
-    "error",
-    "float",
-    "format",
-    "from",
-    "get",
-    "insert",
-    "int",
-    "into",
-    "into_iter",
-    "is_empty",
-    "isinstance",
-    "iter",
-    "len",
-    "list",
-    "log",
-    "map",
-    "new",
-    "none",
-    "number",
-    "object",
-    "ok",
-    "open",
-    "print",
-    "println",
-    "promise",
-    "promise.all",
-    "promise.resolve",
-    "push",
-    "range",
-    "self",
-    "set",
-    "some",
-    "str",
-    "string",
-    "string::new",
-    "to_string",
-    "tuple",
-    "unwrap",
-    "unwrap_or",
-    "unwrap_or_default",
-    "vec::new",
-    "void",
-    "warn",
-];
-
-pub(super) fn tokenize_name_sig(
-    name: &str,
-    sig: &str,
-    include_all_tokens: bool,
-) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
-    let mut all_tokens = HashSet::new();
+pub(super) fn tokenize_name_sig(name: &str, sig: &str) -> (HashSet<String>, HashSet<String>) {
     let mut type_tokens = HashSet::new();
     let mut name_tokens = HashSet::new();
-    // One normalized insert shared by every scan: lowercase, keep the
-    // three-plus-char non-stoplist tokens, and also file them into the
-    // type-only set when they come from a typed position.
     let mut push_token = |tok: &str, typed: bool, from_name: bool| {
         let lower = tok.to_ascii_lowercase();
         if keep_token(&lower) {
@@ -154,15 +82,7 @@ pub(super) fn tokenize_name_sig(
                 type_tokens.insert(lower.clone());
             }
             if from_name {
-                if include_all_tokens {
-                    name_tokens.insert(lower.clone());
-                } else {
-                    name_tokens.insert(lower);
-                    return;
-                }
-            }
-            if include_all_tokens {
-                all_tokens.insert(lower);
+                name_tokens.insert(lower);
             }
         }
     };
@@ -172,7 +92,6 @@ pub(super) fn tokenize_name_sig(
     }
 
     for part in sig.split(['(', ')', ',', '{', ';']) {
-        // Parameter (`:`) and return (`->`) annotations share one loop.
         for (_, typed) in [part.split_once(':'), part.split_once("->")]
             .into_iter()
             .flatten()
@@ -183,19 +102,13 @@ pub(super) fn tokenize_name_sig(
         }
     }
 
-    if include_all_tokens {
-        for tok in split_ident(sig).split_whitespace() {
-            push_token(tok, false, false);
-        }
-    }
-
-    (all_tokens, type_tokens, name_tokens)
+    (type_tokens, name_tokens)
 }
 
 /// Shared tokenizer guard: keep lowercase tokens of at least three characters
 /// that the stoplist does not cover.
 fn keep_token(lower: &str) -> bool {
-    lower.len() >= 3 && STOPLIST_LOWER.binary_search(&lower).is_err()
+    lower.len() >= 3 && !STOPLIST.iter().any(|s| s.eq_ignore_ascii_case(lower))
 }
 
 /// Name tokens carried by more than 5% of the corpus are generic vocabulary,

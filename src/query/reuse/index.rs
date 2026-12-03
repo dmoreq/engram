@@ -1,21 +1,11 @@
-//! Inverted posting lists for the reuse detectors.
-//!
-//! The flat detector cascade scans every corpus symbol once per target, which
-//! is O(N × M) on large repositories. This module indexes the signals the
-//! detectors actually consume — resolved callees, the weighted 1-hop/2-hop
-//! footprint, interface token pairs, and raw external clients — so a target
-//! only visits the symbols that share its minimum signal keys. The flat scan
-//! remains the default below [`INVERTED_INDEX_MIN_SYMBOLS`] because building
-//! the index costs more than it saves on small corpora.
+//! Inverted posting lists for the reuse detectors, keyed by resolved
+//! callees, interface token pairs, and raw external clients.
 
 use std::collections::HashMap;
 
 use super::corpus::SymbolData;
 use super::detectors::is_raw_client;
 use super::guards::LangFamily;
-
-/// Corpora at or below this size keep the allocation-free flat scan.
-pub(super) const INVERTED_INDEX_MIN_SYMBOLS: usize = 1_000;
 
 /// Which posting list a detector needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,7 +178,6 @@ mod tests {
             callee_ids: callees.iter().map(|name| callee_key(name)).collect(),
             d1_callee_ids: callees.iter().map(|name| callee_key(name)).collect(),
             inbound_callers: 0,
-            tokens: tokens.iter().map(|s| s.to_string()).collect(),
             type_tokens: HashSet::new(),
             name_tokens: tokens.iter().map(|s| s.to_string()).collect(),
         }
