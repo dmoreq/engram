@@ -192,7 +192,6 @@ pub enum Cmd {
     /// Project memory: agent-authored notes persisted in .engram/memory.db
     /// (write/query/touch/get/delete/export/import/gc). Notes are
     /// candidates, never proof.
-    #[command(alias = "memory")]
     Mem {
         #[command(subcommand)]
         action: MemAction,
@@ -214,9 +213,6 @@ pub enum Cmd {
         /// Disable ANSI colors in the terminal UI
         #[arg(long)]
         no_color: bool,
-        /// Deprecated alias: global is now the default mode across all repositories
-        #[arg(long)]
-        global: bool,
     },
 }
 

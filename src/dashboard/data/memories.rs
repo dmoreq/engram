@@ -105,6 +105,7 @@ fn collect_store_notes(
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .map_err(|e| err("open", e.to_string()))?;
+    db::check_memory_version(&conn).map_err(|e| err("schema", e.to_string()))?;
     let mut stmt = conn
         .prepare(
             "SELECT key, rev, kind, scope, body, tags, refs, created_at, anchored_at, expires_at

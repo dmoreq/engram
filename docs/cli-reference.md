@@ -244,7 +244,7 @@ eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--
 Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. Bounds are UTC and half-open: `[since, until)`. Invalid dates, timezone offsets, fractional seconds, bare integers, and `since > until` are usage errors (exit 2).
 
 - **Layered Precedence**: Default queries seamlessly search **both** local repository notes and global preferences. Local notes shadow colliding global keys. Global notes are marked with `[global]`. `--local` restricts to the project store and never falls back to global.
-- **Unicode Retrieval**: Notes are indexed in `memories_fts_v2` using `remove_diacritics 2`, so `bo nho` finds `Bộ nhớ` while bare consonant queries such as `nh` do not.
+- **Unicode Retrieval**: Notes are indexed in `memories_fts` using `remove_diacritics 2`, so `bo nho` finds `Bộ nhớ` while bare consonant queries such as `nh` do not.
 - **Explain**: `--explain` emits labels such as `lexical match`, `ref src/memory/rank.rs`, and `age 3d`; it never prints bm25 values, normalized scores, weights, or note bodies.
 - **Citation-Lock Verification**: Automatically verifies `--refs` anchors against `.engram/index.db`. Broken targets missing from the index are badged with `[stale-ref] [broken-ref]`, while targets modified after note creation are badged with `[stale-ref] [modified-ref]`. Candidates are also retrieved directly by matching code-anchored reference tokens.
 
@@ -303,7 +303,7 @@ eg usage [--global] [--quality]
 ### Dashboard Launcher (`eg-dashboard`)
 Convenience launcher for the native dashboard: it resolves the installed `eg`
 binary (falling back to `cargo run` in a source checkout) and executes
-`eg dashboard --global "$@"`.
+`eg dashboard "$@"`.
 
 ```bash
 eg-dashboard [dashboard flags]
@@ -319,7 +319,7 @@ Launch the interactive 3-tab terminal dashboard (Overview, Reuse, Memories) buil
 eg dashboard [--local] [--refresh-ms 5000] [--no-color]
 ```
 
-- `--local`: Scope telemetry exclusively to the current repository (`.engram/usage.log`) instead of global (`--global` is accepted as a deprecated alias).
+- `--local`: Scope telemetry exclusively to the current repository (`.engram/usage.log`) instead of global.
 - `--refresh-ms <MS>`: Auto-refresh interval in milliseconds (default: `5000`; `0` disables auto-refresh).
 - `--no-color`: Disable ANSI colors in the terminal UI.
 

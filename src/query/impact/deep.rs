@@ -142,9 +142,9 @@ pub(super) fn impact_deep(qctx: &QueryCtx<'_>, ctx: &ImpactCtx<'_>) -> Result<Qu
 }
 
 /// Exact upper bound on files that can be an edge source for the selected
-/// kinds. New indexes store per-kind and all-kind counters; older indexes and
-/// mixed subsets fall back to an edge scan. The calls-only case must include
-/// module-level call sites: a module symbol can be a `calls` edge source.
+/// kinds. Single-kind and all-kind queries read the build-time meta counters;
+/// mixed 2-kind subsets fall back to an edge scan. The calls-only case must
+/// include module-level call sites: a module symbol can be a `calls` edge source.
 fn impact_source_files(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<usize> {
     let kind_sql = ctx.kind_sql;
     let key = match ctx.kinds {

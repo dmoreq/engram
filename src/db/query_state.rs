@@ -25,57 +25,9 @@ fn schema_compatible(old: &Connection) -> bool {
     else {
         return false;
     };
-    let req = [
-        ("symbols", "file_path"),
-        ("symbols", "is_test"),
-        ("symbols", "return_type"),
-        ("unresolved_calls", "site_line"),
-        ("unresolved_calls", "kind"),
-    ];
-    req.iter()
-        .all(|(t, c)| column_present(old, t, c).unwrap_or(false))
-        && object_exists(old, "table", "symbols_fts")
-        && object_exists(old, "table", "class_fields")
-        && object_exists(old, "table", "module_exports")
-        && object_exists(old, "table", "module_stars")
-        && object_exists(old, "table", "co_changes")
-        && meta_get(old, meta_keys::GRAMMAR_VERSION).as_deref() == Some(GRAMMAR_VERSION)
+    meta_get(old, meta_keys::GRAMMAR_VERSION).as_deref() == Some(GRAMMAR_VERSION)
         && meta_get(old, meta_keys::SIGNATURE_VERSION).as_deref() == Some(SIGNATURE_VERSION)
         && meta_get(old, meta_keys::METRICS_VERSION).as_deref() == Some(METRICS_VERSION)
-}
-
-/// Fallible `sqlite_master` probe: distinguishes "absent" from "probe failed".
-pub(super) fn object_exists_result(
-    conn: &Connection,
-    kind: &str,
-    name: &str,
-) -> rusqlite::Result<bool> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = ?1 AND name = ?2",
-        rusqlite::params![kind, name],
-        |r| r.get(0),
-    )?;
-    Ok(count > 0)
-}
-
-/// True when `sqlite_master` holds an object of `kind` named `name`.
-fn object_exists(conn: &Connection, kind: &str, name: &str) -> bool {
-    object_exists_result(conn, kind, name).unwrap_or(false)
-}
-
-/// True when `table` has a column named `column`. Callers that only need a
-/// boolean gate pair this with `.unwrap_or(false)` to swallow read errors.
-pub(crate) fn column_present(
-    conn: &Connection,
-    table: &str,
-    column: &str,
-) -> rusqlite::Result<bool> {
-    let present: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
-        rusqlite::params![table, column],
-        |r| r.get(0),
-    )?;
-    Ok(present > 0)
 }
 
 /// Stat fingerprint of one previous-index file row: (mtime, size,

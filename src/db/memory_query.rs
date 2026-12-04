@@ -78,12 +78,6 @@ pub(crate) fn memory_row_is_current(row: &MemRow, filter: &MemFilter) -> bool {
 /// parameters, never string interpolation. The WHERE clause mirrors
 /// `memory_row_is_current` (same rule set, SQL spelling; a unit test holds
 /// the two row-by-row equal).
-/// Column list for `mem_row`, falling back to `0 AS anchored_at` on unmigrated
-/// v1 read-only stores so reads never exit 6 on a missing column.
-pub(crate) fn mem_row_sql(_conn: &Connection) -> &'static str {
-    MEM_ROW_SQL
-}
-
 pub fn memory_current_rows(
     conn: &Connection,
     filter: &MemFilter,
@@ -104,7 +98,7 @@ pub fn memory_current_rows_with_refs(
         "AND superseded_by IS NULL"
     };
     let refs_clause = if require_refs { "AND refs != ''" } else { "" };
-    let (cols, win_exp) = (mem_row_sql(conn), window_expiry_clause("", 1, 5, 6));
+    let (cols, win_exp) = (MEM_ROW_SQL, window_expiry_clause("", 1, 5, 6));
     let sql = format!("SELECT {cols} FROM memories WHERE {win_exp} {superseded_clause} {refs_clause} AND (?2 = '' OR kind = ?2) AND (?3 = '' OR scope = ?3) ORDER BY created_at DESC, key ASC, rev DESC LIMIT ?4");
     let mut stmt = conn.prepare(&sql).map_err(map_memory_err)?;
     let kind = filter
@@ -147,12 +141,12 @@ pub fn memory_fts_candidates(
     }
     let win_exp = window_expiry_clause("m", 2, 3, 4);
     let sql = format!(
-        "SELECT memories_fts_v2.rowid, bm25(memories_fts_v2) FROM memories_fts_v2
-         JOIN memories m ON m.id = memories_fts_v2.rowid
-         WHERE memories_fts_v2 MATCH ?1
+        "SELECT memories_fts.rowid, bm25(memories_fts) FROM memories_fts
+         JOIN memories m ON m.id = memories_fts.rowid
+         WHERE memories_fts MATCH ?1
            AND m.superseded_by IS NULL
            AND {win_exp}
-         ORDER BY rank, memories_fts_v2.rowid LIMIT ?5"
+         ORDER BY rank, memories_fts.rowid LIMIT ?5"
     );
     let mut stmt = conn.prepare(&sql).map_err(map_memory_err)?;
     let rows = stmt
@@ -175,7 +169,7 @@ pub fn memory_rows_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<MemRow>>
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let cols = mem_row_sql(conn);
+    let cols = MEM_ROW_SQL;
     let placeholders = sql_placeholders(ids.len());
     let mut stmt = conn
         .prepare(&format!(
@@ -242,7 +236,7 @@ pub fn memory_get_with_options(
     key: &str,
     include_superseded: bool,
 ) -> Result<Option<(MemRow, i64)>> {
-    let cols = mem_row_sql(conn);
+    let cols = MEM_ROW_SQL;
     let sql = if include_superseded {
         format!(
             "SELECT {cols} FROM memories
@@ -337,7 +331,7 @@ pub fn memory_gc(conn: &mut Connection, now: i64) -> Result<(i64, i64, i64)> {
     delete_memory_ids(&tx, &expired_ids)?;
     let retention_horizon = now - crate::memory::RETENTION_DAYS * 86_400;
     tx.execute(
-        "DELETE FROM memories_fts_v2 WHERE rowid IN (SELECT id FROM memories WHERE superseded_by IS NOT NULL AND superseded_at > 0 AND superseded_at <= ?1)",
+        "DELETE FROM memories_fts WHERE rowid IN (SELECT id FROM memories WHERE superseded_by IS NOT NULL AND superseded_at > 0 AND superseded_at <= ?1)",
         rusqlite::params![retention_horizon],
     ).map_err(map_memory_err)?;
     let superseded = tx
@@ -357,7 +351,7 @@ fn delete_memory_ids(tx: &rusqlite::Transaction<'_>, ids: &[i64]) -> Result<()> 
         )
         .map_err(map_memory_err)?;
         conn.execute(
-            &format!("DELETE FROM memories_fts_v2 WHERE rowid IN ({placeholders})"),
+            &format!("DELETE FROM memories_fts WHERE rowid IN ({placeholders})"),
             rusqlite::params_from_iter(chunk.iter()),
         )
         .map_err(map_memory_err)?;

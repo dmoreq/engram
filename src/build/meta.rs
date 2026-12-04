@@ -23,8 +23,7 @@ pub(super) fn write_meta_counts(
 ) -> Result<MetaTotals> {
     use crate::db::meta_keys;
     // Meta manifest; counts are authoritative SQL totals over the whole index.
-    // Keys come from `db::meta_keys`, the same vocabulary the pre-counter
-    // fallback registers in `db::meta_counters`.
+    // Keys come from `db::meta_keys`.
     write_meta_identity(conn, source_rev)?;
     let c = meta_counts(conn)?;
     for (key, n) in [

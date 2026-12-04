@@ -20,10 +20,7 @@ Under the formal agent-native memory system framework $\mathcal{M}_{sys} = \lang
 | Local | `.engram/memory.db` | One repository's decisions, gotchas, and procedures |
 | Global | `~/.engram/memory.db` | Cross-project conventions and developer profile |
 
-`$ENGRAM_GLOBAL_DIR` overrides the global location. The pre-rename `.aw/`
-store is no longer read: this release removed that compatibility layer, so a
-repository still holding notes only in `.aw/memory.db` must be migrated to
-`.engram/memory.db` before upgrading.
+`$ENGRAM_GLOBAL_DIR` overrides the global location.
 
 Memory is **primary data**, unlike the index. It is never rebuilt from source
 and is never reset by `eg doctor --invalidate`. As proven by Zhou et al. (2026),
@@ -32,8 +29,8 @@ LLM summarization while maintaining Pareto-optimal query latency (< 2ms).
 
 ## Schema
 
-[`schema/memory.sql`](../../schema/memory.sql) defines one `memories` table, two
-FTS5 tables, and one internal state table:
+[`schema/memory.sql`](../../schema/memory.sql) defines one `memories` table and one
+`memories_fts` FTS5 table:
 
 - `key` — caller-chosen stable identity; a rewrite appends a revision.
 - `rev` — 1-based revision, unique per key; the current row is the highest
@@ -47,12 +44,12 @@ FTS5 tables, and one internal state table:
 - `content_hash` — FNV-1a 64 over kind, body, tags, refs, and scope, so an
   identical replay is idempotent instead of a new revision.
 - `superseded_by`, `superseded_at` — cross-key and same-key replacement chain (a non-null value marks a superseded revision until GC retention expires).
-- `memories_fts_v2` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens, so Vietnamese tones fold and `đ` maps to `d`.
+- `memories_fts` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens, so Vietnamese tones fold and `đ` maps to `d`.
 
 `refs` stay out of the FTS text; the reference signal covers them separately.
 
-`PRAGMA user_version` is strictly gated against `MEMORY_SCHEMA_VERSION = 4`:
-only `user_version == 4` opens (after `user_version == 0` initializes
+`PRAGMA user_version` is strictly gated against `MEMORY_SCHEMA_VERSION = 5`:
+only `user_version == 5` opens (after `user_version == 0` initializes
 `schema/memory.sql` on write open). Any other version exits `5` with restore
 or reset guidance (`eg mem export` / remove `.engram/memory.db`).
 
@@ -61,7 +58,7 @@ writes are single-row transactions with no bulk-insert phase to post-index.
 
 ## Retrieval & Ranking
 
-Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. Candidate notes are retrieved via `memories_fts_v2` (and reference-token matching when `--ref` is set) and ranked by fusing min-max normalized features:
+Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. Candidate notes are retrieved via `memories_fts` (and reference-token matching when `--ref` is set) and ranked by fusing min-max normalized features:
 
 | Signal | Weight | Meaning |
 |---|---|---|
@@ -90,7 +87,7 @@ At query time, anchors are dynamically verified against `.engram/index.db`:
 
 ## Lifecycle
 
-- **Write** — append a revision, update `memories_fts_v2`, and commit in one
+- **Write** — append a revision, update `memories_fts`, and commit in one
   transaction. `--touch` refreshes `created_at` (the last assertion date) and
   re-asserts the invocation's TTL (`expires_at`: explicit `--ttl` wins; a
   session note without `--ttl` gets the 7-day default) when the content hash
@@ -103,7 +100,7 @@ At query time, anchors are dynamically verified against `.engram/index.db`:
 - **Supersede** — `--supersedes <key>` marks the older key's current row and
   records the replacement without deleting history.
 - **GC** — `eg mem gc` purges expired session notes and superseded revisions
-  older than the 30-day retention window, including `memories_fts_v2` rows.
+  older than the 30-day retention window, including `memories_fts` rows.
 - **Query & Budget** — `eg mem query --max-bytes <N>` (clamped `128..=32768`) truncates rendered notes at note boundaries with `[budget capped: N of M notes]`.
 - **Export** — `eg mem export` writes JSONL for the current notes using the
   expiry-filtered current-row query.

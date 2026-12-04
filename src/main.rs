@@ -97,7 +97,6 @@ fn run(cli: cli::Cli, no_journal: bool, journaled: bool) -> Result<i32, EgError>
         local,
         refresh_ms,
         no_color,
-        global: _,
     } = cmd
     {
         engram::dashboard::run_dashboard(root.as_deref(), local, refresh_ms, no_color)?;

@@ -1,7 +1,7 @@
 //! Tokenization for memory FTS text, query terms, and ref/tag overlap
 //! sets (the pure text side of the memory pipeline).
 //!
-//! Uses the Unicode contract (`memories_fts_v2`), preserving Vietnamese words
+//! Uses the Unicode contract (`memories_fts`), preserving Vietnamese words
 //! and splitting camelCase / digit runs.
 
 /// Strip one trailing file extension from a ref before tokenizing: ref

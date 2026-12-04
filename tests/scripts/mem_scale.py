@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Scale measurement for the memory dual-FTS index.
+"""Scale measurement for the memory Unicode FTS index.
 
-Generates a synthetic store, imports it through `eg mem import`, measures the
-v2 repair triggered by one write open, and reports write latency percentiles.
-`--writes-only` measures the pre-change write baseline against a 1.0.4 binary
-without touching the v2 structures.
+Generates a synthetic store, imports it through `eg mem import`, measures
+write latency percentiles, and reports database/FTS byte sizes.
 
 The script is stdlib-only and uses the same temp-repo and `run_eg` helpers as
 the recall benchmarks. It is evidence, not a CI gate, unless `--baseline` is
-passed: then it exits 1 when import >= 1 s, repair >= 1 s, or write p95 is more
-than 1 ms above the baseline.
+passed: then it exits 1 when import >= 1 s or write p95 is more than 1 ms
+above the baseline.
 """
 from __future__ import annotations
 
@@ -62,24 +60,17 @@ def db_bytes(path: Path) -> dict[str, int]:
     conn = sqlite3.connect(path)
     try:
         total = path.stat().st_size
-        legacy = 0
-        v2 = 0
+        fts_bytes = 0
         try:
-            legacy = int(
+            fts_bytes = int(
                 conn.execute(
                     "SELECT COALESCE(SUM(pgsize),0) FROM dbstat "
-                    "WHERE name GLOB 'memories_fts_*' AND name NOT GLOB 'memories_fts_v2_*'"
-                ).fetchone()[0]
-            )
-            v2 = int(
-                conn.execute(
-                    "SELECT COALESCE(SUM(pgsize),0) FROM dbstat "
-                    "WHERE name GLOB 'memories_fts_v2_*'"
+                    "WHERE name GLOB 'memories_fts*'"
                 ).fetchone()[0]
             )
         except sqlite3.Error:
             pass
-        return {"store_bytes": total, "fts_legacy_bytes": legacy, "fts_v2_bytes": v2}
+        return {"store_bytes": total, "fts_bytes": fts_bytes}
     finally:
         conn.close()
 
@@ -96,40 +87,17 @@ def measure_writes(eg: str, root: Path, writes: int) -> list[float]:
     return times
 
 
-def repair_store(eg: str, root: Path) -> float:
-    """Drop the v2 index state and time the repair triggered by one write open."""
-    db = root / ".engram" / "memory.db"
-    conn = sqlite3.connect(db)
-    try:
-        conn.execute("DROP TABLE IF EXISTS memories_fts_v2")
-        conn.execute("UPDATE memories SET fts_version = 0")
-        conn.execute("DELETE FROM memory_meta WHERE key = 'fts_v2_complete'")
-        conn.commit()
-    finally:
-        conn.close()
-
-    start = time.perf_counter()
-    proc = run_eg(eg, root, ["mem", "write", "repair-probe", "--body", "repair probe", "--kind", "fact"])
-    elapsed = time.perf_counter() - start
-    if proc.returncode != 0:
-        raise RuntimeError(f"repair write failed ({proc.returncode}): {proc.stderr.strip()}")
-    return elapsed
-
-
-def initial_report(notes: int, seed: int, writes: int, writes_only: bool) -> dict[str, object]:
+def initial_report(notes: int, seed: int, writes: int) -> dict[str, object]:
     """Build the report skeleton; measured keys stay None until a phase fills them."""
     return {
         "notes": notes,
         "seed": seed,
         "writes": writes,
-        "writes_only": writes_only,
         "import_seconds": None,
-        "repair_seconds": None,
         "write_p50_ms": None,
         "write_p95_ms": None,
         "store_bytes": None,
-        "fts_legacy_bytes": None,
-        "fts_v2_bytes": None,
+        "fts_bytes": None,
         "sqlite_version": sqlite3.sqlite_version,
     }
 
@@ -140,13 +108,11 @@ def check_baseline(report: dict[str, object], path: Path) -> bool:
     base_p95 = float(baseline.get("write_p95_ms") or 0.0)
     ok = (
         report["import_seconds"] is None or float(report["import_seconds"]) < 1.0
-    ) and (
-        report["repair_seconds"] is None or float(report["repair_seconds"]) < 1.0
     ) and float(report["write_p95_ms"]) <= base_p95 + 1.0
     if not ok:
         print(
             f"scale gate failed: import={report['import_seconds']} "
-            f"repair={report['repair_seconds']} p95={report['write_p95_ms']} "
+            f"p95={report['write_p95_ms']} "
             f"baseline_p95={base_p95}",
             file=sys.stderr,
         )
@@ -159,7 +125,6 @@ def main() -> int:
     ap.add_argument("--notes", type=int, default=5000)
     ap.add_argument("--seed", type=int, default=20261112)
     ap.add_argument("--writes", type=int, default=100)
-    ap.add_argument("--writes-only", action="store_true")
     ap.add_argument("--baseline", default=None)
     ap.add_argument("--json", default=None)
     args = ap.parse_args()
@@ -169,7 +134,7 @@ def main() -> int:
         return 2
 
     root = Path(tempfile.mkdtemp(prefix="eg-mem-scale-"))
-    report: dict[str, object] = initial_report(args.notes, args.seed, args.writes, args.writes_only)
+    report: dict[str, object] = initial_report(args.notes, args.seed, args.writes)
     try:
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         notes_path = root / "notes.jsonl"
@@ -181,12 +146,6 @@ def main() -> int:
         report["import_seconds"] = round(time.perf_counter() - start, 3)
         if proc.returncode != 0:
             raise RuntimeError(f"mem import failed ({proc.returncode}): {proc.stderr.strip()}")
-
-        if not args.writes_only:
-            report["repair_seconds"] = round(repair_store(args.eg, root), 3)
-            report.update(db_bytes(db))
-        else:
-            report["repair_seconds"] = None
 
         times = measure_writes(args.eg, root, args.writes)
         report["write_p50_ms"] = percentile(times, 50)
