@@ -14,6 +14,41 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.3.6] - 2026-12-04
+
+### Changed
+- **Strict Memory Schema v5 & Clean-Break Upgrade Policy**: Bumped `MEMORY_SCHEMA_VERSION` to `5`, renamed `memories_fts_v2` to `memories_fts`, removed the unused `memory_meta` table and legacy `mem_row_sql` / `schema_compatible` historical probes, enforced `check_memory_version` in `eg dashboard`, and documented the Clean-Break Upgrades rule in `AGENTS.md`.
+
+### Removed
+- **Deprecated CLI Aliases & Installer Shims**: Removed `eg memory` alias, `eg mem import --overwrite` alias, `eg dashboard --global` flag, legacy `agent-weave` / `aw` / OpenCode v1 migration shims in `scripts/install.sh`, and obsolete partial-schema tests.
+
+## [1.3.5] - 2026-12-03
+
+### Changed
+- **Analytics-Driven Terminal Dashboard (`eg dashboard`)**: Redesigned the Ratatui TUI into four job-focused tabs (`1 Pulse`, `2 Efficiency`, `3 Reuse`, `4 Memories`) with pure-ASCII trend histograms, pillar token-ROI share bars, outcome/surface funnels, and actionable anomaly alerts.
+- **Dynamic In-Memory Cross-Filtering**: Added interactive time-window (`24h`, `7d` default, `30d`, `All`), repository, agent, and surface (`cli`/`mcp`) filters with same-elapsed-time period deltas and small-sample (`< 5`) honesty guards across all KPIs, charts, and tables.
+- **Journal, Reuse & Impact Consolidation**: Unified `usage.log` and dashboard ingestion on typed `serde` models, folded `eg-judge` process transport into `judge.rs`, eliminated redundant mode/corpus wrappers, and unified reverse-BFS impact and MRO resolution helpers.
+
+## [1.3.4] - 2026-12-03
+
+### Changed
+- **Direct CLI/MCP Dispatch**: Collapsed the intermediate `CommandRequest` DTO and `from_cli` / `mem_mut` / `scope` adapters so `cli::Cmd` routes directly through `service::execute` for both CLI and MCP.
+- **Strict Memory Schema v4 & Simplified Hygiene**: Enforced `PRAGMA user_version == 4` on `memory.db`, removed legacy v1–v3 auto-migration and redundant retry/HEAD-parser shims, and simplified `mem write` ref hygiene while preserving symlink/escape/.tmp/.engram/abs-path guards.
+- **Dashboard & Codebase Consolidation**: Simplified `eg dashboard` to 3 tabs (`Overview`, `Reuse`, `Memories`) using native ANSI colors, unified `extract/` and `query/` helpers, and brought `src/` under 30,000 LOC (29,897 LOC vs 39,608 LOC baseline).
+
+### Removed
+- **Pre-write `--propose` / `--callees` & Persistent `eg-judge serve`**: Removed `eg reuse --propose` / `--callees` (use `eg search` + `eg reuse`) and replaced the persistent `eg-judge serve` MCP coprocess with one-shot `eg-judge` execution.
+
+## [1.3.3] - 2026-12-03
+
+### Changed
+- **Build Engine Simplification**: Replaced incremental row carry-forward and delta propagation with a no-op fast path when no files changed and a clean parallel atomic rebuild otherwise.
+- **Staleness & Telemetry Deduplication**: Unified file freshness checks across `eg reuse` and query staleness, shared latency percentile aggregation, and removed dead detector variants and redundant MCP cache layers.
+- **Installer Consolidation**: Deduplicated JSONC comment stripping, JSON/TOML MCP configuration upserts, and post-install verification loops across all supported agents in `scripts/install.sh`.
+
+### Removed
+- **Ambient Memory & Write-Time Consolidation**: Removed ambient `memory:` blocks from `eg context`, `eg impact`, and `eg build`, 3-hop call-graph expansion in `eg mem query`, write-time Jaccard consolidation hints, `--expected-rev` optimistic locking, and `eg mem reindex` while preserving `MEMORY_SCHEMA_VERSION = 4` store compatibility.
+
 ## [1.3.2] - 2026-12-02
 
 ### Changed

@@ -22,13 +22,7 @@ pub fn memory_ref_candidate_rows(
     if token_set.is_empty() {
         return Ok(Vec::new());
     }
-    let tokens_vec: Vec<&str> = token_set.iter().map(String::as_str).collect();
-    let slash_tokens: Vec<&str> = tokens_vec
-        .iter()
-        .copied()
-        .filter(|t| t.contains('/'))
-        .collect();
-    let cols = mem_row_sql(conn);
+    let cols = MEM_ROW_SQL;
     let win_exp = window_expiry_clause("", 1, 2, 3);
     let sql = format!(
         "SELECT {cols} FROM memories
@@ -48,7 +42,7 @@ pub fn memory_ref_candidate_rows(
     let mut matched = Vec::with_capacity(cap.min(64));
     for row in rows {
         let row = row.map_err(map_memory_err)?;
-        if refs_match_tokens(&row.refs, &token_set, &tokens_vec, &slash_tokens) {
+        if refs_match_tokens(&row.refs, &token_set) {
             matched.push(row);
         }
     }
@@ -57,35 +51,10 @@ pub fn memory_ref_candidate_rows(
     Ok(matched)
 }
 
-fn strip_line_suffix(r: &str) -> &str {
-    let Some((prefix, suffix)) = r.rsplit_once(':') else {
-        return r;
-    };
-    if prefix.ends_with(':') || suffix.is_empty() {
-        return r;
-    }
-    let is_range = suffix.split_once('-').is_some_and(|(a, b)| {
-        matches!(
-            (a.parse::<u64>(), b.parse::<u64>()),
-            (Ok(s), Ok(e)) if s >= 1 && e >= s
-        )
-    });
-    if is_range || suffix.parse::<u64>().is_ok_and(|l| l >= 1) {
-        prefix
-    } else {
-        r
-    }
-}
-
-fn refs_match_tokens(
-    refs: &str,
-    token_set: &std::collections::HashSet<String>,
-    tokens: &[&str],
-    slash_tokens: &[&str],
-) -> bool {
+fn refs_match_tokens(refs: &str, token_set: &std::collections::HashSet<String>) -> bool {
     refs.split_whitespace().any(|raw| {
         let norm = raw.trim_start_matches("./").to_ascii_lowercase();
-        let base = strip_line_suffix(&norm);
+        let base = crate::db::split_line_suffix(&norm);
         token_set.contains(&norm)
             || norm.split(['/', ':']).filter(|s| !s.is_empty()).any(|seg| {
                 token_set.contains(seg)
@@ -94,9 +63,9 @@ fn refs_match_tokens(
                         .filter(|s| !s.is_empty())
                         .any(|s| token_set.contains(s))
             })
-            || slash_tokens
-                .iter()
-                .any(|st| base.strip_suffix(st).is_some_and(|p| p.ends_with('/')))
-            || tokens.iter().any(|tok| norm.contains(tok))
+            || token_set.iter().any(|tok| {
+                (tok.contains('/') && base.strip_suffix(tok).is_some_and(|p| p.ends_with('/')))
+                    || norm.contains(tok.as_str())
+            })
     })
 }

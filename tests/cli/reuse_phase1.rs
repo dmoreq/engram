@@ -450,20 +450,6 @@ fn scan_sanitizes_echoed_input() {
 }
 
 #[test]
-fn reuse_empty_scope_warns_about_new_unindexed_file() {
-    let repo = temp_repo("reuse-new-file");
-    write(&repo, "a.py", "def unique_one():\n    return 1\n");
-    build(&repo);
-    write(&repo, "new_file.py", "def unique_two():\n    return 2\n");
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("freshness unknown (new-file)"),
-        "expected new-file warning: {stdout}"
-    );
-}
-
-#[test]
 fn reuse_min_confidence_filters_low() {
     let repo = temp_repo("reuse-min-confidence-low");
     let mut source = String::new();

@@ -303,7 +303,7 @@ fn mem_schema_gates_newer_incomplete_and_corrupt() {
     let (code, _stdout, stderr) = mem_out(&repo, &["query", "--all"]);
     assert_eq!(code, 5);
     assert!(
-        stderr.contains("memory.db schema v99 is newer than the binary expects (v4)"),
+        stderr.contains("memory.db schema v99 does not match expected v5"),
         "{stderr}"
     );
     assert!(
@@ -311,17 +311,16 @@ fn mem_schema_gates_newer_incomplete_and_corrupt() {
         "{stderr}"
     );
 
-    // Older but failing the compiled manifest -> the other exit-5 message.
+    // Older -> exit 5.
     let repo = temp_repo("mem-incomplete");
     let _ = mem_write(&repo, "k", "b", "fact");
     let conn = Connection::open(repo.join(".engram/memory.db")).unwrap();
-    conn.execute_batch("PRAGMA user_version = 0; DROP TABLE memories_fts_v2;")
-        .unwrap();
+    conn.execute_batch("PRAGMA user_version = 1;").unwrap();
     drop(conn);
     let (code, _stdout, stderr) = mem_out(&repo, &["get", "k"]);
     assert_eq!(code, 5);
     assert!(
-        stderr.contains("is missing required structure for this binary"),
+        stderr.contains("memory.db schema v1 does not match expected v5"),
         "{stderr}"
     );
 

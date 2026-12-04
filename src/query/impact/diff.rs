@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 const MAX_DIFF_DEPTH: usize = 3;
 const REUSE_SUMMARY_LIMIT: usize = 5;
 
+const SYMBOL_ROW_COLS: &str = "id, kind, qualname, file_path, line_start, line_end, signature";
+
 #[derive(Clone, Debug)]
 struct SymbolRow {
     id: i64,
@@ -19,6 +21,20 @@ struct SymbolRow {
     line_start: i64,
     line_end: i64,
     signature: String,
+}
+
+impl SymbolRow {
+    fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            qualname: r.get(2)?,
+            file_path: r.get(3)?,
+            line_start: r.get(4)?,
+            line_end: r.get(5)?,
+            signature: r.get(6)?,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +103,6 @@ pub fn impact_diff(
 
     let seed_ids: Vec<i64> = modified.iter().map(|m| m.row.id).collect();
     let callers = traverse_reverse_callers(qctx.conn, &seed_ids, depth, &kind_sql)?;
-    let guards = collect_guard_notes(qctx.root, &modified);
     let mod_files = collect_indexed_modified_files(qctx.conn, &modified)?;
     let reuse_hints =
         crate::query::reuse::reuse_hints_for_paths(qctx, &mod_files, REUSE_SUMMARY_LIMIT);
@@ -103,8 +118,7 @@ pub fn impact_diff(
         Vec::new()
     };
 
-    let (lines, shown) =
-        format_diff_output(&modified, &callers, &guards, &reuse_hints, &co_hits, limit);
+    let (lines, shown) = format_diff_output(&modified, &callers, &reuse_hints, &co_hits, limit);
     crate::journal::record_result(crate::journal::OutcomeCounts::of(shown, shown), false, 0);
     Ok(LineQuery::new(lines, String::new(), shown))
 }
@@ -177,17 +191,7 @@ fn query_file_symbols(
          ORDER BY line_start, qualname",
     )?;
     let rows = stmt
-        .query_map([rel_path], |r| {
-            Ok(SymbolRow {
-                id: r.get(0)?,
-                kind: r.get(1)?,
-                qualname: r.get(2)?,
-                file_path: r.get(3)?,
-                line_start: r.get(4)?,
-                line_end: r.get(5)?,
-                signature: r.get(6)?,
-            })
-        })?
+        .query_map([rel_path], SymbolRow::from_row)?
         .collect::<std::result::Result<Vec<_>, _>>()?;
 
     if deleted && ranges.is_empty() {
@@ -241,24 +245,12 @@ fn filter_overlapping_symbols(rows: Vec<SymbolRow>, ranges: &[HunkRange]) -> Vec
 }
 
 fn query_module_symbol(conn: &Connection, rel_path: &str) -> Result<Vec<SymbolRow>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, kind, qualname, file_path, line_start, line_end, signature
-         FROM symbols
-         WHERE file_path = ?1 AND kind = 'module'
-         LIMIT 1",
-    )?;
+    let sql = format!(
+        "SELECT {SYMBOL_ROW_COLS} FROM symbols WHERE file_path = ?1 AND kind = 'module' LIMIT 1"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
-        .query_map([rel_path], |r| {
-            Ok(SymbolRow {
-                id: r.get(0)?,
-                kind: r.get(1)?,
-                qualname: r.get(2)?,
-                file_path: r.get(3)?,
-                line_start: r.get(4)?,
-                line_end: r.get(5)?,
-                signature: r.get(6)?,
-            })
-        })?
+        .query_map([rel_path], SymbolRow::from_row)?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -268,13 +260,7 @@ fn classify_file_symbols(
     rel_path: &str,
     deleted: bool,
 ) -> Option<HashMap<String, String>> {
-    if deleted {
-        return None;
-    }
-    if !Path::new(rel_path)
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)))
-    {
+    if deleted || !crate::query::staleness::safe_index_path(rel_path) {
         return None;
     }
     let lang = crate::parse::Lang::from_rel(rel_path)?;
@@ -362,24 +348,6 @@ fn traverse_reverse_callers(
     Ok(hits)
 }
 
-fn collect_guard_notes(
-    root: &Path,
-    modified: &[ModifiedSymbol],
-) -> Vec<crate::memory::GuardedNote> {
-    let mut paths: Vec<&str> = Vec::new();
-    let mut syms: Vec<&str> = Vec::new();
-    for m in modified {
-        if !paths.contains(&m.row.file_path.as_str()) {
-            paths.push(&m.row.file_path);
-        }
-        syms.push(&m.row.qualname);
-        if let Some((_, tail)) = m.row.qualname.rsplit_once('.') {
-            syms.push(tail);
-        }
-    }
-    crate::memory::find_guarding_notes_filtered(root, &paths, &syms, &["decision", "gotcha"], 5)
-}
-
 fn collect_indexed_modified_files(
     conn: &Connection,
     modified: &[ModifiedSymbol],
@@ -418,21 +386,12 @@ fn format_modified_section(
 fn format_caller_section(
     header: &str,
     items: &[&CallerHit],
-    guards: &[crate::memory::GuardedNote],
     limit: usize,
     lines: &mut Vec<String>,
 ) -> usize {
     lines.push(header.to_string());
-    for g in guards {
-        lines.push(format!(
-            "  memory: [{}] {}: {}",
-            sanitize(&g.kind),
-            sanitize(&g.key),
-            sanitize(&g.summary)
-        ));
-    }
     let shown = items.len().min(limit);
-    if shown == 0 && guards.is_empty() {
+    if shown == 0 {
         lines.push("  (none)".to_string());
     } else {
         for item in items.iter().take(limit) {
@@ -451,7 +410,6 @@ fn format_caller_section(
 fn format_diff_output(
     modified: &[ModifiedSymbol],
     callers: &[CallerHit],
-    guards: &[crate::memory::GuardedNote],
     reuse_hints: &[String],
     co_hits: &[super::cochange::CoChangeHit],
     limit: usize,
@@ -465,11 +423,10 @@ fn format_diff_output(
     let tests_shown = format_caller_section(
         "affected tests (static candidates):",
         &tests,
-        &[],
         limit,
         &mut lines,
     );
-    let prod_shown = format_caller_section("impacted callers:", &prod, guards, limit, &mut lines);
+    let prod_shown = format_caller_section("impacted callers:", &prod, limit, &mut lines);
 
     if !reuse_hints.is_empty() {
         lines.push("reuse:".to_string());

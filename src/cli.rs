@@ -24,7 +24,7 @@ pub struct Cli {
     pub cmd: Cmd,
 }
 
-#[derive(Subcommand)]
+#[derive(Debug, Subcommand)]
 pub enum Cmd {
     /// Index the repository into .engram/index.db (full atomic replacement)
     Build {
@@ -146,16 +146,9 @@ pub enum Cmd {
             value_parser = ["low", "provisional", "medium", "high"]
         )]
         min_confidence: String,
-        /// Propose a signature before writing it; paths are not allowed
-        #[arg(long)]
-        propose: Option<String>,
-        /// Proposed callee names, comma-separated, used with --propose
-        #[arg(long, value_delimiter = ',')]
-        callees: Vec<String>,
         /// Append detector and reason codes to each candidate
         #[arg(long)]
         explain: bool,
-        /// Include allowlisted candidates and report the suppressed count
         /// Include allowlisted candidates and report the suppressed count
         #[arg(long)]
         show_suppressed: bool,
@@ -197,9 +190,8 @@ pub enum Cmd {
         global: bool,
     },
     /// Project memory: agent-authored notes persisted in .engram/memory.db
-    /// (write/query/touch/get/delete/export/import/gc/reindex). Notes are
+    /// (write/query/touch/get/delete/export/import/gc). Notes are
     /// candidates, never proof.
-    #[command(alias = "memory")]
     Mem {
         #[command(subcommand)]
         action: MemAction,
@@ -221,9 +213,6 @@ pub enum Cmd {
         /// Disable ANSI colors in the terminal UI
         #[arg(long)]
         no_color: bool,
-        /// Deprecated alias: global is now the default mode across all repositories
-        #[arg(long)]
-        global: bool,
     },
 }
 

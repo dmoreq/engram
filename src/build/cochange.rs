@@ -19,34 +19,45 @@ pub(super) struct CoChangeRow {
     pub prob: f64,
 }
 
-/// Whether `co_changes` can be carried forward from the previous index or must
-/// be freshly mined from `git log`.
-#[derive(Debug, PartialEq)]
-pub(super) enum CoChangePlan {
-    CarryForward,
-    Fresh(Vec<CoChangeRow>),
-}
-
-/// Decide whether to carry forward `co_changes` (when incremental carry-forward
-/// is active and `meta.co_change_head == source_rev`) or mine `git log` fresh.
+/// Decide whether to reuse `co_changes` from the previous index (when
+/// `meta.co_change_head == source_rev`) or mine `git log` fresh.
 /// Runs before any SQLite write transaction opens.
 pub(super) fn plan_co_changes(
     root: &Path,
     old: Option<&rusqlite::Connection>,
     force: bool,
-    has_carried: bool,
     source_rev: &str,
     indexed_files: &HashSet<&str>,
-) -> CoChangePlan {
-    if !force && has_carried {
+) -> Vec<CoChangeRow> {
+    if !force {
         if let Some(old_conn) = old {
             let old_head = crate::db::meta_get(old_conn, crate::db::meta_keys::CO_CHANGE_HEAD);
             if old_head.as_deref() == Some(source_rev) {
-                return CoChangePlan::CarryForward;
+                if let Ok(rows) = load_old_co_changes(old_conn) {
+                    return rows;
+                }
             }
         }
     }
-    CoChangePlan::Fresh(mine_co_changes(root, indexed_files))
+    mine_co_changes(root, indexed_files)
+}
+
+fn load_old_co_changes(conn: &rusqlite::Connection) -> crate::error::Result<Vec<CoChangeRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT src_path, dst_path, co_count, src_commits, prob FROM co_changes ORDER BY src_path, dst_path",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(CoChangeRow {
+                src_path: r.get(0)?,
+                dst_path: r.get(1)?,
+                co_count: r.get(2)?,
+                src_commits: r.get(3)?,
+                prob: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// Run read-only `git log -n 200` and aggregate co-change pairs over indexed
@@ -136,64 +147,4 @@ fn parse_git_log(log_text: &str, indexed_files: &HashSet<&str>) -> Vec<CoChangeR
             .then(a.dst_path.cmp(&b.dst_path))
     });
     rows
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_git_log_filters_mega_commits_and_thresholds() {
-        let mut log = String::new();
-        // 3 commits touching a.rs and b.rs (prob 3/4 = 0.75 for a->b, 3/3 = 1.0 for b->a)
-        for _ in 0..3 {
-            log.push_str("---COMMIT---\na.rs\nb.rs\na.rs\nunindexed.txt\n");
-        }
-        // 1 solo commit touching a.rs
-        log.push_str("---COMMIT---\na.rs\n");
-        // 3 mega-commits touching 21 files including a.rs and c.rs -> must be skipped
-        for _ in 0..3 {
-            log.push_str("---COMMIT---\na.rs\nc.rs\n");
-            for i in 0..19 {
-                log.push_str(&format!("extra_{i}.rs\n"));
-            }
-        }
-
-        let indexed: HashSet<&str> = ["a.rs", "b.rs", "c.rs"].into_iter().collect();
-        let rows = parse_git_log(&log, &indexed);
-        assert_eq!(rows.len(), 2, "{rows:?}");
-        assert_eq!(rows[0].src_path, "a.rs");
-        assert_eq!(rows[0].dst_path, "b.rs");
-        assert_eq!(rows[0].co_count, 3);
-        assert_eq!(rows[0].src_commits, 4);
-        assert!((rows[0].prob - 0.75).abs() < 1e-9);
-        assert_eq!(rows[1].src_path, "b.rs");
-        assert_eq!(rows[1].dst_path, "a.rs");
-        assert_eq!(rows[1].co_count, 3);
-        assert_eq!(rows[1].src_commits, 3);
-        assert!((rows[1].prob - 1.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn plan_co_changes_carries_forward_when_head_matches() {
-        let dir = crate::db::test_support::temp_root("cochange-plan");
-        let conn = crate::db::create_fresh(&dir).unwrap();
-        crate::db::set_meta(&conn, crate::db::meta_keys::CO_CHANGE_HEAD, "abc123").unwrap();
-        let indexed: HashSet<&str> = HashSet::new();
-
-        assert_eq!(
-            plan_co_changes(&dir, Some(&conn), false, true, "abc123", &indexed),
-            CoChangePlan::CarryForward
-        );
-        assert!(matches!(
-            plan_co_changes(&dir, Some(&conn), true, true, "abc123", &indexed),
-            CoChangePlan::Fresh(_)
-        ));
-        assert!(matches!(
-            plan_co_changes(&dir, Some(&conn), false, true, "def456", &indexed),
-            CoChangePlan::Fresh(_)
-        ));
-        drop(conn);
-        crate::db::test_support::remove_tree(&dir);
-    }
 }

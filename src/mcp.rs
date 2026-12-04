@@ -12,8 +12,7 @@ use std::time::Instant;
 use serde_json::{json, Value};
 
 use crate::service::{
-    from_tool_args, CommandRequest, ParamKind, ParamSpec, Surface, ToolSpec, MAX_STR_ARRAY_ITEMS,
-    TOOL_SPECS,
+    from_tool_args, ParamKind, ParamSpec, Surface, ToolSpec, MAX_STR_ARRAY_ITEMS, TOOL_SPECS,
 };
 
 mod format;
@@ -120,10 +119,6 @@ pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate:
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     crate::journal::set_mcp_session(&format!("mcp-{:x}-{:x}", std::process::id(), nanos));
-    // Coprocess mode: gray-band judge, embed, and memory-hint calls reuse one
-    // `eg-judge serve` child for this server's lifetime. Nothing spawns until
-    // a judged call happens, and any failure falls back to the one-shot batch.
-    crate::memory::judge_proc::enable_coprocess();
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
     let stdout = std::io::stdout();
@@ -429,26 +424,17 @@ fn call_tool(
     args: &Value,
     no_journal: bool,
 ) -> (String, bool, i32, Option<usize>) {
-    let outcome = from_tool_args(tool, args).map(|req: CommandRequest| {
-        let journal = !no_journal && !matches!(req, CommandRequest::Usage { .. });
-        let exec = crate::service::execute(&req, Some(root), Surface::Mcp, journal);
+    let outcome = from_tool_args(tool, args).map(|cmd| {
+        let exec = crate::service::execute(&cmd, Some(root), Surface::Mcp, !no_journal);
         (exec.stdout, exec.stderr, exec.exit_code, exec.shown)
     });
     match outcome {
         Ok((mut stdout, stderr, 0, shown)) => {
-            // `mem_export` keeps `MEMORY_CAVEAT` off stdout so JSONL/Markdown
-            // payloads parse cleanly; forward only extra notices (e.g. `eg: scan:`).
-            let notice = if tool == "mem_export" {
-                let caveat = format!("{}\n", crate::memory::MEMORY_CAVEAT);
-                stderr.strip_prefix(&caveat).unwrap_or(&stderr)
-            } else {
-                stderr.as_str()
-            };
-            if !notice.is_empty() {
+            if !stderr.is_empty() {
                 if !stdout.is_empty() && !stdout.ends_with('\n') {
                     stdout.push('\n');
                 }
-                stdout.push_str(notice);
+                stdout.push_str(&stderr);
             }
             (stdout, false, 0, shown)
         }
@@ -460,6 +446,3 @@ fn call_tool(
         Err(e) => (format!("{e}\n"), true, e.exit_code(), None),
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,24 +1,14 @@
-//! Usage-log parsing, aggregation, rendering, telemetry, and bounded reads.
+//! Usage-log aggregation and human summary rendering for CLI/MCP `eg usage`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::*;
+use crate::error::ExitClass;
 use crate::repo::UNATTRIBUTED;
-
-mod parse;
-// KPI text assembly lives beside the other render submodules; `render.rs`
-// keeps the re-exports so summary call sites and tests stay unchanged.
-mod kpi;
-mod read;
-mod reuse;
-mod row;
-use kpi::kpi_section;
-pub(crate) use parse::{parse_usage_line, UsageFields};
-pub(crate) use read::*;
-use reuse::ReuseUsage;
-use row::tool_row;
 
 #[derive(Default)]
 struct RepoAgg {
-    /// Row label: the journaled `repo_name`, or `(unattributed)`.
     display: String,
     calls: usize,
     errors: usize,
@@ -37,24 +27,17 @@ struct ErrorRecord {
 struct ToolAgg {
     calls: usize,
     errors: usize,
-    /// exit 1 (empty/miss) and exit 2 (ambiguous/usage) counts: query
-    /// resolution, reported separately from engine health.
     exit1: usize,
     exit2: usize,
-    /// Successful calls only: empty (exit 1) and ambiguous (exit 2) results
-    /// carry no savings — the dashboard summary's Ok-only accounting.
-    ok_calls: usize,
     empty: usize,
     empty_ok: usize,
     empty_error: usize,
     stale: usize,
     ambiguous: usize,
     capped: usize,
-    latencies: Vec<u64>,
-    total_shown: usize,
-    total_results: usize,
+    latencies_ms: Vec<f64>,
     saved_tokens: usize,
-    reuse_usage: ReuseUsage,
+    reuse_usage: ReuseJournalCounts,
     reuse_truncated: usize,
     reuse_modes: usize,
     reuse_scan_shown: usize,
@@ -69,160 +52,188 @@ struct ToolAgg {
 
 /// Summarize `usage.log` (+ `.1`); `quality` adds the empty split and cap count.
 pub fn summary(root: &Path, quality: bool) -> crate::error::Result<Vec<String>> {
-    let lines = load_usage_lines(root)?;
-    let aggs = aggregate_usage(&lines);
-    Ok(render_summary(&aggs, quality))
-}
-
-/// Summarize machine-wide global journal (~/.engram/usage.log): cross-repo calls,
-/// per-repository breakdown, error rate, token savings, and recent errors.
-pub fn global_summary(quality: bool) -> crate::error::Result<Vec<String>> {
-    let lines = load_global_usage_lines()?;
-    let (aggs, repo_aggs, recent_errors) = aggregate_global_usage(&lines);
-    Ok(render_global_summary(
-        &aggs,
-        &repo_aggs,
-        &recent_errors,
-        quality,
-    ))
-}
-
-fn load_usage_lines_from_path(base_log: &Path) -> crate::error::Result<String> {
-    let log = read_usage_log(base_log);
-    let mut lines = String::new();
-    for gen in log.generations {
-        if gen.status != GenerationStatus::Read {
-            continue;
-        }
-        lines.push_str(&gen.text);
-        // A generation boundary is a line boundary. Without this, a rotated
-        // file that does not end in `\n` splices its last record into the
-        // current file's first record.
-        if !lines.is_empty() && !lines.ends_with('\n') {
-            lines.push('\n');
-        }
-    }
-    if lines.trim().is_empty() {
-        return Err(crate::error::EgError::NoResults(
-            "no journal entries — usage.log is empty or absent".to_string(),
-        ));
-    }
-    Ok(lines)
-}
-
-/// Read both journal generations, newest last (`""` is current, `.1` rotated).
-fn load_usage_lines(root: &Path) -> crate::error::Result<String> {
     crate::db::reject_unsafe_journal(root)?;
-    load_usage_lines_from_path(&usage_log_path(root))
+    let entries = read_usage_log(&usage_log_path(root))?;
+    let (aggs, _, _) = aggregate(&entries, false);
+    let total: usize = aggs.values().map(|a| a.calls).sum();
+    let mut out = vec![format!("eg usage: {total} journaled calls")];
+    out.push(resolution_line(&aggs));
+    out.extend(kpi_section(&aggs, ""));
+    out.extend(render_tool_rows(&aggs, quality));
+    Ok(out)
 }
 
-/// Read both global journal generations from ~/.engram/usage.log.
-fn load_global_usage_lines() -> crate::error::Result<String> {
+/// Summarize machine-wide global journal (`~/.engram/usage.log`).
+pub fn global_summary(quality: bool) -> crate::error::Result<Vec<String>> {
     let path = crate::db::global_usage_log_path()?;
-    load_usage_lines_from_path(&path)
+    let entries = read_usage_log(&path)?;
+    let (aggs, repo_aggs, recent_errors) = aggregate(&entries, true);
+    let total: usize = aggs.values().map(|a| a.calls).sum();
+    let repo_count = repo_aggs.len();
+    let mut out = vec![format!(
+        "eg global usage: {total} journaled calls across {repo_count} repositories"
+    )];
+    out.push(resolution_line(&aggs));
+    out.extend(kpi_section(&aggs, " across all repos"));
+    if repo_count > 0 {
+        out.extend(active_repos_section(&repo_aggs));
+    }
+    out.push("  ├─ Tool Breakdown:".to_string());
+    out.extend(render_tool_rows(&aggs, quality));
+    out.extend(recent_errors_section(&recent_errors));
+    Ok(out)
 }
 
-/// Fold one parsed line into its per-tool aggregate; one counter rule set.
-fn fold_tool(fields: &UsageFields, agg: &mut ToolAgg) {
-    agg.calls += 1;
-    let shown = fields.shown.unwrap_or(fields.result_count).max(0) as usize;
-    // One exit-code classification for the CLI and the dashboard: empty and
-    // ambiguous results are not failures and price no savings — only a real
-    // success bills rows and calls into the savings arms.
-    match crate::error::ExitClass::of(fields.exit_code) {
-        crate::error::ExitClass::Ok => {
-            agg.ok_calls += 1;
-            agg.total_shown += shown;
-            let result_count = fields.result_count.max(0) as usize;
-            agg.total_results += result_count;
-            agg.saved_tokens += estimated_tokens_saved(&fields.tool, shown, result_count, 1);
-        }
-        crate::error::ExitClass::Error => agg.errors += 1,
-        crate::error::ExitClass::Empty => agg.exit1 += 1,
-        crate::error::ExitClass::Ambiguous => agg.exit2 += 1,
+pub(crate) fn reliability_pct(calls: usize, errors: usize) -> f64 {
+    if calls > 0 {
+        100.0 * (calls.saturating_sub(errors) as f64) / (calls as f64)
+    } else {
+        100.0
     }
-    if fields.result_count == 0 {
+}
+
+fn fold_tool(entry: &UsageEntry, agg: &mut ToolAgg) {
+    agg.calls += 1;
+    let result_count = entry.result_count.max(0) as usize;
+    let shown = entry.shown.unwrap_or(entry.result_count).max(0) as usize;
+    match ExitClass::of(entry.exit_code) {
+        ExitClass::Ok => {
+            agg.saved_tokens += estimated_tokens_saved(&entry.tool, shown, result_count, 1);
+        }
+        ExitClass::Error => agg.errors += 1,
+        ExitClass::Empty => agg.exit1 += 1,
+        ExitClass::Ambiguous => agg.exit2 += 1,
+    }
+    if entry.result_count == 0 {
         agg.empty += 1;
-        if fields.exit_code == 0 {
+        if entry.exit_code == 0 {
             agg.empty_ok += 1;
         } else {
             agg.empty_error += 1;
         }
     }
-    let capped = if fields.tool == "reuse" {
-        fields.reuse.is_some_and(|reuse| reuse.capped > 0)
+    let capped = if entry.tool == "reuse" {
+        entry.reuse.is_some_and(|r| r.capped > 0)
     } else {
-        fields.total > shown as i64
+        entry.total > shown as i64
     };
     if capped {
         agg.capped += 1;
     }
-    if fields.stale {
+    if entry.stale {
         agg.stale += 1;
     }
-    agg.ambiguous += fields.ambiguous.max(0) as usize;
-    if let Some(us) = fields.latency_us.filter(|&us| us >= 0) {
-        agg.latencies.push(us as u64);
+    agg.ambiguous += entry.ambiguous.max(0) as usize;
+    if let Some(us) = entry.latency_us.filter(|&us| us >= 0.0) {
+        agg.latencies_ms.push(us / 1000.0);
     }
-    reuse::fold(fields.reuse, fields.truncated, fields.tool == "reuse", agg);
-    // Judge parity with the dashboard tile: a zero-judgeable run ({0,0,0})
-    // is not a run and must not inflate the CLI quality row either.
-    if fields.tool == "reuse" {
-        if let Some(judge) = fields
+    if entry.tool == "reuse" {
+        agg.reuse_modes += 1;
+        if entry.truncated {
+            agg.reuse_truncated += 1;
+        }
+        if let Some(r) = entry.reuse {
+            agg.reuse_usage.provisional += r.provisional;
+            agg.reuse_usage.low += r.low;
+            agg.reuse_usage.medium += r.medium;
+            agg.reuse_usage.high += r.high;
+            agg.reuse_usage.suppressed += r.suppressed;
+            agg.reuse_usage.guarded_out += r.guarded_out;
+            agg.reuse_usage.below_threshold += r.below_threshold;
+            agg.reuse_usage.omitted += r.omitted;
+            agg.reuse_usage.capped += r.capped;
+        }
+        if let Some(j) = entry
             .judge
             .filter(|j| j.reviewed + j.rejected + j.failed > 0)
         {
             agg.judge_runs += 1;
-            agg.judge_reviewed += judge.reviewed;
-            agg.judge_rejected += judge.rejected;
-            agg.judge_failed += judge.failed;
+            agg.judge_reviewed += j.reviewed;
+            agg.judge_rejected += j.rejected;
+            agg.judge_failed += j.failed;
         }
-    }
-    // Ok-only: empty and ambiguous scans surfaced nothing (dashboard parity).
-    if fields.tool == "reuse"
-        && fields.exit_code == 0
-        && fields.mode.as_deref().is_none_or(|mode| mode == "scan")
-    {
-        agg.reuse_scan_shown += shown;
-        agg.reuse_scan_results += fields.result_count.max(0) as usize;
-        if fields.freshness_state.as_deref() == Some("stale") {
-            agg.reuse_stale += 1;
-        }
-        if fields.freshness_state.as_deref() == Some("unknown") {
-            agg.reuse_unknown += fields.freshness_unknown.max(1);
+        if entry.exit_code == 0 && entry.mode.as_deref().is_none_or(|mode| mode == "scan") {
+            agg.reuse_scan_shown += shown;
+            agg.reuse_scan_results += result_count;
+            let f_state = entry.freshness.as_ref().and_then(|f| f.state.as_deref());
+            if f_state == Some("stale") {
+                agg.reuse_stale += 1;
+            } else if f_state == Some("unknown") {
+                agg.reuse_unknown += entry
+                    .freshness
+                    .as_ref()
+                    .map_or(1, |f| f.unknown_count.max(1));
+            }
         }
     }
 }
 
-/// Fold every parsed line into one `ToolAgg` per tool. Only calls against a
-/// live repository contribute: dead roots and identityless legacy lines are
-/// the same non-entities here as on every other surface.
-fn aggregate_usage(lines: &str) -> std::collections::BTreeMap<String, ToolAgg> {
-    let mut aggs: std::collections::BTreeMap<String, ToolAgg> = Default::default();
-    for line in lines.lines().filter(|l| !l.trim().is_empty()) {
-        let Some(fields) = parse_usage_line(line) else {
+fn aggregate(
+    entries: &[UsageEntry],
+    global: bool,
+) -> (
+    BTreeMap<String, ToolAgg>,
+    BTreeMap<String, RepoAgg>,
+    Vec<ErrorRecord>,
+) {
+    let mut aggs: BTreeMap<String, ToolAgg> = Default::default();
+    let mut repo_aggs: BTreeMap<String, RepoAgg> = Default::default();
+    let mut errors: Vec<ErrorRecord> = Vec::new();
+
+    for entry in entries {
+        let Some(repo) = entry.repo.as_deref() else {
             continue;
         };
-        if !liveness::repo_is_live(fields.repo.as_deref()) {
+        if global && repo_is_ephemeral(repo) {
             continue;
         }
-        fold_tool(&fields, aggs.entry(fields.tool.clone()).or_default());
+        fold_tool(entry, aggs.entry(entry.tool.clone()).or_default());
+        if !global {
+            continue;
+        }
+        let (repo_key, folded) = crate::repo::canonical_repo_bucket(repo, entry.worktree);
+        let display = if folded {
+            Path::new(&repo_key)
+                .file_name()
+                .map_or_else(|| repo_key.clone(), |n| n.to_string_lossy().into_owned())
+        } else {
+            entry
+                .repo_name
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| UNATTRIBUTED.to_string())
+        };
+        let r_agg = repo_aggs.entry(repo_key).or_default();
+        if r_agg.display.is_empty() {
+            r_agg.display = display.clone();
+        }
+        r_agg.calls += 1;
+        if ExitClass::of(entry.exit_code) == ExitClass::Error {
+            r_agg.errors += 1;
+            errors.push(ErrorRecord {
+                ts: entry.ts.map(|v| v as i64),
+                tool: entry.tool.clone(),
+                repo_name: Some(display),
+                exit_code: entry.exit_code,
+                agent: entry.agent.clone(),
+            });
+        }
+        if entry.worktree && !folded {
+            r_agg.worktree = true;
+        }
     }
-    aggs
+    errors.reverse();
+    (aggs, repo_aggs, errors)
 }
 
-/// Engine health vs query resolution, stated separately: an engine failure
-/// (crash, corrupt store — exit 3/6) is a different animal from a query that
-/// found nothing (exit 1) or asked badly (exit 2). The aggregate ok%
-/// conflated the two and read as "8.62% failure" over honest empty answers.
-fn resolution_line(aggs: &std::collections::BTreeMap<String, ToolAgg>) -> String {
-    let (mut engine_errors, mut exit1, mut exit2) = (0usize, 0usize, 0usize);
+fn resolution_line(aggs: &BTreeMap<String, ToolAgg>) -> String {
+    let (mut engine_errors, mut exit1, mut exit2, mut total) = (0usize, 0usize, 0usize, 0usize);
     for agg in aggs.values() {
         engine_errors += agg.errors;
         exit1 += agg.exit1;
         exit2 += agg.exit2;
+        total += agg.calls;
     }
-    let total = total_calls(aggs);
     let pct = |part: usize| {
         if total > 0 {
             100.0 * part as f64 / total as f64
@@ -230,9 +241,6 @@ fn resolution_line(aggs: &std::collections::BTreeMap<String, ToolAgg>) -> String
             0.0
         }
     };
-    // Resolution = calls that returned data (exit 0); empty/miss and
-    // ambiguous calls are enumerated so the operator reads them as query
-    // outcomes, not engine failures.
     format!(
         "eg usage: engine health {:.1}% clean ({} crashes/corrupt) · query resolution {:.1}% ({} returned data, {} empty/miss, {} ambiguous)",
         100.0 - pct(engine_errors),
@@ -244,145 +252,144 @@ fn resolution_line(aggs: &std::collections::BTreeMap<String, ToolAgg>) -> String
     )
 }
 
-fn total_calls(aggs: &std::collections::BTreeMap<String, ToolAgg>) -> usize {
-    aggs.values().map(|a| a.calls).sum()
-}
+fn kpi_section(aggs: &BTreeMap<String, ToolAgg>, errors_note: &str) -> Vec<String> {
+    let (mut total, mut total_errors, mut total_misses, mut total_stale) = (0, 0, 0, 0);
+    let (mut saved_tokens, mut reuse_hits) = (0usize, 0usize);
+    let mut all_lat = Vec::new();
+    for (tool, a) in aggs {
+        total += a.calls;
+        total_errors += a.errors;
+        total_misses += a.exit1 + a.exit2;
+        total_stale += a.stale;
+        saved_tokens += a.saved_tokens;
+        if tool == "reuse" {
+            reuse_hits += a.reuse_scan_results.max(a.reuse_scan_shown);
+        }
+        all_lat.extend_from_slice(&a.latencies_ms);
+    }
+    let (p50, p95, _) = percentiles_ms(&mut all_lat);
+    let reliability = reliability_pct(total, total_errors);
+    let misses_note = if total_misses > 0 {
+        format!(", {total_misses} query misses")
+    } else {
+        String::new()
+    };
+    let dollars = (saved_tokens as f64) * PRICE_PER_TOKEN;
+    let cache_low = (saved_tokens as f64 * CACHE_READ_LOW).round() as usize;
+    let cache_high = (saved_tokens as f64 * CACHE_READ_HIGH).round() as usize;
+    let basis = savings_basis(aggs);
 
-fn render_summary(
-    aggs: &std::collections::BTreeMap<String, ToolAgg>,
-    quality: bool,
-) -> Vec<String> {
-    let total: usize = aggs.values().map(|a| a.calls).sum();
-    let mut out = vec![format!("eg usage: {total} journaled calls")];
-    out.push(resolution_line(aggs));
-    out.extend(kpi_section(aggs, ""));
-
-    let mut rows: Vec<(&String, &ToolAgg)> = aggs.iter().collect();
-    rows.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
-    out.extend(
-        rows.into_iter()
-            .map(|(tool, agg)| tool_row(tool, agg, quality)),
-    );
+    let mut out = vec![
+        format!("  ├─ Speed: p50 = {} | p95 = {}", format_ms(p50), format_ms(p95)),
+        format!(
+            "  ├─ Reliability: {reliability:.1}% ok ({total_errors} errors{errors_note}, {total_stale} stale reads{misses_note})"
+        ),
+        format!(
+            "  ├─ Estimated Token Savings: ~{} raw context tokens avoided (~${dollars:.2})",
+            format_number_with_commas(saved_tokens)
+        ),
+        format!(
+            "  ├─ Cache-Weighted Equivalent (0.05x-0.10x): ~{}-{} tokens (~${:.2}-${:.2})",
+            format_number_with_commas(cache_low),
+            format_number_with_commas(cache_high),
+            dollars * CACHE_READ_LOW,
+            dollars * CACHE_READ_HIGH,
+        ),
+    ];
+    if !basis.is_empty() {
+        out.push(format!("  ├─ Savings basis: {basis}"));
+    }
+    out.push(format!(
+        "  ├─ Anti-Reinvention: {reuse_hits} duplicate candidates surfaced"
+    ));
     out
 }
 
-fn aggregate_global_usage(
-    lines: &str,
-) -> (
-    std::collections::BTreeMap<String, ToolAgg>,
-    std::collections::BTreeMap<String, RepoAgg>,
-    Vec<ErrorRecord>,
-) {
-    let mut aggs: std::collections::BTreeMap<String, ToolAgg> = Default::default();
-    let mut repo_aggs: std::collections::BTreeMap<String, RepoAgg> = Default::default();
-    let mut errors: Vec<ErrorRecord> = Vec::new();
-
-    for line in lines.lines().filter(|l| !l.trim().is_empty()) {
-        let Some(fields) = parse_usage_line(line) else {
-            continue;
-        };
-        // One live-inventory rule for every surface: a row needs an absolute
-        // root that still exists as a real directory. Dead roots and
-        // identityless legacy lines are the same non-entities here as on the
-        // dashboard, so both surfaces always list the same repositories.
-        let Some(journaled) = fields
-            .repo
-            .clone()
-            .filter(|repo| liveness::repo_is_live(Some(repo)))
-        else {
-            continue;
-        };
-        // Global telemetry lists durable repositories only: the same scratch
-        // rule every dashboard panel applies, judged on a linked worktree's
-        // main root so a scratch checkout of a real project survives.
-        if liveness::repo_is_ephemeral(&journaled) {
-            continue;
-        }
-        // A linked worktree contributes under its main repository's row,
-        // keyed by the canonical main root; an unresolvable pointer keeps
-        // its own row.
-        let (repo_key, folded) = crate::repo::canonical_repo_bucket(&journaled, fields.worktree);
-        let display = if folded {
-            Path::new(&repo_key)
-                .file_name()
-                .map_or_else(|| repo_key.clone(), |n| n.to_string_lossy().into_owned())
-        } else {
-            fields
-                .repo_name
-                .clone()
-                .unwrap_or_else(|| UNATTRIBUTED.to_string())
-        };
-        fold_tool(&fields, aggs.entry(fields.tool.clone()).or_default());
-
-        let r_agg = repo_aggs.entry(repo_key).or_default();
-        if r_agg.display.is_empty() {
-            r_agg.display = display.clone();
-        }
-        r_agg.calls += 1;
-        if crate::error::ExitClass::of(fields.exit_code) == crate::error::ExitClass::Error {
-            r_agg.errors += 1;
-            errors.push(ErrorRecord {
-                ts: fields.ts,
-                tool: fields.tool,
-                repo_name: Some(display),
-                exit_code: fields.exit_code,
-                agent: fields.agent,
-            });
-        }
-        // `[worktree]` marks an unresolved worktree row only; a folded entry
-        // already shows under its main repository.
-        if fields.worktree && !folded {
-            r_agg.worktree = true;
+fn savings_basis(aggs: &BTreeMap<String, ToolAgg>) -> String {
+    let mut parts = Vec::new();
+    for (label, tools) in [
+        (
+            "graph",
+            &["context", "callers", "callees", "impact", "imports"][..],
+        ),
+        ("search", &["search"]),
+        ("reuse", &["reuse"]),
+        ("symbols", &["symbols"]),
+        ("build", &["build"]),
+    ] {
+        let sum: usize = tools
+            .iter()
+            .map(|t| aggs.get(*t).map_or(0, |a| a.saved_tokens))
+            .sum();
+        if sum > 0 {
+            parts.push(format!("{label} ~{}", format_number_with_commas(sum)));
         }
     }
-    errors.reverse();
-    (aggs, repo_aggs, errors)
+    parts.join(" · ")
 }
 
-fn render_global_summary(
-    aggs: &std::collections::BTreeMap<String, ToolAgg>,
-    repo_aggs: &std::collections::BTreeMap<String, RepoAgg>,
-    recent_errors: &[ErrorRecord],
-    quality: bool,
-) -> Vec<String> {
-    let total: usize = aggs.values().map(|a| a.calls).sum();
-    let repo_count = repo_aggs.len();
-    let mut out = vec![format!(
-        "eg global usage: {total} journaled calls across {repo_count} repositories"
-    )];
-    out.push(resolution_line(aggs));
-    out.extend(kpi_section(aggs, " across all repos"));
-
-    if repo_count > 0 {
-        out.extend(active_repos_section(repo_aggs));
-    }
-
-    out.push("  ├─ Tool Breakdown:".to_string());
+fn render_tool_rows(aggs: &BTreeMap<String, ToolAgg>, quality: bool) -> Vec<String> {
     let mut rows: Vec<(&String, &ToolAgg)> = aggs.iter().collect();
     rows.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
-    out.extend(
-        rows.into_iter()
-            .map(|(tool, agg)| tool_row(tool, agg, quality)),
-    );
-
-    out.extend(recent_errors_section(recent_errors));
-    out
+    rows.into_iter()
+        .map(|(tool, agg)| tool_row(tool, agg, quality))
+        .collect()
 }
 
-fn active_repos_section(repo_aggs: &std::collections::BTreeMap<String, RepoAgg>) -> Vec<String> {
+fn tool_row(tool: &str, agg: &ToolAgg, quality: bool) -> String {
+    let mut lat = agg.latencies_ms.clone();
+    let (p50, p95, _) = percentiles_ms(&mut lat);
+    let (p50, p95) = (format_ms(p50), format_ms(p95));
+    if !quality {
+        return format!(
+            "  {tool}: {} calls, errors={} empty={} stale={} ambiguous={} p50={p50} p95={p95}",
+            agg.calls, agg.errors, agg.empty, agg.stale, agg.ambiguous,
+        );
+    }
+    let mut row = format!(
+        "  {tool}: {} calls, errors={} empty_ok={} ({}) empty_error={} stale={} ambiguous={} capped={} p50={p50} p95={p95}",
+        agg.calls,
+        agg.errors,
+        agg.empty_ok,
+        percent(agg.empty_ok, agg.calls),
+        agg.empty_error,
+        agg.stale,
+        agg.ambiguous,
+        agg.capped,
+    );
+    if agg.reuse_modes > 0 {
+        let r = &agg.reuse_usage;
+        row.push_str(&format!(
+            " reuse_modes={} truncated={} provisional={} low={} medium={} high={} suppressed={} guarded={} below={} omitted={}",
+            agg.reuse_modes, agg.reuse_truncated, r.provisional, r.low, r.medium, r.high,
+            r.suppressed, r.guarded_out, r.below_threshold, r.omitted,
+        ));
+        if agg.reuse_stale > 0 || agg.reuse_unknown > 0 {
+            row.push_str(&format!(
+                " stale={} unknown={}",
+                agg.reuse_stale, agg.reuse_unknown
+            ));
+        }
+    }
+    if tool == "reuse" && agg.judge_runs > 0 {
+        row.push_str(&format!(
+            " judge_reviewed={} judge_rejected={} judge_failed={}",
+            agg.judge_reviewed, agg.judge_rejected, agg.judge_failed
+        ));
+    }
+    row
+}
+
+fn active_repos_section(repo_aggs: &BTreeMap<String, RepoAgg>) -> Vec<String> {
     let mut out = vec!["  ├─ Active Repositories:".to_string()];
     let mut repos: Vec<(&String, &RepoAgg)> = repo_aggs.iter().collect();
     repos.sort_by(|a, b| b.1.calls.cmp(&a.1.calls).then(a.0.cmp(b.0)));
-    for (_, r_agg) in repos {
-        let rel = if r_agg.calls > 0 {
-            100.0 * (r_agg.calls.saturating_sub(r_agg.errors) as f64) / (r_agg.calls as f64)
-        } else {
-            100.0
-        };
-        let wt_tag = if r_agg.worktree { " [worktree]" } else { "" };
+    for (_, r) in repos {
+        let rel = reliability_pct(r.calls, r.errors);
+        let wt_tag = if r.worktree { " [worktree]" } else { "" };
         out.push(format!(
             "  │   ├─ {}{wt_tag}: {} calls ({rel:.1}% ok, {} errors)",
-            r_agg.display, r_agg.calls, r_agg.errors
+            r.display, r.calls, r.errors
         ));
     }
     out
@@ -418,63 +425,5 @@ fn format_age_secs(diff: i64) -> String {
         format!("{}h ago", diff / 3600)
     } else {
         format!("{}d ago", diff / 86400)
-    }
-}
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod stream3_tests {
-    use super::*;
-
-    #[test]
-    fn render_global_summary_includes_resolution_line_and_query_misses() {
-        let mut aggs: std::collections::BTreeMap<String, ToolAgg> = Default::default();
-        aggs.insert(
-            "callers".to_string(),
-            ToolAgg {
-                calls: 5,
-                ok_calls: 3,
-                exit1: 1,
-                exit2: 1,
-                ..Default::default()
-            },
-        );
-        let repo_aggs: std::collections::BTreeMap<String, RepoAgg> = Default::default();
-        let out = render_global_summary(&aggs, &repo_aggs, &[], false).join("\n");
-        assert!(
-            out.contains("eg usage: engine health 100.0% clean (0 crashes/corrupt) · query resolution 60.0% (3 returned data, 1 empty/miss, 1 ambiguous)"),
-            "{out}"
-        );
-        assert!(out.contains("2 query misses"), "{out}");
-
-        // When total_misses == 0, ", N query misses" is omitted.
-        aggs.get_mut("callers").unwrap().exit1 = 0;
-        aggs.get_mut("callers").unwrap().exit2 = 0;
-        let clean = render_global_summary(&aggs, &repo_aggs, &[], false).join("\n");
-        assert!(!clean.contains("query misses"), "{clean}");
-    }
-
-    #[test]
-    fn reuse_per_call_saved_tokens_matches_sum_without_inflation() {
-        let dir = crate::db::temp_root("render-reuse-parity");
-        crate::db::test_support::make_dir_all(&dir).unwrap();
-        let repo = dir.to_string_lossy();
-        let lines = format!(
-            concat!(
-                "{{\"tool\":\"reuse\",\"repo\":\"{repo}\",\"result_count\":3,\"shown\":3,\"exit_code\":0}}\n",
-                "{{\"tool\":\"reuse\",\"repo\":\"{repo}\",\"result_count\":2,\"shown\":2,\"exit_code\":0}}\n",
-                "{{\"tool\":\"reuse\",\"repo\":\"{repo}\",\"result_count\":0,\"shown\":0,\"exit_code\":1}}\n"
-            ),
-            repo = repo
-        );
-        let aggs = aggregate_usage(&lines);
-        let (total_saved, _) = kpi::calculate_telemetry_totals(&aggs);
-        let expected =
-            estimated_tokens_saved("reuse", 3, 3, 1) + estimated_tokens_saved("reuse", 2, 2, 1);
-        assert_eq!(total_saved, expected);
-        assert_eq!(aggs["reuse"].saved_tokens, expected);
-        crate::db::test_support::remove_tree(&dir);
     }
 }

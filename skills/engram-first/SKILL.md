@@ -29,7 +29,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 - `symbols <path>`: file or directory path — never a symbol name.
 
 ## Pillar 2: Anti-Reinvention
-- **Pre-Write**: Run `eg search '<terms>'` before authoring helpers; reuse high-`[callers=N]` canonicals. Use `eg reuse --propose "<sig>" [--callees a,b]` to check signatures before writing.
+- **Pre-Write**: Run `eg search '<terms>'` before authoring helpers; reuse high-`[callers=N]` canonicals.
 - **Post-Edit**: Run `eg reuse <edited_files> [--judge]` (scoped to changed files, not whole repo). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle

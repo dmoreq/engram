@@ -305,10 +305,9 @@ lexical_parse!(SymbolKind {
     Interface,
 });
 
-/// Edge vocabulary stored in `edges.kind`. No surface reads `contains` rows
-/// (`db::edge_kinds_sql` omits it, matching the dead-code and gap-heal
-/// semantics) and extraction no longer emits them, so the variant is gone;
-/// legacy indexes may still carry the rows unread.
+/// Edge vocabulary stored in `edges.kind`. No surface reads or emits
+/// `contains` rows (`db::edge_kinds_sql` omits it, matching the dead-code
+/// and gap-heal semantics).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EdgeKind {
     Calls,

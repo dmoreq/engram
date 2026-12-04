@@ -329,13 +329,14 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "engram"
-version = "1.3.2"
+version = "1.3.6"
 dependencies = [
  "clap",
  "crossterm",
  "ignore",
  "ratatui",
  "rusqlite",
+ "serde",
  "serde_json",
  "tree-sitter",
  "tree-sitter-javascript",

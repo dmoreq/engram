@@ -1,5 +1,4 @@
-//! Inventory and analysis queries: dead candidates, complexity, batch resolve,
-//! files, unresolved sites, symbols, search, and duplicate candidates.
+//! Inventory and analysis queries: symbols, search, and unresolved sites.
 
 use super::*;
 

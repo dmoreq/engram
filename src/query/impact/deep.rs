@@ -2,23 +2,25 @@
 
 use super::*;
 
-use std::collections::BinaryHeap;
-
-/// BFS traversal bookkeeping shared by the impact phases: the settled
-/// per-file records plus the current frontier and visited symbol set. One
-/// struct replaces the parameter clump the BFS helpers passed around.
 struct TraversalState {
-    records: ImpactTop,
+    records: std::collections::HashMap<String, (usize, i64)>,
     frontier: Vec<i64>,
     visited: HashSet<i64>,
 }
 
 impl TraversalState {
-    fn new(limit: usize) -> Self {
+    fn new() -> Self {
         Self {
-            records: ImpactTop::new(limit),
+            records: std::collections::HashMap::new(),
             frontier: Vec::new(),
             visited: HashSet::new(),
+        }
+    }
+
+    fn insert(&mut self, path: String, depth: usize, line: i64) {
+        let entry = self.records.entry(path).or_insert((depth, line));
+        if (depth, line) < *entry {
+            *entry = (depth, line);
         }
     }
 }
@@ -45,11 +47,7 @@ fn seed_impact(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalStat
     })?;
     for row in rows {
         let (src_id, line, path) = row?;
-        state.records.insert(ImpactRecord {
-            path,
-            depth: 1,
-            line,
-        });
+        state.insert(path, 1, line);
         if state.visited.insert(src_id) {
             state.frontier.push(src_id);
         }
@@ -112,18 +110,21 @@ fn has_unvisited_in_edge(
 /// expand from R1's source symbols, so deeper search is monotone.
 pub(super) fn impact_deep(qctx: &QueryCtx<'_>, ctx: &ImpactCtx<'_>) -> Result<QueryOutput> {
     let conn = qctx.conn;
-    let mut state = TraversalState::new(ctx.limit);
+    let mut state = TraversalState::new();
     seed_impact(conn, ctx, &mut state)?;
     let truncated = walk_levels(conn, ctx, &mut state)?;
-    let (total, paths) = state.records.finish();
+    let total = state.records.len();
     if total == 0 {
         return Err(impact_no_results(ctx));
     }
-    let pointers: Vec<Pointer> = paths
+    let mut entries: Vec<(String, (usize, i64))> = state.records.into_iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries.truncate(ctx.limit);
+    let pointers: Vec<Pointer> = entries
         .into_iter()
-        .map(|record| Pointer {
-            file: record.path,
-            line: record.line,
+        .map(|(file, (_, line))| Pointer {
+            file,
+            line,
             tag: "",
             detail: String::new(),
         })
@@ -141,9 +142,9 @@ pub(super) fn impact_deep(qctx: &QueryCtx<'_>, ctx: &ImpactCtx<'_>) -> Result<Qu
 }
 
 /// Exact upper bound on files that can be an edge source for the selected
-/// kinds. New indexes store per-kind and all-kind counters; older indexes and
-/// mixed subsets fall back to an edge scan. The calls-only case must include
-/// module-level call sites: a module symbol can be a `calls` edge source.
+/// kinds. Single-kind and all-kind queries read the build-time meta counters;
+/// mixed 2-kind subsets fall back to an edge scan. The calls-only case must
+/// include module-level call sites: a module symbol can be a `calls` edge source.
 fn impact_source_files(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<usize> {
     let kind_sql = ctx.kind_sql;
     let key = match ctx.kinds {
@@ -180,23 +181,6 @@ fn impact_source_files(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<usize> 
     )? as usize)
 }
 
-/// The three columns the BFS-level SELECT returns, in `impact_level_row`
-/// order: frontier source id, site line, and source file path.
-const IMPACT_LEVEL_COLUMNS: &str = "e.src_id, e.site_line, s.file_path";
-
-/// Map one BFS-level row: the frontier source id plus its `ImpactRecord`.
-/// Column order must match `IMPACT_LEVEL_COLUMNS`.
-fn impact_level_row(r: &rusqlite::Row<'_>, depth: usize) -> rusqlite::Result<(i64, ImpactRecord)> {
-    Ok((
-        r.get::<_, i64>(0)?,
-        ImpactRecord {
-            path: r.get(2)?,
-            depth,
-            line: r.get(1)?,
-        },
-    ))
-}
-
 fn level_impact(
     conn: &Connection,
     ctx: &ImpactCtx<'_>,
@@ -204,18 +188,14 @@ fn level_impact(
     depth: usize,
 ) -> Result<Vec<i64>> {
     let kind_sql = ctx.kind_sql;
-    let TraversalState {
-        frontier,
-        visited,
-        records,
-    } = &mut *state;
-    if frontier.is_empty() {
+    if state.frontier.is_empty() {
         return Ok(Vec::new());
     }
+    let frontier = std::mem::take(&mut state.frontier);
     let mut next = Vec::new();
-    crate::db::for_each_chunk(conn, frontier, |conn, placeholders, chunk| {
+    crate::db::for_each_chunk(conn, &frontier, |conn, placeholders, chunk| {
         let sql = format!(
-            "SELECT {IMPACT_LEVEL_COLUMNS}
+            "SELECT e.src_id, e.site_line, s.file_path
              FROM edges e
              {EDGE_SRC_JOIN}
              WHERE e.dst_id IN ({placeholders}) AND e.kind IN ({kind_sql})"
@@ -223,12 +203,16 @@ fn level_impact(
         let mut stmt = conn.prepare(&sql)?;
         let params = id_params(chunk);
         let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
-            impact_level_row(r, depth)
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })?;
         for r in rows {
-            let (src, record) = r?;
-            records.insert(record);
-            if visited.insert(src) {
+            let (src, line, path) = r?;
+            state.insert(path, depth, line);
+            if state.visited.insert(src) {
                 next.push(src);
             }
         }
@@ -237,103 +221,9 @@ fn level_impact(
     Ok(next)
 }
 
-/// One settled impact record: the representative row kept for one file path.
-/// Field order keeps the lexicographic order `BinaryHeap` relies on (paths
-/// are distinct in the heap).
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
-struct ImpactRecord {
-    path: String,
-    depth: usize,
-    line: i64,
-}
-
 /// Symbol ids defined by one indexed file (the impact BFS seed set).
 fn file_symbol_ids(conn: &Connection, rel: &str) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare("SELECT s.id FROM symbols s WHERE s.file_path = ?1")?;
     let rows = stmt.query_map([rel], |r| r.get(0))?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
-}
-
-/// Exact distinct-path map with the earliest `(depth, line)` record per path.
-/// SQL returns unordered rows; BFS depth increases monotonically, so replace
-/// only when a same-depth row has a smaller site line. Output selection is a
-/// bounded heap, avoiding a full ORDER BY over every inbound edge.
-struct ImpactTop {
-    limit: usize,
-    seen: std::collections::HashMap<String, ImpactRecord>,
-}
-
-impl ImpactTop {
-    fn new(limit: usize) -> Self {
-        Self {
-            limit,
-            seen: std::collections::HashMap::new(),
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.seen.len()
-    }
-
-    fn insert(&mut self, record: ImpactRecord) {
-        let replace = match self.seen.get(&record.path) {
-            None => true,
-            Some(old) => (record.depth, record.line) < (old.depth, old.line),
-        };
-        if replace {
-            self.seen.insert(record.path.clone(), record);
-        }
-    }
-
-    fn finish(self) -> (usize, Vec<ImpactRecord>) {
-        let total = self.seen.len();
-        let mut heap: BinaryHeap<ImpactRecord> = BinaryHeap::new();
-        for record in self.seen.into_values() {
-            if heap.len() < self.limit {
-                heap.push(record);
-            } else if heap.peek().is_some_and(|max| record.path < max.path) {
-                heap.pop();
-                heap.push(record);
-            }
-        }
-        let mut records = heap.into_vec();
-        records.sort_by(|a, b| a.path.cmp(&b.path));
-        (total, records)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn impact_top_ties_are_deterministic() {
-        let mut first = ImpactTop::new(10);
-        first.insert(ImpactRecord {
-            path: "p".into(),
-            depth: 1,
-            line: 10,
-        });
-        first.insert(ImpactRecord {
-            path: "p".into(),
-            depth: 1,
-            line: 5,
-        });
-        let (_, records) = first.finish();
-        assert_eq!(records[0].line, 5);
-
-        let mut second = ImpactTop::new(10);
-        second.insert(ImpactRecord {
-            path: "p".into(),
-            depth: 1,
-            line: 5,
-        });
-        second.insert(ImpactRecord {
-            path: "p".into(),
-            depth: 1,
-            line: 10,
-        });
-        let (_, records) = second.finish();
-        assert_eq!(records[0].line, 5);
-    }
 }

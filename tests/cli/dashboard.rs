@@ -6,7 +6,7 @@ use ratatui::Terminal;
 
 use engram::dashboard::data::collect_snapshot;
 use engram::dashboard::tui::resolve_dashboard_context;
-use engram::dashboard::tui::state::{AppState, KeyAction, RefFilter, Tab};
+use engram::dashboard::tui::state::{AppState, KeyAction, Tab};
 use engram::dashboard::tui::views;
 
 use super::common::*;
@@ -69,9 +69,14 @@ fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
     let log = repo.join(".engram/usage.log");
     fs::create_dir_all(log.parent().unwrap()).unwrap();
     let repo_str = repo.to_string_lossy();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as f64;
     let entries = [
         serde_json::json!({
-            "ts": 1700000001.0,
+            "ts": now - 120.0,
+            "surface": "cli",
             "tool": "callers",
             "repo": repo_str.as_ref(),
             "repo_name": "dash-tui-render",
@@ -82,10 +87,12 @@ fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
             "exit_code": 0
         }),
         serde_json::json!({
-            "ts": 1700000002.0,
+            "ts": now - 60.0,
+            "surface": "mcp",
             "tool": "search",
             "repo": repo_str.as_ref(),
             "repo_name": "dash-tui-render",
+            "agent": "codex",
             "shown": 1,
             "latency_us": 800.0,
             "args": { "terms": "alpha" },
@@ -108,28 +115,44 @@ fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
 
     let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
     term.draw(|f| views::render(f, &state)).unwrap();
-    let overview_txt = buffer_text(&term);
-    assert!(overview_txt.contains("Total Calls"), "{overview_txt}");
-    assert!(overview_txt.contains("codex"), "{overview_txt}");
-    assert!(overview_txt.contains("callers"), "{overview_txt}");
+    let pulse_txt = buffer_text(&term);
+    assert!(pulse_txt.contains("Total Calls"), "{pulse_txt}");
+    assert!(pulse_txt.contains("Pillar Token ROI"), "{pulse_txt}");
+    assert!(pulse_txt.contains("Anomalies"), "{pulse_txt}");
 
-    // Switch to Reuse tab (2) and check pre-write search + candidate headings.
+    // Switch to Efficiency tab (2) and check funnel, tool matrix, and agent scorecard.
     state.handle_key(key(KeyCode::Char('2')));
+    assert_eq!(state.tab, Tab::Efficiency);
+    term.draw(|f| views::render(f, &state)).unwrap();
+    let eff_txt = buffer_text(&term);
+    assert!(eff_txt.contains("Tool Efficiency Matrix"), "{eff_txt}");
+    assert!(eff_txt.contains("codex"), "{eff_txt}");
+    assert!(eff_txt.contains("callers"), "{eff_txt}");
+
+    // Surface filter [s] -> cli -> updates analytics consistently.
+    state.handle_key(key(KeyCode::Char('s')));
+    assert_eq!(state.analytics.summary.total_calls, 1);
+    state.handle_key(key(KeyCode::Char('c')));
+    assert_eq!(state.analytics.summary.total_calls, 2);
+
+    // Switch to Reuse tab (3) and check pre-write search + candidate headings.
+    state.handle_key(key(KeyCode::Char('3')));
     assert_eq!(state.tab, Tab::Reuse);
     term.draw(|f| views::render(f, &state)).unwrap();
     let reuse_txt = buffer_text(&term);
     assert!(reuse_txt.contains("Preventable LOC"), "{reuse_txt}");
     assert!(reuse_txt.contains("alpha"), "{reuse_txt}");
 
-    // Switch to Memories tab (3), open detail pane, and verify note + ref filter.
-    state.handle_key(key(KeyCode::Char('3')));
+    // Switch to Memories tab (4), open detail pane, and verify note + analytics KPIs.
+    state.handle_key(key(KeyCode::Char('4')));
     assert_eq!(state.tab, Tab::Memories);
     state.handle_key(key(KeyCode::Enter));
     assert!(state.detail_open);
     term.draw(|f| views::render(f, &state)).unwrap();
     let mem_txt = buffer_text(&term);
+    assert!(mem_txt.contains("Recall Utilization"), "{mem_txt}");
     assert!(mem_txt.contains("dash-note"), "{mem_txt}");
-    assert!(mem_txt.contains("Note & Resolved Refs"), "{mem_txt}");
+    assert!(mem_txt.contains("Note Detail"), "{mem_txt}");
 
     // Refresh snapshot preserves active tab, detail_open, and filters.
     state.handle_key(key(KeyCode::Char('f')));
@@ -149,7 +172,6 @@ fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
     state.handle_key(key(KeyCode::Esc));
     assert!(!state.search_mode);
     state.handle_key(key(KeyCode::Char('c')));
-    assert_eq!(state.ref_filter, RefFilter::All);
     assert!(state.mem_search.is_empty());
 
     // Narrow 80x24 viewport renders without panic.

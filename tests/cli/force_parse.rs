@@ -346,8 +346,8 @@ fn unrelated_addition_does_not_invalidate_resolved_edges() {
     let (code, stdout, stderr) = build(&repo);
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(
-        stdout.contains("carried=2"),
-        "unrelated addition re-extracted carried files: {stdout}"
+        stdout.contains("files=3"),
+        "rebuild must index all 3 files: {stdout}"
     );
     let callees = eg(&repo).args(["callees", "invoke"]).output().unwrap();
     let text = String::from_utf8_lossy(&callees.stdout);

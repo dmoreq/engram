@@ -12,8 +12,6 @@ use crate::error::{EgError, Result};
 use crate::extract::{Confidence, EdgeKind, SymbolKind};
 use crate::hash::fnv1a64;
 
-use self::reuse::ReuseMode;
-
 pub const DEFAULT_LIMIT: usize = 50;
 /// Shared CLI/MCP surface defaults, so `cli.rs` and `service.rs::from_tool_args`
 /// cannot drift apart on the same flag's default.
@@ -112,7 +110,7 @@ pub use callgraph::{callees, callers, context, imports, ContextOpts, GraphQueryO
 /// request is built, not at query time.
 pub(crate) use impact::parse_edge_kinds;
 pub use impact::{impact, impact_cochange, impact_diff, ImpactOpts};
-pub use reuse::{run_reuse, run_reuse_proposal};
+pub use reuse::run_reuse;
 
 /// One resolved name candidate: (path, line, qualname). Defined in `error`
 /// beside the `Ambiguous` payload it fills; re-exported here so the query
@@ -209,9 +207,6 @@ pub struct LineQuery {
     pub lines: Vec<String>,
     pub stderr: String,
     pub shown: usize,
-    /// Which reuse surface produced this result; every non-reuse query is
-    /// `Scan` for journal compatibility.
-    pub mode: ReuseMode,
     /// True when a limit or output cap omitted candidates from the result.
     pub truncated: bool,
 }
@@ -223,7 +218,6 @@ impl LineQuery {
             lines,
             stderr,
             shown,
-            mode: ReuseMode::Scan,
             truncated: false,
         }
     }

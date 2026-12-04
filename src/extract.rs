@@ -242,15 +242,6 @@ pub struct FileExtraction {
     /// Repo-relative path; the interface-diff planner keys files by it.
     pub rel: String,
     pub module: String,
-    /// Set by the language walkers when a module-level binding re-exports a
-    /// whole module (`import pkg.mod` in Python, `export * as ns from ...` in
-    /// TypeScript, `pub use a::b;` in Rust). Such a binding is re-exportable
-    /// and schema v12 has no `module_roots` table, so an edited file that
-    /// carries one must propagate to its importers even when its own symbol
-    /// list looks unchanged. The walkers own the decision because they know
-    /// the binding's scope and (for Rust) its visibility: a post-hoc alias
-    /// scan cannot tell `use a::b;` from `pub use a::b;`.
-    pub module_root_export: bool,
     /// Rust crate root: a directory segment such as "src", or "" for a
     /// repo-root lib.rs/main.rs.
     pub crate_root: Option<String>,
@@ -308,7 +299,6 @@ impl FileExtraction {
             file_idx,
             rel: rel.to_string(),
             module: module.clone(),
-            module_root_export: false,
             crate_root,
             lib_root,
             crate_name: None,

@@ -1,7 +1,7 @@
 //! Interactive terminal UI (Ratatui + Crossterm) for the engram dashboard.
 
+pub mod charts;
 pub mod state;
-pub mod theme;
 pub mod views;
 
 use std::io::{self, Stdout};
@@ -54,7 +54,6 @@ pub fn resolve_dashboard_context(root: Option<&Path>, local: bool) -> Result<Das
         db::global_usage_log_path().unwrap_or_else(|_| PathBuf::from("usage.log"))
     };
 
-    let _ = crate::journal::prune_startup_entries_all(&log_path, !local);
     Ok(DashboardContext {
         root_path,
         log_path,
@@ -130,63 +129,66 @@ pub fn run_tui(root: Option<&Path>, local: bool, refresh_ms: u64, no_color: bool
 
     let interval = (refresh_ms > 0).then(|| Duration::from_millis(refresh_ms.max(250)));
     let mut last_tick = Instant::now();
+    let mut dirty = true;
 
     loop {
         while let Ok(msg) = rx.try_recv() {
             in_flight = false;
             match msg {
                 WorkerMsg::Snapshot(snap) => {
-                    state.apply_snapshot(*snap, format!("updated ({})", state.snapshot_age_hint()));
+                    state.apply_snapshot(*snap, "updated (live)".to_string());
                 }
                 WorkerMsg::Error(err) => {
-                    state.is_loading = false;
-                    state.is_refreshing = false;
                     state.status_text = "error".to_string();
                     state.error_banner = Some(err);
                 }
             }
+            dirty = true;
         }
 
         if let Some(iv) = interval {
             if !in_flight && last_tick.elapsed() >= iv {
                 in_flight = true;
                 last_tick = Instant::now();
-                state.is_refreshing = true;
                 spawn_fetch_worker(&ctx, tx.clone());
             }
         }
 
-        guard
-            .terminal
-            .draw(|f| views::render(f, &state))
-            .map_err(|e| EgError::Internal(format!("terminal draw failed: {e}")))?;
+        if dirty {
+            guard
+                .terminal
+                .draw(|f| views::render(f, &state))
+                .map_err(|e| EgError::Internal(format!("terminal draw failed: {e}")))?;
+            dirty = false;
+        }
 
         if event::poll(Duration::from_millis(100))
             .map_err(|e| EgError::Internal(format!("terminal poll failed: {e}")))?
         {
-            if let Event::Key(key) = event::read()
+            match event::read()
                 .map_err(|e| EgError::Internal(format!("terminal read failed: {e}")))?
             {
-                match state.handle_key(key) {
-                    KeyAction::Quit => break,
-                    KeyAction::Refresh => {
-                        if !in_flight {
-                            in_flight = true;
-                            last_tick = Instant::now();
-                            spawn_fetch_worker(&ctx, tx.clone());
+                Event::Key(key) => {
+                    match state.handle_key(key) {
+                        KeyAction::Quit => break,
+                        KeyAction::Refresh => {
+                            if !in_flight {
+                                in_flight = true;
+                                last_tick = Instant::now();
+                                spawn_fetch_worker(&ctx, tx.clone());
+                            }
                         }
+                        KeyAction::None => {}
                     }
-                    KeyAction::None => {}
+                    dirty = true;
                 }
+                Event::Resize(_, _) => {
+                    dirty = true;
+                }
+                _ => {}
             }
         }
     }
 
     Ok(())
-}
-
-impl AppState {
-    fn snapshot_age_hint(&self) -> &'static str {
-        "live"
-    }
 }

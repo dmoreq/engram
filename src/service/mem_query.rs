@@ -1,49 +1,80 @@
 //! Memory queries: ranked FTS search, `--all` listings, multi-store merge,
 //! stale-ref checks, and row rendering.
 
-use super::scope::StoreScope;
 use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StoreScope {
+    Merged,
+    Local,
+    Global,
+}
+
+impl StoreScope {
+    pub(super) fn from_flags(local: bool, global: bool) -> Result<Self> {
+        match (local, global) {
+            (true, true) => Err(EgError::Usage(
+                "mem query: --local and --global are mutually exclusive".into(),
+            )),
+            (true, false) => Ok(StoreScope::Local),
+            (false, true) => Ok(StoreScope::Global),
+            (false, false) => Ok(StoreScope::Merged),
+        }
+    }
+}
 
 /// Ranked search or the explicit `--all` listing.
 pub(super) fn run_mem_query(
-    req: &CommandRequest,
+    action: &MemAction,
     root_arg: Option<&Path>,
     surface: Surface,
 ) -> Result<ArmOut> {
-    let CommandRequest::MemQuery {
+    let MemAction::Query {
         terms,
         all,
+        reference,
         kind,
         scope,
         limit,
         include_superseded,
         global,
-        reference,
         since,
         until,
         local,
         explain,
         max_bytes,
-    } = req
+    } = action
     else {
-        unreachable!("run_mem_query called with a non-query request")
+        unreachable!("run_mem_query called with non-Query action");
     };
-    let store_scope = StoreScope::from_flags(*local, *global)?;
-    let window = crate::memory::TimeWindow {
-        since: *since,
-        until: *until,
-    };
-    crate::memory::validate_window(&window, "mem query")?;
-    // Whitespace-only terms normalize to the --all listing instead of exit 2:
-    // agents pass blank query strings when they mean "show me the notes".
+    let (all, limit, include_superseded, global, local, explain, max_bytes) = (
+        *all,
+        *limit,
+        *include_superseded,
+        *global,
+        *local,
+        *explain,
+        *max_bytes,
+    );
+    let (kind, scope, reference, since, until) = (
+        kind.as_deref(),
+        scope.as_deref(),
+        reference.as_deref(),
+        since.as_deref(),
+        until.as_deref(),
+    );
+    let store_scope = StoreScope::from_flags(local, global)?;
+    let window = crate::memory::time::parse_time_window(since, until, "mem query")?;
+    let parsed_kind = crate::memory::parse_kind_filter("mem query", kind)?;
+    let parsed_scope = crate::memory::parse_scope_filter("mem query", scope)?;
     let clean_terms: Vec<String> = terms
         .iter()
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .collect();
-    let effective_all = *all || clean_terms.is_empty();
-    validate_mem_query(&clean_terms, *all, effective_all, *include_superseded)?;
-    if *explain && effective_all {
+    let effective_all = all || clean_terms.is_empty();
+    validate_mem_query(&clean_terms, all, effective_all, include_superseded)?;
+    if explain && effective_all {
         return Err(EgError::Usage(
             "mem query: --explain requires terms".to_string(),
         ));
@@ -52,18 +83,18 @@ pub(super) fn run_mem_query(
     let args = MemQueryArgs {
         terms: &clean_terms,
         all: effective_all,
-        limit: (*limit).clamp(1, crate::memory::MAX_MEM_LIMIT),
+        limit: limit.clamp(1, crate::memory::MAX_MEM_LIMIT),
         filter: crate::db::MemFilter {
-            kind: *kind,
-            scope: *scope,
+            kind: parsed_kind,
+            scope: parsed_scope,
             now: crate::db::unix_now(),
-            include_superseded: *include_superseded,
+            include_superseded,
             window,
         },
         index_conn: index_conn.as_deref(),
         root: root.as_deref(),
-        reference: reference.as_deref(),
-        explain: *explain,
+        reference,
+        explain,
         max_bytes: max_bytes.map(|b| {
             b.clamp(
                 crate::memory::MIN_MEM_MAX_BYTES,
@@ -74,15 +105,15 @@ pub(super) fn run_mem_query(
 
     match store_scope {
         StoreScope::Local => {
-            let conn = open_mem_query_conn(root_arg, false, surface)?;
+            let conn = open_mem_conn(root_arg, false, crate::db::StoreMode::Query)?;
             query_single_store(&conn, &args, false)
         }
         StoreScope::Global => {
-            let conn = open_mem_query_conn(root_arg, true, surface)?;
+            let conn = open_mem_conn(root_arg, true, crate::db::StoreMode::Query)?;
             query_single_store(&conn, &args, true)
         }
         StoreScope::Merged => {
-            let stores = resolve_memory_stores(root_arg, surface)?;
+            let stores = resolve_memory_stores(root_arg)?;
             match (stores.local, stores.global) {
                 (None, None) => Err(no_memory_store_error(root_arg)),
                 (Some(local), None) => query_single_store(&local, &args, false),
@@ -151,7 +182,7 @@ pub(super) fn store_tags(is_global: bool, status: RefStatus, source: &str) -> St
 
 /// The `[superseded]`/`[global]`/`[stale-ref]` listing tag for one row, shared
 /// by the single-store and merged listings so the markers cannot drift.
-fn mem_row_tag(row: &crate::db::MemRow, is_global: bool, status: RefStatus) -> String {
+pub(super) fn mem_row_tag(row: &crate::db::MemRow, is_global: bool, status: RefStatus) -> String {
     let mut tag = String::new();
     if row.superseded_by.is_some() {
         tag.push_str(" [superseded]");
@@ -279,7 +310,7 @@ fn query_single_store(
         return render_all_rows(rows.into_iter().map(|row| (row, is_global)).collect(), args);
     }
     let joined = args.terms.join(" ");
-    let candidates = mem_ranked(conn, &joined, &args.filter, is_global, args.index_conn)?;
+    let candidates = mem_ranked(conn, &joined, &args.filter, is_global)?;
     render_ranked(candidates, args)
 }
 
@@ -330,11 +361,11 @@ fn query_merged_stores(
         return render_all_rows(combined, args);
     }
     let joined = args.terms.join(" ");
-    let mut combined = mem_ranked(local_conn, &joined, &args.filter, false, args.index_conn)?;
+    let mut combined = mem_ranked(local_conn, &joined, &args.filter, false)?;
     crate::memory::normalize_lex_per_store(&mut combined);
     let seen_keys: std::collections::HashSet<String> =
         combined.iter().map(|c| c.row.key.clone()).collect();
-    let mut global = mem_ranked(global_conn, &joined, &args.filter, true, args.index_conn)?;
+    let mut global = mem_ranked(global_conn, &joined, &args.filter, true)?;
     crate::memory::normalize_lex_per_store(&mut global);
     // One batched existence probe replaces the per-candidate `memory_get`
     // (N+1 with a revision COUNT per key): only keys the local ranking has

@@ -47,16 +47,15 @@ Large Language Models waste context windows dumping whole source files to find c
 ### 2. Real-Time Anti-Reinvention Engine (Prevents Duplicate Code & Exploration Collapse)
 Unguided AI coding agents duplicate existing logic at alarming rates (up to 50.8% duplicate code by Turn 5 under multi-turn benchmarks, as documented in RepoReuse, [arXiv:2609.35357](https://arxiv.org/abs/2609.35357)). Furthermore, RepoReuse proved the **Historical Memory Paradox**: dumping full source code into the agent's context window increases duplicate logic ($C_{dup}$ jumps to 70.7%–94.7%) because models copy-paste instead of importing. Conversely, providing structured **Interface Memory** (signatures, types, and caller counts) maintains clean reuse and minimizes duplication ($C_{dup} = 46.7\%$). `eg` provides two-moment protection:
 - **Pre-write Discovery**: `eg search` returns zero-body Concise Interface Cards ranked by `BM25 + log(1 + callers)` to surface canonical functions before agents author new code, closing the exploration gap without context bloat.
-- **Post-edit Defense**: Incremental `eg build` emits instant stderr hints (< 1ms), while `eg reuse` executes four structural detectors ($C_{dup}$ callee footprint $\ge 80\%$, interface token overlap $\ge 60\%$, raw client bypass, and 1-caller wrappers), pre-write `--propose`, and an optional local semantic judge (`--judge`).
+- **Post-edit Defense**: Incremental `eg build` emits instant stderr hints (< 1ms), while `eg reuse` executes four structural detectors ($C_{dup}$ callee footprint $\ge 80\%$, interface token overlap $\ge 60\%$, raw client bypass, and 1-caller wrappers) and an optional local semantic judge (`--judge`).
 
 ### 3. Zero-Token Code-Anchored Project & Global Memory (Unified Single Binary)
 External memory MCP servers introduce an expensive "Memory Tax" through prompt-injected summaries and LLM-based extractions. Furthermore, benchmark auditing by Zhou et al. ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)) proves that write-time LLM summarization causes irrecoverable information loss, while local deterministic maintenance sits on the Pareto efficiency frontier ($30\text{--}40\times$ faster than global LLM graph rebuilding). Based on Zero-Mem ([arXiv:2607.29377](https://arxiv.org/abs/2607.29377)) and Agent Zero Memory ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606)), `eg` implements zero-token persistent memory:
-- **0 LLM tokens consumed**: Pure SQLite FTS5 BM25 + deterministic recency/ref score fusion and bounded call-graph expansion in sub-millisecond execution.
+- **0 LLM tokens consumed**: Pure SQLite FTS5 BM25 + deterministic recency/ref score fusion in sub-millisecond execution.
 - **Provenance-Aware Triples & Citation Locks**: Notes anchor directly to AST symbols via `--refs`. Enforces Agent Zero Memory's citation-lock principle by checking references against the active code graph, badging invalid anchors with `[stale-ref]`, `[broken-ref]`, or `[modified-ref]`.
-- **Memory Consolidation Guard**: An advisory Jaccard token similarity guard ($\ge 80\%$) alerts agents to existing knowledge before writing, suggesting `--supersedes` to prevent memory bloat without blocking execution.
 - **Layered storage**: Local `.engram/memory.db` for repository decisions, gotchas, and task handoffs; global `~/.engram/memory.db` (`--global`) for developer preferences and cross-project conventions.
 - **Unicode-aware retrieval**: Unicode FTS5 indexing (`remove_diacritics 2`) makes unaccented queries (`bo nho`) match accented notes (`Bộ nhớ`).
-- **Time, scope, and explanations**: `--since`/`--until` bound `created_at`; `--local` isolates the project store; `--explain` adds causal labels; `eg mem reindex` rebuilds the derived Unicode index.
+- **Time, scope, and explanations**: `--since`/`--until` bound `created_at`; `--local` isolates the project store; `--explain` adds causal labels.
 - **Unified binary**: Replaces separate memory servers (`ai-memory`) with a single toolchain.
 
 ---
@@ -113,8 +112,6 @@ eg callers read_bounded --depth 2
 
 # 4. USP 2: Verify zero duplicate functions after edits
 eg reuse
-# Optional: propose before writing
-eg reuse --propose "def parse_token(value)" --callees normalize
 # Optional: append detector and reason codes to each candidate
 eg reuse --explain
 
@@ -148,7 +145,7 @@ The 9 core command surfaces cover complete code navigation, anti-reinvention, an
 
 ### Platform & Maintenance Commands
 
-- `eg mem write|query|get|touch|delete|export|import|gc|reindex`: Zero-token project and global memory management (`--max-bytes`, JSONL export, and reject-on-conflict import).
+- `eg mem write|query|get|touch|delete|export|import|gc`: Zero-token project and global memory management (`--max-bytes`, JSONL export, and reject-on-conflict import).
 - `eg doctor [--invalidate]`: Verify index integrity, staleness, or reset derived data.
 - `eg stats [--path <dir>]`: Build-time summary of files, symbols, edges, and index bytes.
 - `eg unresolved [--names]`: Inspect where static resolution could not resolve call sites.
@@ -247,9 +244,9 @@ See [Security Policy](SECURITY.md) for full audit parameters.
 | Paper & Citation | Key Discovery | How `engram` Realizes the Insight |
 |---|---|---|
 | **RepoReuse** ([arXiv:2609.35357](https://arxiv.org/abs/2609.35357))<br>*D. Ma et al., 2026* | Exploration gap ($\text{recall}_{\text{repo}}$ drops from 83.6% to 35.4%) and execution gap cause duplicate code in 50.8% of multi-turn tasks. Dumping source code into prompts increases duplication ($C_{dup} = 70.7\%$), while **Interface Memory** preserves clean reuse ($C_{dup} = 46.7\%$). | `eg search` provides zero-body Interface Cards ranked by caller popularity. `eg reuse` applies structural detectors ($C_{dup} \ge 80\%$) backed by an in-memory inverted posting index. |
-| **Zero-Mem** ([arXiv:2607.29377](https://arxiv.org/abs/2607.29377))<br>*Y. Xiao et al., 2026* | Eliminating LLM calls from all memory operations (indexing, retrieval, conflict resolution) cuts latency by 57.6% and token waste to zero while outperforming prompt-based memory on benchmarks. | All `eg mem` operations consume **0 LLM tokens**. Hybrid retrieval combines SQLite FTS5 BM25, recency decay, and bounded call-graph expansion ($0.5^{depth}$ decay over resolved AST edges). |
-| **Agent Zero Memory** ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606))<br>*M. Wu & P. Zhu, 2026* | Memory hallucinations stem from lossy summarization and ungrounded statements. Enforces immutable provenance triples $\pi(x)$ and **Citation-Locked Answers**. | `eg mem write --refs <symbols\|paths>` binds notes directly to AST entities. `eg mem query` and `eg context` cross-reference the live code index to emit `[stale-ref]`, `[broken-ref]`, or `[modified-ref]` alerts. |
-| **Agent-Native Memory Systems** ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775))<br>*W. Zhou et al., 2026* | Benchmarking 12 memory systems shows raw interaction preservation preserves 2× more information than LLM summaries, and local deterministic maintenance sits on the Pareto frontier ($30\text{--}40\times$ faster than global LLM re-indexing). | Dual SQLite store (`.engram/memory.db`, `~/.engram/memory.db`) with content-hash deduplication, revision chains (`--supersedes`), advisory Jaccard consolidation, and offline JSONL import/export. |
+| **Zero-Mem** ([arXiv:2607.29377](https://arxiv.org/abs/2607.29377))<br>*Y. Xiao et al., 2026* | Eliminating LLM calls from all memory operations (indexing, retrieval, conflict resolution) cuts latency by 57.6% and token waste to zero while outperforming prompt-based memory on benchmarks. | All `eg mem` operations consume **0 LLM tokens**. Hybrid retrieval combines SQLite FTS5 BM25, recency decay, and reference overlap. |
+| **Agent Zero Memory** ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606))<br>*M. Wu & P. Zhu, 2026* | Memory hallucinations stem from lossy summarization and ungrounded statements. Enforces immutable provenance triples $\pi(x)$ and **Citation-Locked Answers**. | `eg mem write --refs <symbols\|paths>` binds notes directly to AST entities. `eg mem query` cross-references the live code index to emit `[stale-ref]`, `[broken-ref]`, or `[modified-ref]` alerts. |
+| **Agent-Native Memory Systems** ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775))<br>*W. Zhou et al., 2026* | Benchmarking 12 memory systems shows raw interaction preservation preserves 2× more information than LLM summaries, and local deterministic maintenance sits on the Pareto frontier ($30\text{--}40\times$ faster than global LLM re-indexing). | Dual SQLite store (`.engram/memory.db`, `~/.engram/memory.db`) with content-hash deduplication, revision chains (`--supersedes`), and offline JSONL import/export. |
 | **Agent-as-a-Judge** ([arXiv:2601.05111](https://arxiv.org/abs/2601.05111))<br>*R. You et al., 2026* | Passive LLM judges judge by superficial linguistic plausibility. Reliable verification requires tool-executing, AST-grounded agents. | Deterministic `path:line` pointers, `eg doctor` integrity checks, and the `engram-first` 3-pillar verification gate. |
 | **Termination Lag** ([arXiv:2611.14960](https://arxiv.org/abs/2611.14960))<br>*M. Cim, B. Topcu, M. T. Kandemir, 2026* | Coding agents frequently produce a valid patch early yet burn extra steps, tokens, and compute in post-solution lag, risking regressions. | `eg impact --diff [--staged]` for targeted test scoping, `eg mcp --compact` + `Verify-Once-and-Stop` routing, and `eg context --body` + `[NL]` scouting. |
 

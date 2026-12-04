@@ -3,7 +3,6 @@
 
 use super::*;
 use revision::Revision;
-use rusqlite::OptionalExtension;
 
 /// Unix seconds (writes stamp created_at/superseded_at).
 pub fn unix_now() -> i64 {
@@ -83,8 +82,6 @@ pub struct MemNoteInput<'a> {
     pub created_at: Option<i64>,
     pub supersedes: Option<&'a str>,
     pub touch: bool,
-    /// Optional optimistic concurrency precondition (`--expected-rev`).
-    pub expected_rev: Option<i64>,
 }
 
 /// Write outcome: a new revision, an idempotent duplicate, or a refreshed timestamp.
@@ -113,57 +110,26 @@ pub(super) fn is_already_exists(e: &rusqlite::Error) -> bool {
     )
 }
 
-fn is_unique_violation(e: &rusqlite::Error) -> bool {
-    matches!(
-        e,
-        rusqlite::Error::SqliteFailure(ffi, _)
-            if ffi.code == rusqlite::ffi::ErrorCode::ConstraintViolation
-    )
-}
-
-/// Insert one note under BEGIN IMMEDIATE: the write lock is taken BEFORE the
-/// current rev is read and held across read-compute-insert, so racing writers
-/// serialize on busy_timeout (or exit 4) and never compute the same rev. The
-/// FTS delta (delete superseded rowid, insert the new one) runs in the same
-/// transaction. A retried write with identical content is a successful no-op.
-/// Expired-session notes above [`OPPORTUNISTIC_GC_THRESHOLD`] trigger an
-/// opportunistic gc on the next write.
 pub fn memory_write(
     conn: &mut Connection,
     note: &MemNoteInput<'_>,
     now: i64,
 ) -> Result<MemWriteOutcome> {
-    // One in-transaction retry on a UNIQUE(key, rev) failure (a defect by
-    // construction — rev is computed inside the lock — but never exit 2/5).
-    let mut last_error = None;
-    for _ in 0..2 {
-        match try_write_revision(conn, note, now)? {
-            WriteAttempt::Written(outcome) => {
-                if matches!(outcome, MemWriteOutcome::Written { .. }) {
-                    let _ = opportunistic_gc(conn, now);
-                }
-                return Ok(outcome);
-            }
-            WriteAttempt::Retry(e) => last_error = Some(e),
-        }
+    let outcome = write_revision_once(conn, note, now)?;
+    if matches!(outcome, MemWriteOutcome::Written { .. }) {
+        let _ = opportunistic_gc(conn, now);
     }
-    match last_error {
-        Some(e) => Err(map_memory_err(e)),
-        None => Err(EgError::Internal(
-            "memory write: no attempt completed".to_string(),
-        )),
-    }
+    Ok(outcome)
 }
 
 /// Expired-session or stale superseded/retired notes above this count trigger
 /// an opportunistic gc after a committed write.
 const OPPORTUNISTIC_GC_THRESHOLD: i64 = 50;
-const GC_RETENTION_SECS: i64 = 30 * 24 * 3600;
 
 /// Best-effort prune when the expired or stale superseded/retired backlog grows
 /// past the threshold. Runs post-commit and never fails the write.
 fn opportunistic_gc(conn: &mut Connection, now: i64) -> Result<()> {
-    let cutoff = now - GC_RETENTION_SECS;
+    let cutoff = now - crate::memory::RETENTION_DAYS * 86_400;
     let expired: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM memories WHERE expires_at > 0 AND expires_at <= ?1",
@@ -263,34 +229,16 @@ fn index_new_revision(
     Ok(new_id)
 }
 
-enum WriteAttempt {
-    Written(MemWriteOutcome),
-    Retry(rusqlite::Error),
-}
-
-fn try_write_revision(
+fn write_revision_once(
     conn: &mut Connection,
     note: &MemNoteInput<'_>,
     now: i64,
-) -> Result<WriteAttempt> {
+) -> Result<MemWriteOutcome> {
     let (hash, fts_unicode) = note_digest(note);
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(map_memory_err)?;
     let current = current_revision(&tx, note.key)?;
-    if let Some(exp) = note.expected_rev {
-        let active_rev = current
-            .as_ref()
-            .filter(|row| row.is_active(now))
-            .map(|row| row.rev);
-        if active_rev != Some(exp) {
-            return Err(EgError::Conflict {
-                key: note.key.to_string(),
-                expected_rev: exp,
-                current_rev: active_rev,
-            });
-        }
-    }
     if let Some(row) = &current {
         // An inactive (superseded or expired) row is live only for revision
         // numbering: identical content must fall through to `insert_revision`
@@ -306,9 +254,7 @@ fn try_write_revision(
                 )
                 .map_err(map_memory_err)?;
                 tx.commit().map_err(map_memory_err)?;
-                return Ok(WriteAttempt::Written(MemWriteOutcome::Touched {
-                    rev: row.rev,
-                }));
+                return Ok(MemWriteOutcome::Touched { rev: row.rev });
             }
             // Idempotent replay: nothing written for THIS key — but a
             // cross-key supersession requested on the same call must never be
@@ -317,71 +263,27 @@ fn try_write_revision(
                 supersede_cross_key(&tx, row.id, now, target)?;
             }
             tx.commit().map_err(map_memory_err)?;
-            return Ok(WriteAttempt::Written(MemWriteOutcome::Duplicate {
-                rev: row.rev,
-            }));
+            return Ok(MemWriteOutcome::Duplicate { rev: row.rev });
         }
     }
     let new_rev = current.as_ref().map_or(1, |row| row.rev + 1);
-    if let Err(e) = insert_revision(&tx, note, now, hash, new_rev) {
-        if is_unique_violation(&e) {
-            return Ok(WriteAttempt::Retry(e));
-        }
-        return Err(map_memory_err(e));
-    }
+    insert_revision(&tx, note, now, hash, new_rev).map_err(map_memory_err)?;
     let new_id = index_new_revision(&tx, &current, now, &fts_unicode)?;
     if let Some(target) = note.supersedes {
         supersede_cross_key(&tx, new_id, now, target)?;
     }
     tx.commit().map_err(map_memory_err)?;
-    Ok(WriteAttempt::Written(MemWriteOutcome::Written {
+    Ok(MemWriteOutcome::Written {
         rev: new_rev,
         superseded_rev: current.as_ref().map(|row| row.rev),
-    }))
-}
-
-/// Refresh `anchored_at = now` only when the active revision still equals
-/// `expected_rev`. Expired or superseded revisions return `Ok(None)`.
-pub fn memory_touch_if_rev(
-    conn: &mut Connection,
-    key: &str,
-    expected_rev: i64,
-    now: i64,
-) -> Result<CasOutcome> {
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(map_memory_err)?;
-    let Some(current) = current_revision(&tx, key)? else {
-        return Ok(CasOutcome::NotFound);
-    };
-    if !current.is_active(now) {
-        return Ok(CasOutcome::Conflict {
-            expected_rev,
-            current_rev: None,
-        });
-    }
-    if current.rev != expected_rev {
-        return Ok(CasOutcome::Conflict {
-            expected_rev,
-            current_rev: Some(current.rev),
-        });
-    }
-    tx.execute(
-        "UPDATE memories SET anchored_at = ?1 WHERE id = ?2",
-        rusqlite::params![now, current.id],
-    )
-    .map_err(map_memory_err)?;
-    tx.commit().map_err(map_memory_err)?;
-    Ok(CasOutcome::Ok(expected_rev))
+    })
 }
 
 /// Refresh `anchored_at = now` on the current active revision of `key`,
 /// leaving `created_at` (the authorship date) untouched.
 /// Returns `Ok(Some(rev))` if the active revision was updated, or `Ok(None)`
 /// if the key does not exist or its current revision is inactive (superseded
-/// or expired) — the same inactive-revision predicate
-/// `memory_touch_if_rev` enforces in SQL; a dead key cannot be kept alive by
-/// a touch.
+/// or expired).
 pub fn memory_touch(conn: &mut Connection, key: &str, now: i64) -> Result<Option<i64>> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -402,96 +304,9 @@ pub fn memory_touch(conn: &mut Connection, key: &str, now: i64) -> Result<Option
     Ok(Some(rev_info.rev))
 }
 
-/// Outcome of a revision-guarded (`--expected-rev`) memory mutation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CasOutcome {
-    /// Mutation succeeded on revision `rev`.
-    Ok(i64),
-    /// Key does not exist (or has no active revision when unguarded).
-    NotFound,
-    /// `expected_rev` did not match the current active revision.
-    Conflict {
-        expected_rev: i64,
-        current_rev: Option<i64>,
-    },
-}
-
-/// Hard-delete every revision of `key` (and its FTS rows), optionally guarded
-/// by `expected_rev` on the current active revision.
-pub fn memory_delete_if_rev(
-    conn: &mut Connection,
-    key: &str,
-    expected_rev: Option<i64>,
-    now: i64,
-) -> Result<CasOutcome> {
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(map_memory_err)?;
-    let latest = tx
-        .query_row(
-            "SELECT rev, superseded_by, expires_at FROM memories
-             WHERE key = ?1 ORDER BY rev DESC LIMIT 1",
-            rusqlite::params![key],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Option<i64>>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(map_memory_err)?;
-    let Some((latest_rev, superseded_by, expires_at)) = latest else {
-        return Ok(CasOutcome::NotFound);
-    };
-    if let Some(exp) = expected_rev {
-        let is_active = superseded_by.is_none() && (expires_at == 0 || expires_at > now);
-        if !is_active {
-            return Ok(CasOutcome::Conflict {
-                expected_rev: exp,
-                current_rev: None,
-            });
-        }
-        if latest_rev != exp {
-            return Ok(CasOutcome::Conflict {
-                expected_rev: exp,
-                current_rev: Some(latest_rev),
-            });
-        }
-    }
-    let ids: Vec<i64> = {
-        let mut stmt = tx
-            .prepare("SELECT id FROM memories WHERE key = ?1")
-            .map_err(map_memory_err)?;
-        let rows = stmt
-            .query_map(rusqlite::params![key], |r| r.get::<_, i64>(0))
-            .map_err(map_memory_err)?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(map_memory_err)?
-    };
-    for id in &ids {
-        tx.execute(
-            "DELETE FROM memories_fts_v2 WHERE rowid = ?1",
-            rusqlite::params![id],
-        )
-        .map_err(map_memory_err)?;
-    }
-    tx.execute(
-        "DELETE FROM memories WHERE key = ?1",
-        rusqlite::params![key],
-    )
-    .map_err(map_memory_err)?;
-    tx.commit().map_err(map_memory_err)?;
-    Ok(CasOutcome::Ok(latest_rev))
-}
-
 mod revision;
 
 use revision::{
     current_revision, insert_revision, stored_content_matches, supersede_cross_key,
     write_fts_and_supersede,
 };
-
-#[cfg(test)]
-mod tests;

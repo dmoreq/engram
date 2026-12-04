@@ -1,7 +1,7 @@
 //! Tokenization for memory FTS text, query terms, and ref/tag overlap
 //! sets (the pure text side of the memory pipeline).
 //!
-//! Uses the Unicode contract (`memories_fts_v2`), preserving Vietnamese words
+//! Uses the Unicode contract (`memories_fts`), preserving Vietnamese words
 //! and splitting camelCase / digit runs.
 
 /// Strip one trailing file extension from a ref before tokenizing: ref
@@ -88,7 +88,7 @@ fn push_clean(parts: &mut Vec<String>, raw: &str) {
 /// The Unicode tokenizer: keeps Vietnamese letters, maps `đ`/`Đ` to `d`
 /// (SQLite's `remove_diacritics 2` does not fold the stroke), splits ASCII
 /// camelCase and digit runs, and lowercases.
-pub fn mem_tokens_unicode(text: &str) -> Vec<String> {
+pub fn mem_tokens(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut run = String::new();
     for c in text.chars() {
@@ -108,37 +108,22 @@ pub fn mem_tokens_unicode(text: &str) -> Vec<String> {
     out
 }
 
-/// Active tokenizer: the Unicode contract for `memories_fts_v2`.
-pub fn mem_tokens(text: &str) -> Vec<String> {
-    mem_tokens_unicode(text)
-}
-
 /// Tokenize one ref (extension stripped first) — the ref-overlap signal.
 pub(crate) fn mem_ref_tokens(ref_text: &str) -> Vec<String> {
     mem_tokens(strip_ref_extension(ref_text))
 }
 
 /// FTS text for one note under the Unicode tokenizer.
-pub fn mem_fts_text_unicode(key: &str, tags: &str, body: &str) -> String {
-    let mut tokens = mem_tokens_unicode(key);
-    tokens.extend(mem_tokens_unicode(tags));
-    tokens.extend(mem_tokens_unicode(body));
+pub fn mem_fts_text(key: &str, tags: &str, body: &str) -> String {
+    let mut tokens = mem_tokens(key);
+    tokens.extend(mem_tokens(tags));
+    tokens.extend(mem_tokens(body));
     tokens.join(" ")
 }
 
-/// Active FTS text for the Unicode index.
-pub fn mem_fts_text(key: &str, tags: &str, body: &str) -> String {
-    mem_fts_text_unicode(key, tags, body)
-}
-
 /// FTS MATCH query under the Unicode tokenizer.
-pub fn mem_query_terms_unicode(terms: &str) -> String {
-    mem_tokens_unicode(terms).join(" ")
-}
-
-/// Active query terms for the Unicode index.
 pub fn mem_query_terms(terms: &str) -> String {
-    mem_query_terms_unicode(terms)
+    mem_tokens(terms).join(" ")
 }
 
 /// Ref/tag token set of a row for the ref-overlap signal: refs first
@@ -165,29 +150,26 @@ mod tests {
     #[test]
     fn unicode_tokens_preserve_words() {
         assert_eq!(
-            mem_tokens_unicode("Bộ nhớ dự án"),
+            mem_tokens("Bộ nhớ dự án"),
             strings(&["bộ", "nhớ", "dự", "án"])
         );
-        assert_eq!(mem_tokens_unicode("đường"), strings(&["dường"]));
+        assert_eq!(mem_tokens("đường"), strings(&["dường"]));
     }
 
     #[test]
     fn unicode_camel_and_digit_split() {
         assert_eq!(
-            mem_tokens_unicode("calleeEmptyReason"),
+            mem_tokens("calleeEmptyReason"),
             strings(&["callee", "empty", "reason"])
         );
-        assert_eq!(
-            mem_tokens_unicode("HTTPServer"),
-            strings(&["http", "server"])
-        );
-        assert_eq!(mem_tokens_unicode("v2Fix"), strings(&["v", "2", "fix"]));
+        assert_eq!(mem_tokens("HTTPServer"), strings(&["http", "server"]));
+        assert_eq!(mem_tokens("v2Fix"), strings(&["v", "2", "fix"]));
     }
 
     #[test]
     fn fts_metacharacters_are_dropped() {
         for text in ["quote\" NEAR(a b) *", "a AND b OR c NOT d", "ключ: bộ"] {
-            for token in mem_tokens_unicode(text) {
+            for token in mem_tokens(text) {
                 assert!(
                     token.chars().all(|c| c.is_alphanumeric()),
                     "token leaked a metacharacter: {token}"
@@ -197,33 +179,17 @@ mod tests {
     }
 
     #[test]
-    fn active_contract_is_unicode() {
-        assert_eq!(mem_tokens("Bộ nhớ"), mem_tokens_unicode("Bộ nhớ"));
-        assert_eq!(
-            mem_fts_text("k", "t", "Bộ nhớ"),
-            mem_fts_text_unicode("k", "t", "Bộ nhớ")
-        );
-    }
-
-    #[test]
-    fn mem_tokens_unicode_keeps_nfd_syllable_intact() {
-        // The NFD spelling of `tiếng` (tone marks as combining marks, the
-        // macOS/PDF clipboard shape) must yield exactly one token, like the
-        // NFC spelling; the tokenizer does not normalize, so the two spellings
-        // are distinct tokens that FTS5 folds to the same skeleton.
+    fn mem_tokens_keeps_nfd_syllable_intact() {
         let nfd = "ti\u{0065}\u{0302}\u{0301}ng";
         let nfc = "tiếng";
-        assert_eq!(mem_tokens_unicode(nfd), vec![nfd.to_string()]);
-        assert_eq!(mem_tokens_unicode(nfc), vec![nfc.to_string()]);
+        assert_eq!(mem_tokens(nfd), vec![nfd.to_string()]);
+        assert_eq!(mem_tokens(nfc), vec![nfc.to_string()]);
     }
 
     #[test]
-    fn mem_tokens_unicode_drops_turkic_dot_after_lowercase() {
-        // `İ` case-expands to `i` + combining dot above (U+0307); the dot is
-        // stripped so the token stays the bare `i`.
-        assert_eq!(mem_tokens_unicode("İ"), strings(&["i"]));
-        // In a word the same expansion keeps the rest of the run intact.
-        assert_eq!(mem_tokens_unicode("İstanbul"), strings(&["istanbul"]));
+    fn mem_tokens_drops_turkic_dot_after_lowercase() {
+        assert_eq!(mem_tokens("İ"), strings(&["i"]));
+        assert_eq!(mem_tokens("İstanbul"), strings(&["istanbul"]));
     }
 }
 
