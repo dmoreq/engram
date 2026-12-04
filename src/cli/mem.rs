@@ -140,7 +140,7 @@ pub enum MemAction {
         /// Input file path, or '-' to read stdin
         path: String,
         /// Overwrite a key whose local content differs (default: reject and skip)
-        #[arg(long, alias = "overwrite")]
+        #[arg(long)]
         force: bool,
         /// Import into the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]

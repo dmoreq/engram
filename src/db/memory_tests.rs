@@ -44,17 +44,17 @@ fn memories_fts_is_pure_function_of_memories() {
         None,
     )
     .unwrap();
-    let mut v2: Vec<(i64, String)> = {
+    let mut fts: Vec<(i64, String)> = {
         let mut stmt = conn
-            .prepare("SELECT rowid, text FROM memories_fts_v2 ORDER BY rowid")
+            .prepare("SELECT rowid, text FROM memories_fts ORDER BY rowid")
             .unwrap();
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
             .collect::<std::result::Result<Vec<_>, _>>()
             .unwrap()
     };
-    v2.sort();
-    let mut expected_v2: Vec<(i64, String)> = current
+    fts.sort();
+    let mut expected_fts: Vec<(i64, String)> = current
         .iter()
         .map(|row| {
             (
@@ -63,10 +63,10 @@ fn memories_fts_is_pure_function_of_memories() {
             )
         })
         .collect();
-    expected_v2.sort();
+    expected_fts.sort();
     assert_eq!(
-        v2, expected_v2,
-        "memories_fts_v2 must be a pure function of memories"
+        fts, expected_fts,
+        "memories_fts must be a pure function of memories"
     );
     drop(conn);
     remove_tree(&root);

@@ -21,9 +21,9 @@ pub fn meta_get(conn: &Connection, key: &str) -> Option<String> {
 /// (`build.rs::write_meta_identity` and `build.rs::write_meta_counts`), the
 /// carry-forward gate (`schema_compatible`), and the display readers
 /// (`doctor`, `insights`), so a new key is registered under one name in all
-/// definitions and they cannot drift apart. The `*_SRC_FILES` counters have
-/// no `meta_counters` fallback: their readers (`query/impact.rs`) fall back
-/// to an edge scan instead.
+/// definitions and they cannot drift apart. The `*_SRC_FILES` counters are
+/// read from `meta` for single-kind and all-kind queries; mixed 2-kind
+/// subsets scan `edges`.
 pub(crate) mod meta_keys {
     // Identity and provenance keys written by `write_meta_identity`.
     pub const ENGRAM_VERSION: &str = "engram_version";
@@ -47,12 +47,7 @@ pub(crate) mod meta_keys {
     pub const EDGE_ALL_SRC_FILES: &str = "edge_all_src_files";
 }
 
-/// Build-time meta counters with their fallback SQL (R7 L4): one (key, SQL)
-/// pair per counter, shared by `eg stats` (insights) and the no-op build
-/// line (build), so a new counter is registered once and both readers stay
-/// in sync. The fallback COUNT keeps pre-counter indexes working. Kind
-/// filters render through the enum so the vocabularies stay single-sourced.
-/// Fallback SQL queries for build-time meta counters (pre-counter index).
+/// Read one build-time meta counter, defaulting to `0` when absent.
 pub(crate) fn meta_count(conn: &Connection, key: &str) -> Result<i64> {
     Ok(meta_get(conn, key)
         .and_then(|v| v.parse::<i64>().ok())

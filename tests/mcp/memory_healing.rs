@@ -46,7 +46,7 @@ fn mcp_memory_healing_guards_unknown_keys_confirm_cas_and_triage() {
     );
     assert_eq!(wr["result"]["isError"], false, "{wr}");
 
-    // 3. CLI-only mem_retire is not exposed on MCP.
+    // 3. Unknown tool name (e.g. removed mem_retire) is rejected with -32602.
     let no_retire = rpc(
         &mut srv,
         5,

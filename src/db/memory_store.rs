@@ -3,8 +3,8 @@
 
 use super::*;
 
-/// Compiled memory schema version; gates `.engram/memory.db` (strict v4).
-pub const MEMORY_SCHEMA_VERSION: i32 = 4;
+/// Compiled memory schema version; gates `.engram/memory.db` (strict v5).
+pub const MEMORY_SCHEMA_VERSION: i32 = 5;
 const MEMORY_BUSY_TIMEOUT_MS: u64 = 5000;
 const MEMORY_RESTORE_HINT: &str =
     "restore from an eg mem export backup or remove .engram/memory.db";
@@ -36,7 +36,7 @@ pub(crate) fn map_memory_err(e: rusqlite::Error) -> EgError {
     EgError::Internal(format!("memory database error: {e}"))
 }
 
-fn check_memory_version(conn: &Connection) -> Result<()> {
+pub(crate) fn check_memory_version(conn: &Connection) -> Result<()> {
     let have: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(map_memory_err)?;
@@ -119,9 +119,8 @@ fn no_global_memory_error(path: &Path) -> EgError {
     ))
 }
 
-/// Open the memory store for writing, creating `.engram/memory.db` (schema v2)
-/// when absent. An existing store must pass the version gate (read-forward:
-/// older structurally complete stores open read-write).
+/// Open the memory store for writing, creating `.engram/memory.db` when
+/// absent. An existing store must match `MEMORY_SCHEMA_VERSION` strictly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreLocation<'a> {
     Local(&'a Path),

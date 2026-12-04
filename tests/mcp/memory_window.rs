@@ -1,4 +1,4 @@
-//! MCP parity for memory windows, explain, local scope, legacy, and reindex.
+//! MCP parity for memory windows, explain, local scope, and filters.
 
 use serde_json::json;
 

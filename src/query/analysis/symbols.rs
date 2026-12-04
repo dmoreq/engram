@@ -8,10 +8,9 @@ pub struct SymbolsOpts {
     pub outline: bool,
 }
 
-/// Symbols of one indexed file (Amendment 5): `path:line kind qualname` by
-/// line; single-file staleness header. With `outline` (Amendment 12a) each
-/// line gains the stored one-line signature; without it, byte-identical to
-/// the pre-v4 contract.
+/// Symbols of one indexed file: `path:line kind qualname` by line; single-file
+/// staleness header. With `outline`, each line gains the stored one-line
+/// signature.
 pub fn symbols(
     ctx: &QueryCtx<'_>,
     file: &str,

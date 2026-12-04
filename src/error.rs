@@ -64,9 +64,9 @@ pub enum EgError {
     CorruptMemory(String),
     /// `SQLITE_BUSY` after the memory `busy_timeout` expired: exit 4.
     MemoryLocked,
-    /// Memory schema skew: newer than the binary, or older but failing the
-    /// compiled required-structure manifest. `detail` carries the message body
-    /// after the `eg: memory-schema-mismatch:` class prefix.
+    /// Memory schema skew: `PRAGMA user_version != MEMORY_SCHEMA_VERSION`.
+    /// `detail` carries the message body after the `eg: memory-schema-mismatch:`
+    /// class prefix.
     MemorySchema {
         detail: String,
     },

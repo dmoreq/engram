@@ -244,9 +244,7 @@ fn mem_candidate(
     ctx: &RankCtx<'_>,
     from_fts: bool,
 ) -> Option<crate::memory::Candidate> {
-    // Defense in depth: `memory_write` removes the FTS row on supersession,
-    // so a superseded row here only comes from a store written by an older
-    // build.
+    // Enforce expiry, window, kind, and scope filters on FTS/ref candidates.
     if !crate::db::memory_row_is_current(row, ctx.filter) {
         return None;
     }

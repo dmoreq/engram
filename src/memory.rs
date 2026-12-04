@@ -169,7 +169,7 @@ pub const MAX_SESSION_TTL_SECS: u64 = 10 * 365 * 86_400;
 pub const RETENTION_DAYS: i64 = 30;
 
 // ---------------------------------------------------------------------------
-// Unicode FTS tokenizer contract for `memories_fts_v2`, secret detector,
+// Unicode FTS tokenizer contract for `memories_fts`, secret detector,
 // and time grammar.
 // ---------------------------------------------------------------------------
 

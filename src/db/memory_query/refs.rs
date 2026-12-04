@@ -22,7 +22,7 @@ pub fn memory_ref_candidate_rows(
     if token_set.is_empty() {
         return Ok(Vec::new());
     }
-    let cols = mem_row_sql(conn);
+    let cols = MEM_ROW_SQL;
     let win_exp = window_expiry_clause("", 1, 2, 3);
     let sql = format!(
         "SELECT {cols} FROM memories

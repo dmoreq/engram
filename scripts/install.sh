@@ -79,8 +79,6 @@ if command -v codesign >/dev/null 2>&1; then
 fi
 ln -sf "$HOME/.cargo/bin/eg" "$HOME/.local/bin/eg"
 
-rm -f "$HOME/.cargo/bin/aw" "$HOME/.local/bin/aw" "$HOME/.local/bin/aw-dashboard" "$HOME/.local/bin/eg-monitor"
-
 DASHBOARD_SRC="$REPO_ROOT/scripts/eg-dashboard"
 if [[ -f "$DASHBOARD_SRC" ]]; then
   chmod +x "$DASHBOARD_SRC"
@@ -233,14 +231,10 @@ def upsert_json_mcp(path, key_path, desired):
         node = data
         for k in key_path:
             node = node.setdefault(k, {})
-        changed = False
-        if "agent-weave" in node:
-            del node["agent-weave"]
-            changed = True
         if node.get("engram") != desired:
             node["engram"] = desired
-            changed = True
-        return changed
+            return True
+        return False
     return update_json(path, _upd)
 
 def deploy_skill(target_dir):
@@ -292,7 +286,7 @@ def upsert_toml_engram(toml_path):
     for line in content.splitlines(keepends=True):
         s = line.strip()
         if s.startswith("["):
-            skip = s in ("[mcp_servers.engram]", "[mcp_servers.engram.env]", "[mcp_servers.agent-weave]", "[mcp_servers.agent-weave.env]")
+            skip = s in ("[mcp_servers.engram]", "[mcp_servers.engram.env]")
         if not skip:
             out_lines.append(line)
     base = "".join(out_lines).rstrip()
@@ -384,9 +378,6 @@ if os.path.exists(zcode_dir):
         servers = data.setdefault("mcp", {}).setdefault("servers", {})
         desired = mcp_entry({"type": "stdio", "command": eg_bin, "args": ["mcp", "--compact"]})
         changed = False
-        if "agent-weave" in servers:
-            del servers["agent-weave"]
-            changed = True
         if servers.get("engram") != desired:
             servers["engram"] = desired
             changed = True
@@ -409,23 +400,13 @@ if os.path.exists(oc_dir):
     oc_json = os.path.join(oc_dir, "opencode.json")
     def _upd_oc(data):
         mcp = data.setdefault("mcp", {})
-        changed = False
-        if isinstance(mcp.get("servers"), dict):
-            legacy = mcp.pop("servers")
-            for k, v in legacy.items():
-                if k != "engram" and k not in mcp:
-                    mcp[k] = v
-            changed = True
-        if "agent-weave" in mcp:
-            del mcp["agent-weave"]
-            changed = True
         desired = {"type": "local", "command": [eg_bin, "mcp", "--compact"]}
         if judge_env:
             desired["environment"] = dict(judge_env)
         if mcp.get("engram") != desired:
             mcp["engram"] = desired
-            changed = True
-        return changed
+            return True
+        return False
     update_json(oc_json, _upd_oc)
     inject_rule(os.path.join(oc_dir, "AGENTS.md"))
     print("  ├─ OpenCode: configured")

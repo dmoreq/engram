@@ -13,6 +13,9 @@ Read the governing specifications before changing schemas, resolution semantics,
 - **Zero Python Operational Requirement**:
   - All user-facing CLI subcommands, MCP stdio server, and terminal dashboard (`eg dashboard`) must compile into the single native `eg` Rust binary.
   - Never introduce runtime Python dependencies for operational features. Python is restricted strictly to offline evaluation and invariant checks in `tests/scripts/` and `bench/`.
+- **Clean-Break Upgrades (Zero Legacy Adapters / YAGNI)**:
+  - When upgrading any database schema, storage format, CLI flag/subcommand, MCP schema, or installer config, replace it in place and remove all old-version compatibility paths, migration shims, deprecated aliases, dead tables/columns, and fallback adapters in the same commit.
+  - Never retain YAGNI backward-compatibility layers; resetting local state (`.engram/index.db`, `.engram/memory.db`) on version mismatch (`exit 5`) is the intended contract.
 - **Strict `.engram/` and `~/.engram/` Write Confinement**:
   - Runtime filesystem writes and deletes are confined to `<repo>/.engram/` (index, local memory, local journal) and `~/.engram/` / `$ENGRAM_GLOBAL_DIR` (global memory, global journal).
   - Write/delete primitives may live **only** in top-level [`src/db.rs`](src/db.rs), [`src/doctor.rs`](src/doctor.rs), and [`src/journal.rs`](src/journal.rs) (plus `db_new_path` handling in [`src/build.rs`](src/build.rs); SQLite write/create opens are also permitted in [`src/db/memory_store.rs`](src/db/memory_store.rs)).
@@ -42,7 +45,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 
 - **Dual-Database Schema Evolution**:
   - **Code Index (`.engram/index.db`, `SCHEMA_VERSION = 13`)**: Evolve [`schema/index.sql`](schema/index.sql) and [`schema/indexes.sql`](schema/indexes.sql) additively. Never migrate `.engram/index.db` in place. Any schema mismatch (`PRAGMA user_version != SCHEMA_VERSION`) must exit `5`; `eg build` replaces the database atomically after `fsync`. Keep secondary indexes in [`schema/indexes.sql`](schema/indexes.sql) so fresh builds create them after bulk inserts.
-  - **Memory Store (`.engram/memory.db` & `~/.engram/memory.db`, `MEMORY_SCHEMA_VERSION = 4`)**: Defined in [`schema/memory.sql`](schema/memory.sql). Preserves primary agent-authored notes across index rebuilds with Unicode FTS5 indexing (`memories_fts_v2`), revision chains, soft-retire (`RETIRED_SENTINEL = -1`), content-hash deduplication, and JSONL backup (`eg mem export`).
+  - **Memory Store (`.engram/memory.db` & `~/.engram/memory.db`, `MEMORY_SCHEMA_VERSION = 5`)**: Defined in [`schema/memory.sql`](schema/memory.sql). Preserves primary agent-authored notes across index rebuilds with Unicode FTS5 indexing (`memories_fts`), revision chains, content-hash deduplication, and JSONL backup (`eg mem export`). Enforces strict version gating: `PRAGMA user_version != MEMORY_SCHEMA_VERSION` exits `5` (never migrate in place; reset `.engram/memory.db` or restore from `eg mem export`).
 - **CLI & MCP Parity**:
   - Route all shared query, analysis, and memory operations through [`src/service.rs`](src/service.rs) so CLI and MCP outputs remain byte-identical.
 - **SQL Safety & Deterministic Ordering**:

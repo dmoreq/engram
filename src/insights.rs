@@ -81,8 +81,7 @@ fn global_totals(conn: &Connection, meta: &HashMap<String, String>) -> Result<St
         imports: counter(db::meta_keys::EDGE_IMPORTS)?,
         inherits: counter(db::meta_keys::EDGE_INHERITS)?,
         perr: counter(db::meta_keys::PARSE_ERROR_COUNT)?,
-        // Meta only: this read path has no COUNT fallback (pre-counter
-        // indexes report 0 here, as before).
+        // Meta only: read directly from the build-time manifest.
         unresolved: meta
             .get(db::meta_keys::UNRESOLVED_CALLEE_COUNT)
             .and_then(|v| v.parse::<i64>().ok())
