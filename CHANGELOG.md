@@ -14,6 +14,14 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.3.6] - 2026-12-04
+
+### Changed
+- **Strict Memory Schema v5 & Clean-Break Upgrade Policy**: Bumped `MEMORY_SCHEMA_VERSION` to `5`, renamed `memories_fts_v2` to `memories_fts`, removed the unused `memory_meta` table and legacy `mem_row_sql` / `schema_compatible` historical probes, enforced `check_memory_version` in `eg dashboard`, and documented the Clean-Break Upgrades rule in `AGENTS.md`.
+
+### Removed
+- **Deprecated CLI Aliases & Installer Shims**: Removed `eg memory` alias, `eg mem import --overwrite` alias, `eg dashboard --global` flag, legacy `agent-weave` / `aw` / OpenCode v1 migration shims in `scripts/install.sh`, and obsolete partial-schema tests.
+
 ## [1.3.5] - 2026-12-03
 
 ### Changed
