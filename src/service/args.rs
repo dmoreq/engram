@@ -259,6 +259,12 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
                 limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
             })
         }
+        "unresolved" => Ok(Cmd::Unresolved {
+            names: a.b_spec(tool, "names")?,
+            internal: a.b_spec(tool, "internal")?,
+            path: a.s_opt_spec(tool, "path")?,
+            limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
+        }),
         "symbols" => Ok(Cmd::Symbols {
             file: a.req("file")?,
             outline: a.b_spec(tool, "outline")?,

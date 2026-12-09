@@ -289,10 +289,11 @@ eg stats [--path <PATH>]
 Analyze where static resolution could not resolve call targets.
 
 ```bash
-eg unresolved [--names] [--path <PATH>] [--limit <N>]
+eg unresolved [--names] [--internal] [--path <PATH>] [--limit <N>]
 ```
 
-- `--names`: Lists individual unresolved call sites with file:line pointers instead of aggregated per-file counts. `[internal]` indicates an unresolved call to a symbol that exists in the index.
+- `--names`: Lists individual unresolved call sites with file:line pointers instead of aggregated per-file counts. Each row carries `[internal]` when the name exists in the index.
+- `--internal`: Keeps only unresolved names that exist in the index, i.e. resolver gaps rather than genuinely external callees.
 
 ### `eg usage`
 Display local performance telemetry, query distribution, latency percentiles, and token savings.
@@ -341,7 +342,7 @@ Serve `eg` as an MCP stdio server over newline-delimited JSON-RPC 2.0.
 eg mcp [--compact]
 ```
 
-- **Default (Core Surface)**: Exposes the 13 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
+- **Default (Core Surface)**: Exposes the 14 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `unresolved`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
 - `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_touch`). Use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
 ---

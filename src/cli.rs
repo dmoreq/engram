@@ -125,6 +125,9 @@ pub enum Cmd {
         /// List unresolved edge sites with file:line instead of per-file counts
         #[arg(long)]
         names: bool,
+        /// Only show names that exist in the index (resolver gaps)
+        #[arg(long)]
+        internal: bool,
         /// Restrict to a repo-relative file or directory prefix
         #[arg(long)]
         path: Option<String>,

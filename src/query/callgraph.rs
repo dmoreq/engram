@@ -61,6 +61,7 @@ fn resolve_targets(
 ) -> Result<(Vec<i64>, Vec<NameCandidate>)> {
     let (ids, cands) = target_ids(ctx.conn, ctx.root, name)?;
     if ids.is_empty() {
+        crate::journal::set_outcome("miss");
         return Err(EgError::NoResults(symbol_not_found_for(ctx, name)));
     }
     if cands.len() > 1 {

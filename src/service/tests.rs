@@ -40,6 +40,7 @@ fn all_commands() -> Vec<Cmd> {
         },
         Cmd::Unresolved {
             names: false,
+            internal: false,
             path: None,
             limit: 50,
         },
