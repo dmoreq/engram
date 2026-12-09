@@ -93,6 +93,64 @@ fn cuj4_ambiguous_name_exit2_with_candidates() {
 }
 
 #[test]
+fn cuj4b_pointer_locator_disambiguates_shared_qualname() {
+    let repo = fixture("cuj4b");
+    write(
+        &repo,
+        "a.py",
+        "def dup():\n    return 1\n\ndef dup():\n    return 2\n",
+    );
+    build(&repo);
+
+    let out = eg(&repo).args(["callers", "dup"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("use the path:line form"), "{stderr}");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let pointer = stdout
+        .lines()
+        .find(|line| line.starts_with("a.py:4 "))
+        .unwrap_or_else(|| panic!("second candidate missing: {stdout}"));
+
+    // The printed pointer is the documented disambiguator; it must not loop
+    // back into the same exit-2 ambiguity.
+    let out = eg(&repo).args(["callers", pointer]).output().unwrap();
+    assert_ne!(out.status.code(), Some(2), "pointer stayed ambiguous");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("ambiguous"), "{stderr}");
+}
+
+#[test]
+fn cuj4c_ambiguous_exit2_journals_candidate_count() {
+    let repo = fixture("cuj4c");
+    write(
+        &repo,
+        "a.py",
+        "class A:\n    def process(self):\n        return 1\n",
+    );
+    write(
+        &repo,
+        "b.py",
+        "class B:\n    def process(self):\n        return 2\n",
+    );
+    build(&repo);
+
+    let out = eg(&repo)
+        .env_remove("ENGRAM_NO_JOURNAL")
+        .args(["callers", "process"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+
+    let log = std::fs::read_to_string(repo.join(".engram/usage.log")).unwrap();
+    let last = log.lines().last().unwrap();
+    assert!(last.contains("\"tool\":\"callers\""), "{last}");
+    assert!(last.contains("\"ambiguous\":2"), "{last}");
+    assert!(last.contains("\"exit_code\":2"), "{last}");
+}
+
+#[test]
 fn cuj5_schema_skew_exit5() {
     let repo = fixture("cuj5");
     build(&repo);

@@ -30,14 +30,25 @@ pub(super) fn target_ids(
     name: &str,
 ) -> Result<(Vec<i64>, Vec<NameCandidate>)> {
     // Agents paste the `path:line qualname` pointer strings this CLI prints.
-    // Strip the locator and resolve the qualname; a bare `path:line` resolves
-    // to the innermost symbol spanning that line.
-    if let Some(qualname) = pointer_qualname(name) {
-        return target_ids(conn, root, qualname);
+    // The locator disambiguates conditional definitions that share one
+    // qualname (`#[cfg(...)]` twins), so it must outrank the bare qualname
+    // lookup. A bare `path:line` resolves to the innermost symbol spanning
+    // that line.
+    if let Some((path, line, qualname)) = pointer_parts(name) {
+        let rows = name_rows(conn, qualname)?;
+        return Ok(disambiguate(
+            narrow_by_locator(root, &rows, path, line).unwrap_or(rows),
+        ));
     }
     if let Some(rows) = pointer_span_ids(conn, root, name)? {
         return Ok(disambiguate(rows));
     }
+    Ok(disambiguate(name_rows(conn, name)?))
+}
+
+/// Exact identity first, then the `Class.method` suffix form. Raw candidate
+/// rows stay available so a pointer locator can narrow an ambiguous qualname.
+fn name_rows(conn: &Connection, name: &str) -> Result<Vec<CandidateRow>> {
     let mut stmt = conn.prepare(&format!(
         "{CANDIDATE_SELECT}
          WHERE {EXACT_IDENTITY_PREDICATE}
@@ -48,7 +59,37 @@ pub(super) fn target_ids(
     if all.is_empty() && name.contains('.') {
         all = suffix_candidates(conn, name)?;
     }
-    Ok(disambiguate(all))
+    Ok(all)
+}
+
+/// Split a `path:line [kind] qualname` pointer into its locator and the name
+/// to resolve. `None` for a plain name or a bare `path:line`.
+fn pointer_parts(name: &str) -> Option<(&str, i64, &str)> {
+    let qualname = pointer_qualname(name)?;
+    let (locator, _) = name.trim().split_once(' ')?;
+    let (path, line) = locator.rsplit_once(':')?;
+    let line = line.trim().parse::<i64>().ok()?;
+    Some((path, line, qualname))
+}
+
+/// Keep only candidates from the pointer's file. Conditional definitions
+/// share one qualname, so the pointer line is the last discriminator: prefer
+/// the candidate whose `line_start` equals it.
+fn narrow_by_locator(
+    root: &Path,
+    rows: &[CandidateRow],
+    path: &str,
+    line: i64,
+) -> Option<Vec<CandidateRow>> {
+    let norm = normalize_repo_path(root, path);
+    let mut narrowed: Vec<CandidateRow> = rows.iter().filter(|r| r.2 == norm).cloned().collect();
+    if narrowed.len() > 1 {
+        if let Some(pos) = narrowed.iter().position(|r| r.3 == line) {
+            let exact = narrowed.remove(pos);
+            narrowed = vec![exact];
+        }
+    }
+    (!narrowed.is_empty()).then_some(narrowed)
 }
 
 /// `src/main.rs:11 src.main` and `src/main.rs:11 function src.main` -> `"src.main"`.

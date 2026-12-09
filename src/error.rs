@@ -153,6 +153,16 @@ impl EgError {
     }
 }
 
+/// Pointer format that can actually resolve the candidate set. Conditional
+/// definitions share one qualname, so the `Class.method` form stays ambiguous
+/// and only the printed `path:line` locator separates them.
+fn ambiguous_hint(candidates: &[NameCandidate]) -> &'static str {
+    match candidates.first() {
+        Some(first) if candidates.iter().all(|c| c.2 == first.2) => "use the path:line form",
+        _ => "use the Class.method qualname form",
+    }
+}
+
 impl fmt::Display for EgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -168,14 +178,20 @@ impl fmt::Display for EgError {
             EgError::Hygiene { reason, detail } => {
                 write!(f, "eg: hygiene ({reason}): {detail}")
             }
-            EgError::Ambiguous { name, total, role, .. } => write!(
+            EgError::Ambiguous {
+                name,
+                total,
+                role,
+                candidates,
+            } => write!(
                 f,
-                "eg: {}: ambiguous name '{name}' — {total} candidates{}; use the Class.method qualname form",
+                "eg: {}: ambiguous name '{name}' — {total} candidates{}; {}",
                 self.class(),
                 match role {
                     Some(r) => format!(" as the {r} endpoint"),
                     None => String::new(),
-                }
+                },
+                ambiguous_hint(candidates)
             ),
             EgError::MemoryLocked => write!(
                 f,
