@@ -35,6 +35,7 @@ pub fn callers(ctx: &QueryCtx<'_>, name: &str, opts: GraphQueryOpts) -> Result<Q
 
     let (callers, total) = direct_callers(conn, &ids, limit)?;
     if total == 0 {
+        crate::journal::set_outcome("empty_target");
         return Err(EgError::NoResults(callers_empty_reason(conn, &ids, name)));
     }
     collect_output(ctx, callers.into_iter().map(Ok), limit, total)
@@ -131,7 +132,10 @@ fn callers_transitive(
             order_by: "lvl, path, line, qn",
             caveat: Some(caveat),
         },
-        || Ok(callers_empty_reason(ctx.conn, ids, name)),
+        || {
+            crate::journal::set_outcome("empty_target");
+            Ok(callers_empty_reason(ctx.conn, ids, name))
+        },
         |r| {
             let line: i64 = r.get(0)?;
             let conf: String = r.get(1)?;
@@ -188,6 +192,7 @@ pub fn callees(ctx: &QueryCtx<'_>, name: &str, opts: GraphQueryOpts) -> Result<Q
     }
     let (callees, total) = direct_callees(conn, &ids, limit)?;
     if total == 0 {
+        crate::journal::set_outcome("empty_target");
         return Err(EgError::NoResults(callee_empty_reason(conn, &ids)?));
     }
     collect_output(ctx, callees.into_iter().map(Ok), limit, total)
@@ -212,7 +217,10 @@ fn callees_transitive(
             order_by: "lvl, path, line, qn",
             caveat: None,
         },
-        || callee_empty_reason(conn, ids),
+        || {
+            crate::journal::set_outcome("empty_target");
+            callee_empty_reason(conn, ids)
+        },
         |r| {
             let line: i64 = r.get(0)?;
             let conf: String = r.get(1)?;

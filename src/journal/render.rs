@@ -32,6 +32,12 @@ struct ToolAgg {
     empty: usize,
     empty_ok: usize,
     empty_error: usize,
+    outcome_data: usize,
+    outcome_empty_ok: usize,
+    outcome_empty_target: usize,
+    outcome_miss: usize,
+    outcome_ambiguous: usize,
+    outcome_unknown: usize,
     stale: usize,
     ambiguous: usize,
     capped: usize,
@@ -111,6 +117,14 @@ fn fold_tool(entry: &UsageEntry, agg: &mut ToolAgg) {
         } else {
             agg.empty_error += 1;
         }
+    }
+    match entry.outcome.as_str() {
+        "data" => agg.outcome_data += 1,
+        "empty_ok" => agg.outcome_empty_ok += 1,
+        "empty_target" => agg.outcome_empty_target += 1,
+        "miss" => agg.outcome_miss += 1,
+        "ambiguous" => agg.outcome_ambiguous += 1,
+        _ => agg.outcome_unknown += 1,
     }
     let capped = if entry.tool == "reuse" {
         entry.reuse.is_some_and(|r| r.capped > 0)
@@ -228,10 +242,13 @@ fn aggregate(
 
 fn resolution_line(aggs: &BTreeMap<String, ToolAgg>) -> String {
     let (mut engine_errors, mut exit1, mut exit2, mut total) = (0usize, 0usize, 0usize, 0usize);
+    let (mut data, mut empty_target) = (0usize, 0usize);
     for agg in aggs.values() {
         engine_errors += agg.errors;
         exit1 += agg.exit1;
         exit2 += agg.exit2;
+        data += agg.outcome_data;
+        empty_target += agg.outcome_empty_target;
         total += agg.calls;
     }
     let pct = |part: usize| {
@@ -245,7 +262,7 @@ fn resolution_line(aggs: &BTreeMap<String, ToolAgg>) -> String {
         "eg usage: engine health {:.1}% clean ({} crashes/corrupt) · query resolution {:.1}% ({} returned data, {} empty/miss, {} ambiguous)",
         100.0 - pct(engine_errors),
         engine_errors,
-        100.0 - pct(engine_errors) - pct(exit1) - pct(exit2),
+        pct(data + empty_target),
         total.saturating_sub(engine_errors + exit1 + exit2),
         exit1,
         exit2,
@@ -347,14 +364,17 @@ fn tool_row(tool: &str, agg: &ToolAgg, quality: bool) -> String {
         );
     }
     let mut row = format!(
-        "  {tool}: {} calls, errors={} empty_ok={} ({}) empty_error={} stale={} ambiguous={} capped={} p50={p50} p95={p95}",
+        "  {tool}: {} calls, errors={} empty_ok={} ({}) empty_error={} empty_target={} miss={} ambiguous={} unknown={} stale={} capped={} p50={p50} p95={p95}",
         agg.calls,
         agg.errors,
-        agg.empty_ok,
-        percent(agg.empty_ok, agg.calls),
+        agg.outcome_empty_ok,
+        percent(agg.outcome_empty_ok, agg.calls),
         agg.empty_error,
+        agg.outcome_empty_target,
+        agg.outcome_miss,
+        agg.outcome_ambiguous,
+        agg.outcome_unknown,
         agg.stale,
-        agg.ambiguous,
         agg.capped,
     );
     if agg.reuse_modes > 0 {

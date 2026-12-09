@@ -18,8 +18,8 @@ use agent::env_tag;
 pub use agent::{detect_agent, session_tag, set_agent_context, set_mcp_session};
 pub(crate) use entry::{read_usage_log, record_result, repo_is_ephemeral, UsageEntry};
 pub use entry::{
-    set_candidate_ids, set_freshness, set_judge_counts, set_judged, set_mode, set_reuse_counts,
-    JudgeJournalCounts, OutcomeCounts, ReuseFreshness, ReuseJournalCounts,
+    set_candidate_ids, set_freshness, set_judge_counts, set_judged, set_mode, set_outcome,
+    set_reuse_counts, JudgeJournalCounts, OutcomeCounts, ReuseFreshness, ReuseJournalCounts,
 };
 pub use render::{global_summary, summary};
 pub use tokens::*;
@@ -35,6 +35,7 @@ pub(super) struct Pending {
     surface: &'static str,
     tool: String,
     pub(super) args: serde_json::Map<String, serde_json::Value>,
+    pub(super) outcome: Option<&'static str>,
     pub(super) result_count: usize,
     pub(super) shown: usize,
     pub(super) total: usize,
@@ -61,6 +62,7 @@ struct PendingRecord<'a> {
     truncated: bool,
     reuse: Option<ReuseJournalCounts>,
     freshness: Option<ReuseFreshness>,
+    outcome: &'static str,
     result_count: usize,
     shown: usize,
     total: usize,
@@ -117,6 +119,7 @@ pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
             surface,
             tool: tool.to_string(),
             args,
+            outcome: None,
             result_count: 0,
             shown: 0,
             total: 0,
@@ -140,6 +143,17 @@ pub fn finalize(root: Option<&Path>, exit_code: i32, latency_us: u64) {
     finalize_repo(repo.as_ref(), exit_code, latency_us);
 }
 
+/// Exit-code outcome when a command set no explicit classification.
+fn derive_outcome(exit_code: i32, result_count: usize) -> &'static str {
+    match exit_code {
+        0 if result_count > 0 => "data",
+        0 => "empty_ok",
+        1 => "miss",
+        2 => "ambiguous",
+        _ => "unknown",
+    }
+}
+
 pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32, latency_us: u64) {
     let Some(pending) = PENDING.with(|p| p.borrow_mut().take()) else {
         return;
@@ -157,6 +171,9 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
         truncated: pending.truncated,
         reuse: pending.reuse_counts,
         freshness: pending.freshness,
+        outcome: pending
+            .outcome
+            .unwrap_or_else(|| derive_outcome(exit_code, pending.result_count)),
         result_count: pending.result_count,
         shown: pending.shown,
         total: pending.total,

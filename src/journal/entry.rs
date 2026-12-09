@@ -58,6 +58,8 @@ pub(crate) struct UsageEntry {
     pub(crate) tool: String,
     #[serde(default)]
     pub(crate) surface: Option<String>,
+    #[serde(default = "unknown_outcome")]
+    pub(crate) outcome: String,
     #[serde(default)]
     pub(crate) exit_code: i64,
     #[serde(default)]
@@ -98,6 +100,11 @@ pub(crate) struct UsageEntry {
     pub(crate) freshness: Option<FreshnessField>,
 }
 
+/// Serde default for `UsageEntry::outcome`: legacy lines carry no outcome.
+fn unknown_outcome() -> String {
+    "unknown".to_string()
+}
+
 /// The three same-typed outcome counters `record_result` journals.
 pub struct OutcomeCounts {
     pub result_count: usize,
@@ -130,6 +137,13 @@ pub fn record_result(counts: OutcomeCounts, stale: bool, ambiguous: usize) {
         pending.total = counts.total;
         pending.stale = stale;
         pending.ambiguous = ambiguous;
+    });
+}
+
+/// Classify this invocation explicitly; overrides the exit-code derivation.
+pub fn set_outcome(outcome: &'static str) {
+    super::with_pending(|pending| {
+        pending.outcome = Some(outcome);
     });
 }
 

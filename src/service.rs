@@ -103,6 +103,7 @@ pub fn execute(
                 }
                 // Journal the ambiguity on the error path too; otherwise an
                 // exit-2 call is recorded as a plain miss with ambiguous=0.
+                crate::journal::set_outcome("ambiguous");
                 crate::journal::record_result(
                     crate::journal::OutcomeCounts::of(0, *total),
                     false,
@@ -267,8 +268,14 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
             out.push(("co_change", co_change.to_string()));
             out.push(("limit", limit.to_string()));
         }
-        Cmd::Unresolved { names, path, limit } => {
+        Cmd::Unresolved {
+            names,
+            internal,
+            path,
+            limit,
+        } => {
             out.push(("names", names.to_string()));
+            out.push(("internal", internal.to_string()));
             if let Some(p) = path {
                 out.push(("path", p.clone()));
             }

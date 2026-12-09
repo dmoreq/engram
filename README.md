@@ -148,11 +148,11 @@ The 9 core command surfaces cover complete code navigation, anti-reinvention, an
 - `eg mem write|query|get|touch|delete|export|import|gc`: Zero-token project and global memory management (`--max-bytes`, JSONL export, and reject-on-conflict import).
 - `eg doctor [--invalidate]`: Verify index integrity, staleness, or reset derived data.
 - `eg stats [--path <dir>]`: Build-time summary of files, symbols, edges, and index bytes.
-- `eg unresolved [--names]`: Inspect where static resolution could not resolve call sites.
+- `eg unresolved [--names] [--internal]`: Inspect where static resolution could not resolve call sites; `--internal` keeps only names present in the index.
 - `eg usage [--global] [--quality]`: View latency distribution, raw and cache-weighted (`0.05x-0.10x`) token savings, and query success telemetry (local or machine-wide).
 - `eg dashboard [--local] [--refresh-ms 5000] [--no-color]`: Interactive terminal dashboard (Telemetry, Anti-Reinvention, Memory).
 - `eg-dashboard`: Convenience launcher for the terminal dashboard.
-- `eg mcp [--compact]`: Start the Model Context Protocol stdio server (13 core tools by default, or 10 essential tools with `--compact`).
+- `eg mcp [--compact]`: Start the Model Context Protocol stdio server (14 core tools by default, or 10 essential tools with `--compact`).
 
 See the complete [CLI Reference](docs/cli-reference.md) for flag details and exit codes.
 

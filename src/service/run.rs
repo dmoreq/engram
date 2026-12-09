@@ -194,11 +194,16 @@ fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<Arm
                 }
             }
         }
-        Cmd::Unresolved { names, path, limit } => {
+        Cmd::Unresolved {
+            names,
+            internal,
+            path,
+            limit,
+        } => {
             let out = if *names {
-                crate::query::unresolved_names(&ctx, path.as_deref(), *limit)?
+                crate::query::unresolved_names(&ctx, path.as_deref(), *limit, *internal)?
             } else {
-                crate::query::unresolved(&ctx, path.as_deref(), *limit)?
+                crate::query::unresolved(&ctx, path.as_deref(), *limit, *internal)?
             };
             Ok(ArmOut::from_line_query(out))
         }

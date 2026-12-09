@@ -191,6 +191,17 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
         compact: true,
     },
     ToolSpec {
+        name: "unresolved",
+        description: "Unresolved edge sites: per-file counts (default) or names=true file:line rows; internal=true keeps only names present in the index",
+        params: &[
+            p_bool!("names", "List unresolved edge sites with file:line instead of per-file counts"),
+            p_bool!("internal", "Only show names that exist in the index (resolver gaps)"),
+            p_str!("path", false, "Restrict to a repo-relative file or directory prefix"),
+            LIMIT_PARAM,
+        ],
+        compact: false,
+    },
+    ToolSpec {
         name: "symbols",
         description: "Symbols in an indexed file or directory path (not a symbol name), ordered by line; outline=true adds signatures",
         params: &[
