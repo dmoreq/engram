@@ -474,7 +474,7 @@ failures, checked = [], 0
 def ok(m): print(f"  [ok]   {m}")
 def fail(m): failures.append(m); print(f"  [fail] {m}", file=sys.stderr)
 
-for mode_label, mcp_args, expected_count in [("default", ["mcp"], 13), ("compact", ["mcp", "--compact"], 10)]:
+for mode_label, mcp_args, expected_count in [("default", ["mcp"], 14), ("compact", ["mcp", "--compact"], 10)]:
     try:
         proc = subprocess.Popen([eg_bin, *mcp_args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         reqs = (
