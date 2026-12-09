@@ -24,7 +24,7 @@ pub struct Cli {
     pub cmd: Cmd,
 }
 
-#[derive(Subcommand)]
+#[derive(Debug, Subcommand)]
 pub enum Cmd {
     /// Index the repository into .engram/index.db (full atomic replacement)
     Build {
@@ -61,8 +61,9 @@ pub enum Cmd {
     /// One-call symbol context: definition + signature, direct callers, and
     /// direct callees. Resolved static edges plus tagged ambiguous candidates.
     Context {
-        /// Symbol name or dotted qualname
-        name: String,
+        /// One or more symbol names or dotted qualnames (max 20)
+        #[arg(required = true, num_args = 1..)]
+        names: Vec<String>,
         /// Maximum callers and callees shown per section (default 10, max 50)
         #[arg(long, default_value_t = crate::query::DEFAULT_CONTEXT_LIMIT)]
         limit: usize,
@@ -72,6 +73,9 @@ pub enum Cmd {
         /// Maximum source lines shown when --body is set (default 80, clamped 1..=200)
         #[arg(long, default_value_t = crate::query::DEFAULT_BODY_MAX_LINES)]
         max_lines: usize,
+        /// Maximum output bytes (clamped to 128..=32768)
+        #[arg(long)]
+        max_bytes: Option<usize>,
     },
     /// What does this file import (outbound resolved imports)
     Imports {
@@ -92,6 +96,14 @@ pub enum Cmd {
         /// Analyze staged git diff (requires --diff)
         #[arg(long, requires = "diff")]
         staged: bool,
+        /// Analyze branch/PR diff against base git ref (requires --diff, conflicts with --staged)
+        #[arg(
+            long,
+            requires = "diff",
+            conflicts_with = "staged",
+            conflicts_with = "file"
+        )]
+        base: Option<String>,
         /// Show every call-site pointer instead of one row per caller file
         #[arg(long)]
         sites: bool,
@@ -113,6 +125,9 @@ pub enum Cmd {
         /// List unresolved edge sites with file:line instead of per-file counts
         #[arg(long)]
         names: bool,
+        /// Only show names that exist in the index (resolver gaps)
+        #[arg(long)]
+        internal: bool,
         /// Restrict to a repo-relative file or directory prefix
         #[arg(long)]
         path: Option<String>,
@@ -146,16 +161,9 @@ pub enum Cmd {
             value_parser = ["low", "provisional", "medium", "high"]
         )]
         min_confidence: String,
-        /// Propose a signature before writing it; paths are not allowed
-        #[arg(long)]
-        propose: Option<String>,
-        /// Proposed callee names, comma-separated, used with --propose
-        #[arg(long, value_delimiter = ',')]
-        callees: Vec<String>,
         /// Append detector and reason codes to each candidate
         #[arg(long)]
         explain: bool,
-        /// Include allowlisted candidates and report the suppressed count
         /// Include allowlisted candidates and report the suppressed count
         #[arg(long)]
         show_suppressed: bool,
@@ -170,6 +178,9 @@ pub enum Cmd {
         /// Maximum results shown (default 50, max 10000)
         #[arg(long, default_value_t = crate::query::DEFAULT_LIMIT)]
         limit: usize,
+        /// Maximum output bytes (clamped to 128..=32768)
+        #[arg(long)]
+        max_bytes: Option<usize>,
     },
     /// Index totals: files, symbols, edges, parse errors, sizes
     Stats {
@@ -197,9 +208,8 @@ pub enum Cmd {
         global: bool,
     },
     /// Project memory: agent-authored notes persisted in .engram/memory.db
-    /// (write/query/touch/get/delete/export/import/gc/reindex). Notes are
+    /// (write/query/touch/get/delete/export/import/gc). Notes are
     /// candidates, never proof.
-    #[command(alias = "memory")]
     Mem {
         #[command(subcommand)]
         action: MemAction,
@@ -221,9 +231,6 @@ pub enum Cmd {
         /// Disable ANSI colors in the terminal UI
         #[arg(long)]
         no_color: bool,
-        /// Deprecated alias: global is now the default mode across all repositories
-        #[arg(long)]
-        global: bool,
     },
 }
 

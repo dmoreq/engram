@@ -12,8 +12,6 @@ use crate::error::{EgError, Result};
 use crate::extract::{Confidence, EdgeKind, SymbolKind};
 use crate::hash::fnv1a64;
 
-use self::reuse::ReuseMode;
-
 pub const DEFAULT_LIMIT: usize = 50;
 /// Shared CLI/MCP surface defaults, so `cli.rs` and `service.rs::from_tool_args`
 /// cannot drift apart on the same flag's default.
@@ -21,6 +19,9 @@ pub const DEFAULT_DEPTH: usize = 1;
 pub const DEFAULT_CONTEXT_LIMIT: usize = 10;
 pub const DEFAULT_BODY_MAX_LINES: usize = 80;
 pub const MAX_BODY_LINES: usize = 200;
+pub const MIN_MAX_BYTES: usize = 128;
+pub const MAX_MAX_BYTES: usize = 32_768;
+pub const MAX_CONTEXT_BATCH: usize = 20;
 /// Hard ceiling on transitive traversal (`callers`/`callees`/`impact`
 /// `--depth`): one constant shared by the CLI help, the MCP ParamSpec bounds,
 /// and every clamp, so the surfaces cannot disagree.
@@ -107,12 +108,14 @@ mod impact;
 pub mod reuse;
 
 pub use analysis::{search, symbols, unresolved, unresolved_names, SymbolsOpts};
-pub use callgraph::{callees, callers, context, imports, ContextOpts, GraphQueryOpts};
+pub use callgraph::{
+    callees, callers, context, context_many, imports, ContextOpts, GraphQueryOpts,
+};
 /// Re-exported for the service boundary: `--edges` is validated where the
 /// request is built, not at query time.
 pub(crate) use impact::parse_edge_kinds;
 pub use impact::{impact, impact_cochange, impact_diff, ImpactOpts};
-pub use reuse::{run_reuse, run_reuse_proposal};
+pub use reuse::run_reuse;
 
 /// One resolved name candidate: (path, line, qualname). Defined in `error`
 /// beside the `Ambiguous` payload it fills; re-exported here so the query
@@ -209,9 +212,6 @@ pub struct LineQuery {
     pub lines: Vec<String>,
     pub stderr: String,
     pub shown: usize,
-    /// Which reuse surface produced this result; every non-reuse query is
-    /// `Scan` for journal compatibility.
-    pub mode: ReuseMode,
     /// True when a limit or output cap omitted candidates from the result.
     pub truncated: bool,
 }
@@ -223,7 +223,6 @@ impl LineQuery {
             lines,
             stderr,
             shown,
-            mode: ReuseMode::Scan,
             truncated: false,
         }
     }
@@ -242,6 +241,45 @@ pub fn clamp_limit(limit: usize) -> Result<usize> {
     // 0 is the count-only convention: header totals with an empty payload,
     // exit 0. Each listing renders its own summary when nothing is shown.
     Ok(limit.min(MAX_LIMIT))
+}
+
+pub fn clamp_max_bytes(raw: Option<usize>) -> Option<usize> {
+    raw.map(|b| b.clamp(MIN_MAX_BYTES, MAX_MAX_BYTES))
+}
+
+/// Cap rendered lines to `budget` bytes at line boundaries, preserving all
+/// `header_lines` and appending `footer_fn(kept_body_lines, used_bytes)` when
+/// truncated.
+pub(crate) fn cap_lines_by_bytes(
+    header_lines: &[String],
+    body_lines: &[String],
+    budget: usize,
+    footer_fn: impl Fn(usize, usize) -> String,
+) -> (Vec<String>, usize, bool) {
+    let header_len: usize = header_lines.iter().map(|l| l.len() + 1).sum();
+    let body_len: usize = body_lines.iter().map(|l| l.len() + 1).sum();
+    if header_len + body_len <= budget {
+        let mut all = Vec::with_capacity(header_lines.len() + body_lines.len());
+        all.extend(header_lines.iter().cloned());
+        all.extend(body_lines.iter().cloned());
+        return (all, body_lines.len(), false);
+    }
+    let mut out = header_lines.to_vec();
+    let mut used = header_len;
+    let mut kept = 0usize;
+    for line in body_lines {
+        let next_used = used + line.len() + 1;
+        let footer = footer_fn(kept + 1, next_used);
+        if next_used + footer.len() < budget {
+            out.push(line.clone());
+            used = next_used;
+            kept += 1;
+        } else {
+            break;
+        }
+    }
+    out.push(footer_fn(kept, used));
+    (out, kept, true)
 }
 
 /// Shared read context for one query execution: the open index connection and

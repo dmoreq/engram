@@ -18,8 +18,8 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 | Index currency | `eg build` | Rebuild after source edits before trusting pointers. |
 | Inbound callers | `eg callers <name> [--depth N]` | `path:line qualname`; `--depth N` for transitive callers. |
 | Outbound calls | `eg callees <name> --depth N` | Outgoing resolved call closure (CLI fallback on `--compact` MCP). |
-| Symbol context | `eg context <name> [--body] [--max-lines N]` | Definition, signature, optional bounded body, callers/callees, and guarding notes. |
-| Blast radius / diff | `eg impact <file> [--co-change]` / `eg impact --diff [--staged] [--co-change]` | Caller files; `--diff` classifies modified symbols and lists affected tests; `--co-change` appends git co-change pairs. |
+| Symbol context | `eg context <name...> [--body] [--max-lines N] [--max-bytes N]` | Definition, signature, optional bounded body, callers/callees, and guarding notes (batch up to 20 symbols). |
+| Blast radius / diff | `eg impact <file> [--co-change]` / `eg impact --diff [--staged \| --base <ref>] [--co-change]` | Caller files; `--diff` classifies modified/added symbols and lists affected tests; `--co-change` appends git co-change pairs. |
 | File imports | `eg imports <file>` | Outbound resolved imports (CLI fallback on `--compact` MCP). |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
 
@@ -29,11 +29,11 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 - `symbols <path>`: file or directory path — never a symbol name.
 
 ## Pillar 2: Anti-Reinvention
-- **Pre-Write**: Run `eg search '<terms>'` before authoring helpers; reuse high-`[callers=N]` canonicals. Use `eg reuse --propose "<sig>" [--callees a,b]` to check signatures before writing.
+- **Pre-Write**: Run `eg search '<terms>' [--max-bytes 2048]` before authoring helpers; reuse high-`[callers=N]` canonicals.
 - **Post-Edit**: Run `eg reuse <edited_files> [--judge]` (scoped to changed files, not whole repo). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle
-- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 [--max-bytes 2048]` (or `--ref <path_or_symbol>`, `--limit 10` for orientation). Cite matching decisions/gotchas; verify `[stale-ref]` against source then run `eg mem touch <key>`. On `--compact` MCP, use CLI `eg mem get <key>` for full note bodies.
+- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 [--max-bytes 2048]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation). Cite matching decisions/gotchas; verify `[stale-ref]` against source then run `eg mem touch <key>`. On `--compact` MCP, use CLI `eg mem get <key>` for full note bodies.
 - **Post-Fix**: Capture non-obvious bugs/decisions via `eg mem write <key> --kind gotcha|decision --body <prose> [--refs ...] [--global]`. Bounded JIT self-heal: `<= 1` stale-note repair per turn.
 
 ## Trust Contract & Verify-Once-and-Stop

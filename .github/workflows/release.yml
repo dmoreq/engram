@@ -14,6 +14,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
+      - run: bash tests/scripts/version_check.sh "${GITHUB_REF_NAME}"
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --locked
       - run: bash tests/scripts/allowlist_check.sh Cargo.lock

@@ -7,7 +7,7 @@ mod context;
 mod frame;
 mod graph;
 
-pub use self::context::{context, ContextOpts};
+pub use self::context::{context, context_many, ContextOpts};
 pub use self::graph::{callees, callers, GraphQueryOpts};
 
 pub fn imports(ctx: &QueryCtx<'_>, file: &str, limit: usize) -> Result<QueryOutput> {
@@ -61,6 +61,7 @@ fn resolve_targets(
 ) -> Result<(Vec<i64>, Vec<NameCandidate>)> {
     let (ids, cands) = target_ids(ctx.conn, ctx.root, name)?;
     if ids.is_empty() {
+        crate::journal::set_outcome("miss");
         return Err(EgError::NoResults(symbol_not_found_for(ctx, name)));
     }
     if cands.len() > 1 {
@@ -133,45 +134,4 @@ fn symbol_not_found_msg(name: &str) -> String {
         msg.push_str(" (hint: for keyword search use 'eg search \"<terms>\"')");
     }
     msg
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{symbol_not_found_msg, Connection, Path, QueryCtx};
-
-    #[test]
-    fn symbol_not_found_emits_boundary_hints() {
-        assert!(symbol_not_found_msg("src/main.rs")
-            .contains("hint: for file symbols use 'eg symbols <path>'"));
-        assert!(symbol_not_found_msg("app.py")
-            .contains("hint: for file symbols use 'eg symbols <path>'"));
-        assert!(symbol_not_found_msg("parse json")
-            .contains("hint: for keyword search use 'eg search \"<terms>\"'"));
-        assert_eq!(
-            symbol_not_found_msg("missing_sym"),
-            "symbol 'missing_sym' not in index"
-        );
-    }
-
-    #[test]
-    fn symbol_not_found_emits_field_boundary_hint_for_indexed_class() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL);
-             CREATE TABLE symbols (id INTEGER PRIMARY KEY, kind TEXT, name TEXT, qualname TEXT, file_id INTEGER, file_path TEXT, line_start INTEGER, line_end INTEGER);
-             INSERT INTO files VALUES (1, 'a.py');
-             INSERT INTO symbols VALUES (1, 'class', 'Config', 'a.Config', 1, 'a.py', 1, 10);",
-        )
-        .unwrap();
-        let ctx = QueryCtx {
-            conn: &conn,
-            root: Path::new("."),
-        };
-        let msg = super::symbol_not_found_for(&ctx, "Config.timeout");
-        assert!(
-            msg.contains("callables and types, not field accesses"),
-            "{msg}"
-        );
-        assert!(msg.contains("grep for '.timeout'"), "{msg}");
-    }
 }

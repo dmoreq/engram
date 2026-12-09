@@ -13,7 +13,7 @@ pub(super) fn format_mcp_output(
     // Project memory notes (mem_*) and telemetry (usage) are not
     // code-indexing / navigation queries; they maintain clean report format
     // without appending navigation KPI footers.
-    if tool.starts_with("mem_") || tool == "usage" {
+    if tool.starts_with("mem_") {
         return text;
     }
 

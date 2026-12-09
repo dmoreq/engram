@@ -64,9 +64,9 @@ pub enum EgError {
     CorruptMemory(String),
     /// `SQLITE_BUSY` after the memory `busy_timeout` expired: exit 4.
     MemoryLocked,
-    /// Memory schema skew: newer than the binary, or older but failing the
-    /// compiled required-structure manifest. `detail` carries the message body
-    /// after the `eg: memory-schema-mismatch:` class prefix.
+    /// Memory schema skew: `PRAGMA user_version != MEMORY_SCHEMA_VERSION`.
+    /// `detail` carries the message body after the `eg: memory-schema-mismatch:`
+    /// class prefix.
     MemorySchema {
         detail: String,
     },
@@ -88,12 +88,6 @@ pub enum EgError {
     Hygiene {
         reason: &'static str,
         detail: String,
-    },
-    /// Optimistic concurrency precondition (`--expected-rev`) failed (exit 2).
-    Conflict {
-        key: String,
-        expected_rev: i64,
-        current_rev: Option<i64>,
     },
     Internal(String),
 }
@@ -137,7 +131,6 @@ impl EgError {
             EgError::SchemaMismatch { .. } => (5, "schema-mismatch"),
             EgError::Security(_) => (2, "security"),
             EgError::Hygiene { .. } => (2, "hygiene"),
-            EgError::Conflict { .. } => (2, "conflict"),
             EgError::Internal(_) => (6, "internal"),
             EgError::ParseQuality { .. } => (7, "parse-quality"),
         }
@@ -160,6 +153,16 @@ impl EgError {
     }
 }
 
+/// Pointer format that can actually resolve the candidate set. Conditional
+/// definitions share one qualname, so the `Class.method` form stays ambiguous
+/// and only the printed `path:line` locator separates them.
+fn ambiguous_hint(candidates: &[NameCandidate]) -> &'static str {
+    match candidates.first() {
+        Some(first) if candidates.iter().all(|c| c.2 == first.2) => "use the path:line form",
+        _ => "use the Class.method qualname form",
+    }
+}
+
 impl fmt::Display for EgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -175,28 +178,20 @@ impl fmt::Display for EgError {
             EgError::Hygiene { reason, detail } => {
                 write!(f, "eg: hygiene ({reason}): {detail}")
             }
-            EgError::Conflict {
-                key,
-                expected_rev,
-                current_rev,
-            } => match current_rev {
-                Some(rev) => write!(
-                    f,
-                    "eg: conflict: revision conflict for '{key}' (expected r{expected_rev}, current r{rev})"
-                ),
-                None => write!(
-                    f,
-                    "eg: conflict: revision conflict for '{key}' (expected r{expected_rev}, no active revision)"
-                ),
-            },
-            EgError::Ambiguous { name, total, role, .. } => write!(
+            EgError::Ambiguous {
+                name,
+                total,
+                role,
+                candidates,
+            } => write!(
                 f,
-                "eg: {}: ambiguous name '{name}' — {total} candidates{}; use the Class.method qualname form",
+                "eg: {}: ambiguous name '{name}' — {total} candidates{}; {}",
                 self.class(),
                 match role {
                     Some(r) => format!(" as the {r} endpoint"),
                     None => String::new(),
-                }
+                },
+                ambiguous_hint(candidates)
             ),
             EgError::MemoryLocked => write!(
                 f,

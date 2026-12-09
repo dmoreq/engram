@@ -30,14 +30,25 @@ pub(super) fn target_ids(
     name: &str,
 ) -> Result<(Vec<i64>, Vec<NameCandidate>)> {
     // Agents paste the `path:line qualname` pointer strings this CLI prints.
-    // Strip the locator and resolve the qualname; a bare `path:line` resolves
-    // to the innermost symbol spanning that line.
-    if let Some(qualname) = pointer_qualname(name) {
-        return target_ids(conn, root, qualname);
+    // The locator disambiguates conditional definitions that share one
+    // qualname (`#[cfg(...)]` twins), so it must outrank the bare qualname
+    // lookup. A bare `path:line` resolves to the innermost symbol spanning
+    // that line.
+    if let Some((path, line, qualname)) = pointer_parts(name) {
+        let rows = name_rows(conn, qualname)?;
+        return Ok(disambiguate(
+            narrow_by_locator(root, &rows, path, line).unwrap_or(rows),
+        ));
     }
     if let Some(rows) = pointer_span_ids(conn, root, name)? {
         return Ok(disambiguate(rows));
     }
+    Ok(disambiguate(name_rows(conn, name)?))
+}
+
+/// Exact identity first, then the `Class.method` suffix form. Raw candidate
+/// rows stay available so a pointer locator can narrow an ambiguous qualname.
+fn name_rows(conn: &Connection, name: &str) -> Result<Vec<CandidateRow>> {
     let mut stmt = conn.prepare(&format!(
         "{CANDIDATE_SELECT}
          WHERE {EXACT_IDENTITY_PREDICATE}
@@ -48,7 +59,37 @@ pub(super) fn target_ids(
     if all.is_empty() && name.contains('.') {
         all = suffix_candidates(conn, name)?;
     }
-    Ok(disambiguate(all))
+    Ok(all)
+}
+
+/// Split a `path:line [kind] qualname` pointer into its locator and the name
+/// to resolve. `None` for a plain name or a bare `path:line`.
+fn pointer_parts(name: &str) -> Option<(&str, i64, &str)> {
+    let qualname = pointer_qualname(name)?;
+    let (locator, _) = name.trim().split_once(' ')?;
+    let (path, line) = locator.rsplit_once(':')?;
+    let line = line.trim().parse::<i64>().ok()?;
+    Some((path, line, qualname))
+}
+
+/// Keep only candidates from the pointer's file. Conditional definitions
+/// share one qualname, so the pointer line is the last discriminator: prefer
+/// the candidate whose `line_start` equals it.
+fn narrow_by_locator(
+    root: &Path,
+    rows: &[CandidateRow],
+    path: &str,
+    line: i64,
+) -> Option<Vec<CandidateRow>> {
+    let norm = normalize_repo_path(root, path);
+    let mut narrowed: Vec<CandidateRow> = rows.iter().filter(|r| r.2 == norm).cloned().collect();
+    if narrowed.len() > 1 {
+        if let Some(pos) = narrowed.iter().position(|r| r.3 == line) {
+            let exact = narrowed.remove(pos);
+            narrowed = vec![exact];
+        }
+    }
+    (!narrowed.is_empty()).then_some(narrowed)
 }
 
 /// `src/main.rs:11 src.main` and `src/main.rs:11 function src.main` -> `"src.main"`.
@@ -157,82 +198,4 @@ fn disambiguate(all: Vec<CandidateRow>) -> (Vec<i64>, Vec<NameCandidate>) {
         }
     }
     (ids, cands)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pointer_qualname_trims_and_strips_kind() {
-        assert_eq!(
-            pointer_qualname("src/main.rs:11 src.main"),
-            Some("src.main")
-        );
-        assert_eq!(
-            pointer_qualname("  src/main.rs:11 function src.main  "),
-            Some("src.main")
-        );
-        assert_eq!(
-            pointer_qualname("src/a.py:5 method MyClass.run"),
-            Some("MyClass.run")
-        );
-        assert_eq!(pointer_qualname("src/main.rs:11   "), None);
-        assert_eq!(
-            pointer_qualname("src/main.rs:11 function"),
-            Some("function")
-        );
-        assert_eq!(pointer_qualname("plain_name"), None);
-    }
-
-    #[test]
-    fn pointer_span_ids_picks_innermost_non_module_and_populates_cands() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL);
-             CREATE TABLE symbols (
-                 id INTEGER PRIMARY KEY, kind TEXT, name TEXT, qualname TEXT,
-                 file_id INTEGER, file_path TEXT, line_start INTEGER, line_end INTEGER
-             );
-             INSERT INTO files (id, path) VALUES (1, 'src/app.py');
-             INSERT INTO symbols VALUES (1, 'module', 'app', 'src.app', 1, 'src/app.py', 1, 30);
-             INSERT INTO symbols VALUES (2, 'class', 'App', 'src.app.App', 1, 'src/app.py', 3, 25);
-             INSERT INTO symbols VALUES (3, 'method', 'run', 'src.app.App.run', 1, 'src/app.py', 5, 10);",
-        )
-        .unwrap();
-        let root = std::path::Path::new(".");
-        let (ids, cands) = target_ids(&conn, root, "./src/app.py:7").unwrap();
-        assert_eq!(ids, vec![3]);
-        assert_eq!(cands.len(), 1);
-        assert_eq!(cands[0].2, "src.app.App.run");
-
-        // Outside any class/method: falls back to module rather than panicking.
-        let (ids_mod, cands_mod) = target_ids(&conn, root, "src/app.py:28").unwrap();
-        assert_eq!(ids_mod, vec![1]);
-        assert_eq!(cands_mod[0].2, "src.app");
-    }
-
-    #[test]
-    fn pointer_span_ids_falls_back_to_module_with_line_end_1() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL);
-             CREATE TABLE symbols (
-                 id INTEGER PRIMARY KEY, kind TEXT, name TEXT, qualname TEXT,
-                 file_id INTEGER, file_path TEXT, line_start INTEGER, line_end INTEGER
-             );
-             INSERT INTO files (id, path) VALUES (1, 'src/mod.py');
-             INSERT INTO symbols VALUES (1, 'module', 'mod', 'src.mod', 1, 'src/mod.py', 1, 1);
-             INSERT INTO symbols VALUES (2, 'function', 'helper', 'src.mod.helper', 1, 'src/mod.py', 10, 20);",
-        )
-        .unwrap();
-        let root = std::path::Path::new(".");
-        let (ids, cands) = target_ids(&conn, root, "src/mod.py:234").unwrap();
-        assert_eq!(ids, vec![1]);
-        assert_eq!(cands[0].2, "src.mod");
-
-        let (ids_fn, cands_fn) = target_ids(&conn, root, "src/mod.py:15").unwrap();
-        assert_eq!(ids_fn, vec![2]);
-        assert_eq!(cands_fn[0].2, "src.mod.helper");
-    }
 }

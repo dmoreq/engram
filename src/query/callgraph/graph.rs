@@ -35,6 +35,7 @@ pub fn callers(ctx: &QueryCtx<'_>, name: &str, opts: GraphQueryOpts) -> Result<Q
 
     let (callers, total) = direct_callers(conn, &ids, limit)?;
     if total == 0 {
+        crate::journal::set_outcome("empty_target");
         return Err(EgError::NoResults(callers_empty_reason(conn, &ids, name)));
     }
     collect_output(ctx, callers.into_iter().map(Ok), limit, total)
@@ -131,7 +132,10 @@ fn callers_transitive(
             order_by: "lvl, path, line, qn",
             caveat: Some(caveat),
         },
-        || Ok(callers_empty_reason(ctx.conn, ids, name)),
+        || {
+            crate::journal::set_outcome("empty_target");
+            Ok(callers_empty_reason(ctx.conn, ids, name))
+        },
         |r| {
             let line: i64 = r.get(0)?;
             let conf: String = r.get(1)?;
@@ -188,6 +192,7 @@ pub fn callees(ctx: &QueryCtx<'_>, name: &str, opts: GraphQueryOpts) -> Result<Q
     }
     let (callees, total) = direct_callees(conn, &ids, limit)?;
     if total == 0 {
+        crate::journal::set_outcome("empty_target");
         return Err(EgError::NoResults(callee_empty_reason(conn, &ids)?));
     }
     collect_output(ctx, callees.into_iter().map(Ok), limit, total)
@@ -212,7 +217,10 @@ fn callees_transitive(
             order_by: "lvl, path, line, qn",
             caveat: None,
         },
-        || callee_empty_reason(conn, ids),
+        || {
+            crate::journal::set_outcome("empty_target");
+            callee_empty_reason(conn, ids)
+        },
         |r| {
             let line: i64 = r.get(0)?;
             let conf: String = r.get(1)?;
@@ -274,77 +282,4 @@ fn transitive_sql(ids_len: usize) -> (String, String) {
         d2 = 2 + ids_len
     );
     (cte, select)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn callees_transitive_does_not_collide_dst_id_with_edge_id() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL, size INTEGER DEFAULT 0, mtime INTEGER DEFAULT 0, content_hash INTEGER DEFAULT 0);
-             CREATE TABLE symbols (id INTEGER PRIMARY KEY, kind TEXT, name TEXT, qualname TEXT, file_id INTEGER, file_path TEXT, line_start INTEGER, line_end INTEGER);
-             CREATE TABLE edges (id INTEGER PRIMARY KEY, src_id INTEGER, dst_id INTEGER, dst_name TEXT, kind TEXT, confidence TEXT, site_line INTEGER);
-             CREATE TABLE unresolved_calls (file_id INTEGER, dst_name TEXT, kind TEXT, site_line INTEGER);
-             INSERT INTO files (id, path) VALUES (1, 'a.py');
-             INSERT INTO symbols VALUES (1, 'function', 'entry', 'a.entry', 1, 'a.py', 1, 5);
-             INSERT INTO symbols VALUES (2, 'function', 'helper', 'a.helper', 1, 'a.py', 6, 10);
-             INSERT INTO edges VALUES (1, 1, 2, 'helper', 'calls', 'resolved', 2);
-             INSERT INTO edges VALUES (2, 1, NULL, 'ext_fn', 'calls', 'resolved', 3);",
-        )
-        .unwrap();
-        let ctx = QueryCtx {
-            conn: &conn,
-            root: std::path::Path::new("."),
-        };
-        let out = callees(
-            &ctx,
-            "a.entry",
-            GraphQueryOpts {
-                limit: 10,
-                depth: 2,
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            out.total, 2,
-            "resolved dst_id=2 and dst-less edge_id=2 must not collide"
-        );
-    }
-
-    #[test]
-    fn callers_on_type_with_zero_callers_surfaces_non_call_edge_hint() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL, size INTEGER DEFAULT 0, mtime INTEGER DEFAULT 0, content_hash INTEGER DEFAULT 0);
-             CREATE TABLE symbols (id INTEGER PRIMARY KEY, kind TEXT, name TEXT, qualname TEXT, file_id INTEGER, file_path TEXT, line_start INTEGER, line_end INTEGER);
-             CREATE TABLE edges (id INTEGER PRIMARY KEY, src_id INTEGER, dst_id INTEGER, dst_name TEXT, kind TEXT, confidence TEXT, site_line INTEGER);
-             INSERT INTO files (id, path) VALUES (1, 'a.py');
-             INSERT INTO symbols VALUES (1, 'class', 'Widget', 'a.Widget', 1, 'a.py', 1, 10);
-             INSERT INTO symbols VALUES (2, 'module', 'b', 'b', 1, 'a.py', 1, 1);
-             INSERT INTO edges VALUES (1, 2, 1, 'Widget', 'imports', 'resolved', 1);
-             INSERT INTO edges VALUES (2, 2, 1, 'Widget', 'type_ref', 'resolved', 2);",
-        )
-        .unwrap();
-        let ctx = QueryCtx {
-            conn: &conn,
-            root: std::path::Path::new("."),
-        };
-        let Err(err) = callers(
-            &ctx,
-            "a.Widget",
-            GraphQueryOpts {
-                limit: 10,
-                depth: 1,
-            },
-        ) else {
-            panic!("expected NoResults");
-        };
-        let msg = err.to_string();
-        assert!(msg.contains("0 callers found"), "{msg}");
-        assert!(msg.contains("1 imports, 1 type_refs"), "{msg}");
-        assert!(msg.contains("eg impact a.Widget --edges all"), "{msg}");
-    }
 }

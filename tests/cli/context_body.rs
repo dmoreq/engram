@@ -112,3 +112,67 @@ fn line_cost_tags_and_context_body_flag() {
         let _ = std::fs::remove_file(&outside);
     }
 }
+
+#[test]
+fn context_batch_fail_fast_and_max_bytes_on_context_and_search() {
+    let repo = fixture("context-batch-bytes");
+    write(
+        &repo,
+        "alpha.py",
+        "def helper_one(x):\n    return x + 1\n\ndef helper_two(y):\n    return helper_one(y) + 2\n",
+    );
+    assert!(eg(&repo).arg("build").output().unwrap().status.success());
+
+    // Batch context returns both symbols separated by `---`
+    let batch = eg(&repo)
+        .args(["context", "helper_one", "helper_two"])
+        .output()
+        .unwrap();
+    assert_eq!(batch.status.code(), Some(0));
+    let batch_out = String::from_utf8_lossy(&batch.stdout);
+    assert!(batch_out.contains("alpha.helper_one"), "{batch_out}");
+    assert!(batch_out.contains("---"), "{batch_out}");
+    assert!(batch_out.contains("alpha.helper_two"), "{batch_out}");
+
+    // Fail-fast when any symbol in batch is missing
+    let missing = eg(&repo)
+        .args(["context", "helper_one", "does_not_exist"])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+
+    // --max-bytes caps context output at clean line boundary
+    let capped_ctx = eg(&repo)
+        .args([
+            "context",
+            "helper_one",
+            "helper_two",
+            "--body",
+            "--max-bytes",
+            "160",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(capped_ctx.status.code(), Some(0));
+    let ctx_str = String::from_utf8_lossy(&capped_ctx.stdout);
+    assert!(
+        ctx_str.len() <= 160,
+        "len={} > 160:\n{ctx_str}",
+        ctx_str.len()
+    );
+    assert!(ctx_str.contains("[budget capped:"), "{ctx_str}");
+
+    // --max-bytes caps search output at clean line boundary
+    let capped_search = eg(&repo)
+        .args(["search", "helper", "--max-bytes", "128"])
+        .output()
+        .unwrap();
+    assert_eq!(capped_search.status.code(), Some(0));
+    let search_str = String::from_utf8_lossy(&capped_search.stdout);
+    assert!(
+        search_str.len() <= 128,
+        "len={} > 128:\n{search_str}",
+        search_str.len()
+    );
+    assert!(search_str.contains("[budget capped:"), "{search_str}");
+}

@@ -2,7 +2,7 @@
 
 use clap::Subcommand;
 
-#[derive(Subcommand)]
+#[derive(Debug, Subcommand)]
 pub enum MemAction {
     /// Persist a note (agent-authored prose; identical content under the same
     /// key is a no-op, different content opens a new revision)
@@ -46,9 +46,6 @@ pub enum MemAction {
         /// Confirm an allowlist write (`reuse-allow/...`) or override durable ref hygiene checks
         #[arg(long)]
         confirm: bool,
-        /// Optimistic concurrency check: succeed only if the active revision matches
-        #[arg(long)]
-        expected_rev: Option<u64>,
     },
     /// Rank current notes for the terms (bm25 + ref-token overlap + recency)
     Query {
@@ -90,6 +87,9 @@ pub enum MemAction {
         /// Maximum output bytes for rendered notes (clamped to 128..=32768)
         #[arg(long)]
         max_bytes: Option<usize>,
+        /// Only list notes whose code refs are modified or broken
+        #[arg(long)]
+        stale: bool,
     },
     /// Refresh anchored_at (last verified) on the active revision without revision churn
     Touch {
@@ -98,9 +98,6 @@ pub enum MemAction {
         /// Touch in the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Optimistic concurrency check: succeed only if the active revision matches
-        #[arg(long)]
-        expected_rev: Option<u64>,
     },
     /// Show the current note for one exact key plus its revision count
     Get {
@@ -120,9 +117,6 @@ pub enum MemAction {
         /// Delete from the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Optimistic concurrency check: succeed only if the active revision matches
-        #[arg(long)]
-        expected_rev: Option<u64>,
     },
     /// Write current notes to stdout as JSONL; the caveat goes to stderr so
     /// pipelines parse stdout
@@ -149,7 +143,7 @@ pub enum MemAction {
         /// Input file path, or '-' to read stdin
         path: String,
         /// Overwrite a key whose local content differs (default: reject and skip)
-        #[arg(long, alias = "overwrite")]
+        #[arg(long)]
         force: bool,
         /// Import into the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
@@ -159,12 +153,6 @@ pub enum MemAction {
     /// older than the 30-day retention clock, then report counts
     Gc {
         /// Run GC on the cross-project global memory store (~/.engram/memory.db)
-        #[arg(long)]
-        global: bool,
-    },
-    /// Rebuild the derived Unicode memory index (derived data only; notes are untouched)
-    Reindex {
-        /// Rebuild the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
     },

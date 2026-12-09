@@ -105,18 +105,18 @@ By default, `eg mcp` exposes 13 high-ROI tools focused on navigation, anti-reinv
 | `build` | `force?`, `max_parse_error_rate?` | Rebuild local AST index (~0.02s incremental) |
 | `callers` | `name`, `depth?`, `limit?` | Find incoming caller sites |
 | `callees` | `name`, `depth?`, `limit?` | Trace outgoing function calls |
-| `context` | `name`, `limit?`, `body?`, `max_lines?` | 1-call definition, optional bounded body, callers, and callees |
-| `impact` | `file?`, `diff?`, `staged?`, `co_change?`, `sites?`, `depth?`, `edges?`, `limit?` | Reverse dependency analysis for modified files |
+| `context` | `name?`, `names?`, `limit?`, `body?`, `max_lines?`, `max_bytes?` | 1-call definition, optional bounded body, callers, and callees (`names[]` batches up to 20 symbols) |
+| `impact` | `file?`, `diff?`, `staged?`, `base?`, `co_change?`, `sites?`, `depth?`, `edges?`, `limit?` | Reverse dependency analysis for modified files or branch diffs |
 | `imports` | `file`, `limit?` | Outbound resolved imports |
 | `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
-| `search` | `terms`, `limit?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
-| `reuse` | `paths?`, `limit?`, `min_confidence?`, `propose?`, `callees?`, `explain?`, `show_suppressed?`, `judge?` | Anti-reinvention scan, pre-write proposal, allowlist visibility, and optional judge |
-| `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `scope?`, `ttl?`, `supersedes?`, `touch?`, `global?`, `confirm?`, `expected_rev?` | Persist architectural decisions and gotchas; durable `--refs` enforce write-time path hygiene unless `confirm=true`; `touch=true` re-asserts the invocation's TTL (`expires_at`) instead of the verify anchor; `confirm=true` is required for `reuse-allow/` over MCP |
-| `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `max_bytes?` | Zero-token layered memory search; uses the code index for call-graph expansion when available; Unicode-aware with optional `--max-bytes` budget |
-| `mem_touch` | `key`, `global?`, `expected_rev?` | Refresh `anchored_at` (last verified) without revision churn |
+| `search` | `terms`, `limit?`, `max_bytes?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
+| `reuse` | `paths?`, `limit?`, `min_confidence?`, `explain?`, `show_suppressed?`, `judge?` | Anti-reinvention scan, allowlist visibility, and optional judge |
+| `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `scope?`, `ttl?`, `supersedes?`, `touch?`, `global?`, `confirm?` | Persist architectural decisions and gotchas; durable `--refs` enforce write-time path hygiene unless `confirm=true`; `touch=true` re-asserts the invocation's TTL (`expires_at`) instead of the verify anchor; `confirm=true` is required for `reuse-allow/` over MCP |
+| `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `max_bytes?`, `stale?` | Zero-token layered memory search; Unicode-aware with `--max-bytes` budget and `--stale` ref filter |
+| `mem_touch` | `key`, `global?` | Refresh `anchored_at` (last verified) without revision churn |
 | `mem_get` | `key`, `global?`, `include_superseded?` | Show current note (or latest superseded revision with `include_superseded=true`) for one exact key plus revision count |
 
-*Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem gc`, `mem export`, `mem import`, `mem reindex`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+*Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem gc`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
 ---
 

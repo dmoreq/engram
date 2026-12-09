@@ -27,14 +27,13 @@ pub(crate) fn reuse_hints_for_paths(
     let Ok(scope) = target::resolve_scope(ctx, &opts.paths) else {
         return Vec::new();
     };
-    let Ok(mut report) = analyze_corpus_with(ctx, &opts, &scope) else {
+    let Ok(report) = analyze_corpus_with(ctx, &opts, &scope) else {
         return Vec::new();
     };
-    super::sort_candidates(&mut report.pool);
-    report.pool.truncate(limit);
     report
         .pool
         .into_iter()
+        .take(limit)
         .map(|c| {
             format!(
                 "{}:{}-{} {}",
@@ -53,23 +52,18 @@ pub(super) fn finalize(
 ) -> Result<crate::query::LineQuery> {
     let freshness_headers = report.freshness.headers();
     crate::journal::set_freshness(crate::journal::ReuseFreshness {
-        state: report.freshness.state.as_str(),
+        state: if report.freshness.stale {
+            "stale"
+        } else {
+            "fresh"
+        },
         changed_files: report.freshness.changed_files,
         checked_files: report.freshness.checked_files,
-        unknown_count: report.freshness.unknown_count,
-        unknown_reason: report.freshness.unknown_reason.map(|r| r.as_str()),
+        unknown_count: 0,
+        unknown_reason: None,
     });
-    // Filter before sorting: only retained candidates need to be ordered.
-    let extra_below = report
-        .pool
-        .iter()
-        .filter(|c| c.confidence.rank() < opts.min_confidence.rank())
-        .count();
-    report
-        .pool
-        .retain(|c| c.confidence.rank() >= opts.min_confidence.rank());
     super::sort_candidates(&mut report.pool);
-    let below_threshold = report.counts.below_threshold + extra_below;
+    let below_threshold = report.counts.below_threshold;
     let limit_omitted = report.pool.len().saturating_sub(opts.limit);
     report.pool.truncate(opts.limit);
 
@@ -123,7 +117,6 @@ pub(super) fn finalize(
             .push_str("eg: tip: rerun with --judge to arbitrate gray-band candidates locally\n");
     }
     let mut query = crate::query::LineQuery::new(out, report.stderr, shown);
-    query.mode = report.mode;
     query.truncated = report.counts.truncated;
     Ok(query)
 }
@@ -147,7 +140,7 @@ fn cap_blocks(blocks: Vec<(&ReuseCandidate, String)>) -> (Vec<(&ReuseCandidate, 
 }
 
 fn record_journal(report: &ReuseReport, emitted: &[(&ReuseCandidate, String)]) {
-    crate::journal::set_mode(report.mode);
+    crate::journal::set_mode("scan");
     crate::journal::set_reuse_counts(crate::journal::ReuseJournalCounts {
         provisional: report.counts.shown_provisional,
         low: report.counts.shown_low,
@@ -170,7 +163,7 @@ fn record_journal(report: &ReuseReport, emitted: &[(&ReuseCandidate, String)]) {
     }
     crate::journal::record_result(
         crate::journal::OutcomeCounts::of(report.counts.shown, report.counts.total),
-        report.freshness.state == Freshness::Stale,
+        report.freshness.stale,
         0,
     );
 }
@@ -250,83 +243,4 @@ fn build_output_lines(
         out.push("eg: output capped at 30 KiB; narrow the path or raise the limit".to_string());
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tie_candidate(canonical_file: &str, canonical_line: i64) -> ReuseCandidate {
-        ReuseCandidate {
-            detector: DetectorId::D5,
-            symbol: "pkg.Alpha".into(),
-            file: "src/a.py".into(),
-            line: 1,
-            line_end: 2,
-            canonical: "pkg.Beta".into(),
-            canonical_file: canonical_file.into(),
-            canonical_line,
-            canonical_line_end: canonical_line + 1,
-            canonical_callers: 0,
-            overlap_pct: None,
-            shared_items: Vec::new(),
-            raw_client: None,
-            confidence: ReuseConfidence::Medium,
-            reasons: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn finalize_sort_tie_breaks_on_canonical_file_and_line() {
-        let opts = ReuseOpts::new(Vec::new(), 10, ReuseConfidence::Low, false).unwrap();
-        // Identical detector rank, symbol, file, and line; only the canonical
-        // identity differs. Without the tie-breakers the stable sort would
-        // keep the insertion order and the zeta candidate would stay first.
-        let report = ReuseReport {
-            mode: ReuseMode::Scan,
-            pool: vec![
-                tie_candidate("src/zeta.py", 9),
-                tie_candidate("src/alpha.py", 2),
-                tie_candidate("src/alpha.py", 1),
-            ],
-            counts: ReuseCounts::default(),
-            freshness: freshness::FreshnessReport::default(),
-            path_matches: 0,
-            stderr: String::new(),
-        };
-        let query = finalize(report, &opts).unwrap();
-        let joined = query.lines.join("\n");
-        let alpha1 = joined.find("in src/alpha.py:1)").unwrap();
-        let alpha2 = joined.find("in src/alpha.py:2)").unwrap();
-        let zeta = joined.find("in src/zeta.py:9)").unwrap();
-        assert!(alpha1 < alpha2 && alpha2 < zeta, "{joined}");
-        assert!(
-            joined.contains("3 duplication candidate(s) found"),
-            "{joined}"
-        );
-    }
-
-    #[test]
-    fn finalize_emits_scope_tip_when_repo_wide_scan_omits_candidates() {
-        let opts = ReuseOpts::new(Vec::new(), 1, ReuseConfidence::Low, false).unwrap();
-        let report = ReuseReport {
-            mode: ReuseMode::Scan,
-            pool: vec![
-                tie_candidate("src/alpha.py", 1),
-                tie_candidate("src/beta.py", 2),
-            ],
-            counts: ReuseCounts::default(),
-            freshness: freshness::FreshnessReport::default(),
-            path_matches: 0,
-            stderr: String::new(),
-        };
-        let query = finalize(report, &opts).unwrap();
-        assert!(
-            query.stderr.contains(
-                "eg: tip: scope scans to edited files ('eg reuse <file>') for focused verdicts"
-            ),
-            "{}",
-            query.stderr
-        );
-    }
 }

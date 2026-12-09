@@ -43,6 +43,7 @@ fn g10_initialize_tools_list_and_parity() {
             "context",
             "imports",
             "impact",
+            "unresolved",
             "symbols",
             "reuse",
             "search",
@@ -293,7 +294,7 @@ fn reuse_arguments_via_mcp() {
 }
 
 /// `usage` must default to the CLI's non-quality summary on both surfaces.
-/// Default MCP profile: the 13 core navigation and memory tools.
+/// Default MCP profile: the 14 core navigation and memory tools.
 #[test]
 fn default_mcp_exposes_core_navigation_tools() {
     let repo = fixture("core");
@@ -308,6 +309,7 @@ fn default_mcp_exposes_core_navigation_tools() {
             "context",
             "imports",
             "impact",
+            "unresolved",
             "symbols",
             "reuse",
             "search",
@@ -404,4 +406,67 @@ fn mem_query_error_prefix_matches_cli() {
     let cli_err = String::from_utf8_lossy(&cli.stderr);
     assert_eq!(cli_err.trim(), text.trim(), "CLI: {cli_err} | MCP: {text}");
     let _ = fs::remove_dir_all(&repo);
+}
+
+/// `unresolved` is a core tool now, and its `internal` flag must produce the
+/// same bytes as the CLI flag.
+#[test]
+fn unresolved_internal_matches_cli() {
+    use std::process::Command;
+
+    let repo = fixture("unresolved-internal");
+    let build = eg_cmd(&repo).arg("build").output().unwrap();
+    assert_eq!(build.status.code(), Some(0));
+
+    // Inject one resolver gap (name exists in the index) and one true miss.
+    let db = repo.join(".engram/index.db");
+    let sql = "INSERT INTO unresolved_calls(file_id, dst_name, kind, site_line) \
+               SELECT id, 'normalize', 'call', 9 FROM files WHERE path = 'utils.py';\n\
+               INSERT INTO unresolved_calls(file_id, dst_name, kind, site_line) \
+               SELECT id, 'ghost', 'call', 10 FROM files WHERE path = 'utils.py';";
+    let out = Command::new("sqlite3").arg(&db).arg(sql).output().unwrap();
+    assert!(out.status.success(), "sqlite3 failed: {out:?}");
+
+    let mut srv = spawn(&repo);
+    let names = init_and_list_tools(&mut srv);
+    assert!(names.iter().any(|n| n == "unresolved"), "{names:?}");
+
+    for (cli_args, tool_args, id) in [
+        (
+            vec!["unresolved", "--names", "--internal"],
+            json!({"name": "unresolved", "arguments": {"names": true, "internal": true}}),
+            20,
+        ),
+        (
+            vec!["unresolved", "--internal"],
+            json!({"name": "unresolved", "arguments": {"internal": true}}),
+            21,
+        ),
+        (
+            vec!["unresolved", "--names"],
+            json!({"name": "unresolved", "arguments": {"names": true}}),
+            22,
+        ),
+    ] {
+        let cli = eg_cmd(&repo).args(&cli_args).output().unwrap();
+        assert_eq!(cli.status.code(), Some(0), "{cli_args:?} failed");
+        let resp = rpc(&mut srv, id, "tools/call", tool_args);
+        assert_eq!(
+            strip_footer(&result_text(&resp)),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&cli.stdout),
+                String::from_utf8_lossy(&cli.stderr)
+            ),
+            "{cli_args:?} byte parity"
+        );
+    }
+
+    let internal = eg_cmd(&repo)
+        .args(["unresolved", "--names", "--internal"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&internal.stdout);
+    assert!(stdout.contains("normalize [internal]"), "{stdout}");
+    assert!(!stdout.contains("ghost"), "{stdout}");
 }

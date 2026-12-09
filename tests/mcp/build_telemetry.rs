@@ -198,8 +198,8 @@ fn b2_mcp_cached_handle_invalidates_on_cow_atomic_swap() {
     assert_eq!(build.status.code(), Some(0), "{build:?}");
     let log = fs::read_to_string(repo.join(".engram/usage.log")).unwrap();
     assert!(
-        log.contains("\"mode\":\"delta\""),
-        "the delta path must journal its shape: {log}"
+        log.matches("\"tool\":\"build\"").count() >= 2,
+        "rebuild must journal build: {log}"
     );
 
     // The same server process must observe the swap through its cache.

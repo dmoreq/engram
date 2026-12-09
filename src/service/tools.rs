@@ -151,9 +151,10 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "context",
-        description: "Symbol context (name, qualname, or path:line — not file path): def, sig, optional body, callers, callees",
+        description: "Symbol context (name, qualname, or path:line — not file path): def, sig, optional body, callers, callees; supports batch names[]",
         params: &[
-            NAME_PARAM,
+            p_str!("name", false, "Symbol, qualname, or path:line (omit when passing names)"),
+            p_str_arr!("names", "Batch of 1..=20 symbols, qualnames, or path:line pointers (omit when passing name)"),
             p_int!("limit", 1, Some(50), false, "Rows/section (default 10)"),
             p_bool!("body", "Include bounded symbol body from disk"),
             p_int!(
@@ -163,6 +164,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
                 false,
                 "Max body lines when body=true (default 80, max 200)"
             ),
+            p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
         ],
         compact: true,
     },
@@ -179,6 +181,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_str!("file", false, "Indexed repo-relative file path (omit when diff=true)"),
             p_bool!("diff", "Analyze git diff instead of a single file"),
             p_bool!("staged", "Analyze staged git diff (requires diff=true)"),
+            p_str!("base", false, "Base git ref for branch/PR diff (e.g. origin/main; requires diff=true, not with staged)"),
             p_bool!("sites", "List all call sites"),
             DEPTH_PARAM,
             p_str!("edges", false, "Edges: calls,imports,inherits,all (default calls,imports,inherits)"),
@@ -186,6 +189,17 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             LIMIT_PARAM,
         ],
         compact: true,
+    },
+    ToolSpec {
+        name: "unresolved",
+        description: "Unresolved edge sites: per-file counts (default) or names=true file:line rows; internal=true keeps only names present in the index",
+        params: &[
+            p_bool!("names", "List unresolved edge sites with file:line instead of per-file counts"),
+            p_bool!("internal", "Only show names that exist in the index (resolver gaps)"),
+            p_str!("path", false, "Restrict to a repo-relative file or directory prefix"),
+            LIMIT_PARAM,
+        ],
+        compact: false,
     },
     ToolSpec {
         name: "symbols",
@@ -204,8 +218,6 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_str_arr!("paths", "Files/symbols (default: all)"),
             p_int!("limit", 0, Some(100), false, "Max results; 0 = count-only (default 10)"),
             p_str!("min_confidence", false, "Min: low, provisional, medium, high (default low)"),
-            p_str!("propose", false, "Propose signature; paths not allowed"),
-            p_str_arr!("callees", "Proposed callees (with propose)"),
             p_bool!("explain", "Add detector/reason codes"),
             p_bool!("show_suppressed", "Include allowlisted + count"),
             p_bool!("judge", "Arbitrate gray-zone via eg-judge"),
@@ -218,6 +230,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
         params: &[
             p_str!("terms", true, "Space-separated terms (splits camel/snake_case)"),
             LIMIT_PARAM,
+            p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
         ],
         compact: true,
     },
@@ -236,7 +249,6 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_bool!("global", "Write to global ~/.engram/memory.db"),
             p_bool!("touch", "Refresh created_at + re-assert TTL (expires_at) on matching content_hash"),
             p_bool!("confirm", "Required for reuse-allow/ & durable ref overrides"),
-            p_int!("expected_rev", 1, None, false, "Require matching active rev"),
         ],
         compact: true,
     },
@@ -257,6 +269,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_bool!("local", "Local store only (not with global)"),
             p_bool!("explain", "Add causal why: per ranked note"),
             p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
+            p_bool!("stale", "Only notes with [stale-ref] ([modified-ref] or [broken-ref])"),
         ],
         compact: true,
     },
@@ -266,7 +279,6 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
         params: &[
             KEY_PARAM,
             p_bool!("global", "Touch in global store"),
-            p_int!("expected_rev", 1, None, false, "Succeed only if active revision matches"),
         ],
         compact: true,
     },

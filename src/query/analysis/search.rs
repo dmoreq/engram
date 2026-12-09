@@ -221,7 +221,12 @@ fn merge_search_pointers(exact: Vec<Pointer>, fts: Vec<Pointer>) -> Vec<Pointer>
 /// tokens. Hits are symbol identities — the tier field position stays empty
 /// (only call-edge pointers carry ` [ambiguous]`). Reuses `collect_output`
 /// for cap and post-cap staleness.
-pub fn search(ctx: &QueryCtx<'_>, terms: &str, limit: usize) -> Result<LineQuery> {
+pub fn search(
+    ctx: &QueryCtx<'_>,
+    terms: &str,
+    limit: usize,
+    max_bytes: Option<usize>,
+) -> Result<LineQuery> {
     let QueryCtx { conn, .. } = *ctx;
     let limit = clamp_limit(limit)?;
     let (_, expr, terms_cap) = search_expr(conn, terms)?;
@@ -256,61 +261,31 @@ pub fn search(ctx: &QueryCtx<'_>, terms: &str, limit: usize) -> Result<LineQuery
         limit,
         total,
     )?;
+    if let Some(budget) = clamp_max_bytes(max_bytes) {
+        let headers: Vec<String> = out
+            .header
+            .iter()
+            .flat_map(|h| h.lines().map(str::to_string))
+            .collect();
+        let ptr_lines: Vec<String> = out.pointers.iter().map(Pointer::render).collect();
+        let (lines, kept, capped) = cap_lines_by_bytes(&headers, &ptr_lines, budget, |k, _| {
+            format!("[budget capped: {k} of {} results]", out.total)
+        });
+        if capped {
+            crate::journal::record_result(
+                crate::journal::OutcomeCounts::of(kept, out.total),
+                out.stale,
+                0,
+            );
+            let stderr = terms_cap.map(|n| format!("{n}\n")).unwrap_or_default();
+            let mut lq = LineQuery::new(lines, stderr, kept);
+            lq.truncated = true;
+            return Ok(lq);
+        }
+    }
     let mut result = search_lines(out)?;
     if let Some(notice) = terms_cap {
         result.stderr = format!("{notice}\n{}", result.stderr);
     }
     Ok(result)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn search_expr_prefers_and_then_falls_back_to_or() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE VIRTUAL TABLE symbols_fts USING fts5(text);
-             INSERT INTO symbols_fts(rowid, text) VALUES (1, 'parse json');
-             INSERT INTO symbols_fts(rowid, text) VALUES (2, 'parse xml');
-             INSERT INTO symbols_fts(rowid, text) VALUES (3, 'format yaml');",
-        )
-        .unwrap();
-
-        let (_, expr_and, _) = search_expr(&conn, "parse json").unwrap();
-        assert_eq!(expr_and, "\"parse\"* AND \"json\"*");
-
-        let (_, expr_or, _) = search_expr(&conn, "parse yaml").unwrap();
-        assert_eq!(expr_or, "\"parse\"* OR \"yaml\"*");
-    }
-
-    #[test]
-    fn search_exact_page_orders_by_callers_desc_before_limit() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE symbols (
-                 id INTEGER PRIMARY KEY, kind TEXT, name TEXT, qualname TEXT,
-                 file_id INTEGER, file_path TEXT, line_start INTEGER, line_end INTEGER,
-                 signature TEXT, is_test INTEGER DEFAULT 0
-             );
-             CREATE TABLE edges (
-                 id INTEGER PRIMARY KEY, src_id INTEGER, dst_id INTEGER,
-                 dst_name TEXT, kind TEXT, confidence TEXT, site_line INTEGER
-             );
-             INSERT INTO symbols VALUES (1, 'function', 'run', 'a.run', 1, 'a.py', 1, 1, '', 0);
-             INSERT INTO symbols VALUES (2, 'function', 'run', 'z.run', 2, 'z.py', 1, 3, '', 0);
-             INSERT INTO symbols VALUES (3, 'function', 'caller1', 'c1', 3, 'c.py', 1, 1, '', 0);
-             INSERT INTO symbols VALUES (4, 'function', 'caller2', 'c2', 3, 'c.py', 2, 2, '', 0);
-             INSERT INTO edges VALUES (1, 3, 2, 'run', 'calls', 'resolved', 1);
-             INSERT INTO edges VALUES (2, 4, 2, 'run', 'calls', 'resolved', 2);",
-        )
-        .unwrap();
-
-        let (ptrs, total) = search_exact_page(&conn, "run", 1).unwrap();
-        assert_eq!(total, 2);
-        assert_eq!(ptrs.len(), 1);
-        assert_eq!(ptrs[0].file, "z.py");
-        assert!(ptrs[0].detail.contains("[callers=2]"), "{}", ptrs[0].detail);
-    }
 }

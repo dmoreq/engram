@@ -1,24 +1,52 @@
-//! Detectors D1-D5, D1L, DT: duplicate, bypass, wrapper, and coverage signals.
+//! Detectors D1-D4: duplicate, bypass, and wrapper signals.
 
-use super::candidate::{make_candidate, MatchMeta};
 use super::corpus::SymbolData;
 use super::guards::*;
 use super::index::{normalize_client, CorpusIndex, PostingKind};
 use super::*;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::ops::ControlFlow;
 
 mod d1;
 pub(super) use d1::find_best_d1;
 
-/// Immutable corpus view: symbols and optional index.
+fn make_candidate(
+    detector: DetectorId,
+    target: &SymbolData,
+    candidate: &SymbolData,
+    overlap_pct: Option<u64>,
+    shared: &[String],
+    raw_client: Option<String>,
+    (confidence, mut reasons): (ReuseConfidence, Vec<ReasonCode>),
+) -> ReuseCandidate {
+    let mut shared_items: Vec<String> = shared.to_vec();
+    shared_items.sort();
+    reasons.sort_by_key(|r| r.as_str());
+    ReuseCandidate {
+        detector,
+        symbol: target.qualname.clone(),
+        file: target.file_path.clone(),
+        line: target.line_start,
+        line_end: target.line_end,
+        canonical: candidate.qualname.clone(),
+        canonical_file: candidate.file_path.clone(),
+        canonical_line: candidate.line_start,
+        canonical_line_end: candidate.line_end,
+        canonical_callers: candidate.inbound_callers,
+        overlap_pct,
+        shared_items,
+        raw_client,
+        confidence,
+        reasons,
+    }
+}
+
+/// Immutable corpus view: symbols, index, and distinct caller counts.
 pub(super) struct Corpus<'a> {
     pub(super) symbols: &'a HashMap<i64, SymbolData>,
-    pub(super) index: Option<&'a CorpusIndex>,
-    /// Distinct callers per resolved destination. `None` in detector unit
-    /// tests, where every resolved shared callee counts as distinctive.
-    pub(super) df_all_excl: Option<&'a HashMap<i64, i64>>,
+    pub(super) index: &'a CorpusIndex,
+    /// Distinct callers per resolved destination.
+    pub(super) df_all_excl: &'a HashMap<i64, i64>,
     /// Explicit guard rejections seen while matching pairs. The scan reports
     /// this as `guarded_out`; it is not part of the candidate pool.
     pub(super) guarded_out: Cell<usize>,
@@ -50,13 +78,6 @@ pub(crate) fn is_raw_client(callee: &str) -> bool {
     RAW_CLIENTS.contains(&callee)
 }
 
-fn raw_client_eq(a: &str, b: &str) -> bool {
-    a == b
-        || a.split("::")
-            .flat_map(|p| p.split('.'))
-            .eq(b.split("::").flat_map(|p| p.split('.')))
-}
-
 /// One reuse detector: resolve a target against the corpus to a candidate.
 pub(super) type Detector = fn(&SymbolData, &Corpus<'_>) -> Option<ReuseCandidate>;
 
@@ -67,14 +88,12 @@ fn candidate_symbols<'a>(
     kind: PostingKind,
     min_shared: usize,
 ) -> Vec<&'a SymbolData> {
-    match corpus.index {
-        Some(index) => index
-            .candidates(target, kind, min_shared)
-            .into_iter()
-            .filter_map(|id| corpus.symbols.get(&id))
-            .collect(),
-        None => corpus.symbols.values().collect(),
-    }
+    corpus
+        .index
+        .candidates(target, kind, min_shared)
+        .into_iter()
+        .filter_map(|id| corpus.symbols.get(&id))
+        .collect()
 }
 
 /// Closed detector set; `as_str` is the stable journal/dashboard spelling.
@@ -88,12 +107,6 @@ pub enum DetectorId {
     D3,
     /// Redundant Pass-Through Wrapper.
     D4,
-    /// Duplicate class shape (Phase 4 coverage).
-    D5,
-    /// Unresolved bare-name call with an indexed canonical (Phase 4 coverage).
-    D1L,
-    /// Test-helper overlap (Phase 4 coverage).
-    DT,
 }
 
 impl DetectorId {
@@ -104,9 +117,6 @@ impl DetectorId {
             DetectorId::D2 => "D2",
             DetectorId::D3 => "D3",
             DetectorId::D4 => "D4",
-            DetectorId::D5 => "D5",
-            DetectorId::D1L => "D1L",
-            DetectorId::DT => "DT",
         }
     }
 }
@@ -123,7 +133,7 @@ fn best_by_overlap<S>(
     corpus: &Corpus<'_>,
     kind: PostingKind,
     min_shared: usize,
-    mut signal: impl FnMut(&SymbolData) -> ControlFlow<(), OverlapSignal<S>>,
+    mut signal: impl FnMut(&SymbolData) -> OverlapSignal<S>,
     materialize: impl FnOnce(S) -> Vec<String>,
 ) -> Option<ReuseCandidate> {
     type BestMatch<'a, S> = (u64, &'a SymbolData, S, ReuseConfidence, Vec<ReasonCode>);
@@ -149,10 +159,7 @@ fn best_by_overlap<S>(
             corpus.guard();
             continue;
         }
-        let ControlFlow::Continue(matched) = signal(candidate) else {
-            break;
-        };
-        let Some((pct, shared, confidence, reasons)) = matched else {
+        let Some((pct, shared, confidence, reasons)) = signal(candidate) else {
             continue;
         };
         // Confidence ranks before raw overlap: a Low-confidence candidate
@@ -178,11 +185,8 @@ fn best_by_overlap<S>(
             candidate,
             Some(pct),
             &shared_names,
-            MatchMeta {
-                raw_client: None,
-                confidence,
-                reasons,
-            },
+            None,
+            (confidence, reasons),
         )
     })
 }
@@ -275,7 +279,7 @@ fn find_best_d2(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandida
         corpus,
         PostingKind::TokenPair,
         1,
-        |candidate| ControlFlow::Continue(d2_accept(target, candidate, corpus)),
+        |candidate| d2_accept(target, candidate, corpus),
         |shared| shared,
     )
 }
@@ -300,7 +304,11 @@ fn d3_accept<'a>(
         .all_callees
         .iter()
         .filter(|tc| {
-            is_raw_client(tc) && candidate.all_callees.iter().any(|sc| raw_client_eq(tc, sc))
+            is_raw_client(tc)
+                && candidate
+                    .all_callees
+                    .iter()
+                    .any(|sc| normalize_client(tc) == normalize_client(sc))
         })
         .min()
         .map(|s| s.as_str())
@@ -337,42 +345,29 @@ fn check_d3(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> 
     }
     let mut best_wrapper: Option<(&SymbolData, &str)> = None;
     let family = target.lang_family;
-    match corpus.index {
-        Some(index) => {
-            // Each posting is best-canonical first. The first eligible
-            // candidate wins that raw client; stop once the ranking is worse
-            // than the target, because every later entry is also worse.
-            let mut clients: std::collections::BTreeSet<String> = target
-                .all_callees
-                .iter()
-                .filter(|callee| is_raw_client(callee))
-                .map(|callee| normalize_client(callee))
-                .collect();
-            for client in std::mem::take(&mut clients) {
-                let Some(postings) = index.raw_candidates(&client, family) else {
-                    continue;
-                };
-                for id in postings {
-                    let Some(candidate) = corpus.symbols.get(id) else {
-                        continue;
-                    };
-                    if !is_more_canonical(candidate, target) {
-                        corpus.guard();
-                        break;
-                    }
-                    if consider_d3(target, candidate, corpus, &mut best_wrapper) {
-                        break;
-                    }
-                }
+    // Each posting is best-canonical first. The first eligible
+    // candidate wins that raw client; stop once the ranking is worse
+    // than the target, because every later entry is also worse.
+    let clients: std::collections::BTreeSet<String> = target
+        .all_callees
+        .iter()
+        .filter(|callee| is_raw_client(callee))
+        .map(|callee| normalize_client(callee))
+        .collect();
+    for client in clients {
+        let Some(postings) = corpus.index.raw_candidates(&client, family) else {
+            continue;
+        };
+        for id in postings {
+            let Some(candidate) = corpus.symbols.get(id) else {
+                continue;
+            };
+            if !is_more_canonical(candidate, target) {
+                corpus.guard();
+                break;
             }
-        }
-        None => {
-            for candidate in corpus.symbols.values() {
-                if candidate.id == target.id || !is_more_canonical(candidate, target) {
-                    corpus.guard();
-                    continue;
-                }
-                let _ = consider_d3(target, candidate, corpus, &mut best_wrapper);
+            if consider_d3(target, candidate, corpus, &mut best_wrapper) {
+                break;
             }
         }
     }
@@ -387,13 +382,8 @@ fn check_d3(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> 
         canonical,
         None,
         &[],
-        MatchMeta {
-            raw_client: Some(raw_client.to_string()),
-            // D3 canonical semantics are not precise enough for High until a
-            // labeled gate proves otherwise (self-scan produced 0/4 precision).
-            confidence: ReuseConfidence::Medium,
-            reasons: Vec::new(),
-        },
+        Some(raw_client.to_string()),
+        (ReuseConfidence::Medium, Vec::new()),
     ))
 }
 
@@ -425,13 +415,7 @@ fn check_d4(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> 
         callee,
         None,
         &[],
-        MatchMeta {
-            raw_client: None,
-            confidence: ReuseConfidence::Medium,
-            reasons: Vec::new(),
-        },
+        None,
+        (ReuseConfidence::Medium, Vec::new()),
     ))
 }
-
-#[cfg(test)]
-mod tests;

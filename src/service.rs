@@ -1,13 +1,13 @@
 //! Unified command dispatch shared by the CLI and MCP surfaces: one place
 //! resolves the repo root, opens the index, journals the invocation, renders
-//! stdout/stderr, and maps errors to exit codes. The CLI and the MCP server
-//! both convert their input into a `CommandRequest` and print the returned
-//! `ExecutionResult`, so the two surfaces stay byte-identical by construction.
+//! stdout/stderr, and maps errors to exit codes.
 
 use std::path::Path;
 use std::time::Instant;
 
+use crate::cli::{Cmd, MemAction};
 use crate::error::{EgError, Result};
+use crate::journal::JournalArgs;
 
 /// Which surface is dispatching; journaled as `surface` in `.engram/usage.log`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,6 @@ fn emit(out: crate::query::QueryOutput) -> Result<ArmOut> {
         shown: Some(out.shown),
         stdout: crate::query::render_output(&out),
         stderr,
-        exit_code: None,
     })
 }
 
@@ -64,30 +63,26 @@ fn join_lines(lines: Vec<String>) -> String {
 /// caveat and ambiguous candidates land on stdout (the dead caveat contract
 /// and CUJ4) and the diagnostic on stderr.
 pub fn execute(
-    req: &CommandRequest,
+    cmd: &Cmd,
     root_arg: Option<&Path>,
     surface: Surface,
     journal: bool,
 ) -> ExecutionResult {
     if journal {
-        crate::journal::begin(surface.as_str(), req.tool_name(), &req.journal_args());
+        crate::journal::begin(surface.as_str(), tool_name(cmd), &journal_args(cmd));
     }
     let started = Instant::now();
-    // One resolution for both the arm and the journal line. `RepoRef` also
-    // walks a subdirectory up to its git root, so a `--root src` cannot invent
-    // a repository named after the directory.
     let resolved_repo = crate::repo::RepoRef::resolve(root_arg).ok();
     let resolved_root = resolved_repo.as_ref().map(|r| r.root().to_path_buf());
-    let outcome = run(req, resolved_root.as_deref().or(root_arg), surface);
+    let outcome = run(cmd, resolved_root.as_deref().or(root_arg), surface);
     let latency_us = started.elapsed().as_micros() as u64;
     let (stdout, stderr, exit_code, shown) = match outcome {
         Ok(arm) => {
-            let code = arm.exit_code.unwrap_or(0);
             if journal {
                 // record_result for the query shapes ran inside the arm.
-                crate::journal::finalize_repo(resolved_repo.as_ref(), code, latency_us);
+                crate::journal::finalize_repo(resolved_repo.as_ref(), 0, latency_us);
             }
-            (arm.stdout, arm.stderr, code, arm.shown)
+            (arm.stdout, arm.stderr, 0, arm.shown)
         }
         Err(e) => {
             let mut stdout = String::new();
@@ -95,7 +90,10 @@ pub fn execute(
                 stdout.push_str(caveat);
                 stdout.push('\n');
             }
-            if let EgError::Ambiguous { candidates, .. } = &e {
+            if let EgError::Ambiguous {
+                candidates, total, ..
+            } = &e
+            {
                 for (path, line, qualname) in candidates {
                     stdout.push_str(&format!(
                         "{}:{line} {}\n",
@@ -103,6 +101,14 @@ pub fn execute(
                         crate::query::sanitize(qualname)
                     ));
                 }
+                // Journal the ambiguity on the error path too; otherwise an
+                // exit-2 call is recorded as a plain miss with ambiguous=0.
+                crate::journal::set_outcome("ambiguous");
+                crate::journal::record_result(
+                    crate::journal::OutcomeCounts::of(0, *total),
+                    false,
+                    *total,
+                );
             }
             let stderr = format!("{e}\n");
             if journal {
@@ -128,9 +134,6 @@ pub struct ArmOut {
     pub stdout: String,
     pub stderr: String,
     pub shown: Option<usize>,
-    /// Optional process exit for arms whose document is still valid on a
-    /// non-zero code (audit's no-data and `--fail-on` paths).
-    pub exit_code: Option<i32>,
 }
 
 impl ArmOut {
@@ -140,7 +143,6 @@ impl ArmOut {
             stdout,
             stderr,
             shown: None,
-            exit_code: None,
         }
     }
 
@@ -151,232 +153,284 @@ impl ArmOut {
             shown: Some(out.shown),
             stdout: join_lines(out.lines),
             stderr: out.stderr,
-            exit_code: None,
         }
     }
 }
 
 mod args;
 mod explain;
-mod from_cli;
 mod mem_export;
 mod mem_import;
-mod mem_mut;
 mod mem_ops;
 mod mem_query;
-mod mem_reindex;
 mod mem_write;
-mod request;
 mod run;
-mod scope;
 mod tools;
 
 use mem_export::*;
 use mem_import::*;
-use mem_mut::*;
 use mem_ops::*;
 use mem_query::*;
-use mem_reindex::*;
 use mem_write::*;
 use run::*;
 
 pub(crate) use args::from_tool_args;
-pub use request::CommandRequest;
 pub use tools::{ParamKind, ParamSpec, ToolSpec, MAX_STR_ARRAY_ITEMS, TOOL_SPECS};
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    /// Every request shape, used by the surface-parity tests.
-    fn all_requests() -> Vec<CommandRequest> {
-        vec![
-            CommandRequest::Build {
-                force: false,
-                max_parse_error_rate: 0.05,
-            },
-            CommandRequest::Callers {
-                name: "x".into(),
-                limit: 50,
-                depth: 1,
-            },
-            CommandRequest::Callees {
-                name: "x".into(),
-                limit: 50,
-                depth: 1,
-            },
-            CommandRequest::Context {
-                name: "x".into(),
-                limit: 10,
-                body: false,
-                max_lines: 80,
-            },
-            CommandRequest::Imports {
-                file: "f".into(),
-                limit: 50,
-            },
-            CommandRequest::Impact {
-                file: Some("f".into()),
-                diff: false,
-                staged: false,
-                sites: false,
-                depth: 1,
-                edges: vec![crate::extract::EdgeKind::Calls],
-                co_change: false,
-                limit: 50,
-            },
-            CommandRequest::Unresolved {
-                names: false,
-                path: None,
-                limit: 50,
-            },
-            CommandRequest::Symbols {
-                file: "f".into(),
-                outline: false,
-                limit: 50,
-            },
-            CommandRequest::Reuse {
-                paths: vec!["f".into()],
-                limit: 10,
-                min_confidence: "low".into(),
-                propose: None,
-                callees: Vec::new(),
-                explain: false,
-                show_suppressed: false,
-                judge: false,
-            },
-            CommandRequest::Search {
-                terms: "x".into(),
-                limit: 50,
-            },
-            CommandRequest::Stats { path: None },
-            CommandRequest::Usage {
-                quality: false,
-                global: false,
-            },
-            CommandRequest::MemWrite {
-                key: "k".into(),
-                body: "b".into(),
-                kind: "fact".into(),
-                tags: None,
-                refs: None,
-                scope: "durable".into(),
-                ttl: None,
-                supersedes: None,
-                global: false,
-                touch: false,
-                confirm: false,
-                expected_rev: None,
-            },
-            CommandRequest::MemQuery {
-                terms: vec!["x".into()],
-                all: false,
-                kind: None,
-                scope: None,
-                limit: 10,
-                include_superseded: false,
-                global: false,
-                reference: None,
-                since: None,
-                until: None,
-                local: false,
-                explain: false,
-                max_bytes: None,
-            },
-            CommandRequest::MemTouch {
-                key: "k".into(),
-                global: false,
-                expected_rev: None,
-            },
-            CommandRequest::MemGet {
-                key: "k".into(),
-                global: false,
-                include_superseded: false,
-            },
-            CommandRequest::MemDelete {
-                key: "k".into(),
-                global: false,
-                expected_rev: None,
-            },
-            CommandRequest::MemGc { global: false },
-            CommandRequest::MemExport {
-                limit: None,
-                global: false,
-                since: None,
-                until: None,
-                scan: false,
-            },
-            CommandRequest::MemImport {
-                path: "memory.jsonl".into(),
-                force: false,
-                global: false,
-            },
-            CommandRequest::MemReindex { global: false },
-        ]
-    }
-
-    #[test]
-    fn tool_specs_cover_every_request_shape() {
-        let dispatchable: Vec<&str> = all_requests()
-            .iter()
-            .filter(|r| {
-                !matches!(
-                    r,
-                    CommandRequest::Stats { .. }
-                        | CommandRequest::Usage { .. }
-                        | CommandRequest::Unresolved { .. }
-                        | CommandRequest::MemDelete { .. }
-                        | CommandRequest::MemGc { .. }
-                        | CommandRequest::MemExport { .. }
-                        | CommandRequest::MemImport { .. }
-                        | CommandRequest::MemReindex { .. }
-                )
-            })
-            .map(CommandRequest::tool_name)
-            .collect();
-        for name in dispatchable {
-            assert!(
-                TOOL_SPECS.iter().any(|t| t.name == name),
-                "no tool spec for '{name}'"
-            );
-        }
-    }
-
-    #[test]
-    fn estimated_tokens_saved_covers_every_journaled_tool() {
-        // Every journaled request shape must land in a priced arm or in the
-        // explicit UNPRICED_TOOLS list — never in the silent zero fallback.
-        for req in all_requests() {
-            let name = req.tool_name();
-            if crate::journal::UNPRICED_TOOLS.contains(&name) {
-                continue;
-            }
-            assert!(
-                crate::journal::estimated_tokens_saved(name, 1, 1, 1) > 0,
-                "journaled tool '{name}' is neither priced nor in UNPRICED_TOOLS"
-            );
-        }
-    }
-
-    #[test]
-    fn journal_args_and_family_cover_every_request_shape() {
-        // A missing family arm panics inside the helper; this walks every
-        // shape so the defensive `unreachable!` fallbacks stay covered.
-        for req in all_requests() {
-            let _ = req.tool_name();
-            let args = req.journal_args();
-            assert!(!args.is_empty(), "no journal args for {req:?}");
-        }
-    }
-
-    #[test]
-    fn from_tool_args_rejects_missing_required_strings() {
-        let err = from_tool_args("callers", &serde_json::json!({})).unwrap_err();
-        assert!(err.to_string().contains("'name'"), "{err}");
-    }
-
-    #[test]
-    fn from_tool_args_rejects_unknown_tools() {
-        let err = from_tool_args("doctor", &serde_json::json!({})).unwrap_err();
-        assert!(err.to_string().contains("unknown tool 'doctor'"), "{err}");
+pub(crate) fn tool_name(cmd: &Cmd) -> &'static str {
+    match cmd {
+        Cmd::Build { .. } => "build",
+        Cmd::Callers { .. } => "callers",
+        Cmd::Callees { .. } => "callees",
+        Cmd::Context { .. } => "context",
+        Cmd::Imports { .. } => "imports",
+        Cmd::Impact { .. } => "impact",
+        Cmd::Unresolved { .. } => "unresolved",
+        Cmd::Symbols { .. } => "symbols",
+        Cmd::Reuse { .. } => "reuse",
+        Cmd::Search { .. } => "search",
+        Cmd::Stats { .. } => "stats",
+        Cmd::Usage { .. } => "usage",
+        Cmd::Doctor { .. } => "doctor",
+        Cmd::Mcp { .. } => "mcp",
+        Cmd::Dashboard { .. } => "dashboard",
+        Cmd::Mem { action } => match action {
+            MemAction::Write { .. } => "mem_write",
+            MemAction::Query { .. } => "mem_query",
+            MemAction::Touch { .. } => "mem_touch",
+            MemAction::Get { .. } => "mem_get",
+            MemAction::Delete { .. } => "mem_delete",
+            MemAction::Gc { .. } => "mem_gc",
+            MemAction::Export { .. } => "mem_export",
+            MemAction::Import { .. } => "mem_import",
+        },
     }
 }
+
+fn push_time_bound(out: &mut JournalArgs, key: &'static str, command: &str, flag: &str, raw: &str) {
+    let val = crate::memory::parse_time_bound(raw, command, flag)
+        .map(|t| t.to_string())
+        .unwrap_or_else(|_| raw.to_string());
+    out.push((key, val));
+}
+
+fn journal_args(cmd: &Cmd) -> JournalArgs {
+    let mut out = Vec::new();
+    match cmd {
+        Cmd::Build { force, .. } => {
+            out.push(("force", force.to_string()));
+        }
+        Cmd::Callers { name, limit, depth } | Cmd::Callees { name, limit, depth } => {
+            out.push(("name", name.clone()));
+            out.push(("limit", limit.to_string()));
+            out.push(("depth", depth.to_string()));
+        }
+        Cmd::Context {
+            names,
+            limit,
+            body,
+            max_lines,
+            max_bytes,
+        } => {
+            out.push(("name", names.join(",")));
+            out.push(("limit", limit.to_string()));
+            out.push(("body", body.to_string()));
+            out.push(("max_lines", max_lines.to_string()));
+            if let Some(b) = max_bytes {
+                out.push(("max_bytes", b.to_string()));
+            }
+        }
+        Cmd::Imports { file, limit } => {
+            out.push(("file", file.clone()));
+            out.push(("limit", limit.to_string()));
+        }
+        Cmd::Impact {
+            file,
+            diff,
+            staged,
+            base,
+            depth,
+            edges,
+            co_change,
+            limit,
+            ..
+        } => {
+            if let Some(f) = file {
+                out.push(("file", f.clone()));
+            }
+            out.push(("diff", diff.to_string()));
+            out.push(("staged", staged.to_string()));
+            if let Some(b) = base {
+                out.push(("base", b.clone()));
+            }
+            out.push(("depth", depth.to_string()));
+            out.push(("edges", edges.clone()));
+            out.push(("co_change", co_change.to_string()));
+            out.push(("limit", limit.to_string()));
+        }
+        Cmd::Unresolved {
+            names,
+            internal,
+            path,
+            limit,
+        } => {
+            out.push(("names", names.to_string()));
+            out.push(("internal", internal.to_string()));
+            if let Some(p) = path {
+                out.push(("path", p.clone()));
+            }
+            out.push(("limit", limit.to_string()));
+        }
+        Cmd::Symbols {
+            file,
+            outline,
+            limit,
+        } => {
+            out.push(("file", file.clone()));
+            out.push(("outline", outline.to_string()));
+            out.push(("limit", limit.to_string()));
+        }
+        Cmd::Reuse {
+            paths,
+            limit,
+            min_confidence,
+            explain,
+            show_suppressed,
+            judge,
+        } => {
+            out.push(("paths", paths.join(",")));
+            out.push(("limit", limit.to_string()));
+            out.push(("min_confidence", min_confidence.clone()));
+            out.push(("explain", explain.to_string()));
+            out.push(("show_suppressed", show_suppressed.to_string()));
+            out.push(("judge", judge.to_string()));
+        }
+        Cmd::Search {
+            terms,
+            limit,
+            max_bytes,
+        } => {
+            out.push(("terms", terms.clone()));
+            out.push(("limit", limit.to_string()));
+            if let Some(b) = max_bytes {
+                out.push(("max_bytes", b.to_string()));
+            }
+        }
+        Cmd::Stats { path } => out.push(("path", path.clone().unwrap_or_default())),
+        Cmd::Usage { quality, global } => {
+            out.push(("quality", quality.to_string()));
+            out.push(("global", global.to_string()));
+        }
+        Cmd::Doctor { .. } | Cmd::Mcp { .. } | Cmd::Dashboard { .. } => {}
+        Cmd::Mem { action } => match action {
+            MemAction::Write {
+                key,
+                body,
+                kind,
+                scope,
+                global,
+                touch,
+                confirm,
+                ..
+            } => {
+                out.push(("key", key.clone()));
+                out.push(("body_len", body.len().to_string()));
+                out.push(("kind", kind.clone()));
+                out.push(("scope", scope.clone()));
+                out.push(("global", global.to_string()));
+                out.push(("touch", touch.to_string()));
+                out.push(("confirm", confirm.to_string()));
+            }
+            MemAction::Query {
+                terms,
+                all,
+                kind,
+                scope,
+                limit,
+                global,
+                local,
+                reference,
+                since,
+                until,
+                explain,
+                max_bytes,
+                stale,
+                ..
+            } => {
+                out.push(("terms", terms.join(" ")));
+                out.push(("all", all.to_string()));
+                if let Some(k) = kind {
+                    out.push(("kind", k.clone()));
+                }
+                if let Some(s) = scope {
+                    out.push(("scope", s.clone()));
+                }
+                out.push(("limit", limit.to_string()));
+                out.push(("global", global.to_string()));
+                out.push(("local", local.to_string()));
+                if let Some(r) = reference {
+                    out.push(("ref", r.clone()));
+                }
+                if let Some(s) = since {
+                    push_time_bound(&mut out, "since", "mem query", "--since", s);
+                }
+                if let Some(u) = until {
+                    push_time_bound(&mut out, "until", "mem query", "--until", u);
+                }
+                out.push(("explain", explain.to_string()));
+                if let Some(b) = max_bytes {
+                    out.push(("max_bytes", b.to_string()));
+                }
+                if *stale {
+                    out.push(("stale", "true".to_string()));
+                }
+            }
+            MemAction::Touch { key, global } | MemAction::Delete { key, global } => {
+                out.push(("key", key.clone()));
+                out.push(("global", global.to_string()));
+            }
+            MemAction::Get {
+                key,
+                global,
+                include_superseded,
+            } => {
+                out.push(("key", key.clone()));
+                out.push(("global", global.to_string()));
+                out.push(("include_superseded", include_superseded.to_string()));
+            }
+            MemAction::Gc { global } => out.push(("global", global.to_string())),
+            MemAction::Export {
+                limit,
+                global,
+                since,
+                until,
+                scan,
+            } => {
+                if let Some(l) = limit {
+                    out.push(("limit", l.to_string()));
+                }
+                out.push(("global", global.to_string()));
+                if let Some(s) = since {
+                    push_time_bound(&mut out, "since", "mem export", "--since", s);
+                }
+                if let Some(u) = until {
+                    push_time_bound(&mut out, "until", "mem export", "--until", u);
+                }
+                out.push(("scan", scan.to_string()));
+            }
+            MemAction::Import {
+                path,
+                force,
+                global,
+            } => {
+                out.push(("path", path.clone()));
+                out.push(("force", force.to_string()));
+                out.push(("global", global.to_string()));
+            }
+        },
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

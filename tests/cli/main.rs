@@ -1,7 +1,6 @@
 //! Integration tests: CUJs 1-8, G4 staleness, and the read-only tree
 //! snapshot invariant, exercised against a throwaway fixture repo.
 
-mod build_incremental_parity;
 mod common;
 mod context_body;
 mod cuj;
@@ -27,8 +26,9 @@ mod reuse;
 mod reuse_allowlist;
 mod reuse_phase1;
 mod reuse_phase1_guards;
-mod reuse_propose;
 mod robustness;
 mod security_guards;
 mod stats;
 mod symbols;
+mod unresolved_internal;
+mod usage_outcome;

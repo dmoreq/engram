@@ -198,213 +198,32 @@ fn test_broken_ref_vs_modified_ref() {
         stdout.contains("[broken-ref]"),
         "must still tag broken ref: {stdout}"
     );
-}
 
-#[test]
-fn test_ambient_nudges_in_context_impact_and_build() {
-    let repo = fixture("mem-ambient");
-    build(&repo);
+    // --stale filters exclusively to stale notes and doctor summarizes counts
+    let (code, stale_out, stderr) = mem_out(&repo, &["query", "--stale"]);
+    assert_eq!(code, 0, "{stale_out}{stderr}");
+    assert!(stale_out.contains("guard-utils"), "{stale_out}");
+    assert!(stale_out.contains("guard-missing"), "{stale_out}");
 
-    // Write a gotcha referencing Widget.render
-    let out = eg(&repo)
-        .args([
-            "mem",
-            "write",
-            "gotcha-render",
-            "--body",
-            "render method is prone to recursion loops",
-            "--kind",
-            "gotcha",
-            "--refs",
-            "Widget.render",
-        ])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-
-    // Write a decision referencing utils.py
-    let out = eg(&repo)
-        .args([
-            "mem",
-            "write",
-            "decision-utils",
-            "--body",
-            "utils must have zero external dependencies",
-            "--kind",
-            "decision",
-            "--refs",
-            "utils.py",
-        ])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-
-    // 1. eg context Widget.render should co-retrieve the gotcha
-    let out = eg(&repo)
-        .args(["context", "Widget.render"])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let doc = eg(&repo).arg("doctor").output().unwrap();
+    assert_eq!(doc.status.code(), Some(0));
+    let doc_out = String::from_utf8_lossy(&doc.stdout);
     assert!(
-        stdout.contains("memory: [gotcha] gotcha-render") || stdout.contains("recursion loops"),
-        "context must show ambient gotcha: {stdout}"
+        doc_out.contains("2 stale refs (1 broken, 1 modified — run eg mem query --stale)"),
+        "{doc_out}"
     );
 
-    // 2. eg impact utils.py should show decision warning
-    let out = eg(&repo).args(["impact", "utils.py"]).output().unwrap();
-    assert!(out.status.success());
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("warning: guarded by decision 'decision-utils'"),
-        "impact must show decision guard: {stdout}"
-    );
+    // Touch guard-utils and verify it drops out of --stale; clean repo returns exit 1
+    let (tcode, _, terr) = mem_out(&repo, &["touch", "guard-utils"]);
+    assert_eq!(tcode, 0, "{terr}");
+    let (code2, stale_out2, _) = mem_out(&repo, &["query", "--stale"]);
+    assert_eq!(code2, 0);
+    assert!(!stale_out2.contains("guard-utils"), "{stale_out2}");
+    assert!(stale_out2.contains("guard-missing"), "{stale_out2}");
 
-    // 3. Modifying utils.py and rebuilding should emit stderr hint
-    write(&repo, "utils.py", &format!("{UTILS}\n# modified content\n"));
-    let (code, _stdout, stderr) = build(&repo);
-    assert_eq!(code, 0);
-    assert!(
-        stderr.contains("modified file 'utils.py' is guarded by decision 'decision-utils'"),
-        "build must emit memory hint: {stderr}"
-    );
-
-    // 4. Repo-local hints are capped at five, with one omission count line.
-    for i in 0..6 {
-        let out = eg(&repo)
-            .args([
-                "mem",
-                "write",
-                &format!("guard-extra-{i}"),
-                "--body",
-                "extra guard note for the hint cap test",
-                "--kind",
-                "gotcha",
-                "--refs",
-                "utils.py",
-            ])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-    }
-    write(&repo, "utils.py", &format!("{UTILS}\n# modified again\n"));
-    let (code, _stdout, stderr) = build(&repo);
-    assert_eq!(code, 0);
-    assert_eq!(
-        stderr.matches("is guarded by").count(),
-        5,
-        "hint cap must hold: {stderr}"
-    );
-    assert!(
-        stderr.contains("(+2 more repo-local hints omitted)"),
-        "remaining hints must travel as one count line: {stderr}"
-    );
-}
-
-#[test]
-fn mem_write_hints_on_near_duplicate_and_stays_silent_otherwise() {
-    let repo = temp_repo("mem-consolidation-guard");
-    let (code, first, stderr) = mem_write(
-        &repo,
-        "note-a",
-        "resolver keeps confidence tiers over resolved edges",
-        "decision",
-    );
-    assert_eq!(code, 0, "{first}{stderr}");
-
-    // Paraphrase under a different key: advisory hint, write still succeeds.
-    let (code, stdout, stderr) = mem_write(
-        &repo,
-        "note-b",
-        "the resolver keeps confidence tiers on resolved edges",
-        "decision",
-    );
-    assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(
-        stdout.contains("eg: mem hint: 'note-b' is"),
-        "expected consolidation hint: {stdout}"
-    );
-    assert!(
-        stdout.contains("consider --supersedes note-a"),
-        "hint must name the canonical key: {stdout}"
-    );
-
-    // Unrelated note: no hint noise.
-    let (code, stdout, stderr) = mem_write(
-        &repo,
-        "note-c",
-        "dashboard renders latency sparklines with ANSI colors",
-        "gotcha",
-    );
-    assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(
-        !stdout.contains("mem hint"),
-        "unrelated note must not trigger a hint: {stdout}"
-    );
-}
-
-#[test]
-fn mem_query_expands_through_call_graph_and_falls_back_without_index() {
-    let repo = temp_repo("mem-graph-expand");
-    let seeds = [
-        "entry_one",
-        "entry_two",
-        "entry_three",
-        "entry_four",
-        "entry_five",
-    ];
-    let helpers = [
-        "canonical_alpha",
-        "canonical_beta",
-        "canonical_gamma",
-        "canonical_delta",
-        "canonical_epsilon",
-    ];
-    let mut code = String::new();
-    for (seed, helper) in seeds.iter().zip(helpers.iter()) {
-        code.push_str(&format!(
-            "def {helper}():\n    return 1\n\ndef {seed}():\n    return {helper}()\n\n"
-        ));
-    }
-    write(&repo, "core.py", &code);
-    build(&repo);
-    for (i, helper) in helpers.iter().enumerate() {
-        let out = eg(&repo)
-            .args([
-                "mem",
-                "write",
-                &format!("helper-note-{i}"),
-                "--body",
-                "helper keeps invariants stable",
-                "--kind",
-                "gotcha",
-                "--refs",
-                helper,
-            ])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-    }
-
-    // The seed token shares no token with the note body or refs. Only the
-    // call edge seed -> helper can surface the note.
-    for (i, seed) in seeds.iter().enumerate() {
-        let (code, stdout, stderr) = mem_out(&repo, &["query", seed]);
-        assert_eq!(code, 0, "{stdout}{stderr}");
-        assert!(
-            stdout.contains(&format!("helper-note-{i} r1 gotcha durable ")),
-            "graph expansion must surface downstream note {i}: {stdout}"
-        );
-    }
-
-    // Missing index: plain FTS only, no crash, no note.
-    fs::remove_file(repo.join(".engram/index.db")).unwrap();
-    for seed in seeds.iter() {
-        let (code, _stdout, stderr) = mem_out(&repo, &["query", seed]);
-        assert_eq!(code, 1, "seed {seed}");
-        assert!(
-            stderr.contains(&format!("no memory matches '{seed}'")),
-            "fallback must keep the plain FTS contract: {stderr}"
-        );
-    }
+    let (dcode, _, derr) = mem_out(&repo, &["delete", "guard-missing"]);
+    assert_eq!(dcode, 0, "{derr}");
+    let (code3, _, err3) = mem_out(&repo, &["query", "--stale"]);
+    assert_eq!(code3, 1);
+    assert!(err3.contains("no stale memory notes found"), "{err3}");
 }

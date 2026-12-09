@@ -1,5 +1,5 @@
 //! Read-only index open path: the skew/corruption gate chain shared by the
-//! CLI, MCP, audit, and tests. No write primitives live here (write-path
+//! CLI, MCP, dashboard, and tests. No write primitives live here (write-path
 //! gate: only top-level `db.rs` may write).
 
 use std::fs;
@@ -20,13 +20,16 @@ use crate::error::{EgError, Result};
 /// non-SQLite file, SQLITE_CORRUPT when a query hits a malformed page, and
 /// both map to the contract message via `EgError::from(rusqlite::Error)`.
 /// Deep integrity remains `eg doctor` (`PRAGMA integrity_check`).
-pub fn open_for_query(root: &Path) -> Result<Connection> {
-    // A cloned repository can ship an attacker-authored index. Refuse tracked
-    // state before reading any row, not only before writing `.engram/`.
+fn validate_index_path(root: &Path) -> Result<std::path::PathBuf> {
     reject_tracked_eg_dir(root)?;
     reject_symlink(&eg_dir(root), ".engram directory")?;
     let path = db_path(root);
     reject_symlink(&path, "index.db")?;
+    Ok(path)
+}
+
+pub fn open_for_query(root: &Path) -> Result<Connection> {
+    let path = validate_index_path(root)?;
     if !path.exists() {
         return Err(EgError::NoResults(format!(
             "no .engram/index.db under {} — run eg build",
@@ -74,7 +77,7 @@ pub fn check_schema_version(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Non-aborting index open for read-only observers (`eg audit`). Unlike
+/// Non-aborting index open for read-only observers (`eg dashboard`). Unlike
 /// [`open_for_query`], a missing, symlinked, corrupt, or skewed index is a
 /// value the caller can report per repository instead of an exit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,10 +180,7 @@ impl Drop for CachedConnection {
 /// Process-local read-only `Connection` cache for `eg mcp`, validated by
 /// `(PathBuf, dev, ino, mtime_ns, len)` via `symlink_metadata`.
 pub fn open_cached_for_mcp(root: &Path) -> Result<CachedConnection> {
-    reject_tracked_eg_dir(root)?;
-    reject_symlink(&eg_dir(root), ".engram directory")?;
-    let path = db_path(root);
-    reject_symlink(&path, "index.db")?;
+    let path = validate_index_path(root)?;
     let meta = match fs::symlink_metadata(&path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
