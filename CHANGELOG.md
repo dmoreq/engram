@@ -14,13 +14,25 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
-## [Unreleased]
+## [1.3.7] - 2026-12-09
+
+Patch release on top of 1.3.6. The `1.4.0` version that briefly appeared in local builds was never tagged or published; `1.3.7` is the next released version and there is no `v1.4.0` tag.
 
 ### Added
 - **Stale Memory Filtering & Doctor Diagnostics**: Added `eg mem query --stale` (and MCP `mem_query {stale: true}`) to surface `[modified-ref]` / `[broken-ref]` notes directly, plus stale/broken ref counts in `eg doctor`.
 - **Batched Symbol Context & Byte Budgets**: Extended `eg context` to accept up to 20 symbols in one call (`names[]` in MCP, fail-fast on missing/ambiguous targets) and added `--max-bytes` line-boundary capping to both `eg context` and `eg search`.
 - **Branch / PR Diff Impact (`eg impact --diff --base <ref>`)**: Added `--base <git-ref>` to compare `<merge-base>..HEAD` with base-revision signature classification (`[body-only]`, `[signature-changed]`, `[added]`).
 - **Antigravity `PostToolUse` Auto-Build Hook**: Added `scripts/eg-post-edit-build.sh` and automatic `~/.gemini/config/hooks.json` registration in `scripts/install.sh` (opt-out via `--no-hooks`) to keep `.engram/index.db` fresh after indexed source edits.
+- **Query Outcome Telemetry**: Each journaled query now records an `outcome` (`data`, `empty_ok`, `empty_target`, `miss`, `ambiguous`), and `eg usage --quality` prints every bucket with a resolution rate computed as `(data + empty_target) / total`.
+- **Unresolved Resolver Gaps (`eg unresolved --internal`)**: Added `--internal` to keep only unresolved names that exist in the index, plus an `unresolved` MCP core tool (14 tools by default). `--names` now tags indexed names `[internal]` in every mode.
+- **Judge Verdict Cache**: `eg reuse --judge` keys verdicts by the two source texts plus the checkpoint identity and stores them in `.engram/judge-cache.jsonl`, so an unchanged pair is judged once and later runs skip the child process.
+
+### Fixed
+- **Pointer Round-Trip for Shared Qualnames**: A printed `path:line qualname` pointer now resolves when conditional definitions share one qualname. The ambiguity hint switches to the pointer form when the `Class.method` form cannot disambiguate.
+- **Ambiguous Exit-2 Telemetry**: An ambiguous-name exit now journals the candidate count instead of recording `ambiguous=0`, and `miss` / `empty_target` are no longer conflated with genuine empty results.
+
+### Changed
+- **Release Metadata Gate**: `tests/scripts/version_check.sh` rejects a `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, or tag version that disagrees, and runs in both CI and the release workflow.
 
 ## [1.3.6] - 2026-12-04
 
