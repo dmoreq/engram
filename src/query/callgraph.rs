@@ -7,7 +7,7 @@ mod context;
 mod frame;
 mod graph;
 
-pub use self::context::{context, ContextOpts};
+pub use self::context::{context, context_many, ContextOpts};
 pub use self::graph::{callees, callers, GraphQueryOpts};
 
 pub fn imports(ctx: &QueryCtx<'_>, file: &str, limit: usize) -> Result<QueryOutput> {

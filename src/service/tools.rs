@@ -151,9 +151,10 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "context",
-        description: "Symbol context (name, qualname, or path:line — not file path): def, sig, optional body, callers, callees",
+        description: "Symbol context (name, qualname, or path:line — not file path): def, sig, optional body, callers, callees; supports batch names[]",
         params: &[
-            NAME_PARAM,
+            p_str!("name", false, "Symbol, qualname, or path:line (omit when passing names)"),
+            p_str_arr!("names", "Batch of 1..=20 symbols, qualnames, or path:line pointers (omit when passing name)"),
             p_int!("limit", 1, Some(50), false, "Rows/section (default 10)"),
             p_bool!("body", "Include bounded symbol body from disk"),
             p_int!(
@@ -163,6 +164,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
                 false,
                 "Max body lines when body=true (default 80, max 200)"
             ),
+            p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
         ],
         compact: true,
     },
@@ -179,6 +181,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_str!("file", false, "Indexed repo-relative file path (omit when diff=true)"),
             p_bool!("diff", "Analyze git diff instead of a single file"),
             p_bool!("staged", "Analyze staged git diff (requires diff=true)"),
+            p_str!("base", false, "Base git ref for branch/PR diff (e.g. origin/main; requires diff=true, not with staged)"),
             p_bool!("sites", "List all call sites"),
             DEPTH_PARAM,
             p_str!("edges", false, "Edges: calls,imports,inherits,all (default calls,imports,inherits)"),
@@ -216,6 +219,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
         params: &[
             p_str!("terms", true, "Space-separated terms (splits camel/snake_case)"),
             LIMIT_PARAM,
+            p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
         ],
         compact: true,
     },
@@ -254,6 +258,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_bool!("local", "Local store only (not with global)"),
             p_bool!("explain", "Add causal why: per ranked note"),
             p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
+            p_bool!("stale", "Only notes with [stale-ref] ([modified-ref] or [broken-ref])"),
         ],
         compact: true,
     },

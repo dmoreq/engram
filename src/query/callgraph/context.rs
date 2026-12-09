@@ -9,6 +9,7 @@ use super::*;
 pub struct ContextOpts {
     pub body: bool,
     pub max_lines: usize,
+    pub max_bytes: Option<usize>,
 }
 
 impl Default for ContextOpts {
@@ -16,6 +17,7 @@ impl Default for ContextOpts {
         Self {
             body: false,
             max_lines: DEFAULT_BODY_MAX_LINES,
+            max_bytes: None,
         }
     }
 }
@@ -48,6 +50,15 @@ fn load_definition(conn: &Connection, id: i64) -> Result<DefRow> {
     .map_err(Into::into)
 }
 
+struct ResolvedContext {
+    id: i64,
+    def: DefRow,
+    callers: Vec<Pointer>,
+    callers_total: usize,
+    callees: Vec<Pointer>,
+    callees_total: usize,
+}
+
 /// One-call symbol context (Amendment 17): definition line with signature,
 /// direct callers, and direct callees — replaces composing callers/callees/
 /// symbols for "what does this symbol do and who uses it" questions.
@@ -57,53 +68,122 @@ pub fn context(
     limit: usize,
     opts: ContextOpts,
 ) -> Result<LineQuery> {
+    context_many(ctx, &[name.to_string()], limit, opts)
+}
+
+/// Batched symbol context for 1..=MAX_CONTEXT_BATCH symbols (fail-fast on any
+/// missing or ambiguous symbol) with optional `--max-bytes` line-boundary cap.
+pub fn context_many(
+    ctx: &QueryCtx<'_>,
+    names: &[String],
+    limit: usize,
+    opts: ContextOpts,
+) -> Result<LineQuery> {
     let QueryCtx { conn, .. } = *ctx;
+    if names.is_empty() {
+        return Err(EgError::Usage(
+            "context requires at least one symbol".into(),
+        ));
+    }
+    if names.len() > MAX_CONTEXT_BATCH {
+        return Err(EgError::Usage(format!(
+            "context accepts at most {MAX_CONTEXT_BATCH} symbols per call"
+        )));
+    }
     let limit = clamp_limit(limit)?.min(50);
-    let (ids, _) = resolve_targets(ctx, name, None)?;
-    let id = ids[0];
+    let mut unique_names = Vec::with_capacity(names.len());
+    let mut seen = HashSet::new();
+    for raw in names {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(EgError::Usage("empty symbol name".into()));
+        }
+        if seen.insert(trimmed.to_string()) {
+            unique_names.push(trimmed.to_string());
+        }
+    }
 
-    let def = load_definition(conn, id)?;
-    let (callers, callers_total) = direct_callers(conn, &[id], limit)?;
-    let (callees, callees_total) = direct_callees(conn, &[id], limit)?;
-
+    let mut items = Vec::with_capacity(unique_names.len());
     let mut files = BTreeSet::new();
-    files.insert(def.path.clone());
-    files.extend(callers.iter().map(|p| p.file.clone()));
-    files.extend(callees.iter().map(|p| p.file.clone()));
+    let (mut total, mut shown, mut ambiguous) = (0usize, 0usize, 0usize);
+    for name in &unique_names {
+        let (ids, _) = resolve_targets(ctx, name, None)?;
+        let id = ids[0];
+        let def = load_definition(conn, id)?;
+        let (callers, callers_total) = direct_callers(conn, &[id], limit)?;
+        let (callees, callees_total) = direct_callees(conn, &[id], limit)?;
+        files.insert(def.path.clone());
+        files.extend(callers.iter().map(|p| p.file.clone()));
+        files.extend(callees.iter().map(|p| p.file.clone()));
+        total += callers_total + callees_total;
+        shown += callers.len() + callees.len();
+        ambiguous += callers
+            .iter()
+            .chain(callees.iter())
+            .filter(|p| !p.tag.is_empty())
+            .count();
+        items.push(ResolvedContext {
+            id,
+            def,
+            callers,
+            callers_total,
+            callees,
+            callees_total,
+        });
+    }
 
     let (header, stale) = staleness_header(ctx, &files);
-    let total = callers_total + callees_total;
-    let shown = callers.len() + callees.len();
-    let ambiguous = callers
-        .iter()
-        .chain(callees.iter())
-        .filter(|p| !p.tag.is_empty())
-        .count();
     crate::journal::record_result(
         crate::journal::OutcomeCounts::of(shown, total),
         stale,
         ambiguous,
     );
 
-    let out = format_context_lines(
-        ctx,
-        id,
-        &def,
-        ContextRender {
-            header,
-            limit,
+    let mut header_lines = vec![CONTEXT_CAVEAT.to_string()];
+    if let Some(h) = header {
+        header_lines.extend(h.lines().map(str::to_string));
+    }
+    let mut body_lines = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        if idx > 0 {
+            body_lines.push("---".to_string());
+        }
+        append_context_body(
+            ctx,
+            item.id,
+            &item.def,
             opts,
-            callers: Section {
-                items: &callers,
-                total: callers_total,
+            Section {
+                items: &item.callers,
+                total: item.callers_total,
             },
-            callees: Section {
-                items: &callees,
-                total: callees_total,
+            Section {
+                items: &item.callees,
+                total: item.callees_total,
             },
-        },
-    )?;
-    let mut lq = LineQuery::new(out, String::new(), shown);
+            &mut body_lines,
+        )?;
+    }
+
+    if let Some(budget) = clamp_max_bytes(opts.max_bytes) {
+        let total_bytes: usize = header_lines
+            .iter()
+            .chain(body_lines.iter())
+            .map(|l| l.len() + 1)
+            .sum();
+        let (lines, _, capped) =
+            cap_lines_by_bytes(&header_lines, &body_lines, budget, |_, kept_bytes| {
+                format!("[budget capped: {kept_bytes} of {total_bytes} bytes]")
+            });
+        if capped {
+            let mut lq = LineQuery::new(lines, String::new(), shown);
+            lq.truncated = true;
+            return Ok(lq);
+        }
+    }
+
+    header_lines.extend(body_lines);
+    let mut lq = LineQuery::new(header_lines, String::new(), shown);
     lq.truncated = shown < total;
     Ok(lq)
 }
@@ -113,12 +193,32 @@ struct Section<'a> {
     total: usize,
 }
 
-struct ContextRender<'a> {
-    header: Option<String>,
-    limit: usize,
+fn append_context_body(
+    ctx: &QueryCtx<'_>,
+    id: i64,
+    def: &DefRow,
     opts: ContextOpts,
-    callers: Section<'a>,
-    callees: Section<'a>,
+    callers: Section<'_>,
+    callees: Section<'_>,
+    out: &mut Vec<String>,
+) -> Result<()> {
+    out.push(format_def_line(def));
+
+    if matches!(
+        SymbolKind::parse(&def.kind),
+        Some(SymbolKind::Class | SymbolKind::Trait | SymbolKind::Interface)
+    ) {
+        let type_limit = callers.items.len().max(callees.items.len()).max(10);
+        append_type_details(ctx.conn, id, &def.qualname, type_limit, out)?;
+    }
+
+    if opts.body {
+        out.extend(read_symbol_body(ctx.root, def, opts.max_lines));
+    }
+
+    append_section("callers", callers, out);
+    append_section("callees", callees, out);
+    Ok(())
 }
 
 fn format_def_line(def: &DefRow) -> String {
@@ -148,34 +248,6 @@ fn append_section(label: &str, section: Section<'_>, out: &mut Vec<String>) {
         section.total
     ));
     out.extend(section.items.iter().map(|p| p.render()));
-}
-
-fn format_context_lines(
-    ctx: &QueryCtx<'_>,
-    id: i64,
-    def: &DefRow,
-    render: ContextRender<'_>,
-) -> Result<Vec<String>> {
-    let mut out = vec![CONTEXT_CAVEAT.to_string()];
-    if let Some(header) = render.header {
-        out.push(header);
-    }
-    out.push(format_def_line(def));
-
-    if matches!(
-        SymbolKind::parse(&def.kind),
-        Some(SymbolKind::Class | SymbolKind::Trait | SymbolKind::Interface)
-    ) {
-        append_type_details(ctx.conn, id, &def.qualname, render.limit, &mut out)?;
-    }
-
-    if render.opts.body {
-        out.extend(read_symbol_body(ctx.root, def, render.opts.max_lines));
-    }
-
-    append_section("callers", render.callers, &mut out);
-    append_section("callees", render.callees, &mut out);
-    Ok(out)
 }
 
 fn append_type_details(

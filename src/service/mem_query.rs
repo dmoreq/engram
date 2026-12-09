@@ -43,11 +43,12 @@ pub(super) fn run_mem_query(
         local,
         explain,
         max_bytes,
+        stale,
     } = action
     else {
         unreachable!("run_mem_query called with non-Query action");
     };
-    let (all, limit, include_superseded, global, local, explain, max_bytes) = (
+    let (all, limit, include_superseded, global, local, explain, max_bytes, stale) = (
         *all,
         *limit,
         *include_superseded,
@@ -55,6 +56,7 @@ pub(super) fn run_mem_query(
         *local,
         *explain,
         *max_bytes,
+        *stale,
     );
     let (kind, scope, reference, since, until) = (
         kind.as_deref(),
@@ -101,6 +103,7 @@ pub(super) fn run_mem_query(
                 crate::memory::MAX_MEM_MAX_BYTES,
             )
         }),
+        stale,
     };
 
     match store_scope {
@@ -213,21 +216,50 @@ fn render_mem_rows(
     if rows.is_empty() {
         return Err(empty_error());
     }
-    let total = rows.len();
-    let shown = total.min(args.limit);
     let mut ref_cache = std::collections::HashMap::new();
     let canon_root = args.root.and_then(|r| std::fs::canonicalize(r).ok());
-    let rendered: Vec<String> = rows
+    let tagged_rows: Vec<(crate::db::MemRow, bool, Option<RefStatus>)> = if args.stale {
+        let filtered: Vec<_> = rows
+            .into_iter()
+            .filter_map(|(row, is_global)| {
+                let status = check_note_ref_status_cached(
+                    args.index_conn,
+                    args.root,
+                    canon_root.as_deref(),
+                    &row,
+                    &mut ref_cache,
+                );
+                matches!(status, RefStatus::Broken | RefStatus::Modified).then_some((
+                    row,
+                    is_global,
+                    Some(status),
+                ))
+            })
+            .collect();
+        if filtered.is_empty() {
+            return Err(mem_empty("no stale memory notes found"));
+        }
+        filtered
+    } else {
+        rows.into_iter()
+            .map(|(row, is_global)| (row, is_global, None))
+            .collect()
+    };
+    let total = tagged_rows.len();
+    let shown = total.min(args.limit);
+    let rendered: Vec<String> = tagged_rows
         .iter()
         .take(shown)
-        .map(|(row, is_global)| {
-            let status = check_note_ref_status_cached(
-                args.index_conn,
-                args.root,
-                canon_root.as_deref(),
-                row,
-                &mut ref_cache,
-            );
+        .map(|(row, is_global, cached_status)| {
+            let status = cached_status.unwrap_or_else(|| {
+                check_note_ref_status_cached(
+                    args.index_conn,
+                    args.root,
+                    canon_root.as_deref(),
+                    row,
+                    &mut ref_cache,
+                )
+            });
             let mut line =
                 crate::memory::render_row_tagged(row, &mem_row_tag(row, *is_global, status));
             if let Some(map) = explain {

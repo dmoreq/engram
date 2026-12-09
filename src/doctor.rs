@@ -120,7 +120,7 @@ pub fn report(root: &Path) -> Result<Vec<String>> {
         snap.db_bytes
     ));
 
-    out.push(memory_report_line(root));
+    out.push(memory_report_line(root, &conn));
 
     Ok(out)
 }
@@ -170,10 +170,63 @@ pub(crate) fn snapshot_from_conn(conn: &Connection, root: &Path) -> Result<Index
     })
 }
 
+fn count_stale_refs(mem_conn: &Connection, index_conn: &Connection, root: &Path) -> (usize, usize) {
+    let filter = db::MemFilter {
+        kind: None,
+        scope: None,
+        now: db::unix_now(),
+        include_superseded: false,
+        window: crate::memory::TimeWindow {
+            since: None,
+            until: None,
+        },
+    };
+    let Ok(rows) = db::memory_current_rows_with_refs(mem_conn, &filter, None, true) else {
+        return (0, 0);
+    };
+    let canon_root = std::fs::canonicalize(root).ok();
+    let mut cache = std::collections::HashMap::new();
+    let (mut broken, mut modified) = (0usize, 0usize);
+    for row in &rows {
+        let anchor = row.anchor();
+        let mut has_modified = false;
+        let mut is_broken = false;
+        for r in row.refs.split_whitespace() {
+            let resolved = cache
+                .entry(r.to_string())
+                .or_insert_with(|| {
+                    db::resolve_ref_detail_with_canon(
+                        Some(index_conn),
+                        Some(root),
+                        canon_root.as_deref(),
+                        r,
+                        anchor,
+                    )
+                })
+                .with_anchor(anchor);
+            match resolved.status {
+                db::RefStatus::Broken => {
+                    is_broken = true;
+                    break;
+                }
+                db::RefStatus::Modified => has_modified = true,
+                db::RefStatus::Valid | db::RefStatus::Unverified => {}
+            }
+        }
+        if is_broken {
+            broken += 1;
+        } else if has_modified {
+            modified += 1;
+        }
+    }
+    (broken, modified)
+}
+
 /// One read-only line about the project-memory store: presence, integrity,
-/// current note count, size. Best-effort by contract — a missing, skewed, or
-/// corrupt store is reported as a line, never an abort of the index report.
-fn memory_report_line(root: &Path) -> String {
+/// current note count, size, expired and stale-ref counts. Best-effort by
+/// contract — a missing, skewed, or corrupt store is reported as a line, never
+/// an abort of the index report.
+fn memory_report_line(root: &Path, index_conn: &Connection) -> String {
     let path = db::memory_db_path(root);
     if !path.exists() {
         return "  memory: absent (eg mem write creates it)".to_string();
@@ -197,13 +250,20 @@ fn memory_report_line(root: &Path) -> String {
                 |r| r.get(0),
             )
             .unwrap_or(0);
-        let base = format!("  memory: integrity ok, {notes} notes, {size} bytes");
+        let (broken, modified) = count_stale_refs(&conn, index_conn, root);
+        let stale = broken + modified;
+        let mut out = format!("  memory: integrity ok, {notes} notes, {size} bytes");
         if expired > 0 {
-            return Ok(format!(
-                "{base}; {expired} expired notes pending gc (run eg mem gc)"
+            out.push_str(&format!(
+                "; {expired} expired notes pending gc (run eg mem gc)"
             ));
         }
-        Ok(base)
+        if stale > 0 {
+            out.push_str(&format!(
+                "; {stale} stale refs ({broken} broken, {modified} modified — run eg mem query --stale)"
+            ));
+        }
+        Ok(out)
     });
     match line {
         Ok(line) => line,

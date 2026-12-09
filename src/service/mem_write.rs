@@ -170,6 +170,7 @@ pub(super) struct MemQueryArgs<'a> {
     pub(super) reference: Option<&'a str>,
     pub(super) explain: bool,
     pub(super) max_bytes: Option<usize>,
+    pub(super) stale: bool,
 }
 
 pub(super) struct MemoryStores {

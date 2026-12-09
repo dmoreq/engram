@@ -26,6 +26,7 @@ log_err() { echo -e "${RED}[eg-install]${RESET} $1" >&2; }
 
 BIN_ONLY=0
 SKIP_BUILD=0
+INSTALL_HOOKS=1
 
 usage() {
   cat <<EOF
@@ -34,6 +35,7 @@ Usage: ./scripts/install.sh [OPTIONS]
 Options:
   --bin-only     Compile and install binary/scripts only; do not modify agent configurations.
   --skip-build   Skip cargo release compilation (use existing target/release/eg).
+  --no-hooks     Do not install the Antigravity PostToolUse auto-build hook.
   -h, --help     Show this help message.
 EOF
   exit 0
@@ -43,6 +45,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --bin-only) BIN_ONLY=1; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    --no-hooks) INSTALL_HOOKS=0; shift ;;
     -h|--help) usage ;;
     *) log_err "Unknown argument: $1"; usage ;;
   esac
@@ -113,7 +116,7 @@ fi
 # 3. Configure & verify active coding agents
 log_info "Configuring and verifying active coding agents (MCP servers, skills, and routing rules)..."
 
-python3 - <<'PYEOF'
+EG_INSTALL_HOOKS="$INSTALL_HOOKS" python3 - <<'PYEOF'
 import json
 import os
 import shutil
@@ -335,9 +338,9 @@ try:
             f.write(
                 "# engram (eg) Best Practices\n\n"
                 "Prefer MCP `engram` tools over shell CLI calls (pass `root` with the repo path if the host did not initialize `rootUri` or `roots/list`):\n"
-                "- **Pre-Task**: `mem_query` with `terms` or `ref` (`limit: 5`, `max_bytes: 2048`); `mem_touch` verified `[modified-ref]` notes.\n"
-                "- **Navigation**: `context` (`body: true`, `max_lines: 80`), `callers`, and `callees` take exact symbol names; `symbols` and `imports` take repo-relative paths; `search` handles keywords.\n"
-                "- **Post-Edit**: `reuse` scoped to edited `paths` with `judge: true`; `impact` with `diff: true, co_change: true` to select affected tests; run `build` when stale.\n"
+                "- **Pre-Task**: `mem_query` with `terms`, `ref`, or `stale: true` (`limit: 5`, `max_bytes: 2048`); `mem_touch` verified `[modified-ref]` notes.\n"
+                "- **Navigation**: `context` (`name` or batch `names[]`, `body: true`, `max_lines: 80`, `max_bytes`), `callers`, and `callees` take exact symbol names; `symbols` and `imports` take repo-relative paths; `search` (`max_bytes`) handles keywords.\n"
+                "- **Post-Edit**: `reuse` scoped to edited `paths` with `judge: true`; `impact` with `diff: true` (`base` for branch diff, `co_change: true`) to select affected tests; run `build` when stale.\n"
             )
         anti_cfg_json = os.path.expanduser("~/.gemini/config/config.json")
         if os.path.exists(anti_cfg_json):
@@ -357,6 +360,37 @@ except Exception as e:
 
 deploy_skill(os.path.expanduser("~/.gemini/config/skills/engram-first"))
 inject_rule(os.path.expanduser("~/.gemini/GEMINI.md"))
+
+install_hooks = os.environ.get("EG_INSTALL_HOOKS", "1") == "1"
+hook_src = os.path.join(os.getcwd(), "scripts", "eg-post-edit-build.sh")
+hook_dst = os.path.expanduser("~/.gemini/config/hooks/eg-post-edit-build.sh")
+hooks_json = os.path.expanduser("~/.gemini/config/hooks.json")
+if install_hooks and os.path.exists(hook_src) and os.path.exists(os.path.expanduser("~/.gemini")):
+    os.makedirs(os.path.dirname(hook_dst), exist_ok=True)
+    shutil.copyfile(hook_src, hook_dst)
+    os.chmod(hook_dst, 0o755)
+    def _upd_hooks(data):
+        desired = {
+            "enabled": True,
+            "PostToolUse": [
+                {
+                    "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": hook_dst,
+                            "timeout": 10,
+                        }
+                    ],
+                }
+            ],
+        }
+        if data.get("engram-auto-build") != desired:
+            data["engram-auto-build"] = desired
+            return True
+        return False
+    if update_json(hooks_json, _upd_hooks):
+        print("  ├─ Antigravity: configured PostToolUse hook (engram-auto-build)")
 
 # TOML agents (Grok, Codex)
 for label, root_dir in [("Grok Build", "~/.grok"), ("OpenAI Codex", "~/.codex")]:
@@ -498,6 +532,27 @@ for label, toml_p in [("Grok Build", "~/.grok/config.toml"), ("OpenAI Codex", "~
             ok(f"{label} config.toml")
         else:
             fail(f"{label} missing [mcp_servers.engram]")
+
+if install_hooks and os.path.exists(hooks_json):
+    checked += 1
+    try:
+        hooks_data = load_json(hooks_json)
+        if "engram-auto-build" in hooks_data and os.access(hook_dst, os.X_OK):
+            smoke = subprocess.run(
+                [hook_dst],
+                input='{"cwd":"/tmp","toolCall":{"args":{"Path":"README.md"}}}',
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if smoke.returncode == 0 and smoke.stdout.strip() == "{}":
+                ok("Antigravity hooks.json (engram-auto-build)")
+            else:
+                fail(f"Antigravity hook smoke failed: rc={smoke.returncode} out={smoke.stdout!r}")
+        else:
+            fail("Antigravity hooks.json missing engram-auto-build or executable script")
+    except Exception as e:
+        fail(f"Antigravity hooks.json invalid: {e}")
 
 if failures:
     print(f"\nVerification failed ({len(failures)} error(s)) across {checked} agent(s).", file=sys.stderr)
