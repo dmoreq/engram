@@ -174,12 +174,47 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
                 Cmd::Callees { name, limit, depth }
             })
         }
-        "context" => Ok(Cmd::Context {
-            name: a.req("name")?,
-            limit: a.n_spec(tool, "limit", crate::query::DEFAULT_CONTEXT_LIMIT)?,
-            body: a.b_spec(tool, "body")?,
-            max_lines: a.n_spec(tool, "max_lines", crate::query::DEFAULT_BODY_MAX_LINES)?,
-        }),
+        "context" => {
+            let single = a.s_opt_spec(tool, "name")?;
+            let batch = a.str_array("names")?;
+            if single.is_some() && !batch.is_empty() {
+                return Err(EgError::Usage(
+                    "context: pass either 'name' or 'names', not both".to_string(),
+                ));
+            }
+            let names = if !batch.is_empty() {
+                if batch.len() > crate::query::MAX_CONTEXT_BATCH {
+                    return Err(EgError::Usage(format!(
+                        "context accepts at most {} symbols per call",
+                        crate::query::MAX_CONTEXT_BATCH
+                    )));
+                }
+                if batch.iter().any(|s| s.trim().is_empty()) {
+                    return Err(EgError::Usage(
+                        "context: 'names' elements must be non-empty".to_string(),
+                    ));
+                }
+                batch
+            } else if let Some(n) = single {
+                if n.trim().is_empty() {
+                    return Err(EgError::Usage(
+                        "argument 'name' must be non-empty".to_string(),
+                    ));
+                }
+                vec![n]
+            } else {
+                return Err(EgError::Usage(
+                    "context requires 'name' or non-empty 'names'".to_string(),
+                ));
+            };
+            Ok(Cmd::Context {
+                names,
+                limit: a.n_spec(tool, "limit", crate::query::DEFAULT_CONTEXT_LIMIT)?,
+                body: a.b_spec(tool, "body")?,
+                max_lines: a.n_spec(tool, "max_lines", crate::query::DEFAULT_BODY_MAX_LINES)?,
+                max_bytes: a.n_opt_spec(tool, "max_bytes")?,
+            })
+        }
         "imports" => Ok(Cmd::Imports {
             file: a.req("file")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
@@ -188,6 +223,7 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
             let file = a.s_opt_spec(tool, "file")?;
             let diff = a.b_spec(tool, "diff")?;
             let staged = a.b_spec(tool, "staged")?;
+            let base = a.s_opt_spec(tool, "base")?;
             if diff && file.is_some() {
                 return Err(EgError::Usage("cannot pass both file and diff".to_string()));
             }
@@ -199,6 +235,14 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
             if staged && !diff {
                 return Err(EgError::Usage("staged requires diff=true".to_string()));
             }
+            if base.is_some() && !diff {
+                return Err(EgError::Usage("base requires diff=true".to_string()));
+            }
+            if base.is_some() && staged {
+                return Err(EgError::Usage(
+                    "cannot pass both staged and base".to_string(),
+                ));
+            }
             let edges_raw = a
                 .s_opt_spec(tool, "edges")?
                 .unwrap_or_else(|| crate::query::DEFAULT_IMPACT_EDGES.to_string());
@@ -207,6 +251,7 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
                 file,
                 diff,
                 staged,
+                base,
                 sites: a.b_spec(tool, "sites")?,
                 depth: a.n_spec(tool, "depth", crate::query::DEFAULT_DEPTH)?,
                 edges: edges_raw,
@@ -241,6 +286,7 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
         "search" => Ok(Cmd::Search {
             terms: a.req("terms")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
+            max_bytes: a.n_opt_spec(tool, "max_bytes")?,
         }),
         _ => Err(unknown_tool(tool)),
     }
@@ -337,5 +383,6 @@ fn from_mem_query(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::MemAction
         local,
         explain: a.b_spec(tool, "explain")?,
         max_bytes: a.n_opt_spec(tool, "max_bytes")?,
+        stale: a.b_spec(tool, "stale")?,
     })
 }

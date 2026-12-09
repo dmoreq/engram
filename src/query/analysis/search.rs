@@ -221,7 +221,12 @@ fn merge_search_pointers(exact: Vec<Pointer>, fts: Vec<Pointer>) -> Vec<Pointer>
 /// tokens. Hits are symbol identities — the tier field position stays empty
 /// (only call-edge pointers carry ` [ambiguous]`). Reuses `collect_output`
 /// for cap and post-cap staleness.
-pub fn search(ctx: &QueryCtx<'_>, terms: &str, limit: usize) -> Result<LineQuery> {
+pub fn search(
+    ctx: &QueryCtx<'_>,
+    terms: &str,
+    limit: usize,
+    max_bytes: Option<usize>,
+) -> Result<LineQuery> {
     let QueryCtx { conn, .. } = *ctx;
     let limit = clamp_limit(limit)?;
     let (_, expr, terms_cap) = search_expr(conn, terms)?;
@@ -256,6 +261,28 @@ pub fn search(ctx: &QueryCtx<'_>, terms: &str, limit: usize) -> Result<LineQuery
         limit,
         total,
     )?;
+    if let Some(budget) = clamp_max_bytes(max_bytes) {
+        let headers: Vec<String> = out
+            .header
+            .iter()
+            .flat_map(|h| h.lines().map(str::to_string))
+            .collect();
+        let ptr_lines: Vec<String> = out.pointers.iter().map(Pointer::render).collect();
+        let (lines, kept, capped) = cap_lines_by_bytes(&headers, &ptr_lines, budget, |k, _| {
+            format!("[budget capped: {k} of {} results]", out.total)
+        });
+        if capped {
+            crate::journal::record_result(
+                crate::journal::OutcomeCounts::of(kept, out.total),
+                out.stale,
+                0,
+            );
+            let stderr = terms_cap.map(|n| format!("{n}\n")).unwrap_or_default();
+            let mut lq = LineQuery::new(lines, stderr, kept);
+            lq.truncated = true;
+            return Ok(lq);
+        }
+    }
     let mut result = search_lines(out)?;
     if let Some(notice) = terms_cap {
         result.stderr = format!("{notice}\n{}", result.stderr);

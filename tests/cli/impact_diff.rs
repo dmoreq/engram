@@ -205,3 +205,65 @@ fn impact_diff_ignores_noprefix_git_config() {
         "{stdout}"
     );
 }
+
+#[test]
+fn impact_diff_base_classifies_body_sig_and_added_and_rejects_bad_refs() {
+    let repo = temp_repo("impact-diff-base");
+    init_git_repo(&repo);
+
+    write(
+        &repo,
+        "svc.py",
+        "def body_fn(x):\n    return x + 1\n\ndef sig_fn(a):\n    return a\n",
+    );
+    write(
+        &repo,
+        "test_svc.py",
+        "from svc import body_fn, sig_fn\n\ndef test_all():\n    assert body_fn(1) == 2 and sig_fn(1) == 1\n",
+    );
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    git(&repo, &["branch", "-M", "main"]);
+    git(&repo, &["checkout", "-q", "-b", "feat"]);
+
+    // Modify body_fn (body-only), change sig_fn signature (signature-changed), add new_fn (added)
+    write(
+        &repo,
+        "svc.py",
+        "def body_fn(x):\n    return x + 9\n\ndef sig_fn(a, b=0):\n    return a + b\n\ndef new_fn():\n    return 42\n",
+    );
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "branch change"]);
+
+    // Build index on HEAD (simulating normal branch workflow where index matches HEAD)
+    let (code, _, err) = build(&repo);
+    assert_eq!(code, 0, "{err}");
+
+    let out = eg(&repo)
+        .args(["impact", "--diff", "--base", "main"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("svc.body_fn [body-only]"), "{stdout}");
+    assert!(
+        stdout.contains("svc.sig_fn [signature-changed]"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("svc.new_fn [added]"), "{stdout}");
+    assert!(
+        stdout.contains("test_svc.py:3 test_svc.test_all (hop 1)"),
+        "{stdout}"
+    );
+
+    // Reject option injection, range syntax, and conflicting --staged
+    for bad in [
+        &["impact", "--diff", "--base", "--output=/tmp/pwn"][..],
+        &["impact", "--diff", "--base", "main..HEAD"][..],
+        &["impact", "--diff", "--staged", "--base", "main"][..],
+        &["impact", "svc.py", "--base", "main"][..],
+    ] {
+        let res = eg(&repo).args(bad).output().unwrap();
+        assert_eq!(res.status.code(), Some(2), "expected exit 2 for {bad:?}");
+    }
+}

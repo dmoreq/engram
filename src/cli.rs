@@ -61,8 +61,9 @@ pub enum Cmd {
     /// One-call symbol context: definition + signature, direct callers, and
     /// direct callees. Resolved static edges plus tagged ambiguous candidates.
     Context {
-        /// Symbol name or dotted qualname
-        name: String,
+        /// One or more symbol names or dotted qualnames (max 20)
+        #[arg(required = true, num_args = 1..)]
+        names: Vec<String>,
         /// Maximum callers and callees shown per section (default 10, max 50)
         #[arg(long, default_value_t = crate::query::DEFAULT_CONTEXT_LIMIT)]
         limit: usize,
@@ -72,6 +73,9 @@ pub enum Cmd {
         /// Maximum source lines shown when --body is set (default 80, clamped 1..=200)
         #[arg(long, default_value_t = crate::query::DEFAULT_BODY_MAX_LINES)]
         max_lines: usize,
+        /// Maximum output bytes (clamped to 128..=32768)
+        #[arg(long)]
+        max_bytes: Option<usize>,
     },
     /// What does this file import (outbound resolved imports)
     Imports {
@@ -92,6 +96,14 @@ pub enum Cmd {
         /// Analyze staged git diff (requires --diff)
         #[arg(long, requires = "diff")]
         staged: bool,
+        /// Analyze branch/PR diff against base git ref (requires --diff, conflicts with --staged)
+        #[arg(
+            long,
+            requires = "diff",
+            conflicts_with = "staged",
+            conflicts_with = "file"
+        )]
+        base: Option<String>,
         /// Show every call-site pointer instead of one row per caller file
         #[arg(long)]
         sites: bool,
@@ -163,6 +175,9 @@ pub enum Cmd {
         /// Maximum results shown (default 50, max 10000)
         #[arg(long, default_value_t = crate::query::DEFAULT_LIMIT)]
         limit: usize,
+        /// Maximum output bytes (clamped to 128..=32768)
+        #[arg(long)]
+        max_bytes: Option<usize>,
     },
     /// Index totals: files, symbols, edges, parse errors, sizes
     Stats {

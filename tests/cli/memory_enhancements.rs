@@ -198,4 +198,32 @@ fn test_broken_ref_vs_modified_ref() {
         stdout.contains("[broken-ref]"),
         "must still tag broken ref: {stdout}"
     );
+
+    // --stale filters exclusively to stale notes and doctor summarizes counts
+    let (code, stale_out, stderr) = mem_out(&repo, &["query", "--stale"]);
+    assert_eq!(code, 0, "{stale_out}{stderr}");
+    assert!(stale_out.contains("guard-utils"), "{stale_out}");
+    assert!(stale_out.contains("guard-missing"), "{stale_out}");
+
+    let doc = eg(&repo).arg("doctor").output().unwrap();
+    assert_eq!(doc.status.code(), Some(0));
+    let doc_out = String::from_utf8_lossy(&doc.stdout);
+    assert!(
+        doc_out.contains("2 stale refs (1 broken, 1 modified — run eg mem query --stale)"),
+        "{doc_out}"
+    );
+
+    // Touch guard-utils and verify it drops out of --stale; clean repo returns exit 1
+    let (tcode, _, terr) = mem_out(&repo, &["touch", "guard-utils"]);
+    assert_eq!(tcode, 0, "{terr}");
+    let (code2, stale_out2, _) = mem_out(&repo, &["query", "--stale"]);
+    assert_eq!(code2, 0);
+    assert!(!stale_out2.contains("guard-utils"), "{stale_out2}");
+    assert!(stale_out2.contains("guard-missing"), "{stale_out2}");
+
+    let (dcode, _, derr) = mem_out(&repo, &["delete", "guard-missing"]);
+    assert_eq!(dcode, 0, "{derr}");
+    let (code3, _, err3) = mem_out(&repo, &["query", "--stale"]);
+    assert_eq!(code3, 1);
+    assert!(err3.contains("no stale memory notes found"), "{err3}");
 }

@@ -3,7 +3,10 @@
 //! edges up to 3 hops to separate affected tests from production callers, and
 //! surfaces guarding memory notes and scoped reuse hints.
 
-use super::diff_parse::{parse_diff_hunks, run_git_diff, DiffFileHunks, HunkRange};
+use super::diff_parse::{
+    parse_diff_hunks, read_git_file_at_ref, resolve_merge_base, run_git_diff, DiffFileHunks,
+    HunkRange,
+};
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -41,6 +44,7 @@ impl SymbolRow {
 enum ChangeClass {
     BodyOnly,
     SignatureChanged,
+    Added,
     FileModified,
 }
 
@@ -49,6 +53,7 @@ impl ChangeClass {
         match self {
             Self::BodyOnly => "body-only",
             Self::SignatureChanged => "signature-changed",
+            Self::Added => "added",
             Self::FileModified => "file-modified",
         }
     }
@@ -72,6 +77,7 @@ struct CallerHit {
 pub fn impact_diff(
     qctx: &QueryCtx<'_>,
     staged: bool,
+    base: Option<&str>,
     limit: usize,
     opts: ImpactOpts,
 ) -> Result<LineQuery> {
@@ -88,13 +94,14 @@ pub fn impact_diff(
     };
     let kind_sql = db::edge_kind_sql(&kinds);
 
-    let diff_text = run_git_diff(qctx.root, staged)?;
+    let merge_base = base.map(|b| resolve_merge_base(qctx.root, b)).transpose()?;
+    let diff_text = run_git_diff(qctx.root, staged, merge_base.as_deref())?;
     let diff_files = parse_diff_hunks(&diff_text);
     if diff_files.is_empty() {
         return Err(EgError::NoResults("no git diff changes found".to_string()));
     }
 
-    let modified = map_hunks_to_symbols(qctx, &diff_files)?;
+    let modified = map_hunks_to_symbols(qctx, &diff_files, merge_base.as_deref())?;
     if modified.is_empty() {
         return Err(EgError::NoResults(
             "no indexed symbols affected by git diff".to_string(),
@@ -126,6 +133,7 @@ pub fn impact_diff(
 fn map_hunks_to_symbols(
     qctx: &QueryCtx<'_>,
     diff_files: &[DiffFileHunks],
+    merge_base: Option<&str>,
 ) -> Result<Vec<ModifiedSymbol>> {
     let mut out = Vec::new();
     let mut seen_ids = HashSet::new();
@@ -144,12 +152,20 @@ fn map_hunks_to_symbols(
         if syms.is_empty() {
             continue;
         }
-        let current_sigs = classify_file_symbols(qctx.root, &df.rel_path, df.deleted);
+        let sigs = if let Some(rev) = merge_base {
+            extract_sigs_from_git(qctx.root, rev, &df.rel_path, df.deleted)
+        } else {
+            classify_file_symbols(qctx.root, &df.rel_path, df.deleted)
+        };
         for row in syms {
             if !seen_ids.insert(row.id) {
                 continue;
             }
-            let class = classify_symbol(&row, current_sigs.as_ref());
+            let class = if merge_base.is_some() {
+                classify_base_symbol(&row, df.deleted, sigs.as_ref())
+            } else {
+                classify_symbol(&row, sigs.as_ref())
+            };
             out.push(ModifiedSymbol { row, class });
         }
     }
@@ -162,6 +178,27 @@ fn map_hunks_to_symbols(
             .then(a.row.qualname.cmp(&b.row.qualname))
     });
     Ok(out)
+}
+
+fn classify_base_symbol(
+    row: &SymbolRow,
+    deleted: bool,
+    base_sigs: Option<&HashMap<String, String>>,
+) -> ChangeClass {
+    if deleted {
+        return ChangeClass::FileModified;
+    }
+    let Some(sigs) = base_sigs else {
+        return ChangeClass::Added;
+    };
+    let Some(base_sig) = sigs.get(&row.qualname) else {
+        return ChangeClass::Added;
+    };
+    if base_sig == &row.signature {
+        ChangeClass::BodyOnly
+    } else {
+        ChangeClass::SignatureChanged
+    }
 }
 
 fn classify_symbol(row: &SymbolRow, current_sigs: Option<&HashMap<String, String>>) -> ChangeClass {
@@ -255,6 +292,31 @@ fn query_module_symbol(conn: &Connection, rel_path: &str) -> Result<Vec<SymbolRo
     Ok(rows)
 }
 
+fn extract_sigs_from_bytes(rel_path: &str, src: &[u8]) -> Option<HashMap<String, String>> {
+    let lang = crate::parse::Lang::from_rel(rel_path)?;
+    let parsed = crate::parse::parse_source(src, lang).ok()?;
+    let fx = crate::extract::extract_file(0, rel_path, src, &parsed);
+    Some(
+        fx.symbols
+            .into_iter()
+            .map(|s| (s.qualname, s.signature))
+            .collect(),
+    )
+}
+
+fn extract_sigs_from_git(
+    root: &Path,
+    rev: &str,
+    rel_path: &str,
+    deleted: bool,
+) -> Option<HashMap<String, String>> {
+    if deleted {
+        return None;
+    }
+    let src = read_git_file_at_ref(root, rev, rel_path)?;
+    extract_sigs_from_bytes(rel_path, &src)
+}
+
 fn classify_file_symbols(
     root: &Path,
     rel_path: &str,
@@ -263,17 +325,8 @@ fn classify_file_symbols(
     if deleted || !crate::query::staleness::safe_index_path(rel_path) {
         return None;
     }
-    let lang = crate::parse::Lang::from_rel(rel_path)?;
-    let full = root.join(rel_path);
-    let src = std::fs::read(&full).ok()?;
-    let parsed = crate::parse::parse_source(&src, lang).ok()?;
-    let fx = crate::extract::extract_file(0, rel_path, &src, &parsed);
-    let map = fx
-        .symbols
-        .into_iter()
-        .map(|s| (s.qualname, s.signature))
-        .collect();
-    Some(map)
+    let src = std::fs::read(root.join(rel_path)).ok()?;
+    extract_sigs_from_bytes(rel_path, &src)
 }
 
 fn query_hop_callers(

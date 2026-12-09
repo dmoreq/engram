@@ -17,10 +17,11 @@ fn all_commands() -> Vec<Cmd> {
             depth: 1,
         },
         Cmd::Context {
-            name: "x".into(),
+            names: vec!["x".into()],
             limit: 10,
             body: false,
             max_lines: 80,
+            max_bytes: None,
         },
         Cmd::Imports {
             file: "f".into(),
@@ -30,6 +31,7 @@ fn all_commands() -> Vec<Cmd> {
             file: Some("f".into()),
             diff: false,
             staged: false,
+            base: None,
             sites: false,
             depth: 1,
             edges: "calls".into(),
@@ -57,6 +59,7 @@ fn all_commands() -> Vec<Cmd> {
         Cmd::Search {
             terms: "x".into(),
             limit: 50,
+            max_bytes: None,
         },
         Cmd::Stats { path: None },
         Cmd::Usage {
@@ -93,6 +96,7 @@ fn all_commands() -> Vec<Cmd> {
                 local: false,
                 explain: false,
                 max_bytes: None,
+                stale: false,
             },
         },
         Cmd::Mem {

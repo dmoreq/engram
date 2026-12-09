@@ -14,6 +14,14 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [Unreleased]
+
+### Added
+- **Stale Memory Filtering & Doctor Diagnostics**: Added `eg mem query --stale` (and MCP `mem_query {stale: true}`) to surface `[modified-ref]` / `[broken-ref]` notes directly, plus stale/broken ref counts in `eg doctor`.
+- **Batched Symbol Context & Byte Budgets**: Extended `eg context` to accept up to 20 symbols in one call (`names[]` in MCP, fail-fast on missing/ambiguous targets) and added `--max-bytes` line-boundary capping to both `eg context` and `eg search`.
+- **Branch / PR Diff Impact (`eg impact --diff --base <ref>`)**: Added `--base <git-ref>` to compare `<merge-base>..HEAD` with base-revision signature classification (`[body-only]`, `[signature-changed]`, `[added]`).
+- **Antigravity `PostToolUse` Auto-Build Hook**: Added `scripts/eg-post-edit-build.sh` and automatic `~/.gemini/config/hooks.json` registration in `scripts/install.sh` (opt-out via `--no-hooks`) to keep `.engram/index.db` fresh after indexed source edits.
+
 ## [1.3.6] - 2026-12-04
 
 ### Changed

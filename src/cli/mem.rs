@@ -87,6 +87,9 @@ pub enum MemAction {
         /// Maximum output bytes for rendered notes (clamped to 128..=32768)
         #[arg(long)]
         max_bytes: Option<usize>,
+        /// Only list notes whose code refs are modified or broken
+        #[arg(long)]
+        stale: bool,
     },
     /// Refresh anchored_at (last verified) on the active revision without revision churn
     Touch {

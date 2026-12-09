@@ -76,18 +76,19 @@ eg callees <NAME> [--depth <N>] [--limit <N>]
 ---
 
 ### 4. `eg context`
-Single-call consolidated symbol surroundings: definition range, signature, direct callers, and direct callees (use `--body` to include source lines).
+Single-call consolidated symbol surroundings for one or more symbols (up to 20): definition range, signature, direct callers, and direct callees (use `--body` to include source lines).
 
 ```bash
-eg context <NAME> [--limit <N>] [--body [--max-lines <N>]]
+eg context <NAME>... [--limit <N>] [--body [--max-lines <N>]] [--max-bytes <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
-| `<NAME>` | Required | Symbol name or qualified name. |
+| `<NAME>...` | Required | One or more symbol names or qualified names (max 20; fails fast if any is missing or ambiguous). |
 | `--limit <N>` | `10` | Maximum callers and callees shown per section (1 to 50). |
 | `--body` | `false` | Include the definition body lines in output. |
-| `--max-lines <N>` | `80` | Maximum body lines returned when `--body` is set (1 to 400). |
+| `--max-lines <N>` | `80` | Maximum body lines returned when `--body` is set (1 to 200). |
+| `--max-bytes <N>` | None | Soft byte budget for rendered output (clamped 128 to 32768). |
 
 - **Output Format**: Structured sections with definition header, direct callers, and direct callees.
 
@@ -98,14 +99,15 @@ Reverse dependency analysis: identify files that depend on or call into a specif
 
 ```bash
 eg impact <FILE> [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
-eg impact --diff [--staged] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
+eg impact --diff [--staged | --base <REF>] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
 | `<FILE>` | Required unless `--diff` | Repository-relative path of the indexed file. |
-| `--diff` | `false` | Analyze git diff instead of a single file; classifies `[body-only]` vs `[signature-changed]` and separates affected tests (`is_test = 1`), production callers, memory guards, and scoped reuse hints. |
-| `--staged` | `false` | Analyze staged git diff (requires `--diff`). |
+| `--diff` | `false` | Analyze git diff instead of a single file; classifies `[body-only]`, `[signature-changed]`, and `[added]` symbols and separates affected tests (`is_test = 1`), production callers, memory guards, and scoped reuse hints. |
+| `--staged` | `false` | Analyze staged git diff (requires `--diff`, conflicts with `--base`). |
+| `--base <REF>` | None | Compare `<REF>...HEAD` for branch/PR impact (requires `--diff`, conflicts with `--staged`). |
 | `--sites` | `false` | Display individual call-site pointers instead of grouping by file. |
 | `--depth <N>` | `1` (`3` for `--diff`) | Reverse traversal depth (1 to 10; capped at 3 for `--diff`). |
 | `--edges <KINDS>` | `calls,imports,inherits` | Comma-separated edge kinds: `calls`, `imports`, `inherits`, or `all`. |
@@ -132,13 +134,14 @@ eg imports <FILE> [--limit <N>]
 Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, and signatures, weighted by inbound caller popularity.
 
 ```bash
-eg search <TERMS> [--limit <N>]
+eg search <TERMS> [--limit <N>] [--max-bytes <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
 | `<TERMS>` | Required | Space-separated search query. camelCase and snake_case are automatically split. |
 | `--limit <N>` | `50` | Maximum results displayed (1 to 10000). |
+| `--max-bytes <N>` | None | Soft byte budget for rendered results (clamped 128 to 32768). |
 
 - **Output Format (Concise Interface Cards)**:
   `{path}:{line} {kind} {qualname} {signature} [NL] [callers=N]`
@@ -222,7 +225,7 @@ eg mem write <KEY> --body <TEXT> --kind <KIND> [OPTIONS]
 Retrieve and rank memory notes using SQLite FTS5 BM25, reference token overlap, and recency decay.
 
 ```bash
-eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--max-bytes <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain]
+eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--max-bytes <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain] [--stale]
 ```
 
 | Option | Default | Description |
@@ -240,6 +243,7 @@ eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--
 | `--since <TIME>` | None | Inclusive lower bound on `created_at` (last assertion). |
 | `--until <TIME>` | None | Exclusive upper bound on `created_at`. |
 | `--explain` | `false` | Add one causal `why:` line per shown ranked note; requires terms. |
+| `--stale` | `false` | Only list notes whose code refs are modified or broken (`[stale-ref]`). |
 
 Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. Bounds are UTC and half-open: `[since, until)`. Invalid dates, timezone offsets, fractional seconds, bare integers, and `since > until` are usage errors (exit 2).
 

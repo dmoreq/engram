@@ -134,17 +134,19 @@ fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<Arm
             },
         )?),
         Cmd::Context {
-            name,
+            names,
             limit,
             body,
             max_lines,
-        } => Ok(ArmOut::from_line_query(crate::query::context(
+            max_bytes,
+        } => Ok(ArmOut::from_line_query(crate::query::context_many(
             &ctx,
-            name,
+            names,
             *limit,
             crate::query::ContextOpts {
                 body: *body,
                 max_lines: *max_lines,
+                max_bytes: *max_bytes,
             },
         )?)),
         Cmd::Imports { file, limit } => emit(crate::query::imports(&ctx, file, *limit)?),
@@ -152,6 +154,7 @@ fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<Arm
             file,
             diff,
             staged,
+            base,
             sites,
             depth,
             co_change,
@@ -166,9 +169,19 @@ fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<Arm
             };
             if *diff {
                 Ok(ArmOut::from_line_query(crate::query::impact_diff(
-                    &ctx, *staged, *limit, opts,
+                    &ctx,
+                    *staged,
+                    base.as_deref(),
+                    *limit,
+                    opts,
                 )?))
             } else {
+                if base.is_some() {
+                    return Err(EgError::Usage("--base requires --diff".into()));
+                }
+                if *staged {
+                    return Err(EgError::Usage("--staged requires --diff".into()));
+                }
                 let target = file
                     .as_deref()
                     .ok_or_else(|| EgError::Usage("impact requires <file> or --diff".into()))?;
@@ -226,8 +239,12 @@ fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<Arm
                 },
             )?))
         }
-        Cmd::Search { terms, limit } => Ok(ArmOut::from_line_query(crate::query::search(
-            &ctx, terms, *limit,
+        Cmd::Search {
+            terms,
+            limit,
+            max_bytes,
+        } => Ok(ArmOut::from_line_query(crate::query::search(
+            &ctx, terms, *limit, *max_bytes,
         )?)),
         Cmd::Stats { path } => {
             let line = crate::insights::stats(&ctx, path.as_deref())?;

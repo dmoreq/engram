@@ -215,15 +215,19 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
             out.push(("depth", depth.to_string()));
         }
         Cmd::Context {
-            name,
+            names,
             limit,
             body,
             max_lines,
+            max_bytes,
         } => {
-            out.push(("name", name.clone()));
+            out.push(("name", names.join(",")));
             out.push(("limit", limit.to_string()));
             out.push(("body", body.to_string()));
             out.push(("max_lines", max_lines.to_string()));
+            if let Some(b) = max_bytes {
+                out.push(("max_bytes", b.to_string()));
+            }
         }
         Cmd::Imports { file, limit } => {
             out.push(("file", file.clone()));
@@ -233,6 +237,7 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
             file,
             diff,
             staged,
+            base,
             depth,
             edges,
             co_change,
@@ -244,6 +249,9 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
             }
             out.push(("diff", diff.to_string()));
             out.push(("staged", staged.to_string()));
+            if let Some(b) = base {
+                out.push(("base", b.clone()));
+            }
             out.push(("depth", depth.to_string()));
             out.push(("edges", edges.clone()));
             out.push(("co_change", co_change.to_string()));
@@ -280,9 +288,16 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
             out.push(("show_suppressed", show_suppressed.to_string()));
             out.push(("judge", judge.to_string()));
         }
-        Cmd::Search { terms, limit } => {
+        Cmd::Search {
+            terms,
+            limit,
+            max_bytes,
+        } => {
             out.push(("terms", terms.clone()));
             out.push(("limit", limit.to_string()));
+            if let Some(b) = max_bytes {
+                out.push(("max_bytes", b.to_string()));
+            }
         }
         Cmd::Stats { path } => out.push(("path", path.clone().unwrap_or_default())),
         Cmd::Usage { quality, global } => {
@@ -322,6 +337,7 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
                 until,
                 explain,
                 max_bytes,
+                stale,
                 ..
             } => {
                 out.push(("terms", terms.join(" ")));
@@ -347,6 +363,9 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
                 out.push(("explain", explain.to_string()));
                 if let Some(b) = max_bytes {
                     out.push(("max_bytes", b.to_string()));
+                }
+                if *stale {
+                    out.push(("stale", "true".to_string()));
                 }
             }
             MemAction::Touch { key, global } | MemAction::Delete { key, global } => {
