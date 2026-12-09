@@ -8,34 +8,22 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-
 use super::*;
+
+mod verdict;
+
+use verdict::{apply_verdicts, parse_verdict};
 
 const MAX_JUDGED: usize = 40;
 const TIMEOUT: Duration = Duration::from_millis(20_000);
 const MAX_INPUT: usize = 256 * 1024;
 const MAX_OUTPUT: usize = 256 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum VerdictDecision {
-    Duplicate,
-    Distinct,
-}
-
 struct Setup {
     binary: PathBuf,
     model: PathBuf,
     recipe: Option<PathBuf>,
     home: Option<String>,
-}
-
-struct BatchOutcome {
-    reviewed: usize,
-    rejected: usize,
-    promoted: usize,
-    failed: usize,
-    reject_indices: Vec<usize>,
 }
 
 pub(super) fn apply(
@@ -51,20 +39,53 @@ pub(super) fn apply(
         Ok(setup) => setup,
         Err(note) => return Some(format!("eg: judge unavailable: {note}")),
     };
-    let (mut indices, pairs) = collect_judge_pairs(ctx, pool, allowed);
+    let (indices, pairs) = collect_judge_pairs(ctx, pool, allowed);
     if pairs.is_empty() {
         set_judge_journal(false, 0, 0, 0, 0);
         return Some("eg: judge: 0 judgeable candidates".to_string());
     }
-    let Some((payload, fitted)) = build_payload(&pairs) else {
-        set_judge_journal(false, 1, 0, 1, 0);
-        return Some(
-            "eg: judge unavailable: judge payload exceeds the cap; static result kept".to_string(),
-        );
-    };
-    indices.truncate(fitted);
-    let lines = run_child_batch(&setup, &payload);
-    let outcome = apply_verdicts(pool, &indices, lines.as_deref(), fitted);
+    // One model round-trip per unique text pair: reuse a cached verdict when
+    // the pair (and the checkpoint) is unchanged, judge only the rest.
+    let keys: Vec<String> = pairs
+        .iter()
+        .map(|(left, right)| pair_key(&setup, left, right))
+        .collect();
+    let cache = crate::journal::load_judge_cache(ctx.root);
+    let mut lines: Vec<Option<String>> = vec![None; pairs.len()];
+    for (position, key) in keys.iter().enumerate() {
+        if let Some(verdict) = cache.get(key) {
+            lines[position] = Some(verdict.clone());
+        }
+    }
+    let pending: Vec<usize> = (0..pairs.len()).filter(|&i| lines[i].is_none()).collect();
+    let mut judged_now: Vec<(String, String)> = Vec::new();
+    if !pending.is_empty() {
+        let fresh: Vec<(String, String)> = pending.iter().map(|&i| pairs[i].clone()).collect();
+        match build_payload(&fresh) {
+            Some((payload, fitted)) => {
+                let child = run_child_batch(&setup, &payload);
+                for (slot, &pair_index) in pending.iter().take(fitted).enumerate() {
+                    let Some(raw) = child.as_ref().and_then(|rows| rows.get(slot)) else {
+                        break;
+                    };
+                    if parse_verdict(raw).is_some() {
+                        lines[pair_index] = Some(raw.clone());
+                        judged_now.push((keys[pair_index].clone(), raw.clone()));
+                    }
+                }
+            }
+            None if lines.iter().all(Option::is_none) => {
+                set_judge_journal(false, 1, 0, 1, 0);
+                return Some(
+                    "eg: judge unavailable: judge payload exceeds the cap; static result kept"
+                        .to_string(),
+                );
+            }
+            None => {}
+        }
+    }
+    crate::journal::store_judge_cache(ctx.root, &judged_now);
+    let outcome = apply_verdicts(pool, &indices, &lines);
     let successes = outcome.reviewed.saturating_sub(outcome.failed);
     let loc = outcome
         .reject_indices
@@ -152,47 +173,6 @@ fn collect_judge_pairs(
         }
     }
     (indices, pairs)
-}
-
-fn apply_verdicts(
-    pool: &mut [ReuseCandidate],
-    indices: &[usize],
-    lines: Option<&[String]>,
-    reviewed: usize,
-) -> BatchOutcome {
-    let mut outcome = BatchOutcome {
-        reviewed,
-        rejected: 0,
-        promoted: 0,
-        failed: reviewed,
-        reject_indices: Vec::new(),
-    };
-    let Some(lines) = lines.filter(|l| l.len() == reviewed) else {
-        return outcome;
-    };
-    outcome.failed = 0;
-    for (position, raw) in lines.iter().enumerate() {
-        match parse_verdict(raw) {
-            Some(VerdictDecision::Distinct) => {
-                outcome.reject_indices.push(indices[position]);
-                outcome.rejected += 1;
-            }
-            Some(VerdictDecision::Duplicate) => {
-                let candidate = &mut pool[indices[position]];
-                let canonical_stale = candidate
-                    .reasons
-                    .iter()
-                    .any(|r| matches!(r, ReasonCode::StaleIndex | ReasonCode::UnsafePath));
-                if !canonical_stale && candidate.confidence.rank() < ReuseConfidence::Medium.rank()
-                {
-                    candidate.confidence = ReuseConfidence::Medium;
-                    outcome.promoted += 1;
-                }
-            }
-            None => outcome.failed += 1,
-        }
-    }
-    outcome
 }
 
 pub(super) fn is_available() -> bool {
@@ -400,18 +380,22 @@ fn run_bounded(mut command: Command, payload: &[u8]) -> Option<String> {
     (raw.len() <= MAX_OUTPUT).then_some(raw)
 }
 
-fn parse_verdict(raw: &str) -> Option<VerdictDecision> {
-    let value: Value = serde_json::from_str(raw.trim()).ok()?;
-    let decision = match value.get("decision")?.as_str()? {
-        "duplicate" => VerdictDecision::Duplicate,
-        "distinct" => VerdictDecision::Distinct,
-        _ => return None,
-    };
-    let probability = value
-        .get("probability")
-        .or_else(|| value.get("similarity"))?
-        .as_f64()?;
-    (probability.is_finite() && (0.0..=1.0).contains(&probability)).then_some(decision)
+/// Cache key for one judged pair: the two texts plus the checkpoint identity,
+/// so replacing the model at the same path re-judges instead of reusing stale
+/// verdicts.
+fn pair_key(setup: &Setup, left: &str, right: &str) -> String {
+    let stamp = std::fs::metadata(setup.model.join("lazy.json"))
+        .map(|meta| format!("{}-{:?}", meta.len(), meta.modified().ok()))
+        .unwrap_or_default();
+    let mut buf = Vec::with_capacity(left.len() + right.len() + 64);
+    buf.extend_from_slice(setup.model.to_string_lossy().as_bytes());
+    buf.push(0x1f);
+    buf.extend_from_slice(stamp.as_bytes());
+    buf.push(0x1f);
+    buf.extend_from_slice(left.as_bytes());
+    buf.push(0x1f);
+    buf.extend_from_slice(right.as_bytes());
+    format!("{:016x}", crate::hash::fnv1a64(&buf))
 }
 
 fn source(

@@ -31,6 +31,61 @@ pub fn usage_log_path(root: &Path) -> PathBuf {
     crate::db::eg_dir(root).join("usage.log")
 }
 
+/// `reuse --judge` verdict cache. A judge call is a child process with a
+/// model round-trip, so the same text pair must never be judged twice.
+pub(crate) fn judge_cache_path(root: &Path) -> PathBuf {
+    crate::db::eg_dir(root).join("judge-cache.jsonl")
+}
+
+/// Load `key -> verdict JSON` from the cache. Best-effort by contract: a
+/// missing or malformed line is skipped, never an error.
+pub(crate) fn load_judge_cache(root: &Path) -> std::collections::HashMap<String, String> {
+    let mut cache = std::collections::HashMap::new();
+    let Ok(raw) = fs::read_to_string(judge_cache_path(root)) else {
+        return cache;
+    };
+    for line in raw.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let (Some(key), Some(verdict)) = (
+            value.get("key").and_then(|v| v.as_str()),
+            value.get("verdict").and_then(|v| v.as_str()),
+        ) else {
+            continue;
+        };
+        cache.insert(key.to_string(), verdict.to_string());
+    }
+    cache
+}
+
+/// Append freshly judged verdicts. Best-effort: a failed cache write must
+/// never change the command's output or exit code.
+pub(crate) fn store_judge_cache(root: &Path, entries: &[(String, String)]) {
+    if entries.is_empty() {
+        return;
+    }
+    let mut text = String::new();
+    for (key, verdict) in entries {
+        let Ok(line) = serde_json::to_string(&serde_json::json!({"key": key, "verdict": verdict}))
+        else {
+            continue;
+        };
+        text.push_str(&line);
+        text.push('\n');
+    }
+    let Ok(dir) = crate::db::ensure_eg_dir(root) else {
+        return;
+    };
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("judge-cache.jsonl"))
+    {
+        let _ = file.write_all(text.as_bytes());
+    }
+}
+
 pub(super) struct Pending {
     surface: &'static str,
     tool: String,
