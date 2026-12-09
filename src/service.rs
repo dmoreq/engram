@@ -90,7 +90,10 @@ pub fn execute(
                 stdout.push_str(caveat);
                 stdout.push('\n');
             }
-            if let EgError::Ambiguous { candidates, .. } = &e {
+            if let EgError::Ambiguous {
+                candidates, total, ..
+            } = &e
+            {
                 for (path, line, qualname) in candidates {
                     stdout.push_str(&format!(
                         "{}:{line} {}\n",
@@ -98,6 +101,13 @@ pub fn execute(
                         crate::query::sanitize(qualname)
                     ));
                 }
+                // Journal the ambiguity on the error path too; otherwise an
+                // exit-2 call is recorded as a plain miss with ambiguous=0.
+                crate::journal::record_result(
+                    crate::journal::OutcomeCounts::of(0, *total),
+                    false,
+                    *total,
+                );
             }
             let stderr = format!("{e}\n");
             if journal {
