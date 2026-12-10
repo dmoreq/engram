@@ -2,8 +2,9 @@
 
 All notable changes to engram are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning is
-[Calm SemVer](https://calver.org) 0.x — breaking contract
-changes bump the minor while 0.x is unstable.
+[Calm SemVer](https://calver.org) 1.x — breaking CLI, MCP, or memory-store
+contracts bump the minor, while features and index-schema changes ship in a
+patch because a version mismatch resets `.engram/index.db` by contract.
 
 ## Reading this history
 
@@ -14,20 +15,16 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
-## [Unreleased]
+## [1.3.8] - 2026-12-10
+
+Patch release: the web game stack (HTML, SVG, CSS) joins the code graph, with
+cross-language DOM/CSS edges and `SCHEMA_VERSION = 14`. The schema bump stays a
+patch because a version mismatch resets `.engram/index.db` by contract, and no
+CLI or MCP contract changes shape. The same release adds the opt-in lazy index
+build below, so a new repository is indexed on its first query.
 
 ### Added
 - **Opt-in lazy index build**: `EG_AUTO_BUILD=1` (or `true`) makes a query that finds no `.engram/index.db` run one synchronous `eg build` with the default `0.05` parse-error gate, then retry the query once. `EG_AUTO_BUILD_MAX_FILES` (default `50000`) caps the tree size, and a larger tree keeps the exit `1` answer. Schema skew (`5`), corruption (`3`), and a busy build lock (`4`) never rebuild, and every build failure is swallowed so the caller still sees the original exit `1`. `scripts/install.sh` sets the gate on every MCP registration it writes. No daemon, no watcher, no network.
-
-## [1.5.0] - 2026-12-10
-
-Minor release: the web game stack (HTML, SVG, CSS) joins the code graph, with
-cross-language DOM/CSS edges and `SCHEMA_VERSION = 14`. This is the published
-realization of the web-stack work; it supersedes the never-published 1.4.0
-local builds mentioned below, so the version string cannot be confused with
-those binaries.
-
-### Added
 - **Web game stack indexing (`SCHEMA_VERSION = 14`)**: `eg` now parses HTML, SVG, and CSS with `tree-sitter-html` and `tree-sitter-css`, indexing `element` (`#id`, `.class`), `selector`, and `style_var` (`--token`, `@keyframes`) symbols alongside code.
 - **Cross-language web edges**: `<script src>`, `<link rel="stylesheet">`, SVG `<img>/<object>/<use>`, CSS `@import`, and JS CSS/SVG imports emit `imports` edges; JS DOM/CSS lookups (`getElementById`, `querySelector`, `classList.*`, `getPropertyValue`/`setProperty`), HTML `id`/`class` anchors, and CSS `var()`/`animation` resolve to `calls` edges. Inline `<script>`/`<style>` blocks are parsed at their real line offsets.
 - **Vanilla JavaScript typing**: ES2022 class fields (`engine = new Engine()`, arrow fields as methods), factory bindings (`const sim = createSim()`), JSDoc `@param`/`@returns`/`@type`, expanded ECMAScript/browser/Node globals, and Node stdlib imports (`fs`, `node:path`).
@@ -40,7 +37,7 @@ those binaries.
 
 ## [1.3.7] - 2026-12-09
 
-Patch release on top of 1.3.6. The `1.4.0` version that briefly appeared in local builds was never tagged or published; `1.3.7` is the next released version and there is no `v1.4.0` tag.
+Patch release on top of 1.3.6.
 
 ### Added
 - **Stale Memory Filtering & Doctor Diagnostics**: Added `eg mem query --stale` (and MCP `mem_query {stale: true}`) to surface `[modified-ref]` / `[broken-ref]` notes directly, plus stale/broken ref counts in `eg doctor`.
