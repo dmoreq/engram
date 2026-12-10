@@ -171,6 +171,31 @@ pub(super) fn latest_binding<'a>(
     fctx.bindings.params.get(scope).and_then(|m| m.get(var))
 }
 
+/// The recorded initializer/annotation chain for a receiver at a site, walking
+/// enclosing scopes. Used to recognize DOM/host receivers (`const el =
+/// document.getElementById(...)`) that have no class type.
+pub(super) fn receiver_binding_chain<'a>(
+    fctx: &'a FileCtx,
+    scope: &str,
+    var: &str,
+    site_line: usize,
+) -> Option<&'a Vec<String>> {
+    let mut current = scope;
+    loop {
+        if let Some(chain) = latest_binding(fctx, current, var, site_line) {
+            return (!chain.is_empty()).then_some(chain);
+        }
+        let Some((parent, _)) = current.rsplit_once('.') else {
+            break;
+        };
+        current = parent;
+    }
+    if scope.is_empty() {
+        return None;
+    }
+    latest_binding(fctx, "", var, site_line).filter(|chain| !chain.is_empty())
+}
+
 /// Receiver typing at a call site: the latest annotation or assignment at or
 /// before `site_line`. The exact function scope wins; module scope is the
 /// fallback. A later assignment never changes an earlier call.

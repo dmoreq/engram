@@ -303,7 +303,7 @@ fn record_self_field_assignment(
 }
 
 /// `x = Ctor(...)` / `x = a or Ctor(...)`: the constructor chain, if any.
-fn direct_call_target(right: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
+pub(super) fn direct_call_target(right: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
     let direct = |call: Node<'_>| -> Option<Vec<String>> {
         let f = call
             .child_by_field_name("function")

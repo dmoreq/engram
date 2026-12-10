@@ -121,7 +121,7 @@ fn partial_secondary_index_rebuilds_fresh() {
 }
 
 #[test]
-fn old_version_database_rebuilds_to_v13() {
+fn old_version_database_rebuilds_to_v14() {
     // A v6 user_version disables the fast path; build rewrites the index at
     // the current schema version instead of carrying v6 rows.
     let repo = fixture("v6-to-v8");
@@ -136,7 +136,7 @@ fn old_version_database_rebuilds_to_v13() {
     assert_eq!(out.status.code(), Some(5), "v6 query open must exit 5");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("schema v6, binary expects v13 — run eg build"),
+        stderr.contains("schema v6, binary expects v14 — run eg build"),
         "{stderr}"
     );
     let (code, stdout, stderr) = build(&repo);
@@ -147,7 +147,7 @@ fn old_version_database_rebuilds_to_v13() {
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "13",
-        "build did not stamp v13"
+        "14",
+        "build did not stamp v14"
     );
 }

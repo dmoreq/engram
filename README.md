@@ -38,7 +38,7 @@ Single native binary. Zero background daemons. Zero runtime network access. Zero
 ```
 
 ### 1. Sub-2ms Deterministic Code Navigation (Zero Daemon, Zero Token Waste)
-Large Language Models waste context windows dumping whole source files to find call sites. `eg` parses Python, TypeScript, JavaScript, and Rust into a local SQLite AST graph:
+Large Language Models waste context windows dumping whole source files to find call sites. `eg` parses Python, TypeScript, JavaScript, Rust, HTML, CSS, and SVG into a local SQLite AST graph:
 - **Sub-2ms query latency** across multi-thousand file codebases.
 - **0.02s–0.03s incremental rebuilds** via content-addressed AST hashing.
 - **Empirical impact**: **98.6% recall** (vs 81.9% grep-only), **-27.3% input tokens**, and **-57% to -86% tool calls**.

@@ -208,6 +208,7 @@ Reach for these commands when primary navigation does not answer the question:
 | Question / Operation | Command |
 |---|---|
 | Directory definitions | `eg symbols <dir> --outline` — definition inventory across a directory prefix |
+| Web anchors | `eg symbols <page.html\|styles.css>` and `eg callers '#id'` — HTML/SVG elements, CSS selectors, and custom properties, including cross-language DOM edges |
 | Unresolved edges | `eg unresolved [--names] [--internal] [--path <dir>]` — per-file counts or `[internal]` / external call sites |
 | Repository totals | `eg stats [--path <dir>]` — build-time summary of files, symbols, edges, and parse errors |
 | Telemetry & quality | `eg usage [--global] [--quality]` — query counts, latency percentiles, `Cache-Weighted Equivalent` token savings, and reuse stats |

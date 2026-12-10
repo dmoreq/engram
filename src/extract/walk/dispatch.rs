@@ -93,6 +93,9 @@ fn visit_node<'a>(w: &mut Walker<'a, '_, '_>) {
         Lang::Rust => rust::visit_rust_node(w),
         Lang::Python => python::visit_python_node(w),
         Lang::TypeScript | Lang::Tsx | Lang::JavaScript => typescript::visit_ts_node(w),
+        // Web grammars are extracted by their own whole-document passes, not
+        // through the step-stack walker.
+        Lang::Html | Lang::Svg | Lang::Css => true,
     };
     if handled {
         return;
@@ -209,6 +212,7 @@ pub(super) fn record_call(node: Node<'_>, src: &[u8], fx: &mut FileExtraction, c
         .child_by_field_name("function")
         .or_else(|| node.child_by_field_name("constructor"));
     let Some(f) = f else { return };
+    record_dom_refs(node, src, fx, ctx);
     if try_ts_module_import(node, f, src, fx, ctx) {
         return;
     }
@@ -372,6 +376,7 @@ pub(super) fn define_function<'a>(w: &mut Walker<'a, '_, '_>, kind: SymbolKind) 
             w.push_return_type(qualname.clone(), chain);
         }
     }
+    typescript::apply_jsdoc(w.fx, w.node, w.src, &qualname);
     w.push_callable(&spec);
     bind_default_export(w, &name);
     w.finish_callable(&spec);

@@ -37,10 +37,12 @@ partially migrated tree.
 2. **Hash** (`src/hash.rs`) — FNV-1a 64 over the file bytes, combined with size
    and nanosecond mtime to decide whether a file can be carried forward.
 3. **Parse** (`src/parse.rs`) — Tree-sitter grammars for Python, JavaScript,
-   TypeScript/TSX, and Rust. A parse error is recorded per file, not fatal.
+   TypeScript/TSX, Rust, HTML/SVG (`tree-sitter-html`), and CSS
+   (`tree-sitter-css`). A parse error is recorded per file, not fatal.
 4. **Extract** (`src/extract/walk/`) — symbols (module, class, function, method,
-   trait, interface), signatures capped at 160 characters, and call, import,
-   and inheritance sites with their line numbers.
+   trait, interface, and the web kinds `element`, `selector`, `style_var`),
+   signatures capped at 160 characters, and call, import, inheritance, and
+   cross-language web reference sites with their line numbers.
 5. **Resolve** (`src/extract/resolve/`) — bind call sites and imports to
    extracted symbols using module/class scopes, aliases, re-exports, and
    receiver typing. One destination yields `EXTRACTED`; several yield
@@ -55,6 +57,34 @@ partially migrated tree.
 8. **Publish** (`src/db.rs`) — create secondary indexes, write the meta
    manifest, fsync the new file, then rename it onto `index.db`. A concurrent
    reader sees the old database or the new one, never a partial file.
+
+### Web stack (HTML, SVG, CSS)
+
+Markup and stylesheets keep their file extension in the module identity, so
+`index.html`, `index.css`, and `index.js` are three distinct modules.
+
+- **Elements**: every `id` becomes an `element` symbol named `#id`; every class
+  token in `class` becomes one named `.class`. Duplicate declarations in one
+  file emit one symbol at the first line and a reference from every usage.
+- **Selectors and style variables**: CSS `#id` / `.class` rules emit
+  `selector` symbols; `--token` declarations and `@keyframes` names emit
+  `style_var` symbols.
+- **Imports**: `<script src>`, `<link rel="stylesheet|modulepreload">`, SVG
+  `<img>/<object>/<use>` targets, CSS `@import`, and JS `import './x.css'` /
+  `import './icon.svg'` become `imports` edges. External URLs (`https://`,
+  `data:`, `#fragment`) and `.json` assets never do; a JSON import is a data
+  asset, not an unresolved gap.
+- **Inline blocks**: `<script>` and `<style>` bodies are parsed with the JS and
+  CSS grammars at their real source line offset, so inline functions and calls
+  carry the line numbers of the host HTML file.
+- **Cross-language references**: JS `getElementById`, `querySelector`,
+  `classList.*`, and `getPropertyValue`/`setProperty` resolve to HTML/SVG
+  elements (falling back to CSS selectors), HTML `id`/`class` anchors resolve to
+  CSS selectors, and CSS `var(--token)` / `animation` resolve to the custom
+  property and `@keyframes` symbol. One target yields `EXTRACTED`; several stay
+  `AMBIGUOUS`; none emits nothing, because JS can create elements dynamically.
+  These are `calls` edges, so `eg callers '#game-canvas'` and `eg impact
+  styles.css` answer rename-blast-radius questions.
 
 The whole build holds one advisory `flock` on `.engram/build.lock`. A second
 build exits `4` immediately and reports the holder's pid.

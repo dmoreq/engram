@@ -23,7 +23,7 @@ pub use paths::module_path_for;
 pub(crate) use paths::{is_test_name, is_test_path};
 use paths::{rust_crate_root, rust_lib_root};
 
-pub const SCHEMA_VERSION: i32 = 13;
+pub const SCHEMA_VERSION: i32 = 14;
 
 #[derive(Debug, Clone, Default)]
 pub struct NewSymbol {
@@ -234,6 +234,8 @@ struct FileBindings {
     from_import_parents: HashSet<(usize, String)>,
     /// Python function/method/`@property` return type annotations: (qualname, chain).
     return_types: Vec<(String, Vec<String>)>,
+    /// Cross-language web references (DOM ids/classes, CSS vars/keyframes).
+    web_refs: Vec<WebRef>,
 }
 
 #[derive(Clone)]
@@ -405,8 +407,12 @@ fn extract_file_nodes_inner(
     let mut fx = FileExtraction::for_file(input.file_idx, input.rel, input.lang);
     fx.crate_name = crate_name;
     fx.symbols[0].line_end = root.end_position().row + 1;
-    let mut ctx = WalkCtx::for_file(fx.lang, input.src);
-    walk_children(root, input.src, &mut fx, &mut ctx);
+    if fx.lang.is_web() {
+        walk::extract_web_file(root, input.src, &mut fx);
+    } else {
+        let mut ctx = WalkCtx::for_file(fx.lang, input.src);
+        walk_children(root, input.src, &mut fx, &mut ctx);
+    }
     finalize_rust_impls(&mut fx);
     fx
 }
@@ -437,7 +443,7 @@ mod vocab;
 use vocab::{is_builtin, is_stdlib_module};
 pub use vocab::{
     CarriedIndex, CarriedInherits, CarriedSymbol, Confidence, EdgeKind, EdgeSiteKind,
-    ResolvedModuleExport, ResolvedModuleStar, SymbolKind,
+    ResolvedModuleExport, ResolvedModuleStar, SymbolKind, WebOrigin, WebRef, WebRefKind,
 };
 
 /// Per-language metric tables computed once per file instead of once per

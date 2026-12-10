@@ -7,11 +7,15 @@ use super::*;
 
 mod bindings;
 mod chain;
+mod css;
 mod dispatch;
+mod html;
+mod jsdoc;
 mod python;
 mod rust;
 mod rust_use;
 mod typescript;
+mod web_refs;
 
 use bindings::*;
 pub use chain::split_ident;
@@ -19,6 +23,19 @@ use chain::*;
 pub(crate) use chain::{node_str, text};
 pub(super) use dispatch::walk_children;
 use dispatch::*;
+pub(crate) use typescript::resolve_ts_module;
+use web_refs::record_dom_refs;
+
+/// Whole-document extraction entry for the web grammars: their dedup sets and
+/// inline `<script>`/`<style>` sub-parses need per-file state that the generic
+/// step stack does not carry, so they own their traversal.
+pub(super) fn extract_web_file(root: Node<'_>, src: &[u8], fx: &mut FileExtraction) {
+    match fx.lang {
+        Lang::Html | Lang::Svg => html::extract_html(root, src, fx),
+        Lang::Css => css::extract_css(root, src, fx),
+        _ => {}
+    }
+}
 
 pub(super) struct WalkCtx {
     class_stack: Vec<String>, // class/impl qualnames

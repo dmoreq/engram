@@ -5,9 +5,11 @@
 
 mod common;
 mod impact_diff;
+mod javascript;
 mod misc;
 mod python;
 mod python_edge;
 mod resolver_accuracy;
 mod rust;
 mod typescript;
+mod web;

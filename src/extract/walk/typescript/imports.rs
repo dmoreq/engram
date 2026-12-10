@@ -129,6 +129,10 @@ pub(crate) fn record_export_ts(node: Node<'_>, src: &[u8], fx: &mut FileExtracti
 }
 
 /// Push one module edge for a TS/JS import source node and return its path.
+/// Relative CSS/SVG/HTML sources resolve to the web module identity (keeping
+/// the extension); relative JSON assets resolve to a module name with NO
+/// import edge, because `requirements.json`-style data files are valid
+/// non-code assets, not unresolved imports.
 pub(crate) fn push_ts_module_edge(
     fx: &mut FileExtraction,
     src: &[u8],
@@ -137,10 +141,33 @@ pub(crate) fn push_ts_module_edge(
 ) -> String {
     let raw = text(node, src);
     let source = raw.trim_matches(|c| c == '\'' || c == '"');
+    if let Some(module) = resolve_relative_asset(source, &fx.dir) {
+        if !module.ends_with(".json") {
+            fx.import_edges
+                .push(ImportEdgeCandidate::module(line, module.clone()));
+        }
+        return module;
+    }
     let module = resolve_ts_module(source, &fx.dir);
     fx.import_edges
         .push(ImportEdgeCandidate::module(line, module.clone()));
     module
+}
+
+/// Relative web-asset import: `.css`/`.html`/`.htm`/`.svg` keep their
+/// extension; `.json` gets a data module name. `None` for ordinary code
+/// imports and bare specifiers.
+fn resolve_relative_asset(source: &str, dir: &str) -> Option<String> {
+    let relative =
+        source == "." || source == ".." || source.starts_with("./") || source.starts_with("../");
+    if !relative {
+        return None;
+    }
+    let lower = source.to_ascii_lowercase();
+    if lower.ends_with(".json") {
+        return Some(resolve_ts_module(source, dir));
+    }
+    super::super::super::paths::resolve_web_asset(source, dir)
 }
 
 pub(crate) fn record_import_ts(node: Node<'_>, src: &[u8], fx: &mut FileExtraction) {
