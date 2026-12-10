@@ -14,6 +14,11 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [Unreleased]
+
+### Added
+- **Opt-in lazy index build**: `EG_AUTO_BUILD=1` (or `true`) makes a query that finds no `.engram/index.db` run one synchronous `eg build` with the default `0.05` parse-error gate, then retry the query once. `EG_AUTO_BUILD_MAX_FILES` (default `50000`) caps the tree size, and a larger tree keeps the exit `1` answer. Schema skew (`5`), corruption (`3`), and a busy build lock (`4`) never rebuild, and every build failure is swallowed so the caller still sees the original exit `1`. `scripts/install.sh` sets the gate on every MCP registration it writes. No daemon, no watcher, no network.
+
 ## [1.5.0] - 2026-12-10
 
 Minor release: the web game stack (HTML, SVG, CSS) joins the code graph, with

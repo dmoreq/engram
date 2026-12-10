@@ -23,6 +23,8 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 | File imports | `eg imports <file>` | Outbound resolved imports (CLI fallback on `--compact` MCP). |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
 
+- **Bootstrap**: A missing-index answer (exit `1`, "run eg build") means run `eg build` once, then repeat the query. When the host sets `EG_AUTO_BUILD=1`, the first query already builds the index, so no manual step is needed.
+
 **Command Boundaries (do not cross):**
 - `search '<terms>'`: fuzzy/keyword discovery only.
 - `context` / `callers` / `callees <name>`: exact symbol/qualname (or `path:line` pointer) — never a file path or sentence.

@@ -3,6 +3,7 @@
 //! 14 core navigation and memory tools; `--compact` exposes the 10 essential tools. Every
 //! tool call must journal with surface "mcp".
 
+mod autobuild;
 mod build_telemetry;
 mod common;
 mod impact_diff;

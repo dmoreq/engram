@@ -134,10 +134,15 @@ if os.path.isfile(judge_bin) and os.access(judge_bin, os.X_OK):
     if os.path.isdir(judge_model):
         judge_env["EG_JUDGE_MODEL"] = judge_model
 
+# Every MCP registration starts `eg mcp` with the lazy-build gate on, so a
+# repository without an index is indexed by its first tool call. Judge values
+# keep their resolved paths and ride in the same per-host env block.
+mcp_env = {"EG_AUTO_BUILD": "1"}
+mcp_env.update(judge_env)
+
 def mcp_entry(base):
     entry = dict(base)
-    if judge_env:
-        entry["env"] = dict(judge_env)
+    entry["env"] = dict(mcp_env)
     return entry
 
 RULE_MARKER = "- **Code Navigation Invariant**:"
@@ -294,8 +299,12 @@ def upsert_toml_engram(toml_path):
             out_lines.append(line)
     base = "".join(out_lines).rstrip()
     block = f'\n\n[mcp_servers.engram]\ncommand = "{eg_bin}"\nargs = ["mcp", "--compact"]\nenabled = true\n'
-    if judge_env:
-        block += "[mcp_servers.engram.env]\n" + "".join(f'{k} = "{v}"\n' for k, v in judge_env.items())
+    def _toml_escape(value):
+        return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+    block += "[mcp_servers.engram.env]\n" + "".join(
+        f'{k} = "{_toml_escape(v)}"\n' for k, v in mcp_env.items()
+    )
     updated = (base + block) if base else block.lstrip("\n")
     if updated != content:
         with open(toml_path, "w", encoding="utf-8") as f:
@@ -434,9 +443,11 @@ if os.path.exists(oc_dir):
     oc_json = os.path.join(oc_dir, "opencode.json")
     def _upd_oc(data):
         mcp = data.setdefault("mcp", {})
-        desired = {"type": "local", "command": [eg_bin, "mcp", "--compact"]}
-        if judge_env:
-            desired["environment"] = dict(judge_env)
+        desired = {
+            "type": "local",
+            "command": [eg_bin, "mcp", "--compact"],
+            "environment": dict(mcp_env),
+        }
         if mcp.get("engram") != desired:
             mcp["engram"] = desired
             return True
@@ -505,7 +516,10 @@ for label, path, key_path, expected_args in [
             for k in key_path:
                 node = node.get(k, {})
             if node.get("command") == eg_bin and node.get("args") == expected_args:
-                ok(f"{label} {os.path.basename(path)}")
+                if node.get("env", {}).get("EG_AUTO_BUILD") == "1":
+                    ok(f"{label} {os.path.basename(path)}")
+                else:
+                    fail(f"{label} missing EG_AUTO_BUILD env: {node.get('env')}")
             else:
                 fail(f"{label} invalid engram entry: {node}")
         except Exception as e:
@@ -516,7 +530,7 @@ if os.path.exists(oc_dir):
     try:
         oc = load_json(os.path.join(oc_dir, "opencode.json")).get("mcp", {})
         entry = oc.get("engram", {})
-        if entry.get("type") == "local" and entry.get("command") == [eg_bin, "mcp", "--compact"] and "env" not in entry:
+        if entry.get("type") == "local" and entry.get("command") == [eg_bin, "mcp", "--compact"] and entry.get("environment", {}).get("EG_AUTO_BUILD") == "1":
             ok("OpenCode opencode.json")
         else:
             fail(f"OpenCode invalid entry: {entry}")
@@ -528,10 +542,10 @@ for label, toml_p in [("Grok Build", "~/.grok/config.toml"), ("OpenAI Codex", "~
     if os.path.exists(p):
         checked += 1
         txt = read_text(p)
-        if "[mcp_servers.engram]" in txt and eg_bin in txt:
+        if "[mcp_servers.engram]" in txt and 'EG_AUTO_BUILD = "1"' in txt and eg_bin in txt:
             ok(f"{label} config.toml")
         else:
-            fail(f"{label} missing [mcp_servers.engram]")
+            fail(f"{label} missing [mcp_servers.engram] or EG_AUTO_BUILD env")
 
 if install_hooks and os.path.exists(hooks_json):
     checked += 1

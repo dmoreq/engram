@@ -94,6 +94,10 @@ pub(crate) fn eg(repo: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_eg"));
     c.arg("--root").arg(repo);
     c.env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"));
+    // A developer shell may export the lazy-build gate; every test states it
+    // explicitly, so inherited values must not leak into the negatives.
+    c.env_remove("EG_AUTO_BUILD");
+    c.env_remove("EG_AUTO_BUILD_MAX_FILES");
     c
 }
 

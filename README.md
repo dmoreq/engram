@@ -96,6 +96,11 @@ Confirm the installation:
 eg --version
 ```
 
+Agent hosts configured by the installer start `eg mcp` with `EG_AUTO_BUILD=1`,
+so the first tool call in a repository without `.engram/index.db` builds the
+index. `EG_AUTO_BUILD_MAX_FILES` (default `50000`) bounds that build; larger
+trees keep the exit-1 answer. See [Agent Integration](docs/agent-integration.md).
+
 ### Quick Walkthrough
 
 ```bash

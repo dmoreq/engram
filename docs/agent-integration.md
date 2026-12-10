@@ -44,6 +44,41 @@ Hosts respawn the server on the next tool call. Until that happens, usage lines
 keep whatever the old build wrote, and one agent can appear under two names in
 `eg usage` and the dashboard.
 
+### First-Call Indexing (Lazy Build)
+
+`eg` never creates an index unless its host opts in. The installer sets
+`EG_AUTO_BUILD=1` on every MCP registration it writes (Claude, Codex, Grok
+Build, Zcode, OpenCode, Zed, Gemini, and Antigravity), so a new repository is
+indexed on the first tool
+call instead of answering exit `1` until a human runs `eg build`.
+
+| Variable | Default | Behaviour |
+|---|---|---|
+| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db`, then retries the query once. Unset, `0`, or any other value keeps the exit `1` answer. |
+| `EG_AUTO_BUILD_MAX_FILES` | `50000` | Upper bound on indexed files for a lazy build. A larger tree skips the build and keeps the original exit `1` answer. |
+
+Schema skew (exit `5`), corruption (exit `3`), and a busy build lock (exit `4`)
+never rebuild. A failed build is swallowed, so the caller still sees the
+original exit `1`. The build uses the normal build path: writes stay inside
+`.engram/`, with no daemon, watcher, or network access.
+
+A manual registration adds the variable itself:
+
+```json
+{
+  "mcpServers": {
+    "engram": {
+      "command": "eg",
+      "args": ["mcp", "--compact"],
+      "env": { "EG_AUTO_BUILD": "1" }
+    }
+  }
+}
+```
+
+In an interactive shell, scope it to one command instead of exporting it
+globally: `EG_AUTO_BUILD=1 eg context <name>`.
+
 ---
 
 ## Manual Host Configuration
