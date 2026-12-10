@@ -5,6 +5,7 @@ use super::*;
 
 mod imports;
 
+pub(crate) use imports::resolve_ts_module;
 pub(super) use imports::{push_ts_module_edge, record_export_ts, record_import_ts};
 
 pub(super) fn collect_heritage(
@@ -126,7 +127,95 @@ pub(super) fn define_method_ts<'a>(w: &mut Walker<'a, '_, '_>) {
         }
     }
     let spec = w.callable_spec(SymbolKind::Method, &name, &qualname);
+    apply_jsdoc(w.fx, w.node, w.src, &qualname);
     define_callable(w, &spec);
+}
+
+/// Fold a JavaScript declaration's JSDoc tags into the binding tables.
+/// TypeScript/TSX already carry real annotations, so this is a no-op there.
+pub(super) fn apply_jsdoc(fx: &mut FileExtraction, node: Node<'_>, src: &[u8], qualname: &str) {
+    if fx.lang != Lang::JavaScript {
+        return;
+    }
+    let Some(tags) = jsdoc::tags_before(node, src) else {
+        return;
+    };
+    for (var, ann_dotted) in tags.params {
+        fx.bindings.params.push(ParamType {
+            var,
+            ann_dotted,
+            scope_func: qualname.to_string(),
+        });
+    }
+    if let Some(chain) = tags.returns {
+        fx.bindings.return_types.push((qualname.to_string(), chain));
+    }
+}
+
+/// ES2022 class fields (`engine = new Engine()`, `onKeyDown = (e) => {...}`).
+/// A function-valued field is a real method symbol so `this.onKeyDown` and
+/// `Game.onKeyDown` resolve; any other field records its class for
+/// `this.<field>.m()` receiver typing.
+pub(super) fn define_field_ts<'a>(w: &mut Walker<'a, '_, '_>) {
+    let name_node = w
+        .node
+        .child_by_field_name("property")
+        .or_else(|| w.node.child_by_field_name("name"));
+    let Some(name_node) = name_node else {
+        push_children_rev(w.work, w.cursor, w.node);
+        return;
+    };
+    let name = text(name_node, w.src);
+    let value = w.node.child_by_field_name("value");
+    let is_fn = value.is_some_and(|v| {
+        matches!(
+            v.kind(),
+            "arrow_function" | "function" | "function_expression"
+        )
+    });
+    let class_qn = w.ctx.class_stack.last().cloned();
+    let Some(class_qn) = class_qn else {
+        push_children_rev(w.work, w.cursor, w.node);
+        return;
+    };
+    if is_fn {
+        let Some(value) = value else { return };
+        let qualname = format!("{class_qn}.{name}");
+        let spec = w.callable_spec(SymbolKind::Method, &name, &qualname);
+        w.push_callable(&spec);
+        apply_jsdoc(w.fx, w.node, w.src, &qualname);
+        collect_arrow_params(w, value, &qualname, None);
+        w.ctx.func_stack.push(qualname);
+        w.work.push(Step::PopFunc);
+        push_children_rev(w.work, w.cursor, value);
+        return;
+    }
+    let target = w
+        .node
+        .child_by_field_name("type")
+        .and_then(|ty| dotted_chain(ty, w.src))
+        .or_else(|| value.and_then(|v| direct_call_target(v, w.src)))
+        .or_else(|| jsdoc_field_type(w.fx, w.node, w.src));
+    if let Some(target_dotted) = target {
+        w.fx.bindings.self_fields.push(SelfField {
+            class_qn,
+            field: name,
+            target_dotted,
+            site_line: w.node.start_position().row + 1,
+        });
+    }
+    // The initializer can still hold call sites (`engine = buildEngine()`,
+    // `list = [new Item()]`); traverse it without registering a symbol.
+    if let Some(value) = value {
+        push_children_rev(w.work, w.cursor, value);
+    }
+}
+
+fn jsdoc_field_type(fx: &FileExtraction, node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
+    if fx.lang != Lang::JavaScript {
+        return None;
+    }
+    jsdoc::tags_before(node, src).and_then(|tags| tags.ty)
 }
 
 /// True when a TS declaration is the target of `export default`.
@@ -182,6 +271,7 @@ pub(super) fn record_ts_arrow_function<'a>(w: &mut Walker<'a, '_, '_>) -> bool {
         value,
         is_test_item(w.fx, w.ctx, &name),
     ));
+    apply_jsdoc(w.fx, w.node, w.src, &qualname);
     w.ctx.func_stack.push(qualname.clone());
     collect_arrow_params(w, value, &qualname, None);
     w.work.push(Step::PopFunc);
@@ -204,7 +294,7 @@ pub(super) fn record_ts_variable_binding(
         return;
     };
     let line = node.start_position().row + 1;
-    let has_type = if let Some(ty) = node.child_by_field_name("type") {
+    let mut has_type = if let Some(ty) = node.child_by_field_name("type") {
         let chain = dotted_chain(ty, src);
         let ok = chain.is_some();
         push_param_type(fx, name.clone(), chain, &ctx.scope_func());
@@ -212,24 +302,34 @@ pub(super) fn record_ts_variable_binding(
     } else {
         false
     };
+    // JavaScript has no annotations: a JSDoc `@type {Engine}` on the
+    // declaration types the variable exactly like a TS annotation.
+    if !has_type && fx.lang == Lang::JavaScript {
+        if let Some(chain) = jsdoc::tags_before(node, src).and_then(|t| t.ty) {
+            push_param_type(fx, name.clone(), Some(chain), &ctx.scope_func());
+            has_type = true;
+        }
+    }
     let Some(value) = node.child_by_field_name("value") else {
         if !has_type {
             push_assignment(fx, name, Vec::new(), ctx, line);
         }
         return;
     };
-    if value.kind() == "new_expression" {
-        if let Some(chain) = value
-            .child_by_field_name("constructor")
-            .and_then(|c| dotted_chain(c, src))
-        {
-            push_assignment(fx, name, chain, ctx, line);
-            return;
-        }
+    // An explicit annotation (TS type or JSDoc `@type`) outranks whatever the
+    // initializer suggests: the annotation is already recorded above.
+    if has_type {
+        return;
     }
-    if !has_type {
-        push_assignment(fx, name, Vec::new(), ctx, line);
+    // Factory binding (`const sim = createSim()`) and constructor binding
+    // (`const sim = new Sim()`) both type the receiver: `direct_call_target`
+    // accepts a direct call or `new` expression, and return-type resolution
+    // follows the factory's `@returns`/annotation.
+    if let Some(chain) = direct_call_target(value, src) {
+        push_assignment(fx, name, chain, ctx, line);
+        return;
     }
+    push_assignment(fx, name, Vec::new(), ctx, line);
 }
 
 /// TS/TSX/JSX static ESM imports. Relative sources resolve by module path;
@@ -248,6 +348,7 @@ pub(super) fn visit_ts_node<'a>(w: &mut Walker<'a, '_, '_>) -> bool {
         }
         "interface_declaration" => define_class_symbol(w, SymbolKind::Interface),
         "method_definition" => define_method_ts(w),
+        "field_definition" | "public_field_definition" => define_field_ts(w),
         "variable_declarator" => {
             if !record_ts_arrow_function(w) {
                 record_ts_variable_binding(w.node, w.src, w.fx, w.ctx);

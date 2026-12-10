@@ -150,7 +150,7 @@ eg search <TERMS> [--limit <N>] [--max-bytes <N>]
 ---
 
 ### 9. `eg symbols`
-List indexed definitions in a file or directory ordered by line number, with `[NL]` line count per symbol.
+List indexed definitions in a file or directory ordered by line number, with `[NL]` line count per symbol. Web files contribute `element` (`#id`, `.class`), `selector`, and `style_var` (`--token`, `@keyframes`) kinds; `.html`, `.svg`, and `.css` are accepted as file arguments.
 
 ```bash
 eg symbols <FILE_OR_DIR> [--outline] [--limit <N>]

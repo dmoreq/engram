@@ -41,7 +41,7 @@ eg --help
 
 ## 2. The First 5 Minutes: Core USPs in Action
 
-Navigate to any supported code repository (Python, TypeScript, JavaScript, or Rust). You can also run these commands directly inside the `engram` checkout.
+Navigate to any supported code repository (Python, TypeScript, JavaScript, Rust, HTML, CSS, or SVG). You can also run these commands directly inside the `engram` checkout.
 
 ### Step 1: Build the Local Index (USP 1)
 

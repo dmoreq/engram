@@ -14,6 +14,25 @@ changes bump the minor while 0.x is unstable.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.5.0] - 2026-12-10
+
+Minor release: the web game stack (HTML, SVG, CSS) joins the code graph, with
+cross-language DOM/CSS edges and `SCHEMA_VERSION = 14`. This is the published
+realization of the web-stack work; it supersedes the never-published 1.4.0
+local builds mentioned below, so the version string cannot be confused with
+those binaries.
+
+### Added
+- **Web game stack indexing (`SCHEMA_VERSION = 14`)**: `eg` now parses HTML, SVG, and CSS with `tree-sitter-html` and `tree-sitter-css`, indexing `element` (`#id`, `.class`), `selector`, and `style_var` (`--token`, `@keyframes`) symbols alongside code.
+- **Cross-language web edges**: `<script src>`, `<link rel="stylesheet">`, SVG `<img>/<object>/<use>`, CSS `@import`, and JS CSS/SVG imports emit `imports` edges; JS DOM/CSS lookups (`getElementById`, `querySelector`, `classList.*`, `getPropertyValue`/`setProperty`), HTML `id`/`class` anchors, and CSS `var()`/`animation` resolve to `calls` edges. Inline `<script>`/`<style>` blocks are parsed at their real line offsets.
+- **Vanilla JavaScript typing**: ES2022 class fields (`engine = new Engine()`, arrow fields as methods), factory bindings (`const sim = createSim()`), JSDoc `@param`/`@returns`/`@type`, expanded ECMAScript/browser/Node globals, and Node stdlib imports (`fs`, `node:path`).
+
+### Changed
+- Attribute calls on language builtins (`Math.floor`, `document.getElementById`, `console.log`, `JSON.stringify`) now count as dropped instead of unresolved.
+- Relative JSON imports are data assets: they never create unresolved import gaps, and `.json`/Markdown stay out of the symbol table.
+- Playwright directories (`e2e/`, `playwright/`) classify as test paths.
+- A standard SVG prologue (`<?xml ...?>`, SVG DOCTYPE) is ignored instead of counted as parse errors, so icon-heavy repositories build cleanly.
+
 ## [1.3.7] - 2026-12-09
 
 Patch release on top of 1.3.6. The `1.4.0` version that briefly appeared in local builds was never tagged or published; `1.3.7` is the next released version and there is no `v1.4.0` tag.

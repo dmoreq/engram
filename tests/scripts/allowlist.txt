@@ -116,6 +116,8 @@ thiserror-impl
 time
 time-core
 tree-sitter
+tree-sitter-css
+tree-sitter-html
 tree-sitter-javascript
 tree-sitter-language
 tree-sitter-python

@@ -32,3 +32,4 @@ mod stats;
 mod symbols;
 mod unresolved_internal;
 mod usage_outcome;
+mod web_stack;

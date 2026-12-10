@@ -24,6 +24,8 @@ struct FileCtx {
     unresolved_inherits: Vec<(String, usize)>,
     calls: Vec<CallSite>,
     import_edges: Vec<ImportEdgeCandidate>,
+    /// Cross-language web references recorded by the file's extractor.
+    web_refs: Vec<WebRef>,
     /// (src idx global, base chain)
     inherits: Vec<(usize, Vec<String>)>,
     /// (src idx global, base chain, impl line) — edge-only, no class_bases.
@@ -55,6 +57,8 @@ struct ResolvedBindings {
     self_fields: Vec<SelfField>,
     /// Raw function/method/`@property` return type chains, resolved in `resolve_types_and_fields`.
     return_types: Vec<(String, Vec<String>)>,
+    /// Cross-language web references, resolved in `web::resolve_web_refs`.
+    web_refs: Vec<WebRef>,
 }
 
 impl ResolvedBindings {
@@ -170,6 +174,7 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
     dedup_import_edges(&mut t, &mut unresolved_calls);
     reconcile_python_imports(&mut t);
     let class_fields = resolve_types_and_fields(&mut t);
+    web::resolve_web_refs(&mut t);
     resolve_call_sites(
         EmitCtx {
             t: &mut t,
@@ -224,16 +229,19 @@ fn merge_fresh(t: &mut Tables, files: &mut Vec<FileExtraction>) {
                 t.file_by_module.insert(module.clone(), file_idx);
             }
         }
+        let mut bindings = fold_binding_maps(&mut fx.bindings);
+        let web_refs = std::mem::take(&mut bindings.web_refs);
         t.file_ctx.push(FileCtx {
             module,
             rel,
             lang: fx.lang,
             crate_root: fx.crate_root,
             module_sym_idx: base,
-            bindings: fold_binding_maps(&mut fx.bindings),
+            bindings,
             unresolved_inherits: fx.unresolved_inherits,
             calls: fx.calls,
             import_edges: fx.import_edges,
+            web_refs,
             inherits,
             impl_inherits,
         });
@@ -287,6 +295,7 @@ fn fold_binding_maps(fx: &mut FileBindings) -> ResolvedBindings {
         params,
         self_fields: bindings.self_fields,
         return_types: bindings.return_types,
+        web_refs: bindings.web_refs,
     }
 }
 
@@ -448,6 +457,7 @@ mod bindings;
 mod calls;
 mod emit;
 mod imports;
+mod web;
 
 use attr::*;
 use bindings::*;

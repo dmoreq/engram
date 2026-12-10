@@ -1,5 +1,5 @@
--- eg schema v13 — v12 -> v13 adds co_changes and meta.co_change_head for
--- git co-change mining.
+-- eg schema v14 — v13 -> v14 adds web-stack symbols (element, selector,
+-- style_var) for HTML/SVG/CSS files and cross-language DOM/CSS edges.
 -- The binary opens a DB only when PRAGMA user_version equals its own
 -- compiled schema version; older AND newer both exit 5. The DB is never
 -- migrated in place.

@@ -23,11 +23,13 @@ fn main() {
             .unwrap_or_else(|| format!("{short}-unknown"))
     };
     let value = format!(
-        "{}+{}+{}+{}",
+        "{}+{}+{}+{}+{}+{}",
         pair("tree-sitter-python", "py"),
         pair("tree-sitter-typescript", "ts"),
         pair("tree-sitter-javascript", "js"),
-        pair("tree-sitter-rust", "rs")
+        pair("tree-sitter-rust", "rs"),
+        pair("tree-sitter-html", "html"),
+        pair("tree-sitter-css", "css")
     );
     println!("cargo:rustc-env=ENGRAM_GRAMMAR_VERSION={value}");
 }

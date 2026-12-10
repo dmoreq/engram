@@ -6,7 +6,8 @@ use tree_sitter::{Language, Node, Parser, Tree};
 
 use crate::error::{EgError, Result};
 
-/// Source language, derived from the file extension (P2: TS/TSX/JSX added).
+/// Source language, derived from the file extension (P2: TS/TSX/JSX added;
+/// web stack: HTML/SVG/CSS added).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     Python,
@@ -14,6 +15,9 @@ pub enum Lang {
     Tsx,
     JavaScript,
     Rust,
+    Html,
+    Svg,
+    Css,
 }
 
 /// The single source of truth for source-extension vocabulary: one row per
@@ -34,6 +38,10 @@ pub const SOURCE_EXTENSIONS: &[(&str, Lang)] = &[
     (".mjs", Lang::JavaScript),
     (".cjs", Lang::JavaScript),
     (".rs", Lang::Rust),
+    (".html", Lang::Html),
+    (".htm", Lang::Html),
+    (".svg", Lang::Svg),
+    (".css", Lang::Css),
 ];
 
 impl Lang {
@@ -52,6 +60,12 @@ impl Lang {
     /// markers treat these extensions as one group.
     pub fn is_ts_js(self) -> bool {
         matches!(self, Lang::TypeScript | Lang::Tsx | Lang::JavaScript)
+    }
+
+    /// True for the web markup/style family (HTML, SVG, CSS). These grammars
+    /// share the reference-resolution contract but no callable extraction.
+    pub fn is_web(self) -> bool {
+        matches!(self, Lang::Html | Lang::Svg | Lang::Css)
     }
 }
 
@@ -76,6 +90,11 @@ impl Lang {
             Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Lang::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
             Lang::Rust => tree_sitter_rust::LANGUAGE.into(),
+            // SVG reuses the HTML grammar: an `.svg` file is XML-with-HTML-ish
+            // tags, and tree-sitter-html yields start_tag/attribute nodes for
+            // it, which is all the extractor reads.
+            Lang::Html | Lang::Svg => tree_sitter_html::LANGUAGE.into(),
+            Lang::Css => tree_sitter_css::LANGUAGE.into(),
         };
         Ok(lang)
     }
@@ -122,10 +141,76 @@ impl ParserSlot {
                 .map_err(|e| EgError::Internal(format!("grammar load failed: {e}")))?;
             self.lang = Some(lang);
         }
+        // The HTML grammar has no processing-instruction rule, so a standard
+        // SVG prologue (`<?xml ...?>` and the SVG DOCTYPE) would be recorded
+        // as parse errors and could trip the build's parse-error-rate abort.
+        // Blank those declarations in place: same byte length, so every node
+        // position and line number still matches the source on disk.
+        let sanitized = (lang == Lang::Svg).then(|| sanitize_svg(src)).flatten();
+        let bytes = sanitized.as_deref().unwrap_or(src);
         self.parser
-            .parse(src, None)
+            .parse(bytes, None)
             .ok_or_else(|| EgError::Internal("tree-sitter returned no tree".to_string()))
     }
+}
+
+/// Blank a leading run of XML/DOCTYPE declarations with spaces, preserving
+/// newlines so row numbers stay identical. `None` when nothing was blanked.
+fn sanitize_svg(src: &[u8]) -> Option<Vec<u8>> {
+    let mut out = src.to_vec();
+    let mut cursor = 0usize;
+    let mut changed = false;
+    loop {
+        while cursor < out.len() && out[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        let rest = &out[cursor..];
+        let end = if rest.starts_with(b"<?") {
+            find_bytes(rest, b"?>").map(|i| i + 2)
+        } else if starts_with_ignore_case(rest, b"<!doctype") {
+            find_doctype_end(rest)
+        } else {
+            None
+        };
+        let Some(end) = end else { break };
+        for byte in &mut out[cursor..cursor + end] {
+            if *byte != b'\n' && *byte != b'\r' {
+                *byte = b' ';
+            }
+        }
+        cursor += end;
+        changed = true;
+    }
+    changed.then_some(out)
+}
+
+fn starts_with_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.len() >= needle.len() && haystack[..needle.len()].eq_ignore_ascii_case(needle)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+/// The `>` that closes a DOCTYPE, skipping quoted strings and an internal
+/// subset (`[...]`).
+fn find_doctype_end(src: &[u8]) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    let mut depth = 0usize;
+    for (i, &byte) in src.iter().enumerate() {
+        match (quote, byte) {
+            (Some(q), b) if b == q => quote = None,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') => quote = Some(byte),
+            (None, b'[') => depth += 1,
+            (None, b']') => depth = depth.saturating_sub(1),
+            (None, b'>') if depth == 0 => return Some(i + 1),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Test/fixture helper: parse and count error nodes in one call.

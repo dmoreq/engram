@@ -1,6 +1,6 @@
 # Repository Agent Rules (`eg` / `engram`)
 
-Binding repository conventions for `eg` (`engram`): a deterministic local code graph, real-time anti-reinvention engine, and zero-token persistent memory store for Python, TypeScript, JavaScript, and Rust.
+Binding repository conventions for `eg` (`engram`): a deterministic local code graph, real-time anti-reinvention engine, and zero-token persistent memory store for Python, TypeScript, JavaScript, Rust, HTML, CSS, and SVG.
 
 Read the governing specifications before changing schemas, resolution semantics, memory lifecycle, output formats, or exit codes:
 - Code Graph & Resolution: [`docs/architecture/code-index.md`](docs/architecture/code-index.md)
@@ -34,7 +34,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 | CLI & Entrypoint | [`src/cli.rs`](src/cli.rs), [`src/main.rs`](src/main.rs), [`src/error.rs`](src/error.rs) | `clap` subcommands, exit-code mapping, latency/result journaling |
 | Shared Service Layer | [`src/service.rs`](src/service.rs) | Unified request dispatch, CLI/MCP byte-parity formatting, token-savings estimation, tool schemas |
 | Discovery & Parsing | [`src/walk.rs`](src/walk.rs), [`src/parse.rs`](src/parse.rs), [`src/hash.rs`](src/hash.rs) | Git-visible / ignore-aware file enumeration, 1 MiB cap, Tree-sitter parsing, FNV-1a hashing |
-| Extraction & Resolution | [`src/extract.rs`](src/extract.rs), [`src/extract/walk/`](src/extract/walk/), [`src/extract/resolve.rs`](src/extract/resolve.rs) | Language-specific AST extraction (`python`, `ts_js`, `rust`) and static call, import, and inheritance resolution |
+| Extraction & Resolution | [`src/extract.rs`](src/extract.rs), [`src/extract/walk/`](src/extract/walk/), [`src/extract/resolve.rs`](src/extract/resolve.rs) | Language-specific AST extraction (`python`, `ts_js`, `rust`, `html`, `css`) and static call, import, inheritance, and cross-language DOM/CSS resolution |
 | Storage & Schemas | [`src/build.rs`](src/build.rs), [`src/db.rs`](src/db.rs), [`schema/index.sql`](schema/index.sql), [`schema/indexes.sql`](schema/indexes.sql), [`schema/memory.sql`](schema/memory.sql) | Advisory `flock` (`build.lock`), no-op fast path, atomic `.engram/index.db.new` swap, local/global `memory.db` |
 | Query, Reuse & Memory | [`src/query.rs`](src/query.rs), [`src/query/callgraph.rs`](src/query/callgraph.rs), [`src/query/impact.rs`](src/query/impact.rs), [`src/query/analysis.rs`](src/query/analysis.rs), [`src/query/reuse.rs`](src/query/reuse.rs), [`src/query/scope.rs`](src/query/scope.rs), [`src/insights.rs`](src/insights.rs), [`src/memory.rs`](src/memory.rs) | Graph traversal, FTS5 symbol search, D1–D4 anti-reinvention detectors, layered local/global memory retrieval |
 | Diagnostics & Telemetry | [`src/doctor.rs`](src/doctor.rs), [`src/journal.rs`](src/journal.rs), [`src/repo.rs`](src/repo.rs) | Integrity/staleness checks, `--invalidate`, dual-write usage/payload JSONL journals, canonical worktree/repo identity |
@@ -44,7 +44,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 ## 3. Storage, SQL & Output Contracts
 
 - **Dual-Database Schema Evolution**:
-  - **Code Index (`.engram/index.db`, `SCHEMA_VERSION = 13`)**: Evolve [`schema/index.sql`](schema/index.sql) and [`schema/indexes.sql`](schema/indexes.sql) additively. Never migrate `.engram/index.db` in place. Any schema mismatch (`PRAGMA user_version != SCHEMA_VERSION`) must exit `5`; `eg build` replaces the database atomically after `fsync`. Keep secondary indexes in [`schema/indexes.sql`](schema/indexes.sql) so fresh builds create them after bulk inserts.
+  - **Code Index (`.engram/index.db`, `SCHEMA_VERSION = 14`)**: Evolve [`schema/index.sql`](schema/index.sql) and [`schema/indexes.sql`](schema/indexes.sql) additively. Never migrate `.engram/index.db` in place. Any schema mismatch (`PRAGMA user_version != SCHEMA_VERSION`) must exit `5`; `eg build` replaces the database atomically after `fsync`. Keep secondary indexes in [`schema/indexes.sql`](schema/indexes.sql) so fresh builds create them after bulk inserts.
   - **Memory Store (`.engram/memory.db` & `~/.engram/memory.db`, `MEMORY_SCHEMA_VERSION = 5`)**: Defined in [`schema/memory.sql`](schema/memory.sql). Preserves primary agent-authored notes across index rebuilds with Unicode FTS5 indexing (`memories_fts`), revision chains, content-hash deduplication, and JSONL backup (`eg mem export`). Enforces strict version gating: `PRAGMA user_version != MEMORY_SCHEMA_VERSION` exits `5` (never migrate in place; reset `.engram/memory.db` or restore from `eg mem export`).
 - **CLI & MCP Parity**:
   - Route all shared query, analysis, and memory operations through [`src/service.rs`](src/service.rs) so CLI and MCP outputs remain byte-identical.
