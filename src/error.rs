@@ -33,6 +33,11 @@ pub type NameCandidate = (String, i64, String);
 #[derive(Debug)]
 pub enum EgError {
     NoResults(String),
+    /// No `.engram/index.db` under the resolved root (exit 1). Kept distinct
+    /// from the other no-result shapes because it is the only error the opt-in
+    /// lazy build (`EG_AUTO_BUILD`) is allowed to satisfy; the rendered text is
+    /// byte-identical to the previous message.
+    NoIndex(String),
     /// Empty result for a tool whose contract requires a first-line caveat
     /// on stdout even when nothing is found (dead).
     NoResultsCaveated {
@@ -120,6 +125,7 @@ impl EgError {
     fn code_class(&self) -> (i32, &'static str) {
         match self {
             EgError::NoResults(_) | EgError::NoResultsCaveated { .. } => (1, "no-results"),
+            EgError::NoIndex(_) => (1, "no-results"),
             EgError::Usage(_) => (2, "usage"),
             EgError::Ambiguous { .. } => (2, "usage"),
             EgError::CorruptIndex(_) => (3, "corrupt-index"),
@@ -142,6 +148,13 @@ impl EgError {
     /// text cannot drift between surfaces.
     pub(crate) fn not_indexed(file: &str) -> EgError {
         EgError::NoResults(format!("path '{file}' not indexed"))
+    }
+
+    /// The missing-index shape, and the only error [`crate::autobuild`] retries
+    /// after one build. Schema skew, corruption, and lock errors are excluded on
+    /// purpose: rebuilding them would hide a real contract violation.
+    pub(crate) fn is_no_index(&self) -> bool {
+        matches!(self, EgError::NoIndex(_))
     }
 
     pub fn exit_code(&self) -> i32 {
@@ -167,6 +180,7 @@ impl fmt::Display for EgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EgError::NoResults(detail)
+            | EgError::NoIndex(detail)
             | EgError::NoResultsCaveated { detail, .. }
             | EgError::Usage(detail)
             | EgError::CorruptIndex(detail)

@@ -31,7 +31,7 @@ fn validate_index_path(root: &Path) -> Result<std::path::PathBuf> {
 pub fn open_for_query(root: &Path) -> Result<Connection> {
     let path = validate_index_path(root)?;
     if !path.exists() {
-        return Err(EgError::NoResults(format!(
+        return Err(EgError::NoIndex(format!(
             "no .engram/index.db under {} — run eg build",
             root.display()
         )));
@@ -184,7 +184,7 @@ pub fn open_cached_for_mcp(root: &Path) -> Result<CachedConnection> {
     let meta = match fs::symlink_metadata(&path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(EgError::NoResults(format!(
+            return Err(EgError::NoIndex(format!(
                 "no .engram/index.db under {} — run eg build",
                 root.display()
             )));

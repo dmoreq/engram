@@ -23,6 +23,19 @@ eg [GLOBAL_OPTIONS] <SUBCOMMAND> [OPTIONS]
 
 ---
 
+## Environment Variables
+
+Optional variables adjust runtime behaviour without flags. They apply to the CLI and to `eg mcp` alike.
+
+| Variable | Default | Description |
+|---|---|---|
+| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db`, then retries the query once. Unset, `0`, or any other value keeps exit `1`. |
+| `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
+
+A lazy-build failure never replaces the query answer: the original exit `1` stands. Schema skew (`5`) and corruption (`3`) never rebuild, and a held build lock is swallowed, so the query still exits `1`. `eg doctor` never builds; it reports.
+
+---
+
 ## The 10 Core Commands
 
 ### 1. `eg build`

@@ -75,6 +75,24 @@ pub fn execute(
     let resolved_repo = crate::repo::RepoRef::resolve(root_arg).ok();
     let resolved_root = resolved_repo.as_ref().map(|r| r.root().to_path_buf());
     let outcome = run(cmd, resolved_root.as_deref().or(root_arg), surface);
+    // Opt-in lazy build: a missing index is the one error a query may repair
+    // itself. The retry re-runs the same arm once; journaling below stays
+    // single-shot, so the invocation is recorded once with the build included.
+    // `doctor` is excluded: a diagnostic must report, never mutate the repo.
+    let outcome = match outcome {
+        Err(e) if e.is_no_index() && !matches!(cmd, Cmd::Doctor { .. }) => {
+            let target = resolved_root.as_deref().or(root_arg);
+            if crate::autobuild::build_if_missing(target) {
+                // The build wrote its indexed-file count into the armed entry;
+                // clear it so a retried miss does not journal as having results.
+                crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
+                run(cmd, resolved_root.as_deref().or(root_arg), surface)
+            } else {
+                Err(e)
+            }
+        }
+        other => other,
+    };
     let latency_us = started.elapsed().as_micros() as u64;
     let (stdout, stderr, exit_code, shown) = match outcome {
         Ok(arm) => {

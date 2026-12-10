@@ -101,6 +101,33 @@ repository, writes a fresh `.engram/index.db.new`, calls `fsync`, and atomically
 swaps it into `.engram/index.db`. `--force` skips the no-op check and rebuilds
 unconditionally.
 
+### Opt-in lazy build
+
+A query never creates an index on its own unless the host opts in. With
+`EG_AUTO_BUILD=1` (or `true`), a query that fails because `.engram/index.db` is
+missing runs one synchronous build and retries the query once. This removes the
+first-run blocker for MCP hosts, where a new repository would otherwise answer
+exit `1` until a human ran `eg build`.
+
+| Aspect | Behaviour |
+|---|---|
+| Trigger | A command fails with the missing-index error (exit `1`). Nothing else starts a build. |
+| Gate | `EG_AUTO_BUILD` accepts exactly `1` or `true`; unset, `0`, or any other value keeps the default exit `1`. |
+| Size cap | `EG_AUTO_BUILD_MAX_FILES` (default `50000`) bounds the indexed file count. Above the cap the build is skipped and the original exit `1` answer stands. |
+| Parse gate | The build uses the CLI default `0.05` parse-error rate, so an auto-build publishes nothing a manual `eg build` would reject. |
+| Retry | One retry, inside the same invocation. Both the CLI and MCP share it, and the invocation is journaled once. |
+| Failure policy | Every build failure is swallowed: the caller sees the original exit `1` answer, never a build diagnostic. |
+
+Schema skew (exit `5`) and corruption (exit `3`) never trigger a rebuild. A
+present-but-skewed index stays exit `5`; the operator decides when to recreate
+it. A busy build lock (exit `4`) is swallowed like any other build failure, so
+the query keeps its exit `1` answer and the next call retries the build.
+`eg doctor` is excluded from the gate: a diagnostic reports, it never mutates the
+repository. The cap bounds parsing, not enumeration: the file walk runs once to
+count, then `crate::build` walks again. The build itself uses the normal `crate::build`
+path, so writes stay inside `.engram/`, no daemon or watcher runs, and no
+network access happens.
+
 ## Query engines
 
 | Surface | Module | Mechanism |
