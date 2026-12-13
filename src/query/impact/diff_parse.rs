@@ -17,7 +17,52 @@ pub(super) struct DiffFileHunks {
     pub(super) new_ranges: Vec<HunkRange>,
 }
 
-pub(super) fn run_git_diff(root: &Path, staged: bool) -> Result<String> {
+pub(super) fn validate_git_ref(raw: &str) -> Result<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 256
+        || trimmed.starts_with('-')
+        || trimmed.contains("..")
+        || trimmed.contains(':')
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(EgError::Usage(format!("invalid git base ref '{raw}'")));
+    }
+    Ok(trimmed)
+}
+
+pub(super) fn resolve_merge_base(root: &Path, base_ref: &str) -> Result<String> {
+    let valid = validate_git_ref(base_ref)?;
+    let out = crate::db::clean_git_command(Some(root), &["merge-base", valid, "HEAD"])
+        .output()
+        .map_err(|e| EgError::Internal(format!("failed to run git merge-base: {e}")))?;
+    if out.status.success() {
+        let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !sha.is_empty() {
+            return Ok(sha);
+        }
+    }
+    Err(EgError::Usage(format!(
+        "git merge-base failed for '{valid}'"
+    )))
+}
+
+pub(super) fn read_git_file_at_ref(root: &Path, rev: &str, rel_path: &str) -> Option<Vec<u8>> {
+    if !crate::query::staleness::safe_index_path(rel_path) {
+        return None;
+    }
+    let spec = format!("{rev}:{rel_path}");
+    let out = crate::db::clean_git_command(Some(root), &["show", &spec])
+        .output()
+        .ok()?;
+    if !out.status.success() || out.stdout.len() > crate::walk::MAX_FILE_SIZE as usize {
+        return None;
+    }
+    Some(out.stdout)
+}
+
+pub(super) fn run_git_diff(root: &Path, staged: bool, merge_base: Option<&str>) -> Result<String> {
+    let range = merge_base.map(|b| format!("{b}..HEAD"));
     let mut args = vec![
         "diff",
         "-U0",
@@ -25,10 +70,14 @@ pub(super) fn run_git_diff(root: &Path, staged: bool) -> Result<String> {
         "--src-prefix=a/",
         "--dst-prefix=b/",
     ];
-    if staged {
-        args.push("--cached");
+    if let Some(ref r) = range {
+        args.push(r.as_str());
+    } else {
+        if staged {
+            args.push("--cached");
+        }
+        args.push("HEAD");
     }
-    args.push("HEAD");
     let out = crate::db::clean_git_command(Some(root), &args)
         .output()
         .map_err(|e| EgError::Internal(format!("failed to run git diff: {e}")))?;

@@ -1,0 +1,449 @@
+{
+ "category": "rootcause",
+ "samples": [
+  {
+   "sample_id": "rootcause-01",
+   "category": "rootcause",
+   "question": "The test tests/test_function_dispatch.py::test_function_clears_cache_after_function_added fails: after registering a handler for a subclass, dispatch() still returns the previously registered handler ('foo') instead of the newer one ('bar'). Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/dispatch.py",
+    "root_symbol": "src.cattrs.dispatch.FunctionDispatch.register",
+    "cause_code": "wrong-order"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/dispatch.py",
+      "old": "self._handler_pairs.insert(0, (predicate, func, is_generator, takes_converter))",
+      "new": "self._handler_pairs.append((predicate, func, is_generator, takes_converter))"
+     }
+    ],
+    "test_cmd": "tests/test_function_dispatch.py::test_function_clears_cache_after_function_added"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_function_dispatch.test_function_clears_cache_after_function_added",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_function_dispatch.py"
+    ],
+    [
+     "search",
+     "function clears cache after function added",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_function_clears_cache_after_function_added' tests",
+    "rg -n 'class FunctionDispatch' src",
+    "rg -n 'def register\\(' src/cattrs"
+   ],
+   "verified_by": "results/scratch/rc-01 (mutated): pytest tests/test_function_dispatch.py::test_function_clears_cache_after_function_added -q -x -> rc=1; FAILED tests/test_function_dispatch.py::test_function_clears_cache_after_function_added; pristine corpus/cattrs -> rc=0 (passed)"
+  },
+  {
+   "sample_id": "rootcause-02",
+   "category": "rootcause",
+   "question": "The test tests/test_function_dispatch.py::test_function_dispatch_exception fails: ValueError('This predicate raises an error') escapes dispatch(float); the dispatcher is expected to skip a predicate that raises and try the next handler. Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/dispatch.py",
+    "root_symbol": "src.cattrs.dispatch.FunctionDispatch.dispatch",
+    "cause_code": "error-swallow"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/dispatch.py",
+      "old": "            try:\n                ch = can_handle(typ)\n            except Exception:  # noqa: S112\n                continue\n            if ch:",
+      "new": "            ch = can_handle(typ)\n            if ch:"
+     }
+    ],
+    "test_cmd": "tests/test_function_dispatch.py::test_function_dispatch_exception"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_function_dispatch.test_function_dispatch_exception",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_function_dispatch.py"
+    ],
+    [
+     "search",
+     "function dispatch exception",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_function_dispatch_exception' tests",
+    "rg -n 'class FunctionDispatch' src",
+    "rg -n 'def dispatch\\(' src"
+   ],
+   "verified_by": "results/scratch/rc-02 (mutated): pytest tests/test_function_dispatch.py::test_function_dispatch_exception -q -x -> rc=1; FAILED tests/test_function_dispatch.py::test_function_dispatch_exception - Va...; pristine corpus/cattrs -> rc=0 (passed)"
+  },
+  {
+   "sample_id": "rootcause-03",
+   "category": "rootcause",
+   "question": "The test tests/test_multistrategy_dispatch.py::test_multistrategy_dispatch_register_cls fails: after register_cls_list([(Foo, _foo_cls)]), dispatch(Foo) still returns the fallback instead of the newly registered class hook. Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/dispatch.py",
+    "root_symbol": "src.cattrs.dispatch.MultiStrategyDispatch.register_cls_list",
+    "cause_code": "cache-staleness"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/dispatch.py",
+      "old": "                self._single_dispatch.register(cls, handler)\n                self.clear_direct()\n        self.dispatch.cache_clear()",
+      "new": "                self._single_dispatch.register(cls, handler)\n                self.clear_direct()"
+     }
+    ],
+    "test_cmd": "tests/test_multistrategy_dispatch.py::test_multistrategy_dispatch_register_cls"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_multistrategy_dispatch.test_multistrategy_dispatch_register_cls",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_multistrategy_dispatch.py"
+    ],
+    [
+     "search",
+     "multistrategy dispatch register cls",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_multistrategy_dispatch_register_cls' tests",
+    "rg -n 'def register_cls_list' src"
+   ],
+   "verified_by": "results/scratch/rc-03 (mutated): pytest tests/test_multistrategy_dispatch.py::test_multistrategy_dispatch_register_cls -q -x -> rc=1; FAILED tests/test_multistrategy_dispatch.py::test_multistrategy_dispatch_register_cls; pristine corpus/cattrs -> rc=0 (passed)"
+  },
+  {
+   "sample_id": "rootcause-04",
+   "category": "rootcause",
+   "question": "The test tests/test_v.py::test_attribute_errors fails: a missing required field is now reported as 'required key missing' where the suite expects the project's established wording; keys and paths are otherwise correct. Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/v.py",
+    "root_symbol": "src.cattrs.v.format_exception",
+    "cause_code": "message-format"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/v.py",
+      "old": "        res = \"required field missing\"",
+      "new": "        res = \"required key missing\""
+     }
+    ],
+    "test_cmd": "tests/test_v.py::test_attribute_errors"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_v.test_attribute_errors",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_v.py"
+    ],
+    [
+     "search",
+     "attribute errors",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_attribute_errors' tests",
+    "rg -n 'required key missing' src"
+   ],
+   "verified_by": "results/scratch/rc-04 (mutated): pytest tests/test_v.py::test_attribute_errors -q -x -> rc=1; FAILED tests/test_v.py::test_attribute_errors - AssertionError: assert ['requ...; pristine corpus/cattrs -> rc=0 (passed)"
+  },
+  {
+   "sample_id": "rootcause-05",
+   "category": "rootcause",
+   "question": "The test tests/test_v.py::test_sequence_errors fails: a non-iterable element is reported as 'invalid value for type, expected None' instead of the iterable-specific message. Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/v.py",
+    "root_symbol": "src.cattrs.v.format_exception",
+    "cause_code": "missing-guard"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/v.py",
+      "old": "        if type is None:\n            if exc.args[0].endswith(\"object is not iterable\"):",
+      "new": "        if type is not None:\n            if exc.args[0].endswith(\"object is not iterable\"):"
+     }
+    ],
+    "test_cmd": "tests/test_v.py::test_sequence_errors"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_v.test_sequence_errors",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_v.py"
+    ],
+    [
+     "search",
+     "sequence errors",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_sequence_errors' tests",
+    "rg -n 'object is not iterable' src"
+   ],
+   "verified_by": "results/scratch/rc-05 (mutated): pytest tests/test_v.py::test_sequence_errors -q -x -> rc=1; FAILED tests/test_v.py::test_sequence_errors - AssertionError: assert ['inval...; pristine corpus/cattrs -> rc=0 (passed)"
+  },
+  {
+   "sample_id": "rootcause-06",
+   "category": "rootcause",
+   "question": "The test tests/test_enums.py::test_structure_complex_enum fails: converter.structure(0, SimpleEnum) returns the integer 0 instead of SimpleEnum.A; enums without _value_ are affected. Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/enums.py",
+    "root_symbol": "src.cattrs.enums.enum_structure_factory",
+    "cause_code": "type-mismatch"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/enums.py",
+      "old": "    return lambda v, _: type(v)",
+      "new": "    return lambda v, _: v"
+     }
+    ],
+    "test_cmd": "tests/test_enums.py::test_structure_complex_enum"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_enums.test_structure_complex_enum",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_enums.py"
+    ],
+    [
+     "search",
+     "structure complex enum",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_structure_complex_enum' tests",
+    "rg -n 'def .*enum.*structure' src",
+    "rg -n '_value_' src"
+   ],
+   "verified_by": "results/scratch/rc-06 (mutated): pytest tests/test_enums.py::test_structure_complex_enum -q -x -> rc=1; FAILED tests/test_enums.py::test_structure_complex_enum - assert 0 == <Simple...; pristine corpus/cattrs -> rc=0 (passed)"
+  },
+  {
+   "sample_id": "rootcause-07",
+   "category": "rootcause",
+   "question": "The test tests/test_tuples.py::test_named_tuple_predicate fails: is_namedtuple(Test) is False for a NamedTuple subclass declared inside the test, while tuple and plain aliases are still rejected. Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/cols.py",
+    "root_symbol": "src.cattrs.cols.is_namedtuple",
+    "cause_code": "off-by-one"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/cols.py",
+      "old": "        for cl in type.mro():",
+      "new": "        for cl in type.mro()[1:]:"
+     }
+    ],
+    "test_cmd": "tests/test_tuples.py::test_named_tuple_predicate"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_tuples.test_named_tuple_predicate",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_tuples.py"
+    ],
+    [
+     "search",
+     "named tuple predicate",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_named_tuple_predicate' tests",
+    "rg -n 'def is_namedtuple' src"
+   ],
+   "verified_by": "results/scratch/rc-07 (mutated): pytest tests/test_tuples.py::test_named_tuple_predicate -q -x -> rc=1; FAILED tests/test_tuples.py::test_named_tuple_predicate - AssertionError: ass...; pristine corpus/cattrs -> rc=0 (passed)"
+  },
+  {
+   "sample_id": "rootcause-08",
+   "category": "rootcause",
+   "question": "The test tests/test_enums.py::test_unstructure_complex_enum fails: unstructure(ComplexEnum.AE) returns the enum member itself instead of (0, 'E'); enums that declare _value_ are affected. Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/enums.py",
+    "root_symbol": "src.cattrs.enums.enum_unstructure_factory",
+    "cause_code": "wrong-condition"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/enums.py",
+      "old": "    if \"_value_\" in type.__annotations__:\n        return lambda e: converter.unstructure(e.value)",
+      "new": "    if \"_value_\" in type.__dict__:\n        return lambda e: converter.unstructure(e.value)"
+     }
+    ],
+    "test_cmd": "tests/test_enums.py::test_unstructure_complex_enum"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_enums.test_unstructure_complex_enum",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_enums.py"
+    ],
+    [
+     "search",
+     "unstructure complex enum",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_unstructure_complex_enum' tests",
+    "rg -n 'def .*enum.*unstructure' src",
+    "rg -n '_value_' src"
+   ],
+   "verified_by": "results/scratch/rc-08 (mutated): pytest tests/test_enums.py::test_unstructure_complex_enum -q -x -> rc=1; FAILED tests/test_enums.py::test_unstructure_complex_enum - AssertionError: a...; pristine corpus/cattrs -> rc=0 (passed)"
+  },
+  {
+   "sample_id": "rootcause-09",
+   "category": "rootcause",
+   "question": "The test tests/test_converter.py::test_simple_roundtrip fails: unstructure raises TypeError because the default Converter now produces tuples where the suite expects dictionaries; explicit unstruct_strat still works. Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/converters.py",
+    "root_symbol": "src.cattrs.converters.Converter.__init__",
+    "cause_code": "wrong-default"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/converters.py",
+      "old": "        dict_factory: Callable[[], Any] = dict,\n        unstruct_strat: UnstructureStrategy = UnstructureStrategy.AS_DICT,\n        omit_if_default: bool = False,",
+      "new": "        dict_factory: Callable[[], Any] = dict,\n        unstruct_strat: UnstructureStrategy = UnstructureStrategy.AS_TUPLE,\n        omit_if_default: bool = False,"
+     }
+    ],
+    "test_cmd": "tests/test_converter.py::test_simple_roundtrip"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_converter.test_simple_roundtrip",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_converter.py"
+    ],
+    [
+     "search",
+     "simple roundtrip",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_simple_roundtrip' tests",
+    "rg -n 'unstruct_strat' src"
+   ],
+   "verified_by": "results/scratch/rc-09 (mutated): pytest tests/test_converter.py::test_simple_roundtrip -q -x -> rc=1; FAILED tests/test_converter.py::test_simple_roundtrip - TypeError: HypAttrsCl...; pristine corpus/cattrs -> rc=0 (passed)"
+  },
+  {
+   "sample_id": "rootcause-10",
+   "category": "rootcause",
+   "question": "The test tests/test_typeddicts.py::test_generics fails: generic TypedDict aliases parameterized over a TypeVar are no longer recognized as TypedDicts. Find the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+   "gt": {
+    "root_file": "src/cattrs/_compat.py",
+    "root_symbol": "src.cattrs._compat.is_typeddict",
+    "cause_code": "alias-resolution"
+   },
+   "mutation": {
+    "edits": [
+     {
+      "file": "src/cattrs/_compat.py",
+      "old": "    return _is_typeddict(getattr(cls, \"__origin__\", cls))",
+      "new": "    return _is_typeddict(cls)"
+     }
+    ],
+    "test_cmd": "tests/test_typeddicts.py"
+   },
+   "eg_pack": [
+    [
+     "context",
+     "tests.test_typeddicts.test_generics",
+     "--body",
+     "--max-lines",
+     "40"
+    ],
+    [
+     "imports",
+     "tests/test_typeddicts.py"
+    ],
+    [
+     "search",
+     "generics typeddicts",
+     "--limit",
+     "10"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n 'test_generics' tests/test_typeddicts.py",
+    "rg -n 'def is_typeddict' src"
+   ],
+   "verified_by": "results/scratch/rc-10 (mutated): pytest tests/test_typeddicts.py -q -x -> rc=1; FAILED tests/test_typeddicts.py::test_generics - ExceptionGroup: Hypothesis f...; pristine corpus/cattrs -> rc=0 (passed)"
+  }
+ ]
+}

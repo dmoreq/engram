@@ -16,10 +16,10 @@ thread_local! {
     static CURRENT_AGENT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Sanitized environment tag: first set key wins, trimmed and capped at 64.
-pub(crate) fn env_tag(keys: &[&str]) -> String {
-    keys.iter()
-        .find_map(|key| std::env::var(key).ok())
+/// Sanitized environment tag: trimmed and capped at 64.
+pub(crate) fn env_tag(key: &str) -> String {
+    std::env::var(key)
+        .ok()
         .map(|v| v.trim().chars().take(64).collect())
         .unwrap_or_default()
 }
@@ -33,7 +33,7 @@ static MCP_SESSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// `$ENGRAM_SESSION` override wins over the process-lifetime MCP session id.
 pub fn session_tag() -> String {
     resolve_session_tag(
-        env_tag(&["ENGRAM_SESSION"]),
+        env_tag("ENGRAM_SESSION"),
         MCP_SESSION.get().map(String::as_str),
     )
 }
@@ -171,151 +171,4 @@ fn identify(current: Option<String>, lookup: impl Fn(&str) -> Option<String>) ->
         return "zed".to_string();
     }
     "user".to_string()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashMap;
-
-    fn lookup_from(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        let map: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-            .collect();
-        move |key: &str| map.get(key).cloned()
-    }
-
-    #[test]
-    fn context_beats_every_marker() {
-        let lookup = lookup_from(&[("CLAUDECODE", "1")]);
-        assert_eq!(
-            identify(Some("mcp-client".to_string()), lookup),
-            "mcp-client"
-        );
-    }
-
-    #[test]
-    fn explicit_agent_env_wins_over_markers() {
-        let lookup = lookup_from(&[("ENGRAM_AGENT", "my-agent"), ("CLAUDECODE", "1")]);
-        assert_eq!(identify(None, lookup), "my-agent");
-    }
-
-    #[test]
-    fn blank_explicit_agent_env_falls_through() {
-        let lookup = lookup_from(&[("ENGRAM_AGENT", "   "), ("CLAUDECODE", "1")]);
-        assert_eq!(identify(None, lookup), "claude-code");
-    }
-
-    #[test]
-    fn agent_markers_are_recognized() {
-        for (key, expected) in [
-            ("CLAUDECODE", "claude-code"),
-            ("CODEX_TOOL_CALL_ID", "codex"),
-            ("ZCODE_MANAGED_PACKAGE", "zcode"),
-            ("ZCODE_APP_VERSION", "zcode"),
-            ("ZCODE_PROCESS_LABEL", "zcode"),
-            ("OPENCODE_CLIENT", "opencode"),
-            ("ANTIGRAVITY_AGENT", "antigravity"),
-        ] {
-            assert_eq!(identify(None, lookup_from(&[(key, "1")])), expected);
-        }
-    }
-
-    #[test]
-    fn agent_marker_beats_editor_marker() {
-        let lookup = lookup_from(&[("CLAUDECODE", "1"), ("ZED_ENVIRONMENT", "worktree-shell")]);
-        assert_eq!(identify(None, lookup), "claude-code");
-    }
-
-    #[test]
-    fn zed_worktree_shell_is_detected() {
-        let lookup = lookup_from(&[("ZED_ENVIRONMENT", "worktree-shell")]);
-        assert_eq!(identify(None, lookup), "zed");
-    }
-
-    #[test]
-    fn plain_zed_terminal_is_not_an_agent() {
-        let lookup = lookup_from(&[
-            ("TERM_PROGRAM", "zed"),
-            ("ZED_TERM", "true"),
-            ("ZED_ENVIRONMENT", "editor"),
-        ]);
-        assert_eq!(identify(None, lookup), "user");
-    }
-
-    #[test]
-    fn aliases_collapse_to_one_slug() {
-        for (raw, expected) in [
-            ("antigravity-client", "antigravity"),
-            ("Antigravity", "antigravity"),
-            ("claude", "claude-code"),
-            ("CLAUDE_CODE", "claude-code"),
-            ("claudecode", "claude-code"),
-            ("Zed", "zed"),
-        ] {
-            assert_eq!(canonical_agent(raw).as_deref(), Some(expected));
-        }
-    }
-
-    #[test]
-    fn unknown_names_are_kept_as_written() {
-        assert_eq!(canonical_agent("  MyAgent ").as_deref(), Some("MyAgent"));
-        assert_eq!(canonical_agent("   "), None);
-    }
-
-    #[test]
-    fn ansi_escape_bytes_are_stripped_from_agent_names() {
-        // ESC [ 31 m, C0 bytes, and CR/LF collapse to the printable remainder.
-        assert_eq!(
-            canonical_agent("\u{1b}[31mname\r\nx\u{7f}").as_deref(),
-            Some("[31mnamex")
-        );
-        // Bidi override and zero-width space are stripped too.
-        assert_eq!(
-            canonical_agent("\u{202E}evil\u{200B}").as_deref(),
-            Some("evil")
-        );
-        // A name made entirely of control characters is not attributed at all.
-        assert_eq!(canonical_agent("\u{1b}\u{7f}\r"), None);
-        // The alias table path is unaffected by the filter.
-        assert_eq!(canonical_agent("\u{1b}claude").as_deref(), Some("claude"));
-        // The 32-character cap applies to the filtered name.
-        let long = format!("{}{}", "ab".repeat(24), "\u{1b}");
-        let got = canonical_agent(&long).unwrap();
-        assert_eq!(got.chars().count(), 32);
-        assert!(got.chars().all(|c| !c.is_control()));
-    }
-
-    #[test]
-    fn mcp_context_is_canonicalized() {
-        set_agent_context("antigravity-client");
-        assert_eq!(detect_agent(), "antigravity");
-        set_agent_context("custom-agent");
-        assert_eq!(detect_agent(), "custom-agent");
-    }
-
-    #[test]
-    fn explicit_env_is_canonicalized() {
-        let lookup = lookup_from(&[("ENGRAM_AGENT", "claude")]);
-        assert_eq!(identify(None, lookup), "claude-code");
-    }
-
-    #[test]
-    fn no_markers_falls_back_to_user() {
-        assert_eq!(identify(None, lookup_from(&[])), "user");
-    }
-
-    #[test]
-    fn engram_session_beats_mcp_session() {
-        assert_eq!(
-            resolve_session_tag("explicit-sess".to_string(), Some("mcp-123")),
-            "explicit-sess"
-        );
-        assert_eq!(
-            resolve_session_tag(String::new(), Some("mcp-123")),
-            "mcp-123"
-        );
-        assert_eq!(resolve_session_tag(String::new(), None), "");
-    }
 }

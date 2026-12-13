@@ -2,8 +2,9 @@
 
 All notable changes to engram are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning is
-[Calm SemVer](https://calver.org) 0.x — breaking contract
-changes bump the minor while 0.x is unstable.
+[Calm SemVer](https://calver.org) 1.x — breaking CLI, MCP, or memory-store
+contracts bump the minor, while features and index-schema changes ship in a
+patch because a version mismatch resets `.engram/index.db` by contract.
 
 ## Reading this history
 
@@ -13,6 +14,102 @@ changes bump the minor while 0.x is unstable.
   Original internal evidence is unavailable in the public distribution; this history does not make it publicly reproducible.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
+
+## [1.3.9] - 2026-12-13
+
+Patch release: symbol-scoped `eg impact`, docstring-enriched symbol search
+(`SCHEMA_VERSION = 15`), compact MCP schema trimming, verbatim `key=` memory
+headers, Python `src/`-layout import resolution, and the multi-turn Kaggle
+evaluation harness. The schema bump stays a patch because a version mismatch
+resets `.engram/index.db` by contract.
+
+### Added
+- **Symbol-scoped impact & test/production splitting**: `eg impact <file> --symbol <name>` (and MCP `symbol`) restricts reverse impact queries to a single resolved symbol, exiting `1` when missing and `2` when ambiguous inside the file. Positional `eg impact <symbol>` preserves the resolved symbol header and scopes edges to that symbol instead of scanning the entire defining file. `--split-tests` (MCP `split_tests`) partitions results into `production:` and `tests:` sections using `symbols.is_test` while keeping default output one row per caller file.
+- **Docstring-enriched symbol search (`SCHEMA_VERSION = 15`)**: Added `symbols.doc_summary` (bounded 160-character first-sentence summary extracted from Python docstrings, Rust `///`/`//!` doc comments across attributes, and TS/JS JSDoc) and indexed it in `symbols_fts` so conceptual searches reach prose-documented symbols. Existing v14 indexes exit `5` and rebuild cleanly via `eg build`.
+- **Multi-turn evaluation harness**: Added local Kaggle Benchmarks harness (`bench/kaggle-eval/`) and empirical multi-turn evaluation reports across `cattrs` (Python) and `clap` (Rust).
+
+### Changed
+- **Explicit `key=` prefix in memory headers**: `eg mem query` and `eg mem get` now render `key=<key> r<rev> ...` so agents copy note keys verbatim.
+- **Compact MCP schema & refined `engram-first` routing**: Trimmed `eg mcp --compact` `tools/list` schema payload by ~35% (`8,134` to `5,330` chars) by tightening parameter descriptions and hiding niche optional knobs from compact schemas while keeping argument parsing unchanged; updated `skills/engram-first/SKILL.md` and docs with symbol-scoped impact, traceback batch context, stop-and-answer budget, and verbatim `key=` rules.
+
+### Fixed
+- **Python `src/`-layout absolute import resolution**: Normalized `from pkg.mod import name` imports against packages living under `src/` (without `src/__init__.py`) while preserving stdlib and root-package shadowing semantics.
+- **Default `eg impact` row deduplication**: Fixed a grouping edge case where a file containing both production and inline `#[cfg(test)]` callers could emit two rows when `--split-tests` was off.
+
+## [1.3.8] - 2026-12-10
+
+Patch release: the web game stack (HTML, SVG, CSS) joins the code graph, with
+cross-language DOM/CSS edges and `SCHEMA_VERSION = 14`. The schema bump stays a
+patch because a version mismatch resets `.engram/index.db` by contract, and no
+CLI or MCP contract changes shape. The same release adds the opt-in lazy index
+build below, so a new repository is indexed on its first query.
+
+### Added
+- **Opt-in lazy index build**: `EG_AUTO_BUILD=1` (or `true`) makes a query that finds no `.engram/index.db` run one synchronous `eg build` with the default `0.05` parse-error gate, then retry the query once. `EG_AUTO_BUILD_MAX_FILES` (default `50000`) caps the tree size, and a larger tree keeps the exit `1` answer. Schema skew (`5`), corruption (`3`), and a busy build lock (`4`) never rebuild, and every build failure is swallowed so the caller still sees the original exit `1`. `scripts/install.sh` sets the gate on every MCP registration it writes. No daemon, no watcher, no network.
+- **Web game stack indexing (`SCHEMA_VERSION = 14`)**: `eg` now parses HTML, SVG, and CSS with `tree-sitter-html` and `tree-sitter-css`, indexing `element` (`#id`, `.class`), `selector`, and `style_var` (`--token`, `@keyframes`) symbols alongside code.
+- **Cross-language web edges**: `<script src>`, `<link rel="stylesheet">`, SVG `<img>/<object>/<use>`, CSS `@import`, and JS CSS/SVG imports emit `imports` edges; JS DOM/CSS lookups (`getElementById`, `querySelector`, `classList.*`, `getPropertyValue`/`setProperty`), HTML `id`/`class` anchors, and CSS `var()`/`animation` resolve to `calls` edges. Inline `<script>`/`<style>` blocks are parsed at their real line offsets.
+- **Vanilla JavaScript typing**: ES2022 class fields (`engine = new Engine()`, arrow fields as methods), factory bindings (`const sim = createSim()`), JSDoc `@param`/`@returns`/`@type`, expanded ECMAScript/browser/Node globals, and Node stdlib imports (`fs`, `node:path`).
+
+### Changed
+- Attribute calls on language builtins (`Math.floor`, `document.getElementById`, `console.log`, `JSON.stringify`) now count as dropped instead of unresolved.
+- Relative JSON imports are data assets: they never create unresolved import gaps, and `.json`/Markdown stay out of the symbol table.
+- Playwright directories (`e2e/`, `playwright/`) classify as test paths.
+- A standard SVG prologue (`<?xml ...?>`, SVG DOCTYPE) is ignored instead of counted as parse errors, so icon-heavy repositories build cleanly.
+
+## [1.3.7] - 2026-12-09
+
+Patch release on top of 1.3.6.
+
+### Added
+- **Stale Memory Filtering & Doctor Diagnostics**: Added `eg mem query --stale` (and MCP `mem_query {stale: true}`) to surface `[modified-ref]` / `[broken-ref]` notes directly, plus stale/broken ref counts in `eg doctor`.
+- **Batched Symbol Context & Byte Budgets**: Extended `eg context` to accept up to 20 symbols in one call (`names[]` in MCP, fail-fast on missing/ambiguous targets) and added `--max-bytes` line-boundary capping to both `eg context` and `eg search`.
+- **Branch / PR Diff Impact (`eg impact --diff --base <ref>`)**: Added `--base <git-ref>` to compare `<merge-base>..HEAD` with base-revision signature classification (`[body-only]`, `[signature-changed]`, `[added]`).
+- **Antigravity `PostToolUse` Auto-Build Hook**: Added `scripts/eg-post-edit-build.sh` and automatic `~/.gemini/config/hooks.json` registration in `scripts/install.sh` (opt-out via `--no-hooks`) to keep `.engram/index.db` fresh after indexed source edits.
+- **Query Outcome Telemetry**: Each journaled query now records an `outcome` (`data`, `empty_ok`, `empty_target`, `miss`, `ambiguous`), and `eg usage --quality` prints every bucket with a resolution rate computed as `(data + empty_target) / total`.
+- **Unresolved Resolver Gaps (`eg unresolved --internal`)**: Added `--internal` to keep only unresolved names that exist in the index, plus an `unresolved` MCP core tool (14 tools by default). `--names` now tags indexed names `[internal]` in every mode.
+- **Judge Verdict Cache**: `eg reuse --judge` keys verdicts by the two source texts plus the checkpoint identity and stores them in `.engram/judge-cache.jsonl`, so an unchanged pair is judged once and later runs skip the child process.
+
+### Fixed
+- **Pointer Round-Trip for Shared Qualnames**: A printed `path:line qualname` pointer now resolves when conditional definitions share one qualname. The ambiguity hint switches to the pointer form when the `Class.method` form cannot disambiguate.
+- **Ambiguous Exit-2 Telemetry**: An ambiguous-name exit now journals the candidate count instead of recording `ambiguous=0`, and `miss` / `empty_target` are no longer conflated with genuine empty results.
+
+### Changed
+- **Release Metadata Gate**: `tests/scripts/version_check.sh` rejects a `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, or tag version that disagrees, and runs in both CI and the release workflow.
+
+## [1.3.6] - 2026-12-04
+
+### Changed
+- **Strict Memory Schema v5 & Clean-Break Upgrade Policy**: Bumped `MEMORY_SCHEMA_VERSION` to `5`, renamed `memories_fts_v2` to `memories_fts`, removed the unused `memory_meta` table and legacy `mem_row_sql` / `schema_compatible` historical probes, enforced `check_memory_version` in `eg dashboard`, and documented the Clean-Break Upgrades rule in `AGENTS.md`.
+
+### Removed
+- **Deprecated CLI Aliases & Installer Shims**: Removed `eg memory` alias, `eg mem import --overwrite` alias, `eg dashboard --global` flag, legacy `agent-weave` / `aw` / OpenCode v1 migration shims in `scripts/install.sh`, and obsolete partial-schema tests.
+
+## [1.3.5] - 2026-12-03
+
+### Changed
+- **Analytics-Driven Terminal Dashboard (`eg dashboard`)**: Redesigned the Ratatui TUI into four job-focused tabs (`1 Pulse`, `2 Efficiency`, `3 Reuse`, `4 Memories`) with pure-ASCII trend histograms, pillar token-ROI share bars, outcome/surface funnels, and actionable anomaly alerts.
+- **Dynamic In-Memory Cross-Filtering**: Added interactive time-window (`24h`, `7d` default, `30d`, `All`), repository, agent, and surface (`cli`/`mcp`) filters with same-elapsed-time period deltas and small-sample (`< 5`) honesty guards across all KPIs, charts, and tables.
+- **Journal, Reuse & Impact Consolidation**: Unified `usage.log` and dashboard ingestion on typed `serde` models, folded `eg-judge` process transport into `judge.rs`, eliminated redundant mode/corpus wrappers, and unified reverse-BFS impact and MRO resolution helpers.
+
+## [1.3.4] - 2026-12-03
+
+### Changed
+- **Direct CLI/MCP Dispatch**: Collapsed the intermediate `CommandRequest` DTO and `from_cli` / `mem_mut` / `scope` adapters so `cli::Cmd` routes directly through `service::execute` for both CLI and MCP.
+- **Strict Memory Schema v4 & Simplified Hygiene**: Enforced `PRAGMA user_version == 4` on `memory.db`, removed legacy v1–v3 auto-migration and redundant retry/HEAD-parser shims, and simplified `mem write` ref hygiene while preserving symlink/escape/.tmp/.engram/abs-path guards.
+- **Dashboard & Codebase Consolidation**: Simplified `eg dashboard` to 3 tabs (`Overview`, `Reuse`, `Memories`) using native ANSI colors, unified `extract/` and `query/` helpers, and brought `src/` under 30,000 LOC (29,897 LOC vs 39,608 LOC baseline).
+
+### Removed
+- **Pre-write `--propose` / `--callees` & Persistent `eg-judge serve`**: Removed `eg reuse --propose` / `--callees` (use `eg search` + `eg reuse`) and replaced the persistent `eg-judge serve` MCP coprocess with one-shot `eg-judge` execution.
+
+## [1.3.3] - 2026-12-03
+
+### Changed
+- **Build Engine Simplification**: Replaced incremental row carry-forward and delta propagation with a no-op fast path when no files changed and a clean parallel atomic rebuild otherwise.
+- **Staleness & Telemetry Deduplication**: Unified file freshness checks across `eg reuse` and query staleness, shared latency percentile aggregation, and removed dead detector variants and redundant MCP cache layers.
+- **Installer Consolidation**: Deduplicated JSONC comment stripping, JSON/TOML MCP configuration upserts, and post-install verification loops across all supported agents in `scripts/install.sh`.
+
+### Removed
+- **Ambient Memory & Write-Time Consolidation**: Removed ambient `memory:` blocks from `eg context`, `eg impact`, and `eg build`, 3-hop call-graph expansion in `eg mem query`, write-time Jaccard consolidation hints, `--expected-rev` optimistic locking, and `eg mem reindex` while preserving `MEMORY_SCHEMA_VERSION = 4` store compatibility.
 
 ## [1.3.2] - 2026-12-02
 

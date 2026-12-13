@@ -5,17 +5,18 @@ use super::*;
 /// Empty default (calls-only) detail: name the import/inherit files the
 /// calls-only default skipped, so a file that only has importers points the
 /// user at `--edges imports,inherits` instead of a bare zero.
-fn importer_caveat_detail(conn: &Connection, rel: &str) -> Result<String> {
+fn importer_caveat_detail(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<String> {
     let mut imports = 0usize;
     let mut inherits = 0usize;
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT e.kind, COUNT(DISTINCT s.file_path) FROM edges e
          JOIN symbols ds ON ds.id = e.dst_id
          JOIN symbols s ON s.id = e.src_id
-         WHERE ds.file_path = ?1 AND e.kind IN ('imports', 'inherits')
+         WHERE ds.file_path = ?1{} AND e.kind IN ('imports', 'inherits')
          GROUP BY e.kind",
-    )?;
-    let rows = stmt.query_map([rel], |r| {
+        ctx.dst_scope()
+    ))?;
+    let rows = stmt.query_map([ctx.rel], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
     })?;
     for r in rows {
@@ -37,40 +38,76 @@ fn importer_caveat_detail(conn: &Connection, rel: &str) -> Result<String> {
     }
 }
 
-/// Depth-1 grouped total: distinct source files with any matching edge.
+/// Depth-1 grouped total: distinct source files (or `(file, is_test)` rows
+/// when `--split-tests` is active) with any matching edge.
 fn impact_grouped_total(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<usize> {
-    Ok(conn.query_row(
-        &format!(
+    let sql = if ctx.split_tests {
+        format!(
+            "SELECT COUNT(*) FROM (
+                 SELECT 1 FROM edges e
+                 {IMPACT_DST_JOIN}
+                 {EDGE_SRC_JOIN}
+                 WHERE ds.file_path = ?1{} AND e.kind IN ({})
+                 GROUP BY s.file_path, s.is_test
+             )",
+            ctx.dst_scope(),
+            ctx.kind_sql
+        )
+    } else {
+        format!(
             "SELECT COUNT(DISTINCT s.file_path) FROM edges e
              {IMPACT_DST_JOIN}
              {EDGE_SRC_JOIN}
-             WHERE ds.file_path = ?1 AND e.kind IN ({})",
+             WHERE ds.file_path = ?1{} AND e.kind IN ({})",
+            ctx.dst_scope(),
             ctx.kind_sql
-        ),
-        [ctx.rel],
-        |r| r.get::<_, i64>(0),
-    )? as usize)
+        )
+    };
+    Ok(conn.query_row(&sql, [ctx.rel], |r| r.get::<_, i64>(0))? as usize)
 }
 
 /// Depth-1 grouped rows: one pointer per impacting file with its site count.
+/// When `--split-tests` is set, groups by `(s.file_path, s.is_test)` and orders
+/// production rows before test rows so `production:` precedes `tests:`.
 fn impact_grouped_rows(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<Vec<Pointer>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT s.file_path, MIN(e.site_line) AS line,
-                COUNT(DISTINCT {}) AS n
-         FROM edges e
-         {IMPACT_DST_JOIN}
-         {EDGE_SRC_JOIN}
-         WHERE ds.file_path = ?1 AND e.kind IN ({})
-         GROUP BY s.file_path ORDER BY s.file_path LIMIT ?2",
-        impact_site_key(),
-        ctx.kind_sql
-    ))?;
+    let sql = if ctx.split_tests {
+        format!(
+            "SELECT s.file_path, MIN(e.site_line) AS line,
+                    COUNT(DISTINCT {}) AS n, s.is_test
+             FROM edges e
+             {IMPACT_DST_JOIN}
+             {EDGE_SRC_JOIN}
+             WHERE ds.file_path = ?1{} AND e.kind IN ({})
+             GROUP BY s.file_path, s.is_test
+             ORDER BY s.is_test, s.file_path LIMIT ?2",
+            impact_site_key(),
+            ctx.dst_scope(),
+            ctx.kind_sql
+        )
+    } else {
+        format!(
+            "SELECT s.file_path, MIN(e.site_line) AS line,
+                    COUNT(DISTINCT {}) AS n, 0 AS is_test
+             FROM edges e
+             {IMPACT_DST_JOIN}
+             {EDGE_SRC_JOIN}
+             WHERE ds.file_path = ?1{} AND e.kind IN ({})
+             GROUP BY s.file_path
+             ORDER BY s.file_path LIMIT ?2",
+            impact_site_key(),
+            ctx.dst_scope(),
+            ctx.kind_sql
+        )
+    };
+    let mut stmt = conn.prepare(&sql)?;
+    let split = ctx.split_tests;
     let rows = stmt.query_map(rusqlite::params![ctx.rel, ctx.limit as i64], |r| {
         Ok(Pointer {
             file: r.get::<_, String>(0)?,
             line: r.get::<_, i64>(1)?,
             tag: "",
             detail: format!("({} sites)", r.get::<_, i64>(2)?),
+            section: row_section(r.get::<_, i64>(3)? != 0, split),
         })
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
@@ -91,7 +128,7 @@ pub(super) fn impact_direct_grouped(
         // is not a bare zero — name the skipped relationships.
         return Err(EgError::NoResultsCaveated {
             caveat: IMPACT_CALLS_CAVEAT,
-            detail: importer_caveat_detail(conn, ctx.rel)?,
+            detail: importer_caveat_detail(conn, ctx)?,
         });
     }
     let rows = impact_grouped_rows(conn, ctx)?;
@@ -106,8 +143,9 @@ fn impact_site_total(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<usize> {
             "SELECT COUNT(DISTINCT {}) FROM edges e
              {IMPACT_DST_JOIN}
              {EDGE_SRC_JOIN}
-             WHERE ds.file_path = ?1 AND e.kind IN ({})",
+             WHERE ds.file_path = ?1{} AND e.kind IN ({})",
             impact_site_key(),
+            ctx.dst_scope(),
             ctx.kind_sql
         ),
         [ctx.rel],
@@ -117,17 +155,19 @@ fn impact_site_total(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<usize> {
 
 fn impact_site_rows(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<Vec<Pointer>> {
     let sql = format!(
-        "SELECT MIN(e.site_line), MAX(e.confidence), s.file_path
+        "SELECT MIN(e.site_line), MAX(e.confidence), s.file_path, MAX(s.is_test)
          FROM edges e
          {IMPACT_DST_JOIN}
          {EDGE_SRC_JOIN}
-         WHERE ds.file_path = ?1 AND e.kind IN ({})
+         WHERE ds.file_path = ?1{} AND e.kind IN ({})
          GROUP BY {}
          ORDER BY s.file_path, MIN(e.site_line), MIN(s.qualname) LIMIT ?2",
+        ctx.dst_scope(),
         ctx.kind_sql,
         impact_site_key()
     );
     let mut stmt = conn.prepare(&sql)?;
+    let split = ctx.split_tests;
     let rows = stmt.query_map(rusqlite::params![ctx.rel, ctx.limit as i64], |r| {
         let site: i64 = r.get(0)?;
         let conf: String = r.get(1)?;
@@ -137,6 +177,7 @@ fn impact_site_rows(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<Vec<Pointe
             line: site,
             tag: confidence_tag(&conf),
             detail: String::new(),
+            section: row_section(r.get::<_, i64>(3)? != 0, split),
         })
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)

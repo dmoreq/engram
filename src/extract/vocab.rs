@@ -1,249 +1,9 @@
 //! Shared vocabularies for extraction and resolution: the schema-kind enums
-//! and the builtin/stdlib name tables that gate the dropped-callee counters.
+//! (`builtins.rs` owns the name tables and the dropped-callee gate).
 
-use crate::parse::Lang;
+mod builtins;
 
-/// Python builtins (sorted for `binary_search`).
-const PYTHON_BUILTINS: &[&str] = &[
-    "ArithmeticError",
-    "AssertionError",
-    "AttributeError",
-    "BaseException",
-    "BlockingIOError",
-    "BrokenPipeError",
-    "BufferError",
-    "ChildProcessError",
-    "ConnectionError",
-    "ConnectionRefusedError",
-    "ConnectionResetError",
-    "EOFError",
-    "Exception",
-    "FileExistsError",
-    "FileNotFoundError",
-    "FloatingPointError",
-    "GeneratorExit",
-    "ImportError",
-    "IndentationError",
-    "IndexError",
-    "InterruptedError",
-    "IsADirectoryError",
-    "KeyError",
-    "KeyboardInterrupt",
-    "LookupError",
-    "MemoryError",
-    "ModuleNotFoundError",
-    "NameError",
-    "NotADirectoryError",
-    "NotImplementedError",
-    "OSError",
-    "OverflowError",
-    "PermissionError",
-    "ProcessLookupError",
-    "RecursionError",
-    "ReferenceError",
-    "RuntimeError",
-    "StopAsyncIteration",
-    "StopIteration",
-    "SyntaxError",
-    "SystemError",
-    "SystemExit",
-    "TabError",
-    "TimeoutError",
-    "TypeError",
-    "UnboundLocalError",
-    "UnicodeDecodeError",
-    "UnicodeEncodeError",
-    "UnicodeError",
-    "UnicodeTranslateError",
-    "ValueError",
-    "ZeroDivisionError",
-    "__import__",
-    "abs",
-    "aiter",
-    "all",
-    "anext",
-    "any",
-    "ascii",
-    "bin",
-    "bool",
-    "bytearray",
-    "bytes",
-    "callable",
-    "chr",
-    "classmethod",
-    "compile",
-    "complex",
-    "delattr",
-    "dict",
-    "dir",
-    "divmod",
-    "enumerate",
-    "eval",
-    "exec",
-    "filter",
-    "float",
-    "format",
-    "frozenset",
-    "getattr",
-    "globals",
-    "hasattr",
-    "hash",
-    "hex",
-    "id",
-    "input",
-    "int",
-    "isinstance",
-    "issubclass",
-    "iter",
-    "len",
-    "list",
-    "locals",
-    "map",
-    "max",
-    "memoryview",
-    "min",
-    "next",
-    "object",
-    "oct",
-    "open",
-    "ord",
-    "pow",
-    "print",
-    "property",
-    "range",
-    "repr",
-    "reversed",
-    "round",
-    "set",
-    "setattr",
-    "slice",
-    "sorted",
-    "staticmethod",
-    "str",
-    "sum",
-    "super",
-    "tuple",
-    "type",
-    "vars",
-    "zip",
-];
-
-/// Rust prelude items and stdlib crate roots (sorted for `binary_search`).
-const RUST_PRELUDE: &[&str] = &[
-    "Box", "Err", "Ok", "Option", "Result", "Some", "String", "Vec", "alloc", "core", "std",
-];
-
-/// TypeScript/JavaScript global builtins (sorted for `binary_search`).
-const TS_GLOBALS: &[&str] = &[
-    "Array",
-    "Error",
-    "JSON",
-    "Map",
-    "Math",
-    "Object",
-    "Promise",
-    "Set",
-    "console",
-    "document",
-    "fetch",
-    "setTimeout",
-    "window",
-];
-
-/// Python stdlib module roots (sorted for `binary_search`).
-const PYTHON_STDLIB: &[&str] = &[
-    "abc",
-    "argparse",
-    "array",
-    "asyncio",
-    "atexit",
-    "base64",
-    "bisect",
-    "collections",
-    "concurrent",
-    "contextlib",
-    "copy",
-    "csv",
-    "dataclasses",
-    "datetime",
-    "difflib",
-    "enum",
-    "errno",
-    "fnmatch",
-    "functools",
-    "gc",
-    "getpass",
-    "glob",
-    "gzip",
-    "hashlib",
-    "heapq",
-    "http",
-    "inspect",
-    "io",
-    "itertools",
-    "json",
-    "logging",
-    "math",
-    "multiprocessing",
-    "operator",
-    "os",
-    "os.path",
-    "pathlib",
-    "pickle",
-    "platform",
-    "random",
-    "re",
-    "secrets",
-    "shutil",
-    "signal",
-    "socket",
-    "sqlite3",
-    "stat",
-    "statistics",
-    "string",
-    "struct",
-    "subprocess",
-    "sys",
-    "tarfile",
-    "tempfile",
-    "textwrap",
-    "threading",
-    "time",
-    "traceback",
-    "types",
-    "typing",
-    "unicodedata",
-    "unittest",
-    "urllib",
-    "uuid",
-    "warnings",
-    "weakref",
-    "zipfile",
-    "zlib",
-];
-
-const RUST_STDLIB: &[&str] = &["alloc", "core", "std"];
-
-pub(super) fn is_builtin(lang: Lang, name: &str) -> bool {
-    let table = match lang {
-        Lang::Python => PYTHON_BUILTINS,
-        Lang::Rust => RUST_PRELUDE,
-        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => TS_GLOBALS,
-    };
-    table.binary_search(&name).is_ok()
-}
-
-pub(super) fn is_stdlib_module(lang: Lang, module: &str) -> bool {
-    let root = module.split('.').next().unwrap_or(module);
-    match lang {
-        Lang::Python => {
-            PYTHON_STDLIB.binary_search(&module).is_ok()
-                || PYTHON_STDLIB.binary_search(&root).is_ok()
-        }
-        Lang::Rust => RUST_STDLIB.binary_search(&root).is_ok(),
-        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => module.starts_with("node:"),
-    }
-}
+pub(crate) use builtins::{is_builtin, is_stdlib_module};
 
 /// Generate the shared lexical-vocabulary impl for one enum: the `VARIANTS`
 /// table plus a `parse` that derives accepted spellings from `as_str` (defined
@@ -281,6 +41,12 @@ pub enum SymbolKind {
     Method,
     Trait,
     Interface,
+    /// HTML/SVG element anchors: `#id` and `.class` declarations in markup.
+    Element,
+    /// CSS selector anchors: `#id` and `.class` rules.
+    Selector,
+    /// CSS custom properties (`--token`) and `@keyframes` names.
+    StyleVar,
 }
 
 impl SymbolKind {
@@ -292,6 +58,9 @@ impl SymbolKind {
             Self::Method => "method",
             Self::Trait => "trait",
             Self::Interface => "interface",
+            Self::Element => "element",
+            Self::Selector => "selector",
+            Self::StyleVar => "style_var",
         }
     }
 }
@@ -303,12 +72,83 @@ lexical_parse!(SymbolKind {
     Method,
     Trait,
     Interface,
+    Element,
+    Selector,
+    StyleVar,
 });
 
-/// Edge vocabulary stored in `edges.kind`. No surface reads `contains` rows
-/// (`db::edge_kinds_sql` omits it, matching the dead-code and gap-heal
-/// semantics) and extraction no longer emits them, so the variant is gone;
-/// legacy indexes may still carry the rows unread.
+/// One cross-language reference recorded by the web extractors: a JS DOM/CSS
+/// lookup, an HTML id/class declaration, or a CSS custom-property/keyframes
+/// use. `src_qualname` names the owning symbol; resolution maps `target` onto
+/// the matching Element/Selector/StyleVar symbol in the merged tables.
+#[derive(Debug, Clone)]
+pub struct WebRef {
+    pub line: usize,
+    pub src_qualname: String,
+    /// Which grammar recorded the reference. Inline `<script>`/`<style>`
+    /// blocks are merged into the host HTML file, so the destination table
+    /// cannot be derived from the file language.
+    pub origin: WebOrigin,
+    pub kind: WebRefKind,
+    pub target: String,
+    /// Optional module the target must live in (SVG `<use href="x.svg#id">`
+    /// names an element inside the referenced sprite, not any same-named one).
+    pub scope: Option<String>,
+}
+
+impl WebRef {
+    pub fn new(
+        line: usize,
+        src_qualname: String,
+        origin: WebOrigin,
+        kind: WebRefKind,
+        target: String,
+    ) -> Self {
+        Self {
+            line,
+            src_qualname,
+            origin,
+            kind,
+            target,
+            scope: None,
+        }
+    }
+
+    /// Restrict resolution to symbols declared in `module`.
+    pub fn in_module(mut self, module: String) -> Self {
+        self.scope = Some(module);
+        self
+    }
+}
+
+/// Recording grammar of a [`WebRef`], which selects the resolution direction:
+/// scripts look up markup then styles, markup looks up styles then markup, and
+/// styles look up only their own custom properties/keyframes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebOrigin {
+    Script,
+    Markup,
+    Style,
+}
+
+/// Direction family of a [`WebRef`]. The four spellings cover every web
+/// wiring the extractors emit; resolution picks the destination table by
+/// (source language, kind).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebRefKind {
+    /// `#id`: JS `getElementById`/selectors, HTML `id`, SVG `<use>#id`.
+    DomId,
+    /// `.class`: JS `classList`/selectors, HTML `class`.
+    DomClass,
+    /// `--token`: CSS `var()` use, JS `getPropertyValue`/`setProperty`.
+    CssVar,
+    /// `@keyframes` name used by `animation`/`animation-name`.
+    CssKeyframe,
+}
+
+/// Edge vocabulary stored in `edges.kind`. No surface reads or emits
+/// `contains` rows (`db::edge_kinds_sql` omits it, matching the dead-code
+/// and gap-heal semantics).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EdgeKind {
     Calls,

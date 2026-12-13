@@ -97,14 +97,12 @@ fn run(cli: cli::Cli, no_journal: bool, journaled: bool) -> Result<i32, EgError>
         local,
         refresh_ms,
         no_color,
-        global: _,
     } = cmd
     {
         engram::dashboard::run_dashboard(root.as_deref(), local, refresh_ms, no_color)?;
         return Ok(0);
     }
-    let req = service::CommandRequest::from_cli(cmd)?;
-    let exec = service::execute(&req, root.as_deref(), service::Surface::Cli, journaled);
+    let exec = service::execute(&cmd, root.as_deref(), service::Surface::Cli, journaled);
     print!("{}", exec.stdout);
     eprint!("{}", exec.stderr);
     Ok(exec.exit_code)

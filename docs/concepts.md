@@ -12,7 +12,7 @@ A build walks the repository, parses supported source files, and writes
 index is stale until you run `eg build` again. `eg` never rebuilds in the
 background.
 
-Supported source languages are Python, JavaScript, TypeScript/TSX, and Rust.
+Supported source languages are Python, JavaScript, TypeScript/TSX, Rust, HTML/SVG, and CSS. Web markup and stylesheets contribute `element`, `selector`, and `style_var` symbols plus cross-language DOM/CSS edges; `.json` and Markdown stay outside the symbol table.
 Source files larger than 1 MiB are skipped. The walk is Git-visible and
 ignore-aware; generated files are tagged during the build.
 

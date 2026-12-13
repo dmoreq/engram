@@ -41,7 +41,7 @@ pub(super) fn write_fts_and_supersede(
         }
     }
     tx.execute(
-        "INSERT INTO memories_fts_v2(rowid, text) VALUES (?1, ?2)",
+        "INSERT INTO memories_fts(rowid, text) VALUES (?1, ?2)",
         rusqlite::params![new_id, fts_unicode],
     )
     .map_err(map_memory_err)?;
@@ -142,7 +142,7 @@ pub(super) fn supersede_current(
     )
     .map_err(map_memory_err)?;
     tx.execute(
-        "DELETE FROM memories_fts_v2 WHERE rowid = ?1",
+        "DELETE FROM memories_fts WHERE rowid = ?1",
         rusqlite::params![old_id],
     )
     .map_err(map_memory_err)?;

@@ -1,5 +1,5 @@
--- eg schema v13 — v12 -> v13 adds co_changes and meta.co_change_head for
--- git co-change mining.
+-- eg schema v15 — v14 -> v15 adds symbols.doc_summary for FTS5 conceptual
+-- search; v13 -> v14 added web-stack symbols and cross-language DOM/CSS edges.
 -- The binary opens a DB only when PRAGMA user_version equals its own
 -- compiled schema version; older AND newer both exit 5. The DB is never
 -- migrated in place.
@@ -35,6 +35,10 @@ CREATE TABLE symbols(
     -- line-wrapped parameters, whitespace collapsed, hard cap 160 chars.
     -- Empty for module symbols. No bodies.
     signature TEXT NOT NULL DEFAULT '',
+    -- Bounded first-sentence doc summary (v15): Python docstring, attached
+    -- Rust doc lines, or leading JSDoc. Whitespace-collapsed, cap 160 chars.
+    -- Feeds symbols_fts so conceptual queries reach prose-named symbols.
+    doc_summary TEXT NOT NULL DEFAULT '',
     -- Test classification (v8): 1 when the symbol came from a test path or
     -- test-shaped name, or sits under Rust #[test]/#[cfg(test)] or a TS
     -- describe/it callback. Classification happens once at extraction; the

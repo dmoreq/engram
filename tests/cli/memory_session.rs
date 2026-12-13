@@ -168,7 +168,7 @@ fn mem_supersedes_chain_cli_contract() {
     assert!(stdout.contains("old-conclusion"), "{stdout}");
     let superseded_line = stdout
         .lines()
-        .find(|l| l.starts_with("old-conclusion"))
+        .find(|l| l.starts_with("key=old-conclusion"))
         .unwrap();
     assert!(
         superseded_line.ends_with(" [superseded]"),

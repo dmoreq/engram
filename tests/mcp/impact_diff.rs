@@ -145,5 +145,41 @@ fn impact_cochange_mcp_parity() {
     assert_eq!(mcp_diff["result"]["isError"], false, "{mcp_diff}");
     assert_eq!(strip_footer(&result_text(&mcp_diff)), cli_diff_out);
 
+    // Batch context + max_bytes parity
+    let cli_batch = eg_cmd(&repo)
+        .args(["context", "alpha", "beta", "--max-bytes", "220"])
+        .output()
+        .unwrap();
+    assert_eq!(cli_batch.status.code(), Some(0));
+    let mcp_batch = rpc(
+        &mut srv,
+        22,
+        "tools/call",
+        json!({"name": "context", "arguments": {"names": ["alpha", "beta"], "max_bytes": 220}}),
+    );
+    assert_eq!(mcp_batch["result"]["isError"], false, "{mcp_batch}");
+    assert_eq!(
+        strip_footer(&result_text(&mcp_batch)),
+        String::from_utf8_lossy(&cli_batch.stdout).into_owned()
+    );
+
+    // Search max_bytes parity
+    let cli_search = eg_cmd(&repo)
+        .args(["search", "alpha", "--max-bytes", "128"])
+        .output()
+        .unwrap();
+    assert_eq!(cli_search.status.code(), Some(0));
+    let mcp_search = rpc(
+        &mut srv,
+        23,
+        "tools/call",
+        json!({"name": "search", "arguments": {"terms": "alpha", "max_bytes": 128}}),
+    );
+    assert_eq!(mcp_search["result"]["isError"], false, "{mcp_search}");
+    assert_eq!(
+        strip_footer(&result_text(&mcp_search)),
+        String::from_utf8_lossy(&cli_search.stdout).into_owned()
+    );
+
     let _ = fs::remove_dir_all(&repo);
 }

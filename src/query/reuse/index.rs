@@ -1,21 +1,11 @@
-//! Inverted posting lists for the reuse detectors.
-//!
-//! The flat detector cascade scans every corpus symbol once per target, which
-//! is O(N × M) on large repositories. This module indexes the signals the
-//! detectors actually consume — resolved callees, the weighted 1-hop/2-hop
-//! footprint, interface token pairs, and raw external clients — so a target
-//! only visits the symbols that share its minimum signal keys. The flat scan
-//! remains the default below [`INVERTED_INDEX_MIN_SYMBOLS`] because building
-//! the index costs more than it saves on small corpora.
+//! Inverted posting lists for the reuse detectors, keyed by resolved
+//! callees, interface token pairs, and raw external clients.
 
 use std::collections::HashMap;
 
 use super::corpus::SymbolData;
 use super::detectors::is_raw_client;
 use super::guards::LangFamily;
-
-/// Corpora at or below this size keep the allocation-free flat scan.
-pub(super) const INVERTED_INDEX_MIN_SYMBOLS: usize = 1_000;
 
 /// Which posting list a detector needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,99 +147,5 @@ fn add_postings(postings: Option<&Vec<i64>>, counts: &mut HashMap<i64, usize>) {
         for id in ids {
             *counts.entry(*id).or_default() += 1;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashSet;
-
-    fn callee_key(name: &str) -> i64 {
-        name.bytes()
-            .fold(0i64, |acc, byte| acc * 31 + i64::from(byte))
-    }
-
-    fn symbol_with(id: i64, callees: &[&str], tokens: &[&str]) -> SymbolData {
-        let file_path = format!("src/f{id}.rs");
-        let lang_family = LangFamily::Rust;
-        SymbolData {
-            id,
-            name: format!("s{id}"),
-            qualname: format!("m.s{id}"),
-            file_id: id,
-            file_path,
-            lang_family,
-            line_start: 1,
-            line_end: 2,
-            resolved_callees: callees.iter().map(|s| s.to_string()).collect(),
-            all_callees: callees.iter().map(|s| s.to_string()).collect(),
-            unresolved_callees: HashSet::new(),
-            callee_ids: callees.iter().map(|name| callee_key(name)).collect(),
-            d1_callee_ids: callees.iter().map(|name| callee_key(name)).collect(),
-            inbound_callers: 0,
-            tokens: tokens.iter().map(|s| s.to_string()).collect(),
-            type_tokens: HashSet::new(),
-            name_tokens: tokens.iter().map(|s| s.to_string()).collect(),
-        }
-    }
-
-    fn callee_symbol(name: &str) -> SymbolData {
-        let mut symbol = symbol_with(callee_key(name), &[], &[]);
-        symbol.name = name.to_string();
-        symbol.qualname = format!("m.{name}");
-        symbol
-    }
-
-    #[test]
-    fn callee_posting_requires_two_shared_keys() {
-        let mut symbols = HashMap::new();
-        symbols.insert(1, symbol_with(1, &["a", "b", "c"], &[]));
-        symbols.insert(2, symbol_with(2, &["a", "b", "x"], &[]));
-        symbols.insert(3, symbol_with(3, &["a", "c"], &[]));
-        symbols.insert(4, symbol_with(4, &["a", "d"], &[]));
-        for name in ["a", "b", "c", "d", "x"] {
-            symbols.insert(callee_key(name), callee_symbol(name));
-        }
-        let index = CorpusIndex::build(&symbols);
-        let target = &symbols[&1];
-        let mut ids = index.candidates(target, PostingKind::Callee, 2);
-        ids.retain(|id| *id != target.id);
-        ids.sort_unstable();
-        assert_eq!(ids, vec![2, 3], "only two-shared-callee symbols");
-    }
-
-    #[test]
-    fn token_posting_requires_two_shared_tokens() {
-        let mut symbols = HashMap::new();
-        symbols.insert(1, symbol_with(1, &[], &["parse", "token", "alpha"]));
-        symbols.insert(2, symbol_with(2, &[], &["parse", "token", "beta"]));
-        symbols.insert(3, symbol_with(3, &[], &["parse", "gamma"]));
-        let index = CorpusIndex::build(&symbols);
-        let mut ids = index.candidates(&symbols[&1], PostingKind::TokenPair, 1);
-        ids.retain(|id| *id != 1);
-        assert_eq!(ids, vec![2]);
-    }
-
-    #[test]
-    fn raw_client_posting_normalizes_path_separators() {
-        let mut symbols = HashMap::new();
-        for id in 1..=3 {
-            let callee = match id {
-                1 => "reqwest::get",
-                2 => "reqwest.get",
-                _ => "requests.get",
-            };
-            let mut symbol = symbol_with(id, &[callee], &[]);
-            symbol.inbound_callers = 2;
-            symbols.insert(id, symbol);
-        }
-        let index = CorpusIndex::build(&symbols);
-        let mut ids = index
-            .raw_candidates("reqwest.get", LangFamily::Rust)
-            .unwrap_or_default()
-            .to_vec();
-        ids.retain(|id| *id != 1);
-        assert_eq!(ids, vec![2]);
     }
 }

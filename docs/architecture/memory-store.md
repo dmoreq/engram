@@ -13,17 +13,14 @@ model, and the confinement rules.
 
 ## Data Management Model & Two Stores
 
-Under the formal agent-native memory system framework $\mathcal{M}_{sys} = \langle \mathcal{R}, \mathcal{S}, \mathcal{Q}, \mathcal{U} \rangle$ ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)), `eg` implements representation $\mathcal{R}$ as raw interaction notes, extraction $\mathcal{S}$ through caller-provided schemas, retrieval $\mathcal{Q}$ via FTS5 BM25 + AST graph expansion, and update $\mathcal{U}$ through content-hashed revision chains and TTL-based GC:
+Under the formal agent-native memory system framework $\mathcal{M}_{sys} = \langle \mathcal{R}, \mathcal{S}, \mathcal{Q}, \mathcal{U} \rangle$ ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)), `eg` implements representation $\mathcal{R}$ as raw interaction notes, extraction $\mathcal{S}$ through caller-provided schemas, retrieval $\mathcal{Q}$ via FTS5 BM25 + reference/recency ranking, and update $\mathcal{U}$ through content-hashed revision chains and TTL-based GC:
 
 | Store | Location | Scope |
 |---|---|---|
 | Local | `.engram/memory.db` | One repository's decisions, gotchas, and procedures |
 | Global | `~/.engram/memory.db` | Cross-project conventions and developer profile |
 
-`$ENGRAM_GLOBAL_DIR` overrides the global location. The pre-rename `.aw/`
-store is no longer read: this release removed that compatibility layer, so a
-repository still holding notes only in `.aw/memory.db` must be migrated to
-`.engram/memory.db` before upgrading.
+`$ENGRAM_GLOBAL_DIR` overrides the global location.
 
 Memory is **primary data**, unlike the index. It is never rebuilt from source
 and is never reset by `eg doctor --invalidate`. As proven by Zhou et al. (2026),
@@ -32,8 +29,8 @@ LLM summarization while maintaining Pareto-optimal query latency (< 2ms).
 
 ## Schema
 
-[`schema/memory.sql`](../../schema/memory.sql) defines one `memories` table, two
-FTS5 tables, and one internal state table:
+[`schema/memory.sql`](../../schema/memory.sql) defines one `memories` table and one
+`memories_fts` FTS5 table:
 
 - `key` — caller-chosen stable identity; a rewrite appends a revision.
 - `rev` — 1-based revision, unique per key; the current row is the highest
@@ -47,35 +44,27 @@ FTS5 tables, and one internal state table:
 - `content_hash` — FNV-1a 64 over kind, body, tags, refs, and scope, so an
   identical replay is idempotent instead of a new revision.
 - `superseded_by`, `superseded_at` — cross-key and same-key replacement chain (a non-null value marks a superseded revision until GC retention expires).
-- `memories_fts_v2` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens, so Vietnamese tones fold and `đ` maps to `d`.
-- `memory_meta` — `fts_epoch` (tokenizer contract) and `fts_v2_complete` (reconcile marker).
+- `memories_fts` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens, so Vietnamese tones fold and `đ` maps to `d`.
 
 `refs` stay out of the FTS text; the reference signal covers them separately.
-A write open reconciles missing FTS rows in 5,000-row chunks and upgrades v1/v2/v3 stores cleanly to `MEMORY_SCHEMA_VERSION = 4` by dropping legacy `memories_fts` and `memories_pending`.
 
-`PRAGMA user_version` carries `MEMORY_SCHEMA_VERSION` and a compiled
-required-structure manifest is checked at open. An older store that still has
-every required column and the FTS table opens read-write (additive evolution).
-A newer store, or one missing required structure, exits `5`.
+`PRAGMA user_version` is strictly gated against `MEMORY_SCHEMA_VERSION = 5`:
+only `user_version == 5` opens (after `user_version == 0` initializes
+`schema/memory.sql` on write open). Any other version exits `5` with restore
+or reset guidance (`eg mem export` / remove `.engram/memory.db`).
 
 Secondary indexes live in the same file (not in `schema/indexes.sql`): memory
 writes are single-row transactions with no bulk-insert phase to post-index.
 
-## Retrieval & Graph Propagation
+## Retrieval & Ranking
 
-Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. When `.engram/index.db` is available, query tokens seed a bounded breadth-first traversal along resolved `calls` edges (depth $\le 3$, fanout 64, decay $0.5^{depth}$, max 256 visited symbols) to co-retrieve notes anchored to downstream helpers.
-
-Candidate notes are ranked by fusing min-max normalized features:
+Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. Candidate notes are retrieved via `memories_fts` (and reference-token matching when `--ref` is set) and ranked by fusing min-max normalized features:
 
 | Signal | Weight | Meaning |
 |---|---|---|
 | Lexical | 0.50 | Inverted FTS5 BM25 rank over key, tags, and body tokens |
 | Reference | 0.30 | Token overlap between `--ref` and the note's `refs` |
 | Recency | 0.20 | Bounded decay `1 / (1 + age_days)` |
-| Graph | 0.25 | Call-graph decay $0.5^{depth}$ for notes referencing reachable symbols |
-| Semantic | 0.25 | Cosine similarity via explicit `eg-judge` text model (when embedded; unembedded candidates receive neutral `0.5`) |
-
-When no graph candidates exist or `.engram/index.db` is absent, the graph feature normalizes to a constant offset, preserving exact lexical/reference/recency ordering with zero failure risk.
 
 Ties break on score, then `created_at`, `key`, and `rev`, so identical inputs
 produce an identical order. `eg mem query` with no terms lists current notes by
@@ -96,18 +85,9 @@ At query time, anchors are dynamically verified against `.engram/index.db`:
 - `eg mem touch <key>` refreshes the timestamp without creating a revision once
   the reader has re-audited the anchor.
 
-`eg context <name>` co-retrieves gotchas and decisions that reference the
-symbol, and `eg build` emits a stderr note when modified files touch guarded
-areas.
+## Lifecycle
 
-## Lifecycle & Consolidation Guard
-
-- **Consolidation Guard (Write)** — before persisting, `eg mem write` tokenizes body,
-  tags, and refs through the memory tokenizer, queries the top 32 FTS candidates, and computes
-  Jaccard similarity without English glue words. At $\ge 80\%$ similarity under another key,
-  it appends an advisory hint suggesting `--supersedes <old>` ($659\text{ \mu s}$ overhead).
-  The write always succeeds (exit 0).
-- **Write** — append a revision, update both FTS rows, and commit in one
+- **Write** — append a revision, update `memories_fts`, and commit in one
   transaction. `--touch` refreshes `created_at` (the last assertion date) and
   re-asserts the invocation's TTL (`expires_at`: explicit `--ttl` wins; a
   session note without `--ttl` gets the 7-day default) when the content hash
@@ -120,9 +100,8 @@ areas.
 - **Supersede** — `--supersedes <key>` marks the older key's current row and
   records the replacement without deleting history.
 - **GC** — `eg mem gc` purges expired session notes and superseded revisions
-  older than the 30-day retention window, including `memories_fts_v2` rows.
-- **Query & Budget** — `eg mem query --max-bytes <N>` (clamped `128..=32768`) truncates rendered notes at note boundaries with `[budget capped: N of M notes]`. Ambient `memory:` blocks in `eg context` and `eg impact` are capped at 512 bytes.
-- **Reindex** — `eg mem reindex` rebuilds `memories_fts_v2` from primary note rows. Notes are primary data and are never touched.
+  older than the 30-day retention window, including `memories_fts` rows.
+- **Query & Budget** — `eg mem query --max-bytes <N>` (clamped `128..=32768`) truncates rendered notes at note boundaries with `[budget capped: N of M notes]`.
 - **Export** — `eg mem export` writes JSONL for the current notes using the
   expiry-filtered current-row query.
 - **Import** — `eg mem import <path>` restores a JSONL export (or stdin, `-`) in

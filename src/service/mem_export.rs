@@ -1,37 +1,25 @@
 //! `mem export`: JSONL rendering, time windows, and the advisory
 //! suspected-secret scan.
 
-use super::mem_ops::open_mem_query_conn;
 use super::*;
 
 /// Current notes as JSONL on stdout; the caveat goes to stderr so pipelines
 /// parse stdout directly.
 pub(super) fn run_mem_export(
-    req: &CommandRequest,
+    limit: Option<usize>,
+    global: bool,
+    since: Option<&str>,
+    until: Option<&str>,
+    scan: bool,
     root_arg: Option<&Path>,
-    surface: Surface,
 ) -> Result<ArmOut> {
-    let CommandRequest::MemExport {
-        limit,
-        global,
-        since,
-        until,
-        scan,
-    } = req
-    else {
-        unreachable!("run_mem_export called with a non-export request")
-    };
-    let window = crate::memory::TimeWindow {
-        since: *since,
-        until: *until,
-    };
-    crate::memory::validate_window(&window, "mem export")?;
+    let window = crate::memory::time::parse_time_window(since, until, "mem export")?;
     if matches!(limit, Some(0)) {
         return Err(EgError::Usage(
             "mem export: --limit must be at least 1".to_string(),
         ));
     }
-    let conn = open_mem_query_conn(root_arg, *global, surface)?;
+    let conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Query)?;
     let rows = crate::db::memory_current_rows(
         &conn,
         &crate::db::MemFilter {
@@ -41,7 +29,7 @@ pub(super) fn run_mem_export(
             include_superseded: false,
             window,
         },
-        *limit,
+        limit,
     )?;
     if rows.is_empty() {
         return Err(EgError::NoResults(
@@ -56,7 +44,7 @@ pub(super) fn run_mem_export(
         stdout.push_str(&render_jsonl_row(row));
     }
     let mut stderr = format!("{}\n", crate::memory::MEMORY_CAVEAT);
-    if *scan {
+    if scan {
         let mut lines = Vec::new();
         let mut notes = 0usize;
         for row in &rows {

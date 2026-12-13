@@ -4,16 +4,31 @@
 
 use std::collections::HashSet;
 
-use super::status::{ResolvedScope, ScopeKind};
 use super::*;
 use crate::query::{NameCandidate, QueryCtx, MAX_AMBIGUOUS_CANDIDATES};
+
+pub(crate) struct ResolvedScope {
+    pub(super) paths: Vec<String>,
+    pub(super) symbols: HashSet<String>,
+    pub(super) files: Vec<String>,
+    pub(super) path_matches: usize,
+}
+
+impl ResolvedScope {
+    pub(super) fn path_filter(&self) -> Option<&[String]> {
+        (!self.paths.is_empty()).then_some(self.paths.as_slice())
+    }
+
+    pub(super) fn target_names(&self) -> Option<&HashSet<String>> {
+        (!self.symbols.is_empty()).then_some(&self.symbols)
+    }
+}
 
 #[derive(Default)]
 struct ScopeAcc {
     paths: Vec<String>,
     symbols: HashSet<String>,
     matched_files: HashSet<String>,
-    has_dir: bool,
 }
 
 enum TargetOutcome {
@@ -59,10 +74,7 @@ fn resolve_one_target(
     match std::fs::symlink_metadata(&abs) {
         Ok(meta) if meta.file_type().is_symlink() => return Err(unsafe_path(&normalized)),
         Ok(meta) if meta.is_file() => resolve_file(ctx, &normalized, acc)?,
-        Ok(meta) if meta.is_dir() => {
-            acc.has_dir = true;
-            resolve_dir(ctx, &normalized, acc)?;
-        }
+        Ok(meta) if meta.is_dir() => resolve_dir(ctx, &normalized, acc)?,
         Ok(_) => {
             return Err(EgError::Usage(format!(
                 "path must be a file or directory: {}",
@@ -90,7 +102,6 @@ pub(super) fn resolve_scope(ctx: &QueryCtx<'_>, inputs: &[String]) -> Result<Res
             TargetOutcome::RepoRoot
         ) {
             return Ok(ResolvedScope {
-                kind: ScopeKind::Repo,
                 paths: Vec::new(),
                 symbols: HashSet::new(),
                 files: Vec::new(),
@@ -104,22 +115,10 @@ pub(super) fn resolve_scope(ctx: &QueryCtx<'_>, inputs: &[String]) -> Result<Res
             "mixed path and symbol targets are not supported".to_string(),
         ));
     }
-    let kind = if acc.paths.is_empty() && acc.symbols.is_empty() {
-        ScopeKind::Repo
-    } else if !acc.paths.is_empty() {
-        if acc.has_dir {
-            ScopeKind::Dir
-        } else {
-            ScopeKind::Files
-        }
-    } else {
-        ScopeKind::Symbols
-    };
     let mut files: Vec<String> = acc.matched_files.into_iter().collect();
     files.sort();
     let path_matches = files.len();
     Ok(ResolvedScope {
-        kind,
         paths: acc.paths,
         symbols: acc.symbols,
         files,
@@ -186,12 +185,7 @@ fn resolve_file_line(
     line: i64,
     acc: &mut ScopeAcc,
 ) -> Result<()> {
-    let indexed: i64 = ctx.conn.query_row(
-        "SELECT COUNT(*) FROM files WHERE path = ?1",
-        [file],
-        |row| row.get(0),
-    )?;
-    if indexed == 0 {
+    if crate::query::indexed_file_opt(ctx.conn, file)?.is_none() {
         return Err(EgError::NoResults(format!(
             "path not found/not indexed: {}",
             super::sanitize(input)
@@ -220,12 +214,7 @@ fn resolve_file_line(
 }
 
 fn resolve_file(ctx: &QueryCtx<'_>, input: &str, acc: &mut ScopeAcc) -> Result<()> {
-    let indexed: i64 = ctx.conn.query_row(
-        "SELECT COUNT(*) FROM files WHERE path = ?1",
-        [input],
-        |row| row.get(0),
-    )?;
-    if indexed == 0 {
+    if crate::query::indexed_file_opt(ctx.conn, input)?.is_none() {
         return Err(EgError::NoResults(format!(
             "path is not indexed: {}; run eg build",
             super::sanitize(input)
@@ -262,6 +251,10 @@ fn resolve_dir(ctx: &QueryCtx<'_>, input: &str, acc: &mut ScopeAcc) -> Result<()
     Ok(())
 }
 
+fn map_candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<NameCandidate> {
+    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+}
+
 fn resolve_symbol(ctx: &QueryCtx<'_>, input: &str, acc: &mut ScopeAcc) -> Result<()> {
     let mut exact_stmt = ctx.conn.prepare(
         "SELECT file_path, line_start, qualname FROM symbols
@@ -269,14 +262,9 @@ fn resolve_symbol(ctx: &QueryCtx<'_>, input: &str, acc: &mut ScopeAcc) -> Result
            AND (qualname = ?1 OR name = ?1)
          ORDER BY file_path, line_start, qualname",
     )?;
-    let exact_rows = exact_stmt.query_map([input], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    let mut all: Vec<NameCandidate> = exact_rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut all: Vec<NameCandidate> = exact_stmt
+        .query_map([input], map_candidate)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     if all.is_empty() {
         let escaped = crate::db::like_escape(input);
         let module_suffix = format!("%::{escaped}");
@@ -287,15 +275,9 @@ fn resolve_symbol(ctx: &QueryCtx<'_>, input: &str, acc: &mut ScopeAcc) -> Result
                AND (qualname LIKE ?1 ESCAPE '\\' OR qualname LIKE ?2 ESCAPE '\\')
              ORDER BY file_path, line_start, qualname",
         )?;
-        let suffix_rows =
-            suffix_stmt.query_map(rusqlite::params![module_suffix, dot_suffix], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?;
-        all = suffix_rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        all = suffix_stmt
+            .query_map(rusqlite::params![module_suffix, dot_suffix], map_candidate)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
     }
     let total = all.len();
     match total {

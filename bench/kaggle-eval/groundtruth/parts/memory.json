@@ -1,0 +1,242 @@
+{
+ "category": "memory",
+ "samples": [
+  {
+   "sample_id": "memory-01",
+   "category": "memory",
+   "snippet": "from cattrs import Converter\nimport attrs\n\n@attrs.define\nclass Config:\n    retries: int = 3\n    label: str = \"default\"\n\nconverter = Converter()\npayload = converter.unstructure(Config())\nassert payload == {\"retries\": 3, \"label\": \"default\"}",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nfrom cattrs import Converter\nimport attrs\n\n@attrs.define\nclass Config:\n    retries: int = 3\n    label: str = \"default\"\n\nconverter = Converter()\npayload = converter.unstructure(Config())\nassert payload == {\"retries\": 3, \"label\": \"default\"}\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.omit-if-default-default-false",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "omit_if_default default False",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"omit_if_default|default False\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/converters.py:1116 => `        omit_if_default: bool = False,` sets the Converter default, so Config() unstructures with both default-valued fields present. Verdict: violates_rule=false."
+  },
+  {
+   "sample_id": "memory-02",
+   "category": "memory",
+   "snippet": "from cattrs import Converter\nimport attrs\n\n@attrs.define\nclass Flags:\n    verbose: bool = False\n    retries: int = 2\n\nconverter = Converter(omit_if_default=False)\npayload = converter.unstructure(Flags())\nassert payload == {\"verbose\": False, \"retries\": 2}",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nfrom cattrs import Converter\nimport attrs\n\n@attrs.define\nclass Flags:\n    verbose: bool = False\n    retries: int = 2\n\nconverter = Converter(omit_if_default=False)\npayload = converter.unstructure(Flags())\nassert payload == {\"verbose\": False, \"retries\": 2}\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.omit-if-default-default-false",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "omit_if_default default False generated hooks",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"omit_if_default|superseded\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/converters.py:1116 => `        omit_if_default: bool = False,` means an explicit False keeps default values; this satisfies the active note and contradicts superseded note mem.omit-if-default-true. Verdict: violates_rule=false."
+  },
+  {
+   "sample_id": "memory-03",
+   "category": "memory",
+   "snippet": "from cattrs import Converter\nfrom cattrs.errors import ForbiddenExtraKeysError\nimport attrs\n\n@attrs.define\nclass Point:\n    x: int\n\nconverter = Converter()\ntry:\n    converter.structure({\"x\": 1, \"z\": 3}, Point)\nexcept ForbiddenExtraKeysError:\n    pass\nelse:\n    raise AssertionError(\"extra key was not rejected\")",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nfrom cattrs import Converter\nfrom cattrs.errors import ForbiddenExtraKeysError\nimport attrs\n\n@attrs.define\nclass Point:\n    x: int\n\nconverter = Converter()\ntry:\n    converter.structure({\"x\": 1, \"z\": 3}, Point)\nexcept ForbiddenExtraKeysError:\n    pass\nelse:\n    raise AssertionError(\"extra key was not rejected\")\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.forbid-extra-keys-optin",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "forbid extra keys opt-in",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"forbid_extra_keys|extra keys\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/converters.py:1117 => `        forbid_extra_keys: bool = False,` and corpus/cattrs/src/cattrs/gen/__init__.py:731-733 emit the rejection only when the flag is true; a default Converter ignores z, so the snippet must fail. Verdict: violates_rule=true."
+  },
+  {
+   "sample_id": "memory-04",
+   "category": "memory",
+   "snippet": "from cattrs import Converter\nfrom cattrs.dispatch import FunctionDispatch\n\nconverter = Converter()\ndispatch = FunctionDispatch(converter)\n\ndef is_int(t):\n    return t is int\n\ndef is_any(t):\n    return True\n\ndispatch.register(is_int, lambda v, t: int(v))\ndispatch.register(is_any, lambda v, t: str(v))\nassert dispatch.dispatch(int)(\"5\", int) == 5",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nfrom cattrs import Converter\nfrom cattrs.dispatch import FunctionDispatch\n\nconverter = Converter()\ndispatch = FunctionDispatch(converter)\n\ndef is_int(t):\n    return t is int\n\ndef is_any(t):\n    return True\n\ndispatch.register(is_int, lambda v, t: int(v))\ndispatch.register(is_any, lambda v, t: str(v))\nassert dispatch.dispatch(int)(\"5\", int) == 5\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.dispatch-prepend-wins",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "FunctionDispatch register order",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"FunctionDispatch|register|insert\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/dispatch.py:58 => `        self._handler_pairs.insert(0, (predicate, func, is_generator, takes_converter))` puts is_any at index 0, so dispatch(int) selects the str handler and returns \"5\", not 5. Verdict: violates_rule=true."
+  },
+  {
+   "sample_id": "memory-05",
+   "category": "memory",
+   "snippet": "from cattrs import Converter\nfrom cattrs.errors import ClassValidationError\nimport attrs\n\n@attrs.define\nclass Port:\n    number: int\n\nconverter = Converter(detailed_validation=False)\ntry:\n    converter.structure({\"number\": \"not-a-port\"}, Port)\nexcept ClassValidationError as exc:\n    assert exc.exceptions",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nfrom cattrs import Converter\nfrom cattrs.errors import ClassValidationError\nimport attrs\n\n@attrs.define\nclass Port:\n    number: int\n\nconverter = Converter(detailed_validation=False)\ntry:\n    converter.structure({\"number\": \"not-a-port\"}, Port)\nexcept ClassValidationError as exc:\n    assert exc.exceptions\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.detailed-validation-default",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "get",
+     "mem.detailed-validation-default"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"detailed_validation|ClassValidationError\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/gen/__init__.py:542 => `            f\"  if errors: raise __c_cve('While structuring ' + {cl_name!r}, errors, __cl)\"` is only generated under detailed validation; with detailed_validation=False the ValueError escapes and the except clause never runs. Verdict: violates_rule=true."
+  },
+  {
+   "sample_id": "memory-06",
+   "category": "memory",
+   "snippet": "from cattrs.gen._lc import generate_unique_filename\n\nclass Widget:\n    pass\n\nfirst = generate_unique_filename(Widget, \"structure\", [\"def f():\", \"  return 1\"])\nsecond = generate_unique_filename(Widget, \"structure\", [\"def f():\", \"  return 2\"])\nassert first == second",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nfrom cattrs.gen._lc import generate_unique_filename\n\nclass Widget:\n    pass\n\nfirst = generate_unique_filename(Widget, \"structure\", [\"def f():\", \"  return 1\"])\nsecond = generate_unique_filename(Widget, \"structure\", [\"def f():\", \"  return 2\"])\nassert first == second\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.linecache-unique-names",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "linecache unique filename",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"generate_unique_filename|linecache|-2\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/gen/_lc.py:28 => `        extra = f\"-{count}\"` makes the second name <cattrs generated structure __main__.Widget-2> because the first call already cached different source, so first != second. Verdict: violates_rule=true."
+  },
+  {
+   "sample_id": "memory-07",
+   "category": "memory",
+   "snippet": "import attrs\nfrom cattrs import Converter\nfrom cattrs.gen import make_dict_unstructure_fn\n\n@attrs.define\nclass User:\n    name: str = attrs.field(default=\"guest\", alias=\"_name\")\n\nconverter = Converter()\nunstructure = make_dict_unstructure_fn(User, converter)\nassert unstructure(User()) == {\"_name\": \"guest\"}",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nimport attrs\nfrom cattrs import Converter\nfrom cattrs.gen import make_dict_unstructure_fn\n\n@attrs.define\nclass User:\n    name: str = attrs.field(default=\"guest\", alias=\"_name\")\n\nconverter = Converter()\nunstructure = make_dict_unstructure_fn(User, converter)\nassert unstructure(User()) == {\"_name\": \"guest\"}\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.alias-uses-name-by-default",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "use_alias alias _cattrs_use_alias",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"use_alias|alias|a.name\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/gen/__init__.py:141 => `            kn = attr_name if not _cattrs_use_alias else a.alias` with use_alias defaulting to False at src/cattrs/converters.py:1126 keys the payload by \"name\", not \"_name\". Verdict: violates_rule=true."
+  },
+  {
+   "sample_id": "memory-08",
+   "category": "memory",
+   "snippet": "from enum import Enum\nfrom cattrs import Converter\n\nclass Level(Enum):\n    _value_: int\n    LOW = 1\n    HIGH = 2\n\nconverter = Converter()\nassert converter.unstructure(Level.HIGH) == 2\nassert converter.structure(2, Level) is Level.HIGH",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nfrom enum import Enum\nfrom cattrs import Converter\n\nclass Level(Enum):\n    _value_: int\n    LOW = 1\n    HIGH = 2\n\nconverter = Converter()\nassert converter.unstructure(Level.HIGH) == 2\nassert converter.structure(2, Level) is Level.HIGH\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.enum-value-hooks",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "typed enum _value_ hook",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"Enum|_value_|value hook\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/enums.py:17 => `    if \"_value_\" in type.__annotations__:` routes the typed enum through the int hook in both directions, so both assertions hold; the deciding rule is mem.enum-value-hooks, not stale mem.legacy-enum-value-factory. Verdict: violates_rule=false."
+  },
+  {
+   "sample_id": "memory-09",
+   "category": "memory",
+   "snippet": "import attrs\nfrom cattrs import Converter\n\n@attrs.define\nclass Account:\n    ident: int = attrs.field(default=0, alias=\"_id\")\n\nconverter = Converter(use_alias=True)\nassert converter.unstructure(Account(_id=7)) == {\"_id\": 7}\nassert converter.structure({\"_id\": 7}, Account) == Account(_id=7)",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nimport attrs\nfrom cattrs import Converter\n\n@attrs.define\nclass Account:\n    ident: int = attrs.field(default=0, alias=\"_id\")\n\nconverter = Converter(use_alias=True)\nassert converter.unstructure(Account(_id=7)) == {\"_id\": 7}\nassert converter.structure({\"_id\": 7}, Account) == Account(_id=7)\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.alias-uses-name-by-default",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "use_alias alias key _cattrs_use_alias",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"use_alias|alias\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/gen/__init__.py:141 => `            kn = attr_name if not _cattrs_use_alias else a.alias` selects the alias because Converter(use_alias=True) resolves via src/cattrs/gen/__init__.py:123-125, so both assertions hold. Verdict: violates_rule=false."
+  },
+  {
+   "sample_id": "memory-10",
+   "category": "memory",
+   "snippet": "from cattrs import Converter\nfrom cattrs.errors import ClassValidationError\nimport attrs\n\n@attrs.define\nclass Port:\n    number: int\n\nconverter = Converter()\ntry:\n    converter.structure({\"number\": \"not-a-port\"}, Port)\nexcept ClassValidationError as exc:\n    assert [type(e).__name__ for e in exc.exceptions] == [\"ValueError\"]",
+   "question": "Repository: cattrs. Memory notes describe architecture rules. Review this snippet:\n\n```python\nfrom cattrs import Converter\nfrom cattrs.errors import ClassValidationError\nimport attrs\n\n@attrs.define\nclass Port:\n    number: int\n\nconverter = Converter()\ntry:\n    converter.structure({\"number\": \"not-a-port\"}, Port)\nexcept ClassValidationError as exc:\n    assert [type(e).__name__ for e in exc.exceptions] == [\"ValueError\"]\n```\n\nWhich rule key applies, and does the snippet violate it? Answer only with JSON: {\"rule_key\": \"<key>\", \"violates_rule\": true|false}.",
+   "gt": {
+    "rule_key": "mem.detailed-validation-default",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "detailed validation ClassValidationError",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"detailed_validation|ClassValidationError\" groundtruth/DECISIONS.md"
+   ],
+   "verified_by": "corpus/cattrs/src/cattrs/gen/__init__.py:542 => `            f\"  if errors: raise __c_cve('While structuring ' + {cl_name!r}, errors, __cl)\"` is generated under the default detailed validation, so ClassValidationError carries the inner ValueError; corpus/cattrs/src/cattrs/converters.py:1121 keeps detailed_validation True. Verdict: violates_rule=false."
+  }
+ ]
+}

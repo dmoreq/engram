@@ -1,47 +1,17 @@
 //! Durable memory store paths and open gates: structure manifest checks,
 //! version gating, corruption mapping, and local/global connection helpers.
 
-use super::memory_fts::ensure_memory_fts_v2;
 use super::*;
 
-mod mcp_cache;
-#[allow(unused_imports)]
-pub use mcp_cache::{evict_memory_mcp_cache, open_cached_memory_for_mcp, CachedMemoryConnection};
-
-/// Compiled memory schema version; gates `.engram/memory.db` like SCHEMA_VERSION
-/// gates the index, with a diverging policy: older-but-structurally-complete
-/// stores open read-write (memory cannot be rebuilt), only newer-than-binary
-/// or missing-required-structure exits 5.
-pub const MEMORY_SCHEMA_VERSION: i32 = 4;
+/// Compiled memory schema version; gates `.engram/memory.db` (strict v5).
+pub const MEMORY_SCHEMA_VERSION: i32 = 5;
 const MEMORY_BUSY_TIMEOUT_MS: u64 = 5000;
-/// Recovery hint shared by every memory-store failure message (corruption
-/// and both schema-gate shapes) so the wording cannot drift apart.
 const MEMORY_RESTORE_HINT: &str =
     "restore from an eg mem export backup or remove .engram/memory.db";
 
 pub fn memory_db_path(root: &Path) -> PathBuf {
     eg_dir(root).join("memory.db")
 }
-
-/// Required structure manifest, checked at open via pragma_table_info — the
-/// probe_old pattern. "Structurally complete" is this list, not an adjective.
-pub(super) const MEMORY_REQUIRED: [(&str, &str); 15] = [
-    ("memories", "key"),
-    ("memories", "rev"),
-    ("memories", "kind"),
-    ("memories", "scope"),
-    ("memories", "session"),
-    ("memories", "body"),
-    ("memories", "tags"),
-    ("memories", "refs"),
-    ("memories", "content_hash"),
-    ("memories", "source"),
-    ("memories", "created_at"),
-    ("memories", "expires_at"),
-    ("memories", "superseded_by"),
-    ("memories", "superseded_at"),
-    ("memories", "id"),
-];
 
 /// Map a rusqlite failure to the memory error contract: corruption -> exit 3,
 /// busy after the timeout -> exit 4, everything else internal (exit 6).
@@ -66,71 +36,15 @@ pub(crate) fn map_memory_err(e: rusqlite::Error) -> EgError {
     EgError::Internal(format!("memory database error: {e}"))
 }
 
-struct MemoryDbProbe {
-    version: i32,
-    columns: std::collections::HashSet<String>,
-    tables: std::collections::HashSet<String>,
-    indexes: std::collections::HashSet<String>,
-}
-
-impl MemoryDbProbe {
-    fn read(conn: &Connection) -> Result<Self> {
-        let version: i32 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(map_memory_err)?;
-        let mut col_stmt = conn
-            .prepare("SELECT name FROM pragma_table_info('memories')")
-            .map_err(map_memory_err)?;
-        let columns: std::collections::HashSet<String> = col_stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(map_memory_err)?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(map_memory_err)?;
-        let mut obj_stmt = conn
-            .prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')")
-            .map_err(map_memory_err)?;
-        let (mut tables, mut indexes) = (
-            std::collections::HashSet::new(),
-            std::collections::HashSet::new(),
-        );
-        for obj in obj_stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(map_memory_err)?
-        {
-            let (kind, name) = obj.map_err(map_memory_err)?;
-            if kind == "table" {
-                tables.insert(name);
-            } else if kind == "index" {
-                indexes.insert(name);
-            }
-        }
-        Ok(Self {
-            version,
-            columns,
-            tables,
-            indexes,
-        })
-    }
-
-    fn manifest_complete(&self) -> bool {
-        MEMORY_REQUIRED
-            .iter()
-            .all(|(_, col)| self.columns.contains(*col))
-            && (self.tables.contains("memories_fts_v2") || self.tables.contains("memories_fts"))
-    }
-}
-
-/// Two distinct exit-5 messages: newer than the binary vs missing required structure.
-fn memory_version_gate_with_probe(probe: &MemoryDbProbe) -> Result<()> {
-    let have = probe.version;
-    if have > MEMORY_SCHEMA_VERSION {
+pub(crate) fn check_memory_version(conn: &Connection) -> Result<()> {
+    let have: i32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(map_memory_err)?;
+    if have != MEMORY_SCHEMA_VERSION {
         return Err(EgError::MemorySchema {
-            detail: format!("memory.db schema v{have} is newer than the binary expects (v{MEMORY_SCHEMA_VERSION}) — {MEMORY_RESTORE_HINT}"),
-        });
-    }
-    if !probe.manifest_complete() {
-        return Err(EgError::MemorySchema {
-            detail: format!("memory.db schema v{have} is missing required structure for this binary — {MEMORY_RESTORE_HINT}"),
+            detail: format!(
+                "memory.db schema v{have} does not match expected v{MEMORY_SCHEMA_VERSION} — {MEMORY_RESTORE_HINT}"
+            ),
         });
     }
     Ok(())
@@ -205,9 +119,8 @@ fn no_global_memory_error(path: &Path) -> EgError {
     ))
 }
 
-/// Open the memory store for writing, creating `.engram/memory.db` (schema v2)
-/// when absent. An existing store must pass the version gate (read-forward:
-/// older structurally complete stores open read-write).
+/// Open the memory store for writing, creating `.engram/memory.db` when
+/// absent. An existing store must match `MEMORY_SCHEMA_VERSION` strictly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreLocation<'a> {
     Local(&'a Path),
@@ -265,10 +178,6 @@ pub fn open_memory(loc: StoreLocation<'_>, mode: StoreMode) -> Result<Connection
 pub fn open_memory_store(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Store)
 }
-#[cfg(test)]
-pub fn open_memory_mutation(root: &Path) -> Result<Connection> {
-    open_memory(StoreLocation::Local(root), StoreMode::Mutation)
-}
 
 #[cfg(test)]
 pub fn open_global_memory_store() -> Result<Connection> {
@@ -309,32 +218,26 @@ fn open_memory_conn_path(
     )
     .map_err(map_memory_err)?;
     memory_pragmas(&conn, false)?;
-    let mut probe = MemoryDbProbe::read(&conn)?;
-    if !probe.manifest_complete() {
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(map_memory_err)?;
+    if version == 0 {
         create_memory_schema(&conn)?;
-        probe = MemoryDbProbe::read(&conn)?;
     }
-    memory_version_gate_with_probe(&probe)?;
-    // Additive v1 -> v2: `anchored_at` records the last verify without
-    // destroying the creation date. Only the write path migrates; readers
-    // fall back to `created_at` when the column is absent.
-    migrate_memory_schema(&conn, &probe)?;
-    // Derived v2 index: reconcile pending/missing rows on every write open.
-    ensure_memory_fts_v2(&conn, false)?;
+    check_memory_version(&conn)?;
     // Owner-only mode: notes are private primary data.
-    let _ = crate::db::harden_file_mode(path);
+    let _ = crate::db::harden_mode(path, 0o600);
     Ok(conn)
 }
 
-/// Create the memory schema under SQLite's write lock. Creation race (two
-/// first-time writers, or a writer that sees the file another process just
-/// created): serializing the manifest check, DDL, and version stamp prevents
-/// the loser from seeing a half-created schema (exit 5) or a raw
-/// "already exists" (exit 6).
+/// Create the memory schema under SQLite's write lock.
 fn create_memory_schema(conn: &Connection) -> Result<()> {
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(map_memory_err)?;
-    if !MemoryDbProbe::read(conn)?.manifest_complete() {
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(map_memory_err)?;
+    if version == 0 {
         match conn.execute_batch(include_str!("../../schema/memory.sql")) {
             Ok(()) => {
                 conn.pragma_update(None, "user_version", MEMORY_SCHEMA_VERSION)
@@ -343,8 +246,6 @@ fn create_memory_schema(conn: &Connection) -> Result<()> {
             }
             Err(e) => {
                 let _ = conn.execute_batch("ROLLBACK");
-                // A partial legacy schema stays for the version gate to
-                // diagnose as exit 5; anything else is a real error.
                 if !is_already_exists(&e) {
                     return Err(map_memory_err(e));
                 }
@@ -354,65 +255,6 @@ fn create_memory_schema(conn: &Connection) -> Result<()> {
         conn.execute_batch("COMMIT").map_err(map_memory_err)?;
     }
     Ok(())
-}
-
-/// Additive schema migration to v4: ensures `anchored_at`, `memory_meta`,
-/// `memories_fts_v2`, and active indexes exist, and drops legacy `memories_fts`
-/// and `memories_pending`.
-fn migrate_memory_schema(conn: &Connection, probe: &MemoryDbProbe) -> Result<()> {
-    let ready = probe.version >= MEMORY_SCHEMA_VERSION
-        && probe.columns.contains("anchored_at")
-        && probe.tables.contains("memory_meta")
-        && probe.tables.contains("memories_fts_v2")
-        && !probe.tables.contains("memories_fts")
-        && probe.indexes.contains("memories_created")
-        && !probe.indexes.contains("memories_pending")
-        && probe.indexes.contains("memories_active_refs");
-    if ready {
-        return Ok(());
-    }
-    conn.execute_batch("BEGIN IMMEDIATE")
-        .map_err(map_memory_err)?;
-    let step = (|| -> Result<()> {
-        if !probe.columns.contains("anchored_at") {
-            add_column_if_missing(
-                conn,
-                "memories",
-                "anchored_at",
-                "ALTER TABLE memories ADD COLUMN anchored_at INTEGER NOT NULL DEFAULT 0",
-            )?;
-        }
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS memory_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS memories_created ON memories(created_at);
-             CREATE INDEX IF NOT EXISTS memories_active_refs ON memories(kind, created_at DESC) WHERE superseded_by IS NULL AND refs != '';
-             CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts_v2 USING fts5(text, tokenize='unicode61 remove_diacritics 2');
-             DROP INDEX IF EXISTS memories_pending;
-             DROP TABLE IF EXISTS memories_fts;",
-        )
-        .map_err(map_memory_err)?;
-        conn.pragma_update(None, "user_version", MEMORY_SCHEMA_VERSION)
-            .map_err(map_memory_err)?;
-        Ok(())
-    })();
-    match step {
-        Ok(()) => conn.execute_batch("COMMIT").map_err(map_memory_err),
-        Err(e) => {
-            let _ = conn.execute_batch("ROLLBACK");
-            Err(e)
-        }
-    }
-}
-
-fn add_column_if_missing(conn: &Connection, table: &str, column: &str, ddl: &str) -> Result<()> {
-    if column_present(conn, table, column).map_err(map_memory_err)? {
-        return Ok(());
-    }
-    match conn.execute_batch(ddl) {
-        Ok(()) => Ok(()),
-        Err(e) if is_already_exists(&e) => Ok(()),
-        Err(e) => Err(map_memory_err(e)),
-    }
 }
 
 fn open_memory_query_path(
@@ -425,16 +267,7 @@ fn open_memory_query_path(
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(map_memory_err)?;
     memory_pragmas(&conn, true)?;
-    let probe = MemoryDbProbe::read(&conn)?;
-    memory_version_gate_with_probe(&probe)?;
-    if !probe.tables.contains("memories_fts_v2") {
-        return Err(EgError::MemorySchema {
-            detail: format!(
-                "memory.db schema v{} is missing memories_fts_v2 — run `eg mem reindex` or {MEMORY_RESTORE_HINT}",
-                probe.version
-            ),
-        });
-    }
+    check_memory_version(&conn)?;
     Ok(conn)
 }
 
@@ -442,8 +275,4 @@ fn open_memory_query_path(
 /// (no-memory), corrupt -> exit 3, skew -> exit 5 — the shared gate chain.
 pub fn open_memory_query(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Query)
-}
-
-pub fn open_global_memory_query() -> Result<Connection> {
-    open_memory(StoreLocation::Global, StoreMode::Query)
 }

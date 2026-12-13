@@ -370,7 +370,7 @@ fn visit_inline_mod<'a>(w: &mut Walker<'a, '_, '_>) {
     };
     let has_test_attr = has_test_attr(w.node, w.src);
     let item_is_test = is_test_item(w.fx, w.ctx, &name) || has_test_attr;
-    push_scope_symbol(w.fx, w.node, name, &qualname, item_is_test);
+    push_scope_symbol(w.fx, w.node, w.src, name, &qualname, item_is_test);
     if let Some(body) = w.node.child_by_field_name("body") {
         w.ctx.mod_stack.push(qualname);
         let was_test_scope = w.ctx.test_scope;

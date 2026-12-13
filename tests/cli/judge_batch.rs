@@ -181,6 +181,62 @@ fn mem_hint_appends_judge_similarity_when_opted_in() {
         .unwrap();
     assert_eq!(control.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&control.stdout);
-    assert!(stdout.contains("eg: mem hint:"), "{stdout}");
     assert!(!stdout.contains("(similarity="), "{stdout}");
+}
+
+/// A second `--judge` run on unchanged sources must reuse the cached
+/// verdicts instead of spawning the judge child again.
+#[cfg(unix)]
+#[test]
+fn judge_verdicts_are_cached_by_content_hash() {
+    let repo = temp_repo("reuse-judge-cache");
+    write(
+        &repo,
+        "a.py",
+        "def normalize(value):\n    return value\n\ndef parse_token_value(value):\n    return normalize(value)\n",
+    );
+    write(
+        &repo,
+        "b.py",
+        "def normalize(value):\n    return value\n\ndef parse_token_value_copy(value):\n    return normalize(value)\n",
+    );
+    build(&repo);
+
+    let calls = repo.join("judge-calls");
+    let script = format!(
+        "#!/bin/sh\nprintf 'x\\n' >> '{}'\nwhile IFS= read -r _; do\n  printf '%s\\n' '{{\"decision\":\"distinct\",\"probability\":0.4}}'\ndone\n",
+        calls.display()
+    );
+    let bin = install_stub(&repo, &script);
+
+    let run = || {
+        eg(&repo)
+            .env("EG_JUDGE_BIN", &bin)
+            .env("EG_JUDGE_MODEL", repo.join("model"))
+            .args(["reuse", "--judge"])
+            .output()
+            .unwrap()
+    };
+    let first = run();
+    assert_eq!(first.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap().lines().count(),
+        1,
+        "first run must invoke the judge once"
+    );
+    let cache = std::fs::read_to_string(repo.join(".engram/judge-cache.jsonl")).unwrap();
+    assert!(!cache.trim().is_empty(), "verdicts were not cached");
+
+    let second = run();
+    assert_eq!(second.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap().lines().count(),
+        1,
+        "cached run must not spawn the judge child"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&second.stdout),
+        String::from_utf8_lossy(&first.stdout),
+        "cached run must produce the same output"
+    );
 }

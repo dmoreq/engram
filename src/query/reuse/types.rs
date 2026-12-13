@@ -1,31 +1,4 @@
-//! Shared Phase 1 reuse types. Only `ReuseMode` and the base confidence tier
-//! are wired first; the remaining types land with the behavior they describe,
-//! so no dead code accumulates.
-
-/// Whether a scan performs freshness I/O. Build hints use `Skip`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FreshnessMode {
-    #[default]
-    Full,
-    Skip,
-}
-
-/// Which reuse surface produced a result. Phase 1 has `Scan` only; `Propose`
-/// is added in Phase 2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReuseMode {
-    Scan,
-    Propose,
-}
-
-impl ReuseMode {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Scan => "scan",
-            Self::Propose => "propose",
-        }
-    }
-}
+//! Shared reuse confidence, reason, and count types.
 
 /// Ordinal confidence tier. Higher tiers require stricter structural evidence;
 /// they are not calibrated probabilities.
@@ -68,49 +41,6 @@ impl ReuseConfidence {
     }
 }
 
-/// Per-candidate freshness, derived from the target and canonical files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Freshness {
-    #[default]
-    Fresh,
-    Stale,
-    Unknown,
-}
-
-impl Freshness {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Fresh => "fresh",
-            Self::Stale => "stale",
-            Self::Unknown => "unknown",
-        }
-    }
-}
-
-/// Why a pair's freshness could not be established.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnknownReason {
-    NewFile,
-    HashBudget,
-    WalkError,
-    UnsafePath,
-    StatError,
-    DeletedFile,
-}
-
-impl UnknownReason {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::NewFile => "new-file",
-            Self::HashBudget => "hash-budget",
-            Self::WalkError => "walk-error",
-            Self::UnsafePath => "unsafe-path",
-            Self::StatError => "stat-error",
-            Self::DeletedFile => "deleted-file",
-        }
-    }
-}
-
 /// Candidate-visible rationale. Counter-only reasons never enter this list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReasonCode {
@@ -119,10 +49,7 @@ pub enum ReasonCode {
     ZeroName,
     SizeImbalance,
     StaleIndex,
-    FreshnessUnknown,
     UnsafePath,
-    ProposalPartial,
-    ProposalTokenOnly,
 }
 
 impl ReasonCode {
@@ -133,10 +60,7 @@ impl ReasonCode {
             Self::ZeroName => "zero-name",
             Self::SizeImbalance => "size-imbalance",
             Self::StaleIndex => "stale-index",
-            Self::FreshnessUnknown => "freshness-unknown",
             Self::UnsafePath => "unsafe-path",
-            Self::ProposalPartial => "proposal-partial",
-            Self::ProposalTokenOnly => "proposal-token-only",
         }
     }
 }

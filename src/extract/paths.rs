@@ -1,5 +1,7 @@
 use crate::parse::SOURCE_EXTENSIONS;
 
+use super::walk::resolve_ts_module;
+
 /// Test classification (schema v8).
 pub(crate) fn is_test_path(rel: &str) -> bool {
     let lower = rel.to_ascii_lowercase();
@@ -7,7 +9,7 @@ pub(crate) fn is_test_path(rel: &str) -> bool {
     let dir_part = &lower[..lower.len() - file.len()];
     let dir_hit = dir_part
         .split('/')
-        .any(|seg| matches!(seg, "tests" | "test" | "__tests__"));
+        .any(|seg| matches!(seg, "tests" | "test" | "__tests__" | "e2e" | "playwright"));
     let file_hit = (file.starts_with("test_") && file.ends_with(".py"))
         || file.ends_with("_test.py")
         || file.ends_with("_test.go")
@@ -33,6 +35,14 @@ pub fn module_path_for(rel: &str) -> (String, bool) {
         .iter()
         .any(|(ext, lang)| lang.is_ts_js() && file_name.strip_suffix(ext) == Some("index"));
     let is_rust_root = file_name == "mod.rs" || file_name == "lib.rs";
+    // Web markup/style files keep their extension in the module identity so
+    // `index.html`, `index.css`, and `index.js` never collapse into one name.
+    let is_web_file = SOURCE_EXTENSIONS
+        .iter()
+        .any(|(ext, lang)| lang.is_web() && file_name.ends_with(ext));
+    if is_web_file {
+        return (rel.replace('/', "."), false);
+    }
     if is_py_pkg || is_ts_pkg || is_rust_root {
         let dir = rel
             .strip_suffix(file_name)
@@ -78,4 +88,70 @@ pub(super) fn rust_lib_root(rel: &str) -> Option<String> {
         return Some("src".to_string());
     }
     None
+}
+
+/// Markup/style extensions resolved as module-path imports (`<script src>`,
+/// `<link href>`, `<img src>`, CSS `@import`, JS `import './x.css'`).
+const WEB_ASSET_EXTENSIONS: &[&str] = &[".css", ".html", ".htm", ".svg"];
+
+/// Resolve one web asset reference (`<script src>`, `<link href>`, `<img>`,
+/// `<use>`, CSS `@import`, JS CSS/SVG import) to the module identity the
+/// extractors registered. Returns `None` for external URLs, fragments,
+/// query-only references, and non-source assets. Relative paths resolve
+/// against `dir` (the importing file's dot-joined directory); a leading `/`
+/// resolves from the repository root.
+pub(crate) fn resolve_web_asset(source: &str, dir: &str) -> Option<String> {
+    let src = source.trim();
+    if src.is_empty() || src.starts_with('#') {
+        return None;
+    }
+    let lower = src.to_ascii_lowercase();
+    let external = [
+        "http://",
+        "https://",
+        "//",
+        "data:",
+        "mailto:",
+        "javascript:",
+        "about:",
+        "blob:",
+    ];
+    if external.iter().any(|prefix| lower.starts_with(prefix)) {
+        return None;
+    }
+    // A query string or fragment is not part of the file identity.
+    let path = src.split(['?', '#']).next().unwrap_or(src);
+    let absolute = path.starts_with('/');
+    let file = path.rsplit('/').next().unwrap_or(path);
+    if lang_is_ts_js(file) {
+        let base = if absolute { "" } else { dir };
+        return Some(resolve_ts_module(path.trim_start_matches('/'), base));
+    }
+    if !WEB_ASSET_EXTENSIONS
+        .iter()
+        .any(|ext| file.to_ascii_lowercase().ends_with(ext))
+    {
+        return None;
+    }
+    let mut parts: Vec<&str> = if absolute || dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('.').collect()
+    };
+    for seg in path.split('/').filter(|s| !s.is_empty()) {
+        match seg {
+            ".." => {
+                parts.pop();
+            }
+            "." => {}
+            _ => parts.push(seg),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("."))
+}
+
+fn lang_is_ts_js(file: &str) -> bool {
+    SOURCE_EXTENSIONS
+        .iter()
+        .any(|(ext, lang)| lang.is_ts_js() && file.ends_with(ext))
 }

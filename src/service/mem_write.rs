@@ -2,7 +2,6 @@
 //! and local/global store resolution.
 
 use super::*;
-use crate::journal::JournalArgs;
 
 /// Persist one note (validation, normalization, and the write outcome line).
 fn validate_write_preconditions(
@@ -39,11 +38,11 @@ fn validate_write_preconditions(
 }
 
 pub(super) fn run_mem_write(
-    req: &CommandRequest,
+    action: &MemAction,
     root_arg: Option<&Path>,
     surface: Surface,
 ) -> Result<ArmOut> {
-    let CommandRequest::MemWrite {
+    let MemAction::Write {
         key,
         body,
         kind,
@@ -55,73 +54,45 @@ pub(super) fn run_mem_write(
         global,
         touch,
         confirm,
-        expected_rev,
-    } = req
+    } = action
     else {
-        unreachable!("run_mem_write called with a non-write request")
+        unreachable!("run_mem_write called with non-Write action");
     };
-    let parsed_scope = validate_write_preconditions(
-        key,
-        scope,
-        supersedes.as_deref(),
-        *global,
-        *confirm,
-        surface,
-    )?;
-    let (root, index_conn) = if !*global {
+    let (ttl, global, touch, confirm) = (*ttl, *global, *touch, *confirm);
+    let supersedes = supersedes.as_deref();
+    let parsed_scope =
+        validate_write_preconditions(key, scope, supersedes, global, confirm, surface)?;
+    let (root, index_conn) = if !global {
         stale_ref_root_and_conn(root_arg, surface)
     } else {
         (None, None)
     };
-    let hygiene_out = crate::memory::hygiene::validate_and_normalize_refs(
-        refs.as_deref(),
+    let tags_joined = (!tags.is_empty()).then(|| tags.join(" "));
+    let refs_joined = (!refs.is_empty()).then(|| refs.join(" "));
+    let clean_refs = crate::memory::hygiene::validate_and_normalize_refs(
+        refs_joined.as_deref(),
         root.as_deref(),
         index_conn.as_deref(),
         parsed_scope,
-        *global,
-        *confirm,
+        global,
+        confirm,
     )?;
     let note = crate::memory::normalize_note(crate::memory::NoteInput {
         key,
         kind,
-        tags: tags.as_deref(),
-        refs: hygiene_out.refs.as_deref(),
+        tags: tags_joined.as_deref(),
+        refs: clean_refs.as_deref(),
         scope,
         body,
-        ttl: *ttl,
+        ttl,
     })?;
-    let mut conn = open_mem_conn(root_arg, *global, MemoryMode::Store)?;
-    // Advisory only: a near-duplicate under another key suggests --supersedes.
-    // Same-key updates and explicit --supersedes already express intent.
-    let consolidation = if supersedes.is_none() {
-        crate::memory::find_consolidation_match(&conn, &note)
-    } else {
-        None
-    };
-    let outcome = write_note(
-        &mut conn,
-        &note,
-        surface,
-        supersedes.as_deref(),
-        *touch,
-        *expected_rev,
-    )?;
+    let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Store)?;
+    let outcome = write_note(&mut conn, &note, surface, supersedes, touch)?;
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
     let line = outcome_line(&outcome, &note.key);
-    let mut stdout = format!("{}\n{line}\n", crate::memory::MEMORY_CAVEAT);
-    if hygiene_out.changed {
-        stdout.push_str(&format!("normalized refs: {}\n", note.refs));
-    }
-    if let Some(m) = consolidation {
-        stdout.push_str(&m.hint_line(&note.key));
-        stdout.push('\n');
-    }
+    let stdout = format!("{}\n{line}\n", crate::memory::MEMORY_CAVEAT);
     let mut stderr = String::new();
-    for w in hygiene_out.warnings {
-        stderr.push_str(&w);
-        stderr.push('\n');
-    }
-    if !*global && !note.refs.is_empty() {
+    if !global && !note.refs.is_empty() {
         for r in note.refs.split_whitespace() {
             let resolved =
                 crate::db::resolve_ref_detail(index_conn.as_deref(), root.as_deref(), r, i64::MAX);
@@ -141,13 +112,9 @@ fn write_note(
     surface: Surface,
     supersedes: Option<&str>,
     touch: bool,
-    expected_rev: Option<i64>,
 ) -> Result<crate::db::MemWriteOutcome> {
     let session = crate::journal::session_tag();
     let now = crate::db::unix_now();
-    // Skip embedding when the active revision already has the same content
-    // hash: `memory_write` will return `Duplicate` or `Touched` without
-    // inserting a new row.
     crate::db::memory_write(
         conn,
         &crate::db::MemNoteInput {
@@ -167,7 +134,6 @@ fn write_note(
             created_at: None,
             supersedes,
             touch,
-            expected_rev,
         },
         now,
     )
@@ -204,109 +170,27 @@ pub(super) struct MemQueryArgs<'a> {
     pub(super) reference: Option<&'a str>,
     pub(super) explain: bool,
     pub(super) max_bytes: Option<usize>,
+    pub(super) stale: bool,
 }
 
-/// Journal fields for `mem write` (key/kind/scope/ttl/supersedes/body_len —
-/// never the body text).
-pub(super) fn mem_write_args(req: &CommandRequest) -> JournalArgs {
-    let CommandRequest::MemWrite {
-        key,
-        body,
-        kind,
-        scope,
-        ttl,
-        supersedes,
-        global,
-        touch,
-        confirm,
-        ..
-    } = req
-    else {
-        unreachable!("mem_write_args called with a non-write request")
-    };
-    vec![
-        ("key", key.clone()),
-        ("kind", kind.clone()),
-        ("scope", scope.clone()),
-        ("ttl", ttl.map_or_else(String::new, |t| t.to_string())),
-        ("supersedes", supersedes.clone().unwrap_or_default()),
-        ("body_len", body.len().to_string()),
-        ("global", global.to_string()),
-        ("touch", touch.to_string()),
-        ("confirm", confirm.to_string()),
-    ]
-}
-
-/// Journal fields for `mem query` (terms/ref/kind/scope/limit/...).
-pub(super) fn mem_query_args(req: &CommandRequest) -> JournalArgs {
-    let CommandRequest::MemQuery {
-        terms,
-        all: _,
-        kind,
-        scope,
-        limit,
-        include_superseded,
-        global,
-        reference,
-        since,
-        until,
-        local,
-        explain,
-        max_bytes,
-    } = req
-    else {
-        unreachable!("mem_query_args called with a non-query request")
-    };
-    vec![
-        ("terms", terms.join(" ")),
-        ("ref", reference.clone().unwrap_or_default()),
-        (
-            "kind",
-            kind.map_or_else(String::new, |k| k.as_str().to_string()),
-        ),
-        (
-            "scope",
-            scope.map_or_else(String::new, |s| s.as_str().to_string()),
-        ),
-        ("limit", limit.to_string()),
-        ("include_superseded", include_superseded.to_string()),
-        ("global", global.to_string()),
-        ("since", since.map_or_else(String::new, |n| n.to_string())),
-        ("until", until.map_or_else(String::new, |n| n.to_string())),
-        ("local", local.to_string()),
-        ("explain", explain.to_string()),
-        (
-            "max_bytes",
-            max_bytes.map_or_else(String::new, |b| b.to_string()),
-        ),
-    ]
-}
-
-/// The local and global memory stores a read command resolves once: `None`
-/// means the store is absent (open errors other than "no store" propagate).
 pub(super) struct MemoryStores {
-    pub(super) local: Option<MemConn>,
-    pub(super) global: Option<MemConn>,
+    pub local: Option<rusqlite::Connection>,
+    pub global: Option<rusqlite::Connection>,
 }
 
 /// Open the memory stores both `mem query` and `mem get` read: the local store
 /// (only when root discovery and the open succeed) and the global one.
-pub(super) fn resolve_memory_stores(
-    root_arg: Option<&Path>,
-    surface: Surface,
-) -> Result<MemoryStores> {
+pub(super) fn resolve_memory_stores(root_arg: Option<&Path>) -> Result<MemoryStores> {
     let local = match crate::walk::discover_root(root_arg) {
-        Ok(root) => match open_mem_query_conn(Some(&root), false, surface) {
+        Ok(root) => match open_mem_conn(Some(&root), false, crate::db::StoreMode::Query) {
             Ok(conn) => Some(conn),
             Err(EgError::NoMemory(_)) => None,
             Err(e) => return Err(e),
         },
-        // An explicit --root that cannot resolve is a usage error; an implicit
-        // lookup with no git ancestor is not — the global store still applies.
         Err(e) if root_arg.is_some() => return Err(e),
         Err(_) => None,
     };
-    let global = match open_mem_query_conn(None, true, surface) {
+    let global = match open_mem_conn(None, true, crate::db::StoreMode::Query) {
         Ok(conn) => Some(conn),
         Err(EgError::NoMemory(_)) => None,
         Err(e) => return Err(e),

@@ -1,0 +1,17 @@
+{
+  "name": "clap",
+  "repo": "https://github.com/clap-rs/clap",
+  "commit": "275db34ea9ac56b0f07bba784ab77a535bb492cc",
+  "corpus_dir": "corpus/clap",
+  "parts_dir": "groundtruth/scale/clap/parts",
+  "memory_notes": "groundtruth/scale/clap/memory_notes.json",
+  "decisions_md": "groundtruth/scale/clap/DECISIONS.md",
+  "bundle_dir": "results/v2-scale-clap.kaggle-dataset",
+  "bundle_title": "engram-eval-v2-scale-clap",
+  "bundle_id": "quydoanm/engram-eval-v2-scale-clap",
+  "test_runner": "cargo",
+  "cargo_target_dir": ".tmp/scale-cargo",
+  "pack_paths": [
+    "."
+  ]
+}
