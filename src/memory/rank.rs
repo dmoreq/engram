@@ -85,10 +85,11 @@ pub fn fuse(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
 // Rendering (shared bytes for CLI and MCP).
 // ---------------------------------------------------------------------------
 
-/// One note row header line: `key rev kind scope created_at`.
+/// One note row header line: `key=<key> r<rev> <kind> <scope> <created_at>`.
+/// The `key=` prefix lets agents copy the exact bare key verbatim.
 fn render_row_header(row: &crate::db::MemRow) -> String {
     format!(
-        "{} r{} {} {} {}",
+        "key={} r{} {} {} {}",
         row.key, row.rev, row.kind, row.scope, row.created_at
     )
 }

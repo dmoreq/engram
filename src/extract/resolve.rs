@@ -374,6 +374,7 @@ fn merge_carried(t: &mut Tables, carried: CarriedIndex) {
             line_start: 0,
             line_end: 0,
             signature: String::new(),
+            doc_summary: String::new(),
             return_type: c.return_type,
 
             ..Default::default()

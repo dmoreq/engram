@@ -52,7 +52,7 @@ fn mem_write_query_get_shapes_and_idempotent_replay() {
         "eg: memory — agent-authored notes, candidates only, never proof of current behavior"
     );
     assert!(
-        lines[1].starts_with("resolver-tiers r1 decision durable "),
+        lines[1].starts_with("key=resolver-tiers r1 decision durable "),
         "row header is `key rev kind scope created_at`: {:?}",
         lines[1]
     );
@@ -64,7 +64,7 @@ fn mem_write_query_get_shapes_and_idempotent_replay() {
     let (code, stdout, _stderr) = mem_out(&repo, &["get", "resolver-tiers"]);
     assert_eq!(code, 0);
     assert!(
-        stdout.contains("resolver-tiers r1 decision durable "),
+        stdout.contains("key=resolver-tiers r1 decision durable "),
         "{stdout}"
     );
     assert!(stdout.ends_with("revs: 1\n"), "{stdout:?}");

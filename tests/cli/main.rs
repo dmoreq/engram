@@ -6,6 +6,7 @@ mod common;
 mod context_body;
 mod cuj;
 mod dashboard;
+mod doc_summary;
 mod force_parse;
 mod global_usage;
 mod impact;

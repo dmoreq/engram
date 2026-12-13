@@ -9,6 +9,7 @@ mod bindings;
 mod chain;
 mod css;
 mod dispatch;
+mod doc;
 mod html;
 mod jsdoc;
 mod python;
@@ -185,6 +186,7 @@ impl NewSymbol {
             qualname,
             file_idx: w.fx.file_idx,
             signature: signature_of(sig_node, w.src),
+            doc_summary: doc::doc_summary_for(line_node, w.src, w.fx.lang),
             line_start: line_node.start_position().row + 1,
             line_end: line_node.end_position().row + 1,
             is_test,

@@ -75,7 +75,7 @@ fn ref_only_candidate_has_no_lexical_label() {
     let lines: Vec<&str> = out.lines().collect();
     let start = lines
         .iter()
-        .position(|l| l.starts_with("refnote r"))
+        .position(|l| l.starts_with("key=refnote r"))
         .unwrap_or_else(|| panic!("refnote header missing: {out}"));
     let block: Vec<&str> = lines[start + 1..]
         .iter()

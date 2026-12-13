@@ -23,7 +23,7 @@ pub use paths::module_path_for;
 pub(crate) use paths::{is_test_name, is_test_path};
 use paths::{rust_crate_root, rust_lib_root};
 
-pub const SCHEMA_VERSION: i32 = 14;
+pub const SCHEMA_VERSION: i32 = 15;
 
 #[derive(Debug, Clone, Default)]
 pub struct NewSymbol {
@@ -38,6 +38,9 @@ pub struct NewSymbol {
     /// line-wrapped parameters, whitespace collapsed, hard cap 160 chars.
     /// Empty for module/synthetic symbols. No body text.
     pub signature: String,
+    /// Bounded first-sentence documentation summary (schema v15): the Python
+    /// docstring, attached Rust doc lines, or leading JSDoc. Empty when absent.
+    pub doc_summary: String,
     /// Test-symbol flag (schema v8), classified from path, name, and test attrs.
     pub is_test: bool,
     /// Resolved return-type class qualname (schema v11), empty when absent.
@@ -316,6 +319,7 @@ impl FileExtraction {
                 line_start: 1,
                 line_end: 1,
                 signature: String::new(),
+                doc_summary: String::new(),
 
                 is_test: is_test_file,
                 return_type: String::new(),
