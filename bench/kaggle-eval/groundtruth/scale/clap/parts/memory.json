@@ -1,0 +1,242 @@
+{
+ "category": "memory",
+ "samples": [
+  {
+   "sample_id": "memory-01",
+   "category": "memory",
+   "snippet": "use clap::{Arg, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"verbose\").long(\"verbose\"))\n    .try_get_matches_from([\"app\", \"--verbose\"])\n    .unwrap();\nassert!(m.get_flag(\"verbose\"));",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::{Arg, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"verbose\").long(\"verbose\"))\n    .try_get_matches_from([\"app\", \"--verbose\"])\n    .unwrap();\nassert!(m.get_flag(\"verbose\"));\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-arg-default-action-shape",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "implicit action SetTrue num_args zero-arg flag",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"default action|SetTrue|num_args\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => 01_kind => InvalidValue stderr=true code=2. Rule mem.clap.arg-default-action-shape (active revision) says Arg::_build picks SetTrue only when num_args is empty, else Set (clap_builder/src/builder/arg.rs:4578-4595); this Arg has no action and no num_args, so the parser expects a value for --verbose and rejects the bare flag. Violating."
+  },
+  {
+   "sample_id": "memory-02",
+   "category": "memory",
+   "snippet": "use clap::{Arg, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"input\").required(true))\n    .try_get_matches_from([\"app\", \"--input\", \"notes.txt\"])\n    .unwrap();\nassert_eq!(m.get_one::<String>(\"input\").map(String::as_str), Some(\"notes.txt\"));",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::{Arg, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"input\").required(true))\n    .try_get_matches_from([\"app\", \"--input\", \"notes.txt\"])\n    .unwrap();\nassert_eq!(m.get_one::<String>(\"input\").map(String::as_str), Some(\"notes.txt\"));\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-arg-new-is-positional",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "Arg::new positional long short option",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"Arg::new|is_positional|positional\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => 02_kind => UnknownArgument. Rule mem.clap.arg-new-is-positional cites clap_builder/src/builder/arg.rs:4431-4433 (is_positional is true when neither long nor short is set) and arg.rs:100-103; the snippet never calls .long(\"input\"), so --input is not a valid long and the parser reports an unknown argument. Violating."
+  },
+  {
+   "sample_id": "memory-03",
+   "category": "memory",
+   "snippet": "use clap::Parser;\n\n#[derive(Parser)]\nstruct Cli {\n    /// Enable verbose logging\n    #[arg(long)]\n    verbose: bool,\n}\n\nlet cli = Cli::try_parse_from([\"app\", \"--verbose=true\"]).unwrap();\nassert!(cli.verbose);",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::Parser;\n\n#[derive(Parser)]\nstruct Cli {\n    /// Enable verbose logging\n    #[arg(long)]\n    verbose: bool,\n}\n\nlet cli = Cli::try_parse_from([\"app\", \"--verbose=true\"]).unwrap();\nassert!(cli.verbose);\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-derive-bool-settrue",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "derive bool SetTrue attached value unexpected",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"derive|bool|SetTrue\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => 03_kind => TooManyValues. Rule mem.clap-derive-bool-settrue: derive maps bool fields to ArgAction::SetTrue (clap_derive/src/item.rs:1178-1202), which has num_args 0, and an attached value on a zero-arg flag becomes UnneededAttachedValue at clap_builder/src/parser/parser.rs:828-850. Violating."
+  },
+  {
+   "sample_id": "memory-04",
+   "category": "memory",
+   "snippet": "use clap::{Arg, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"port\").long(\"port\"))\n    .try_get_matches_from([\"app\", \"--port\", \"8080\"])\n    .unwrap();\nlet port: u16 = *m.get_one(\"port\").unwrap();\nassert_eq!(port, 8080);",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::{Arg, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"port\").long(\"port\"))\n    .try_get_matches_from([\"app\", \"--port\", \"8080\"])\n    .unwrap();\nlet port: u16 = *m.get_one(\"port\").unwrap();\nassert_eq!(port, 8080);\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-arg-value-parser-defaults-string",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "value_parser default string get_one downcast",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"value_parser|String|value-parser\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => panicked at src/main.rs:50: Mismatch between definition and access of `port`. Could not downcast to u16, need to downcast to alloc::string::String. Rule mem.clap.arg-value-parser-defaults-string cites clap_builder/src/builder/arg.rs:4610-4615 (ValueParser::string when unset) and clap_builder/src/parser/matches/arg_matches.rs:117-120 (get_one unwraps the type check). Violating."
+  },
+  {
+   "sample_id": "memory-05",
+   "category": "memory",
+   "snippet": "use clap::{Arg, ArgAction, Command};\n\nlet m = Command::new(\"app\")\n    .infer_long_args(true)\n    .arg(Arg::new(\"verbose\").long(\"verbose\").action(ArgAction::SetTrue))\n    .arg(Arg::new(\"verify\").long(\"verify\").action(ArgAction::SetTrue))\n    .try_get_matches_from([\"app\", \"--ver\"])\n    .unwrap();\nassert!(m.get_flag(\"verbose\"));",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::{Arg, ArgAction, Command};\n\nlet m = Command::new(\"app\")\n    .infer_long_args(true)\n    .arg(Arg::new(\"verbose\").long(\"verbose\").action(ArgAction::SetTrue))\n    .arg(Arg::new(\"verify\").long(\"verify\").action(ArgAction::SetTrue))\n    .try_get_matches_from([\"app\", \"--ver\"])\n    .unwrap();\nassert!(m.get_flag(\"verbose\"));\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-parse-infer-long-unique-prefix",
+    "violates_rule": true
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "infer_long_args ambiguous prefix UnknownArgument",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"infer_long|prefix|ambiguous\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => 05_kind => UnknownArgument. Rule mem.clap.parse-infer-long-unique-prefix cites clap_builder/src/parser/parser.rs:801-816, where the prefix match is accepted only when exactly one candidate exists; --ver prefixes both --verbose and --verify, so the lookup returns None. Violating."
+  },
+  {
+   "sample_id": "memory-06",
+   "category": "memory",
+   "snippet": "use clap::parser::ValueSource;\nuse clap::{Arg, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"threads\").long(\"threads\").default_value(\"1\"))\n    .try_get_matches_from([\"app\"])\n    .unwrap();\nassert!(m.contains_id(\"threads\"));\nassert_eq!(m.value_source(\"threads\"), Some(ValueSource::DefaultValue));",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::parser::ValueSource;\nuse clap::{Arg, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"threads\").long(\"threads\").default_value(\"1\"))\n    .try_get_matches_from([\"app\"])\n    .unwrap();\nassert!(m.contains_id(\"threads\"));\nassert_eq!(m.value_source(\"threads\"), Some(ValueSource::DefaultValue));\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-matches-default-counts-as-present",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "default_value contains_id value_source DefaultValue",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"default_value|contains_id|value_source\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => 06 => contains=true source=true. Rule mem.clap.matches-default-counts-as-present says a default is inserted with ValueSource::DefaultValue (clap_builder/src/parser/parser.rs:1509-1516) so contains_id is true; the snippet asserts exactly that and reads value_source instead of inferring absence. Compliant."
+  },
+  {
+   "sample_id": "memory-07",
+   "category": "memory",
+   "snippet": "use clap::{Arg, ArgAction, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"verbose\").long(\"verbose\").global(true).action(ArgAction::SetTrue))\n    .subcommand(Command::new(\"run\"))\n    .try_get_matches_from([\"app\", \"run\", \"--verbose\"])\n    .unwrap();\nassert!(m.subcommand_matches(\"run\").unwrap().get_flag(\"verbose\"));",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::{Arg, ArgAction, Command};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"verbose\").long(\"verbose\").global(true).action(ArgAction::SetTrue))\n    .subcommand(Command::new(\"run\"))\n    .try_get_matches_from([\"app\", \"run\", \"--verbose\"])\n    .unwrap();\nassert!(m.subcommand_matches(\"run\").unwrap().get_flag(\"verbose\"));\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-command-global-args-declare-once",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "global arg propagate subcommand declare once",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"global|propagate\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => 07 => after_sub=true before_sub=true (the second check parses [\"app\",\"--verbose\",\"run\"]). Rule mem.clap.command-global-args-declare-once: the arg is declared once with .global(true) and cloned into subcommands by _propagate_global_args (clap_builder/src/builder/command.rs:4736-4767), with values copied by matcher.propagate_globals (command.rs:4369-4372). Compliant."
+  },
+  {
+   "sample_id": "memory-08",
+   "category": "memory",
+   "snippet": "use clap::error::ErrorKind;\nuse clap::{Arg, Command};\n\nlet err = Command::new(\"app\")\n    .arg(Arg::new(\"input\").long(\"input\"))\n    .try_get_matches_from([\"app\", \"--help\"])\n    .unwrap_err();\nassert_eq!(err.kind(), ErrorKind::DisplayHelp);\nassert_eq!(err.exit_code(), 0);\nassert!(!err.use_stderr());",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::error::ErrorKind;\nuse clap::{Arg, Command};\n\nlet err = Command::new(\"app\")\n    .arg(Arg::new(\"input\").long(\"input\"))\n    .try_get_matches_from([\"app\", \"--help\"])\n    .unwrap_err();\nassert_eq!(err.kind(), ErrorKind::DisplayHelp);\nassert_eq!(err.exit_code(), 0);\nassert!(!err.use_stderr());\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-error-help-version-stdout",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "get",
+     "mem.clap-error-help-version-stdout"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"DisplayHelp|stdout|exit_code\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => 08 => DisplayHelp stderr=false code=0. Rule mem.clap.error-help-version-stdout (active revision, supersedes mem.clap.error-all-failures-stderr) cites clap_builder/src/error/mod.rs:222-239: DisplayHelp and DisplayVersion map to stdout with exit code 0. The assertions match. Compliant."
+  },
+  {
+   "sample_id": "memory-09",
+   "category": "memory",
+   "snippet": "use clap::Parser;\n\n#[derive(Parser)]\nstruct Cli {\n    /// Path to the config file\n    #[arg(long)]\n    config: Option<String>,\n}\n\nlet cli = Cli::parse_from([\"app\", \"--config\", \"app.toml\"]);\nassert_eq!(cli.config.as_deref(), Some(\"app.toml\"));",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::Parser;\n\n#[derive(Parser)]\nstruct Cli {\n    /// Path to the config file\n    #[arg(long)]\n    config: Option<String>,\n}\n\nlet cli = Cli::parse_from([\"app\", \"--config\", \"app.toml\"]);\nassert_eq!(cli.config.as_deref(), Some(\"app.toml\"));\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-derive-long-short-makes-option",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "derive long short option positional",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"derive-long|positional|option\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => 09 => config=Some(\"app.toml\"). Rule mem.clap.derive-long-short-makes-option: a derive long or short flips is_positional to false (clap_derive/src/item.rs:344-352), matching Arg::is_positional (clap_builder/src/builder/arg.rs:4431-4433). The snippet passes --config as an option. Compliant."
+  },
+  {
+   "sample_id": "memory-10",
+   "category": "memory",
+   "snippet": "use clap::{Arg, Command, value_parser};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"port\").long(\"port\").value_parser(value_parser!(u16)))\n    .try_get_matches_from([\"app\", \"--port\", \"8080\"])\n    .unwrap();\nlet port = m.try_get_one::<u16>(\"port\").expect(\"definition and access agree\");\nassert_eq!(port, Some(&8080));",
+   "question": "Repository: clap. Memory notes describe architecture rules for this Rust workspace. Review this snippet:\n\n```rust\nuse clap::{Arg, Command, value_parser};\n\nlet m = Command::new(\"app\")\n    .arg(Arg::new(\"port\").long(\"port\").value_parser(value_parser!(u16)))\n    .try_get_matches_from([\"app\", \"--port\", \"8080\"])\n    .unwrap();\nlet port = m.try_get_one::<u16>(\"port\").expect(\"definition and access agree\");\nassert_eq!(port, Some(&8080));\n```\n\nDoes the snippet violate an active memory rule, and which rule key applies? Reply with JSON only: {\"rule_key\": \"<bare memory key>\", \"violates_rule\": true|false} (use active rule, not superseded).",
+   "gt": {
+    "rule_key": "mem.clap-matches-get-one-panics",
+    "violates_rule": false
+   },
+   "eg_pack": [
+    [
+     "mem",
+     "query",
+     "get_one panic try_get_one downcast",
+     "--local",
+     "--limit",
+     "5"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n \"get_one|try_get_one|panic\" bench/kaggle-eval/groundtruth/scale/clap/memory_notes.json"
+   ],
+   "verified_by": "cd .tmp/clap-mem-check && CARGO_TARGET_DIR=../scale-cargo cargo run -q => 10 => ok=true val=Some(8080). Rule mem.clap.matches-get-one-panics recommends try_get_one at trust boundaries (clap_builder/src/parser/matches/arg_matches.rs:1081-1096); the snippet also installs the matching value_parser!(u16) at arg.rs:4610-4615. Compliant."
+  }
+ ]
+}

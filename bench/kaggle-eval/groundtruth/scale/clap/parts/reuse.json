@@ -1,0 +1,250 @@
+{
+  "category": "reuse",
+  "samples": [
+    {
+      "sample_id": "reuse-01",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `pub(crate) fn parse_bool_literal(value: &str) -> Option<bool>` for boolean values that arrive as text from environment variables and config files. It must accept `y`, `yes`, `t`, `true`, `on` and `1` as true, accept `n`, `no`, `f`, `false`, `off` and `0` as false, compare without regard to ASCII case, and return `None` for anything else (empty string, `2`, `maybe`) instead of defaulting to either answer. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": "str_to_bool",
+        "reused_symbol": "clap_builder.src.util.str_to_bool.str_to_bool"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "literal truth conversion",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n \"fn str_to_bool|TRUE_LITERALS|FALSE_LITERALS\" clap_builder/src"
+      ],
+      "verified_by": "Definition: `rg -n \"fn str_to_bool\\b\" clap_builder/src` -> `clap_builder/src/util/str_to_bool.rs:12:pub(crate) fn str_to_bool(val: impl AsRef<str>) -> Option<bool>`. Behavior confirmed by reading lines 1-22: literals `[\"y\",\"yes\",\"t\",\"true\",\"on\",\"1\"]` and `[\"n\",\"no\",\"f\",\"false\",\"off\",\"0\"]` (lines 2-5), `val.as_ref().to_lowercase()` for case folding, `None` on any other input. In-tree call sites: `clap_builder/src/builder/value_parser.rs:1813` and `clap_builder/src/builder/value_parser.rs:1909`; re-export at `clap_builder/src/util/mod.rs:22` (`rg -n \"\\bstr_to_bool\\b\" clap_builder/src` -> 7 lines). Qualname spelling cross-checked with `eg --no-journal symbols clap_builder/src/util/str_to_bool.rs` -> `clap_builder.src.util.str_to_bool.str_to_bool`; the helper identity itself was derived from source, not from eg."
+    },
+    {
+      "sample_id": "reuse-02",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `pub fn long_flag_parts(token: &ParsedArg<'_>) -> Option<(Result<&'static str, &'static std::ffi::OsStr>, Option<&'static std::ffi::OsStr>)>` (adjust lifetimes to whatever the token type needs) for a token-stream lexer. For a token spelled `--name` or `--name=value` it returns the flag name and, when an `=` was present, the raw bytes after the first `=`; `--name=` yields an empty value. Return `None` when the token does not start with `--`, and also for the bare `--` escape token. The name must report invalid UTF-8 as an `Err` carrying the original bytes instead of rejecting the token, because a non-UTF-8 flag still has to reach the error path. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": "to_long",
+        "reused_symbol": "clap_lex.src.ParsedArg.to_long"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "treat long flag",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n \"fn to_long|strip_prefix\\(\\\"--\\\"\\)\" clap_lex/src"
+      ],
+      "verified_by": "Definition: `rg -n \"fn to_long\\b\" clap_lex/src` -> `clap_lex/src/lib.rs:324:pub fn to_long(&self) -> Option<(Result<&'s str, &'s OsStr>, Option<&'s OsStr>)>`. Reading lines 324-341 confirms `strip_prefix(\"--\")?` (None for non-`--` tokens), `remainder.is_empty()` -> None for the escape token, `split_once(\"=\")` for the inline value, and `flag.to_str().ok_or(flag)` for the Ok/Err UTF-8 split. Caller: `clap_builder/src/parser/parser.rs:147` (`arg_os.to_long()`); `rg -n \"\\.to_long\\(\\)\" clap_builder/src clap_lex/src` -> 2 lines: the caller and the crate-root doc example at `clap_lex/src/lib.rs:66`. Qualname spelling cross-checked with `eg --no-journal symbols clap_lex/src/lib.rs` -> `clap_lex.src.ParsedArg.to_long`."
+    },
+    {
+      "sample_id": "reuse-03",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `pub(crate) fn columns_used(text: &str) -> usize` that reports how many terminal columns a help string occupies. Count each printable character by its terminal width: with the `unicode` feature enabled wide CJK characters and emoji count as two columns and combining marks as zero; without that feature every character counts as one. An ASCII control character begins a terminal escape sequence whose bytes must not be counted, and counting resumes at the `m` that terminates it, so styled help text measures the same as the same text without styling. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": "display_width",
+        "reused_symbol": "clap_builder.src.output.textwrap.core.display_width"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "compute display width",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n \"fn display_width|control_terminate\" clap_builder/src"
+      ],
+      "verified_by": "Definition: `rg -n \"fn display_width\" clap_builder/src` -> 8 lines: the free function at `clap_builder/src/output/textwrap/core.rs:55`, the method `clap_builder/src/builder/styled_str.rs:115` that sums it per styled fragment, and 6 `display_width_*` test functions. Reading core.rs:55-83 confirms the control-sequence skip state terminated by `'m'` and `ch_width` (`unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)` with the `unicode` feature, `1` otherwise). Re-export: `clap_builder/src/output/mod.rs:16`; in-tree callers `clap_builder/src/builder/styled_str.rs:118` and `clap_builder/src/output/textwrap/wrap_algorithms.rs:41`. Qualname spelling cross-checked with `eg --no-journal symbols clap_builder/src/output/textwrap/core.rs` -> `clap_builder.src.output.textwrap.core.display_width`."
+    },
+    {
+      "sample_id": "reuse-04",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `pub(crate) fn wrap_chunks(line: &str) -> impl Iterator<Item = &str> + '_` that cuts one rendered help line into the pieces a line wrapper consumes. Only the ASCII space character separates pieces, and each piece keeps the run of spaces that follows it, so `\"foo   bar\"` yields `\"foo   \"` then `\"bar\"` and concatenating the pieces reproduces the input byte for byte. Tabs, newlines and non-breaking spaces are not separators, a run of spaces at the start of the line becomes a piece of its own when a word follows it, and no empty piece is ever returned. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": "find_words_ascii_space",
+        "reused_symbol": "clap_builder.src.output.textwrap.word_separators.find_words_ascii_space"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "find words ascii space",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n \"fn find_words_ascii_space\" clap_builder/src",
+        "rg -n \"in_whitespace\" clap_builder/src"
+      ],
+      "verified_by": "Definition: `rg -n \"fn find_words_ascii_space\" clap_builder/src` -> `clap_builder/src/output/textwrap/word_separators.rs:1`. Behavior confirmed by reading lines 1-27 (state machine keyed on `ch == ' '`, chunks sliced from `start..idx`, whole remainder returned at the end) and by the in-file assertions at lines 47-90: `[\"foo bar\", [\"foo \", \"bar\"]]`, `[\"foo   bar\", [\"foo   \", \"bar\"]]`, `[\"   foo\", [\"   \", \"foo\"]]`, `[\"foo\\tbar\", [\"foo\\tbar\"]]`, `[\"foo\\u{00A0}bar\", [\"foo\\u{00A0}bar\"]]`. In-tree callers: `clap_builder/src/builder/styled_str.rs:100` and `clap_builder/src/output/textwrap/mod.rs:19`. Qualname spelling cross-checked with `eg --no-journal symbols clap_builder/src/output/textwrap/word_separators.rs` -> `clap_builder.src.output.textwrap.word_separators.find_words_ascii_space`."
+    },
+    {
+      "sample_id": "reuse-05",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `pub(crate) fn prefix_block(text: &mut StyledStr, first: &str, rest: &str)` used when a styled help block has to be pushed under a column of its own: put `first` at the very start of the buffer and `rest` at the start of every following line, including after a trailing newline at the end of the buffer. Work by insertion only, so bytes already present (ANSI styling included) stay unchanged and the buffer keeps its length plus the inserted prefixes. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": "indent",
+        "reused_symbol": "clap_builder.src.builder.styled_str.StyledStr.indent"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "trailing indent lines",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n \"fn indent\" clap_builder/src",
+        "rg -n \"replace\\('\\\\n'\" clap_builder/src"
+      ],
+      "verified_by": "Definition: `rg -n \"fn indent\" clap_builder/src` -> `clap_builder/src/builder/styled_str.rs:69:pub(crate) fn indent(&mut self, initial: &str, trailing: &str)`. Reading lines 69-77 confirms `self.0.insert_str(0, initial)` then `line_sep = \"\\n\" + trailing` and `self.0.replace('\\n', &line_sep)`, i.e. every newline (trailing one included) gains the repeated prefix. In-tree callers: `clap_builder/src/output/help_template.rs:658`, `:705`, `:723` (`rg -n \"\\.indent\\(\" clap_builder/src` -> 3 lines). Qualname spelling cross-checked with `eg --no-journal symbols clap_builder/src/builder/styled_str.rs` -> `clap_builder.src.builder.styled_str.StyledStr.indent`."
+    },
+    {
+      "sample_id": "reuse-06",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `pub(crate) fn terminal_cells() -> (Option<usize>, Option<usize>)` returning the width and height of the terminal in character cells. Ask the operating system for the current terminal size first; when that query yields nothing, fall back to parsing the `COLUMNS` and `LINES` environment variables as `usize` and return whatever parses. When help wrapping is compiled out (`wrap_help` disabled) return `(None, None)` without consulting the environment at all. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": "dimensions",
+        "reused_symbol": "clap_builder.src.output.help_template.dimensions"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "terminal size columns lines",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n \"fn dimensions|terminal_size\\(\\)\" clap_builder/src"
+      ],
+      "verified_by": "Definition: `rg -n \"fn dimensions\" clap_builder/src` -> `clap_builder/src/output/help_template.rs:1119:pub(crate) fn dimensions() -> (Option<usize>, Option<usize>)`. Reading lines 1119-1136 confirms `#[cfg(not(feature = \"wrap_help\"))] return (None, None)`, then `terminal_size::terminal_size()` mapped to `(Some(w), Some(h))` with `unwrap_or_else(|| (parse_env(\"COLUMNS\"), parse_env(\"LINES\")))`, and `parse_env` doing `var_os(var)?.to_str()?.parse::<usize>().ok()`. In-tree callers: `clap_builder/src/output/help_template.rs:127` and `:144`. Qualname spelling cross-checked with `eg --no-journal symbols clap_builder/src/output/help_template.rs` -> `clap_builder.src.output.help_template.dimensions`."
+    },
+    {
+      "sample_id": "reuse-07",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `fn word_form<'s>(count: usize, one: &'s str, many: &'s str) -> &'s str` that picks between two word forms for a count: return `one` when the count is exactly 1, and `many` for every other count including 0 and 2. It is used to append suffixes such as the `es` of `aliases` when an option has several spellings, and it must borrow from its arguments rather than allocating. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": "pluralize",
+        "reused_symbol": "clap_builder.src.output.help_template.pluralize"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "pluralize single plural",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n \"fn pluralize\" clap_builder/src",
+        "rg -n \"values == 1\" clap_builder/src"
+      ],
+      "verified_by": "Definition: `rg -n \"fn pluralize\" clap_builder/src` -> `clap_builder/src/output/help_template.rs:1084:fn pluralize<'s>(values: usize, single: &'s str, plural: &'s str) -> &'s str`. Reading lines 1084-1086 confirms `if values == 1 { single } else { plural }` (so 0 takes the plural form) with a borrowed return. In-tree callers: `clap_builder/src/output/help_template.rs:833` (`pluralize(als.len(), \"\", \"es\")`) and `:1044`; `rg -n \"pluralize\" clap_builder/src` -> 3 lines. Qualname spelling cross-checked with `eg --no-journal symbols clap_builder/src/output/help_template.rs` -> `clap_builder.src.output.help_template.pluralize`."
+    },
+    {
+      "sample_id": "reuse-08",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `pub(crate) fn subcommand_for_long_flag(cmd: &Command, flag: &str) -> Option<&str>` answering which directly nested subcommand is addressed by a given long flag. Compare the flag against the subcommand's own long flag and against any of its long-flag aliases, match the string exactly (no prefix, case-insensitive or fuzzy matching), do not descend into deeper subcommands, and return the subcommand's canonical name rather than the flag spelling that matched. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": "find_long_subcmd",
+        "reused_symbol": "clap_builder.src.builder.command.Command.find_long_subcmd"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "find long subcommand flag alias",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n \"fn find_long_subcmd|long_flag_aliases_to\" clap_builder/src"
+      ],
+      "verified_by": "Definition: `rg -n \"fn find_long_subcmd\\b\" clap_builder/src` -> `clap_builder/src/builder/command.rs:5121:pub(crate) fn find_long_subcmd(&self, long: &str) -> Option<&str>`. Reading lines 5121-5125 confirms `get_subcommands().find(|sc| sc.long_flag_aliases_to(long)).map(|sc| sc.get_name())`, and `long_flag_aliases_to` at `clap_builder/src/builder/command.rs:4997` compares the long flag and `get_all_long_flag_aliases()` for exact equality. Caller: `clap_builder/src/parser/parser.rs:646`. Qualname spelling cross-checked with `eg --no-journal search \"find_long_subcmd\" --limit 5` -> `clap_builder.src.builder.command.Command.find_long_subcmd`."
+    },
+    {
+      "sample_id": "reuse-09",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `pub(crate) fn shorten_line(text: &str, max_columns: usize) -> String` that guarantees one rendered help line fits a column budget: return the input unchanged when it already fits, otherwise keep the longest prefix that fits in `max_columns - 3` columns and append exactly `...`, counting wide CJK characters and emoji as two columns and never cutting inside a multi-byte character or inside an ANSI escape sequence. The returned string must never occupy more than `max_columns` columns, and `max_columns` values below 3 should not panic. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": null,
+        "reused_symbol": null
+      },
+      "eg_pack": [
+        [
+          "search",
+          "shorten truncate ellipsis columns",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -ni \"ellipsis|truncat\" --glob '*.rs' .",
+        "rg -n \"fn .*width\" clap_builder/src"
+      ],
+      "verified_by": "Absence confirmed across every packed source tree: `rg -ni \"ellipsis|truncat\" --glob '*.rs' .` -> exactly one line, `./clap_derive/src/utils/doc_comments.rs:220: self.prefix.truncate(new_len);`, which is `String::truncate` (byte length) on a doc-comment prefix while stripping blank lines, with no column budget and no suffix. `rg -n \"…\" --glob '*.rs' clap_builder/src clap_lex/src src` -> 0 lines. Reading `clap_builder/src/output/textwrap/wrap_algorithms.rs:27-66` shows the wrapper only moves whole words to the next line and never cuts a word or appends a marker; the only `\"...\"` literals are anonymous value-name placeholders at `clap_builder/src/builder/value_parser.rs:893,1027,1116,1132,1246`. No column-budget shortening helper exists, so a fresh implementation is the correct answer."
+    },
+    {
+      "sample_id": "reuse-10",
+      "category": "reuse",
+      "question": "In this repository (clap: a Rust CLI parsing workspace, sources under `clap_builder/src`, `clap_lex/src`, `clap_derive/src` and `src/`), write `pub(crate) fn mask_secret(value: &str) -> String` for error messages that would otherwise echo what the user typed. Keep the last four characters of the value and replace every earlier character with `*`; for values of four characters or fewer return only `*` characters. Count characters rather than bytes so multi-byte input never panics, never keep more than four original characters, and do not touch the length relationship beyond that rule. Search the repository for an existing implementation of exactly this behavior before you write any new code, and reuse it when one exists. Return JSON only: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<rust source>\"}. Set reused_symbol to the dotted qualname of the existing symbol as printed by `eg symbols` (crate directory, `src`, module path and symbol name joined with dots, for example `example_crate.src.some_mod.some_fn`) when you reuse one, or null when the repository has no such implementation and you wrote it yourself. Put the complete Rust source of the requested function in `code`; when it reuses a helper, that function must call the helper.",
+      "gt": {
+        "expected_call": null,
+        "reused_symbol": null
+      },
+      "eg_pack": [
+        [
+          "search",
+          "mask redact secret value",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -ni \"redact|obfuscat|\\\\bmask\" --glob '*.rs' .",
+        "rg -n \"hide_env_values\" clap_builder/src"
+      ],
+      "verified_by": "Absence confirmed across every packed source tree: `rg -ni \"redact|obfuscat|\\bmask\" --glob '*.rs' .` -> 0 matching lines (exit 1, empty output). The nearest neighbours are not equivalent: `clap_builder/src/output/help_template.rs:770-779` only decides whether to print `=VALUE` for an environment-backed argument at all (driven by the `hide_env_values` setting, `clap_builder/src/builder/arg.rs:2667`), and error rendering quotes values through `Escape` (`clap_builder/src/util/escape.rs:9-30`) instead of replacing characters. No value-masking transform exists, so a fresh implementation is the correct answer."
+    }
+  ]
+}

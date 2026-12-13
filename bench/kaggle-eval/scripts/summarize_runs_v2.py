@@ -25,6 +25,7 @@ BOOTSTRAP_SEED = 20261213
 
 def load_runs(root: Path) -> list[dict]:
     rows = []
+    source = root.name
     for path in sorted(root.rglob("*.run.json")):
         if any(part in {".venv", "node_modules", ".git"} for part in path.parts):
             continue
@@ -78,6 +79,7 @@ def load_runs(root: Path) -> list[dict]:
         rows.append(
             {
                 "model": model,
+                "source": source,
                 "arm": arm,
                 "category": category,
                 "sample_id": m.group(0),
@@ -85,6 +87,7 @@ def load_runs(root: Path) -> list[dict]:
                 "parse_ok": (pm.group(1) == "True") if pm else False,
                 "exhausted": (em.group(1) == "True") if em else False,
                 "seq": seq,
+                "key_miss": ("key=False" in exp and "flag=True" in exp),
                 "input_tokens": in_tok,
                 "output_tokens": out_tok,
                 "truncated": max_req_out >= 4096,
@@ -115,8 +118,13 @@ def bootstrap_ci(deltas: list[float]) -> tuple[float, float]:
     return means[int(0.025 * len(means))], means[int(0.975 * len(means)) - 1]
 
 
-def paired(rows: list[dict], model: str, cat: str, arm: str) -> dict[str, dict]:
-    return {r["sample_id"]: r for r in rows if r["model"] == model and r["category"] == cat and r["arm"] == arm}
+def paired(rows: list[dict], model: str, cat: str, arm: str) -> dict[tuple[str, str], dict]:
+    """Key by (source, sample_id): sample ids repeat across corpora."""
+    return {
+        (r["source"], r["sample_id"]): r
+        for r in rows
+        if r["model"] == model and r["category"] == cat and r["arm"] == arm
+    }
 
 
 def render_model(rows: list[dict], model: str) -> list[str]:
@@ -171,6 +179,31 @@ def render_model(rows: list[dict], model: str) -> list[str]:
     return lines
 
 
+def render_pooled_core(rows: list[dict]) -> list[str]:
+    """Pooled impact+rootcause deltas across corpora, per model."""
+    if len({r["source"] for r in rows}) < 2:
+        return []
+    lines = [
+        "## Pooled core across repos (impact + rootcause)",
+        "",
+        "| model | n | mean delta (pp) | 95% CI |",
+        "| --- | --- | --- | --- |",
+    ]
+    for model in sorted({r["model"] for r in rows}):
+        deltas: list[float] = []
+        for cat in ("impact", "rootcause"):
+            b = paired(rows, model, cat, "baseline-fs")
+            e = paired(rows, model, cat, "engram-routed")
+            for key in sorted(set(b) & set(e), key=str):
+                deltas.append(e[key]["score"] - b[key]["score"])
+        if not deltas:
+            continue
+        lo, hi = bootstrap_ci(deltas)
+        lines.append(f"| {model} | {len(deltas)} | {100 * mean(deltas):+.1f} | [{100 * lo:+.1f}, {100 * hi:+.1f}] |")
+    lines.append("")
+    return lines
+
+
 def render_ablation(rows: list[dict]) -> list[str]:
     unrouted = [r for r in rows if r["arm"] == "engram-unrouted"]
     if not unrouted:
@@ -219,10 +252,11 @@ def render_sequences(rows: list[dict]) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default=".")
+    parser.add_argument("--root", action="append", default=None)
     parser.add_argument("--out", default="results/summary_v2.md")
     args = parser.parse_args()
-    rows = load_runs(Path(args.root))
+    roots = [Path(r) for r in (args.root or ["."])]
+    rows = [row for root in roots for row in load_runs(root)]
     if not rows:
         print(f"no *.run.json under {args.root}")
         return 1
@@ -234,9 +268,15 @@ def main() -> int:
         "Delta is `engram-routed - baseline-fs` in percentage points, paired by sample; 95% pooled bootstrap CI (10,000 resamples).",
         "",
     ]
-    for model in sorted({r["model"] for r in rows}):
-        if any(r["arm"] in ("baseline-fs", "engram-routed") for r in rows if r["model"] == model):
-            lines += render_model(rows, model)
+    sources = sorted({r["source"] for r in rows})
+    for source in sources:
+        sub = [r for r in rows if r["source"] == source]
+        if len(sources) > 1:
+            lines += [f"# Corpus: {source}", ""]
+        for model in sorted({r["model"] for r in sub}):
+            if any(r["arm"] in ("baseline-fs", "engram-routed") for r in sub if r["model"] == model):
+                lines += render_model(sub, model)
+    lines += render_pooled_core(rows)
     lines += render_ablation(rows)
     lines += render_sequences(rows)
     out = Path(args.out)

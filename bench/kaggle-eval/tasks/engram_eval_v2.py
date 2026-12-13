@@ -39,6 +39,7 @@ CAUSE_CODES = (
     "error-swallow",
     "alias-resolution",
 )
+TASK_NAME = os.environ.get("V2_TASK_NAME", "engram-eval-v2")
 MAX_TURNS = int(os.environ.get("MAX_TURNS", "10"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "4096"))
 MAX_TOOL_OUTPUT_CHARS = 6000
@@ -360,8 +361,9 @@ def build_initial_prompt(row: dict, arm: str) -> str:
         if arm != "baseline-fs"
         else '{"tool": "grep_search", "args": {"pattern": "..."}}'
     )
+    repo_label = BUNDLE_DOC.get("meta", {}).get("name", "cattrs")
     return (
-        f"Repository: python-attrs/cattrs (local sandboxed checkout).\n"
+        f"Repository: {repo_label} (local sandboxed checkout).\n"
         f"You have up to {MAX_TURNS} tool turns to investigate and solve the task.\n"
         "You MUST inspect the repository using tools before answering; do not guess from memory.\n\n"
         f"{tools_doc}\n{routing}\n"
@@ -429,6 +431,22 @@ def calls_name(tree: ast.AST, name: str) -> bool:
     return False
 
 
+def score_reuse_text(row: dict, parsed: dict) -> tuple[float, dict]:
+    """Parse-free reuse check for non-Python corpora: the answer must name the
+    canonical qualname and its code text must call the expected bare name."""
+    expected = row["gt"].get("expected_call")
+    code = parsed.get("code")
+    if not isinstance(code, str) or not code.strip():
+        return 0.0, {"parse": False}
+    declared = parsed.get("reused_symbol")
+    if expected is None:
+        ok = declared in (None, "")
+        return (1.0 if ok else 0.0), {"fresh_code": ok}
+    called = re.search(rf"\b{re.escape(expected)}\b", code) is not None
+    declared_ok = declared not in (None, "")
+    return (1.0 if (called and declared_ok) else 0.0), {"called_helper": called, "declared_ok": declared_ok}
+
+
 def score_reuse(row: dict, parsed: dict) -> tuple[float, dict]:
     expected = row["gt"].get("expected_call")
     code = parsed.get("code")
@@ -472,12 +490,14 @@ def build_rows(bundle_doc: dict) -> list[dict]:
 
 
 BUNDLE_DIR, BUNDLE_DOC = load_bundle()
+if BUNDLE_DOC.get("meta", {}).get("reuse_scoring") == "text":
+    SCORERS["reuse"] = score_reuse_text
 EG_BIN = resolve_eg_bin(BUNDLE_DIR)
 ROWS = build_rows(BUNDLE_DOC)
 
 
 @kbench.task(
-    name="engram-eval-v2",
+    name=TASK_NAME,
     description="Multi-turn agentic comparison of engram tools vs filesystem/grep on cattrs.",
 )
 def engram_eval_v2(llm, sample_id: str, arm: str) -> float:

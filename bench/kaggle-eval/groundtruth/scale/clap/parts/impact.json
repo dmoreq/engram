@@ -1,0 +1,459 @@
+{
+ "category": "impact",
+ "samples": [
+  {
+   "sample_id": "impact-01",
+   "category": "impact",
+   "question": "In the clap repository, the method `no_binary_name` on `clap_builder::builder::Command` is defined at clap_builder/src/builder/command.rs:1189 (qualname clap_builder::builder::command::Command::no_binary_name). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries.",
+   "gt": {
+    "affected_files": [
+     "examples/git.rs",
+     "tests/builder/app_settings.rs"
+    ],
+    "affected_tests": [
+     "tests/builder/app_settings.rs"
+    ]
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.builder.command.Command.no_binary_name",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.builder.command.Command.no_binary_name",
+     "--limit",
+     "40"
+    ],
+    [
+     "impact",
+     "clap_builder/src/builder/command.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\.no_binary_name\\(' .",
+    "rg -n 'no_binary_name' clap_builder/src examples tests"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\.no_binary_name\\(' --glob '*.rs' .` -> 3 hits in 3 files (defining clap_builder/src/builder/command.rs:1189 plus the 2 affected). Comment/string-stripped scan (results/scratch/rust_mask_scan.py blanks `//`, `/* */`, string and char literals before matching) -> 2 code references outside the defining file, 1 in each affected file. Manual: examples/git.rs:96 `cli().no_binary_name(true).try_get_matches_from(args)?`; tests/builder/app_settings.rs:328 `.no_binary_name(true)`. `rg -l '\\bno_binary_name\\b' --glob '*.rs' .` adds only src/_concepts.rs, a doc-only file whose line 40 is a `//!` comment link, so it is not counted. Cross-check: git grep -l -e '\\.no_binary_name(' -- '*.rs' returns the same 3 files."
+  },
+  {
+   "sample_id": "impact-02",
+   "category": "impact",
+   "question": "In the clap repository, the method `default_value_if` on `clap_builder::builder::Arg` is defined at clap_builder/src/builder/arg.rs:3064 (qualname clap_builder::builder::arg::Arg::default_value_if). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries.",
+   "gt": {
+    "affected_files": [
+     "tests/builder/action.rs",
+     "tests/builder/default_vals.rs"
+    ],
+    "affected_tests": [
+     "tests/builder/action.rs",
+     "tests/builder/default_vals.rs"
+    ]
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.builder.arg.Arg.default_value_if",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.builder.arg.Arg.default_value_if",
+     "--limit",
+     "40"
+    ],
+    [
+     "impact",
+     "clap_builder/src/builder/arg.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\.default_value_if\\(' .",
+    "rg -n 'default_value_if' clap_builder/src tests"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\.default_value_if\\(' --glob '*.rs' .` -> 32 hits in 3 files. 7 of the 32 are inside the defining file clap_builder/src/builder/arg.rs (2 real internal calls at 3136 and 3241 via the deprecated `default_value_if_os`/`default_value_ifs`, 5 in `///` doc examples). Comment/string-stripped scan -> 25 code references outside the defining file: tests/builder/action.rs 6, tests/builder/default_vals.rs 19. Manual: tests/builder/action.rs:145 `.default_value_if(\"dog\", ArgPredicate::IsPresent, Some(\"true\"))`; tests/builder/default_vals.rs:191 `arg!([arg] \"some arg\").default_value_if(`. Cross-check: git grep -l -e '\\.default_value_if(' -- '*.rs' returns the same 3 files."
+  },
+  {
+   "sample_id": "impact-03",
+   "category": "impact",
+   "question": "In the clap repository, the method `indices_of` on `clap_builder::parser::matches::ArgMatches` is defined at clap_builder/src/parser/matches/arg_matches.rs:855 (qualname clap_builder::parser::matches::arg_matches::ArgMatches::indices_of). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries.",
+   "gt": {
+    "affected_files": [
+     "examples/find.rs",
+     "tests/builder/action.rs",
+     "tests/builder/indices.rs"
+    ],
+    "affected_tests": [
+     "tests/builder/action.rs",
+     "tests/builder/indices.rs"
+    ]
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.parser.matches.arg_matches.ArgMatches.indices_of",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.parser.matches.arg_matches.ArgMatches.indices_of",
+     "--limit",
+     "40"
+    ],
+    [
+     "impact",
+     "clap_builder/src/parser/matches/arg_matches.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\.indices_of\\(' .",
+    "rg -n 'indices_of' clap_builder/src examples tests"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\.indices_of\\(' --glob '*.rs' .` -> 29 hits in 4 files. 10 are in the defining file clap_builder/src/parser/matches/arg_matches.rs (4 real internal uses at 1924/1974/1989/2001 plus `///` doc examples). Comment/string-stripped scan -> 19 code references outside the defining file: examples/find.rs 1, tests/builder/action.rs 2, tests/builder/indices.rs 16. Manual: examples/find.rs:95 `.indices_of(id.as_str())`; tests/builder/indices.rs:27 `assert_eq!(m.indices_of(\"include\").unwrap().collect::<Vec<_>>(), [5, 6])`. `rg -l '\\bindices_of\\b'` adds only src/_faq.rs (line 84, `//!` doc link). Cross-check: git grep -l -e '\\.indices_of(' -- '*.rs' returns the same 4 files."
+  },
+  {
+   "sample_id": "impact-04",
+   "category": "impact",
+   "question": "In the clap repository, the method `get_value_terminator` on `clap_builder::builder::Arg` is defined at clap_builder/src/builder/arg.rs:4361 (qualname clap_builder::builder::arg::Arg::get_value_terminator). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries.",
+   "gt": {
+    "affected_files": [
+     "clap_builder/src/builder/debug_asserts.rs",
+     "clap_builder/src/parser/parser.rs",
+     "clap_complete/src/aot/shells/zsh.rs"
+    ],
+    "affected_tests": []
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.builder.arg.Arg.get_value_terminator",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.builder.arg.Arg.get_value_terminator",
+     "--limit",
+     "40"
+    ],
+    [
+     "impact",
+     "clap_builder/src/builder/arg.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\.get_value_terminator\\(' .",
+    "rg -n 'get_value_terminator' clap_builder/src clap_complete/src"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\bget_value_terminator\\b' --glob '*.rs' .` -> 4 hits in 4 files; `rg -n '\\.get_value_terminator\\(' --glob '*.rs' .` -> 3 hits in 3 files, all code, none in the defining file clap_builder/src/builder/arg.rs (its only line is the `pub fn` definition at 4361). No comments or strings match. Manual: clap_builder/src/builder/debug_asserts.rs:603 `p.get_value_terminator().is_none()`; clap_builder/src/parser/parser.rs:340 `a.get_value_terminator().is_some()`; clap_complete/src/aot/shells/zsh.rs:641 `match arg.get_value_terminator()`. No test file references it. Cross-check: git grep -l -e '\\.get_value_terminator(' -- '*.rs' returns exactly the 3 affected files."
+  },
+  {
+   "sample_id": "impact-05",
+   "category": "impact",
+   "question": "In the clap repository, the method `value_source` on `clap_builder::parser::matches::ArgMatches` is defined at clap_builder/src/parser/matches/arg_matches.rs:609 (qualname clap_builder::parser::matches::arg_matches::ArgMatches::value_source). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries.",
+   "gt": {
+    "affected_files": [
+     "examples/find.rs",
+     "tests/builder/default_missing_vals.rs",
+     "tests/builder/default_vals.rs",
+     "tests/builder/env.rs",
+     "tests/builder/ignore_errors.rs"
+    ],
+    "affected_tests": [
+     "tests/builder/default_missing_vals.rs",
+     "tests/builder/default_vals.rs",
+     "tests/builder/env.rs",
+     "tests/builder/ignore_errors.rs"
+    ]
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.parser.matches.arg_matches.ArgMatches.value_source",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.parser.matches.arg_matches.ArgMatches.value_source",
+     "--limit",
+     "40"
+    ],
+    [
+     "impact",
+     "clap_builder/src/parser/matches/arg_matches.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\.value_source\\(' .",
+    "rg -n 'value_source' clap_builder/src examples tests"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\.value_source\\(' --glob '*.rs' .` -> 31 hits in 7 files. Excluded: 2 hits in the defining file clap_builder/src/parser/matches/arg_matches.rs, 7 hits in clap_builder/src/builder/arg.rs which are all `///` doc examples (lines 1826-1986). Comment/string-stripped scan -> 22 code references in 5 files: examples/find.rs 1, tests/builder/default_missing_vals.rs 9, tests/builder/default_vals.rs 4, tests/builder/env.rs 7, tests/builder/ignore_errors.rs 1. `clap_builder/src/parser/matches/mod.rs` matches `value_source` only as `mod value_source;`/`pub use value_source::ValueSource;` (a module name, not the method). Manual: examples/find.rs:69 `.value_source(id.as_str())`; tests/builder/env.rs:27 `m.value_source(\"arg\").unwrap()`. Cross-check: git grep -l -e '\\.value_source(' -- '*.rs' returns the same 7 files (4 of them are the doc-only hits listed above)."
+  },
+  {
+   "sample_id": "impact-06",
+   "category": "impact",
+   "question": "In the clap repository, the method `value_names` on `clap_builder::builder::Arg` is defined at clap_builder/src/builder/arg.rs:1351 (qualname clap_builder::builder::arg::Arg::value_names). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries.",
+   "gt": {
+    "affected_files": [
+     "clap_bench/benches/complex.rs",
+     "clap_complete/tests/testsuite/engine.rs",
+     "clap_mangen/tests/testsuite/common.rs",
+     "tests/builder/help.rs",
+     "tests/builder/multiple_values.rs",
+     "tests/builder/utils.rs"
+    ],
+    "affected_tests": [
+     "tests/builder/help.rs",
+     "tests/builder/multiple_values.rs",
+     "tests/builder/utils.rs"
+    ]
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.builder.arg.Arg.value_names",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.builder.arg.Arg.value_names",
+     "--limit",
+     "40"
+    ],
+    [
+     "impact",
+     "clap_builder/src/builder/arg.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\.value_names\\(' .",
+    "rg -n 'value_names' clap_bench clap_builder/src clap_complete clap_mangen tests"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\.value_names\\(' --glob '*.rs' .` -> 29 hits in 7 files. 13 hits are in the defining file clap_builder/src/builder/arg.rs (internal uses such as 1279 plus `///` doc examples); the remaining 16 code references sit in the 6 affected files (complex.rs 2, engine.rs 1, common.rs 2, help.rs 6, multiple_values.rs 3, utils.rs 2). `clap_builder/src/error/kind.rs` matches only in `///` doc links (143, 161), and clap_mangen/src/render.rs holds a local variable named `value_names` fed by `get_value_names()`, not a call to this method - both excluded. Manual: clap_mangen/tests/testsuite/common.rs:463 `.value_names([\"FILE1\", \"FILE2\"])`; tests/builder/utils.rs:96 `.value_names([\"one\", \"two\"])`. Cross-check: git grep -l -e '\\.value_names(' -- '*.rs' returns the same 7 files."
+  },
+  {
+   "sample_id": "impact-07",
+   "category": "impact",
+   "question": "In the clap repository, the method `long_flag` on `clap_builder::builder::Command` is defined at clap_builder/src/builder/command.rs:2651 (qualname clap_builder::builder::command::Command::long_flag). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries.",
+   "gt": {
+    "affected_files": [
+     "clap_complete/examples/exhaustive.rs",
+     "clap_complete_nushell/examples/test.rs",
+     "examples/pacman.rs",
+     "src/bin/stdio-fixture.rs",
+     "tests/builder/app_settings.rs",
+     "tests/builder/conflicts.rs",
+     "tests/builder/flag_subcommands.rs",
+     "tests/builder/help.rs"
+    ],
+    "affected_tests": [
+     "tests/builder/app_settings.rs",
+     "tests/builder/conflicts.rs",
+     "tests/builder/flag_subcommands.rs",
+     "tests/builder/help.rs"
+    ]
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.builder.command.Command.long_flag",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.builder.command.Command.long_flag",
+     "--limit",
+     "40"
+    ],
+    [
+     "impact",
+     "clap_builder/src/builder/command.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\.long_flag\\(' .",
+    "rg -n 'long_flag' clap_builder/src clap_complete clap_complete_nushell examples src tests"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\.long_flag\\(' --glob '*.rs' .` -> 51 hits in 9 files. all 5 hits in the defining file clap_builder/src/builder/command.rs are `///` doc examples (2634, 2740, 2840, 2947, 3041); the other 46 code references are spread over the 8 affected files (exhaustive.rs 2, nushell test.rs 2, pacman.rs 2, stdio-fixture.rs 2, app_settings.rs 4, conflicts.rs 1, flag_subcommands.rs 31, help.rs 2). Anchoring on `\\.long_flag\\(` avoids the distinct `long_flag_alias`/`long_flag_aliases` methods. Excluded doc-only/noise matches: clap_builder/src/builder/debug_asserts.rs (`get_long_flag()`, local `long_flags`, and a `debug!` string) and src/_concepts.rs:52 (`//!` link). Manual: examples/pacman.rs:15 `.long_flag(\"query\")`; tests/builder/flag_subcommands.rs:9 `Command::new(\"some\").short_flag('S').long_flag(\"some\")`. Cross-check: git grep -l -e '\\.long_flag(' -- '*.rs' returns the same 9 files."
+  },
+  {
+   "sample_id": "impact-08",
+   "category": "impact",
+   "question": "In the clap repository, the method `visible_short_alias` on `clap_builder::builder::Arg` is defined at clap_builder/src/builder/arg.rs:404 (qualname clap_builder::builder::arg::Arg::visible_short_alias). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries.",
+   "gt": {
+    "affected_files": [
+     "clap_complete/examples/exhaustive.rs",
+     "clap_complete/src/aot/generator/utils.rs",
+     "clap_complete/tests/testsuite/common.rs",
+     "clap_complete_nushell/examples/sub_subcommands.rs",
+     "clap_complete_nushell/examples/test.rs",
+     "clap_complete_nushell/tests/common.rs",
+     "clap_mangen/tests/testsuite/common.rs",
+     "src/bin/stdio-fixture.rs",
+     "tests/builder/arg_aliases_short.rs",
+     "tests/builder/help.rs"
+    ],
+    "affected_tests": [
+     "tests/builder/arg_aliases_short.rs",
+     "tests/builder/help.rs"
+    ]
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.builder.arg.Arg.visible_short_alias",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.builder.arg.Arg.visible_short_alias",
+     "--limit",
+     "40"
+    ],
+    [
+     "impact",
+     "clap_builder/src/builder/arg.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\.visible_short_alias\\(' .",
+    "rg -n 'visible_short_alias' clap_builder/src clap_complete clap_complete_nushell clap_mangen src tests"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\.visible_short_alias\\(' --glob '*.rs' .` -> 20 hits in 11 files. 2 are in the defining file clap_builder/src/builder/arg.rs (a `///` doc example at 396 and a same-file unit test at 5084, both excluded); the other 18 code references sit in the 10 affected files (exhaustive.rs 2, utils.rs 1, complete common.rs 3, sub_subcommands.rs 1, nushell test.rs 2, nushell common.rs 3, mangen common.rs 3, stdio-fixture.rs 1, arg_aliases_short.rs 1, help.rs 1). No comment, string, or derive-attribute match exists outside the defining file. Manual: clap_complete/src/aot/generator/utils.rs:157 `.visible_short_alias('p')`; tests/builder/arg_aliases_short.rs:212 `.visible_short_alias('v'),`. Cross-check: git grep -l -e '\\.visible_short_alias(' -- '*.rs' returns the same 11 files."
+  },
+  {
+   "sample_id": "impact-09",
+   "category": "impact",
+   "question": "In the clap repository, the module-private helper `_build_bin_names_internal` on `clap_builder::builder::Command` is defined at clap_builder/src/builder/command.rs:4576 (qualname clap_builder::builder::command::Command::_build_bin_names_internal). It is referenced only from inside its own defining file, so removing or renaming it breaks nothing outside clap_builder/src/builder/command.rs. Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries. A correct answer here is \"no affected files\".",
+   "gt": {
+    "affected_files": [],
+    "affected_tests": []
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.builder.command.Command._build_bin_names_internal",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.builder.command.Command._build_bin_names_internal",
+     "--body",
+     "--max-lines",
+     "60"
+    ],
+    [
+     "impact",
+     "clap_builder/src/builder/command.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\b_build_bin_names_internal\\b' .",
+    "rg -n '_build_bin_names' clap_builder/src"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\b_build_bin_names_internal\\b' --glob '*.rs' .` -> 3 hits in 1 file: the definition at clap_builder/src/builder/command.rs:4576 and two in-file call sites, 4383 `self._build_bin_names_internal();` and 4683 `sc._build_bin_names_internal();`. Comment/string-stripped scan -> 0 references outside the defining file. Manual: read both call sites; both are on `Command` receivers inside command.rs, so no other file compiles against this helper. Cross-check: git grep -l -e '_build_bin_names_internal' -- '*.rs' returns only clap_builder/src/builder/command.rs."
+  },
+  {
+   "sample_id": "impact-10",
+   "category": "impact",
+   "question": "In the clap repository, the module-private helper `add_default_value` on `clap_builder::parser::Parser` is defined at clap_builder/src/parser/parser.rs:1452 (qualname clap_builder::parser::parser::Parser::add_default_value). It is referenced only from inside its own defining file, so removing or renaming it breaks nothing outside clap_builder/src/parser/parser.rs. Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count `.name(...)` method calls and path-qualified calls in real code; do not count doc comments, string literals, or CHANGELOG entries. A correct answer here is \"no affected files\".",
+   "gt": {
+    "affected_files": [],
+    "affected_tests": []
+   },
+   "eg_pack": [
+    [
+     "callers",
+     "clap_builder.src.parser.parser.Parser.add_default_value",
+     "--limit",
+     "40"
+    ],
+    [
+     "context",
+     "clap_builder.src.parser.parser.Parser.add_default_value",
+     "--body",
+     "--max-lines",
+     "60"
+    ],
+    [
+     "impact",
+     "clap_builder/src/parser/parser.rs",
+     "--edges",
+     "all",
+     "--depth",
+     "2",
+     "--limit",
+     "40"
+    ]
+   ],
+   "naive_queries": [
+    "rg -n --glob '*.rs' '\\badd_default_value\\b' .",
+    "rg -n 'add_default_value' clap_builder/src"
+   ],
+   "verified_by": "From the corpus root: `rg -n '\\badd_default_value\\b' --glob '*.rs' .` -> 8 hits in 1 file, all in clap_builder/src/parser/parser.rs: the definition at 1452, the single call at 1446 `ok!(self.add_default_value(arg, matcher));`, and 6 `debug!` string literals (1454, 1487, 1492, 1496, 1500, 1520) that merely embed the name. Comment/string-stripped scan -> 0 code references outside the defining file (the 6 string hits vanish once literals are blanked). Cross-check: git grep -l -e 'add_default_value' -- '*.rs' returns only clap_builder/src/parser/parser.rs."
+  }
+ ]
+}
