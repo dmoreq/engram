@@ -4,6 +4,7 @@
 //! resolution outcome on a minimal fixture.
 
 mod common;
+mod doc_summary;
 mod impact_diff;
 mod javascript;
 mod misc;

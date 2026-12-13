@@ -117,6 +117,7 @@ fn emit_anchor(
             line_start: line,
             line_end: line,
             signature,
+            doc_summary: String::new(),
             is_test: fx.is_test_file,
             return_type: String::new(),
         });

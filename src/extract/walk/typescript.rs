@@ -391,7 +391,7 @@ fn visit_internal_module<'a>(w: &mut Walker<'a, '_, '_>) {
     let parent = w.ctx.enclosing_scope(&w.fx.module);
     let qualname = format!("{parent}.{name}");
     let item_is_test = is_test_item(w.fx, w.ctx, &name);
-    push_scope_symbol(w.fx, w.node, name, &qualname, item_is_test);
+    push_scope_symbol(w.fx, w.node, w.src, name, &qualname, item_is_test);
     w.ctx.mod_stack.push(qualname);
     let mut cursor = w.node.walk();
     let children: Vec<_> = w.node.children(&mut cursor).collect();

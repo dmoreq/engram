@@ -36,7 +36,7 @@ pub(super) fn tags_before(node: Node<'_>, src: &[u8]) -> Option<DocTags> {
 }
 
 /// The raw text of the attached JSDoc block, if any.
-fn doc_text<'a>(node: Node<'a>, src: &'a [u8]) -> Option<String> {
+pub(super) fn doc_text<'a>(node: Node<'a>, src: &'a [u8]) -> Option<String> {
     // A declaration can be wrapped by `export` and by the lexical declaration
     // that owns the `const`/`let` token, so the comment sits before the whole
     // statement, not before the declarator.

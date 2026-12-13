@@ -35,6 +35,10 @@ CREATE TABLE symbols(
     -- line-wrapped parameters, whitespace collapsed, hard cap 160 chars.
     -- Empty for module symbols. No bodies.
     signature TEXT NOT NULL DEFAULT '',
+    -- Bounded first-sentence doc summary (v15): Python docstring, attached
+    -- Rust doc lines, or leading JSDoc. Whitespace-collapsed, cap 160 chars.
+    -- Feeds symbols_fts so conceptual queries reach prose-named symbols.
+    doc_summary TEXT NOT NULL DEFAULT '',
     -- Test classification (v8): 1 when the symbol came from a test path or
     -- test-shaped name, or sits under Rust #[test]/#[cfg(test)] or a TS
     -- describe/it callback. Classification happens once at extraction; the

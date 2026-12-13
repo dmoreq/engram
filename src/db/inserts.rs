@@ -72,8 +72,8 @@ pub fn insert_symbols(
 ) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(symbols.len());
     let mut stmt = conn.prepare(
-        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, is_test, return_type)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, doc_summary, is_test, return_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?;
     for (idx, s) in symbols.iter().enumerate() {
         let id = (idx + 1) as i64;
@@ -87,6 +87,7 @@ pub fn insert_symbols(
             s.line_start as i64,
             s.line_end as i64,
             s.signature,
+            s.doc_summary,
             i64::from(s.is_test),
             s.return_type
         ])?;
@@ -197,6 +198,7 @@ pub(crate) fn write_fts_text(
     name: &str,
     path: &str,
     signature: &str,
+    doc_summary: &str,
 ) {
     use std::fmt::Write;
     buf.clear();
@@ -204,7 +206,8 @@ pub(crate) fn write_fts_text(
     let n = crate::extract::split_ident(name);
     let p = crate::extract::split_ident(path);
     let s = crate::extract::split_ident(signature);
-    let _ = write!(buf, "{q} {q} {n} {n} {p} {s}");
+    let d = crate::extract::split_ident(doc_summary);
+    let _ = write!(buf, "{q} {q} {n} {n} {p} {s} {d}");
 }
 
 /// Populate the FTS5 symbol-search index for every symbol that has no row yet.
@@ -216,7 +219,7 @@ pub(crate) fn write_fts_text(
 pub fn populate_symbols_fts(conn: &Connection) -> Result<()> {
     let mut ins = conn.prepare("INSERT INTO symbols_fts(rowid, text) VALUES (?1, ?2)")?;
     let mut stmt = conn.prepare(
-        "SELECT id, qualname, name, file_path, signature
+        "SELECT id, qualname, name, file_path, signature, doc_summary
          FROM symbols
          WHERE NOT EXISTS (SELECT 1 FROM symbols_fts WHERE rowid = symbols.id)
          ORDER BY id",
@@ -229,7 +232,8 @@ pub fn populate_symbols_fts(conn: &Connection) -> Result<()> {
         let name = r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
         let path = r.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
         let signature = r.get_ref(4)?.as_str().map_err(rusqlite::Error::from)?;
-        write_fts_text(&mut buf, qualname, name, path, signature);
+        let doc_summary = r.get_ref(5)?.as_str().map_err(rusqlite::Error::from)?;
+        write_fts_text(&mut buf, qualname, name, path, signature, doc_summary);
         ins.execute(rusqlite::params![id, buf.as_str()])?;
     }
     Ok(())

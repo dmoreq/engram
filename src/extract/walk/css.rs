@@ -42,6 +42,7 @@ fn emit_selectors(rule: Node<'_>, src: &[u8], fx: &mut FileExtraction, seen: &mu
                 line_start: line,
                 line_end: line,
                 signature: token.clone(),
+                doc_summary: String::new(),
                 is_test: fx.is_test_file,
                 return_type: String::new(),
             });
@@ -102,6 +103,7 @@ fn emit_keyframes(node: Node<'_>, src: &[u8], fx: &mut FileExtraction, seen: &mu
             line_start: node.start_position().row + 1,
             line_end: node.end_position().row + 1,
             signature: format!("@keyframes {name}"),
+            doc_summary: String::new(),
             is_test: fx.is_test_file,
             return_type: String::new(),
         });
@@ -131,6 +133,7 @@ fn emit_declaration(
                 line_start: line,
                 line_end: line,
                 signature: truncate(&text(node, src), 160),
+                doc_summary: String::new(),
                 is_test: fx.is_test_file,
                 return_type: String::new(),
             });

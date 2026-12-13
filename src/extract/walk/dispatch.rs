@@ -165,16 +165,19 @@ fn collect_type_heritage(node: Node<'_>, src: &[u8], fx: &mut FileExtraction, sy
 pub(super) fn push_scope_symbol(
     fx: &mut FileExtraction,
     node: Node<'_>,
+    src: &[u8],
     name: String,
     qualname: &str,
     is_test: bool,
 ) {
+    let lang = fx.lang;
     fx.push_symbol(NewSymbol {
         kind: SymbolKind::Module,
         name,
         qualname: qualname.to_string(),
         file_idx: fx.file_idx,
         signature: String::new(),
+        doc_summary: doc::doc_summary_for(node, src, lang),
         line_start: node.start_position().row + 1,
         line_end: node.end_position().row + 1,
         is_test,
