@@ -9,6 +9,7 @@ pristine `.engram/` index + 46-note memory store, and packages everything into
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -22,15 +23,41 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CORPUS = ROOT / "corpus" / "cattrs"
-PARTS = ROOT / "groundtruth" / "parts"
 RESULTS = ROOT / "results"
 WORK = RESULTS / "work"
-BUNDLE = RESULTS / "v2.kaggle-dataset"
 CATEGORIES = ("impact", "rootcause", "reuse", "memory")
 EG_BIN = os.environ.get("EG_BIN", str(ROOT.parents[1] / "target" / "release" / "eg"))
 LINUX_EG = RESULTS / "eg-linux-x86_64"
 KAGGLE_USER = os.environ.get("KAGGLE_USER", "kaggle-user")
+
+# Defaults describe the cattrs v2 corpus; `--config <json>` overrides them for
+# another repository (see groundtruth/scale/clap/config.json).
+CONFIG: dict = {}
+CORPUS = ROOT / "corpus" / "cattrs"
+PARTS = ROOT / "groundtruth" / "parts"
+MEMORY_NOTES = ROOT / "groundtruth" / "v2_memory_notes.json"
+DECISIONS = ROOT / "groundtruth" / "V2_DECISIONS.md"
+BUNDLE = RESULTS / "v2.kaggle-dataset"
+BUNDLE_TITLE = "engram-eval-v2-bundle"
+BUNDLE_ID = ""
+TEST_RUNNER = "pytest"
+PACK_PATHS = ("src", "tests", "docs/DECISIONS.md", ".engram/index.db", ".engram/memory.db")
+
+
+def apply_config(config_path: Path) -> None:
+    """Point the builder at another pinned corpus and its ground truth."""
+    global CONFIG, CORPUS, PARTS, MEMORY_NOTES, DECISIONS, BUNDLE, BUNDLE_TITLE, BUNDLE_ID
+    global TEST_RUNNER, PACK_PATHS
+    CONFIG = json.loads(config_path.read_text(encoding="utf-8"))
+    CORPUS = ROOT / CONFIG["corpus_dir"]
+    PARTS = ROOT / CONFIG["parts_dir"]
+    MEMORY_NOTES = ROOT / CONFIG["memory_notes"]
+    DECISIONS = ROOT / CONFIG["decisions_md"]
+    BUNDLE = ROOT / CONFIG["bundle_dir"]
+    BUNDLE_TITLE = CONFIG["bundle_title"]
+    BUNDLE_ID = CONFIG["bundle_id"]
+    TEST_RUNNER = CONFIG.get("test_runner", "pytest")
+    PACK_PATHS = tuple(CONFIG.get("pack_paths", PACK_PATHS))
 
 
 def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
@@ -56,15 +83,25 @@ def copy_pristine(dest: Path) -> Path:
         ignore=shutil.ignore_patterns(".engram", ".git", "__pycache__", ".pytest_cache"),
     )
     subprocess.run(["git", "init", "-q"], cwd=dest, check=True)
-    decisions = ROOT / "groundtruth" / "V2_DECISIONS.md"
+    decisions = DECISIONS
     target = dest / "docs" / "DECISIONS.md"
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(decisions, target)
+    if decisions.is_file():
+        shutil.copyfile(decisions, target)
+    else:
+        # Flat baseline mirror for corpora without an authored decisions doc:
+        # every note (including superseded revisions) with no active marker, so
+        # the filesystem arm must reason about staleness itself.
+        notes = json.loads(MEMORY_NOTES.read_text(encoding="utf-8"))
+        blocks = ["# Architectural decisions (flat mirror; stale entries may remain)", ""]
+        for note in notes:
+            blocks += [f"## {note['key']}", "", note["body"].strip(), ""]
+        target.write_text("\n".join(blocks), encoding="utf-8")
     return dest
 
 
 def load_v2_memory(workdir: Path, env: dict[str, str]) -> None:
-    notes = json.loads((ROOT / "groundtruth" / "v2_memory_notes.json").read_text(encoding="utf-8"))
+    notes = json.loads(MEMORY_NOTES.read_text(encoding="utf-8"))
     pending = list(notes)
     done: set[str] = set()
     while pending:
@@ -100,7 +137,7 @@ def load_v2_memory(workdir: Path, env: dict[str, str]) -> None:
 
 
 def capture_pytest_excerpt(sample: dict) -> str:
-    """Run pytest on mutated copy and extract a clean, leak-free failure excerpt."""
+    """Run the corpus test suite on a mutated copy and extract a failure excerpt."""
     dest = WORK / f"v2-tb-{sample['sample_id']}"
     copy_pristine(dest)
     mut = sample["mutation"]
@@ -110,21 +147,34 @@ def capture_pytest_excerpt(sample: dict) -> str:
         if text.count(edit["old"]) != 1:
             raise SystemExit(f"mutation mismatch in {sample['sample_id']}: {edit['file']}")
         target.write_text(text.replace(edit["old"], edit["new"]), encoding="utf-8")
-    py = str(ROOT / ".venv" / "bin" / "python")
-    env = {**os.environ, "PYTHONPATH": str(dest / "src")}
-    code, out = run([py, "-m", "pytest", mut["test_cmd"], "-q", "--tb=short"], dest, env)
+    if TEST_RUNNER == "cargo":
+        # A per-sample target dir: cargo keys artifacts by package/target, so a
+        # shared dir can run a binary built from another mutated copy.
+        target_dir = ROOT / CONFIG.get("cargo_target_dir", ".tmp/scale-cargo") / sample["sample_id"]
+        env = {**os.environ, "CARGO_TARGET_DIR": str(target_dir)}
+        argv = ["cargo", "test", *mut["test_cmd"].split()]
+        code, out = run(argv, dest, env)
+    else:
+        py = str(ROOT / ".venv" / "bin" / "python")
+        env = {**os.environ, "PYTHONPATH": str(dest / "src")}
+        code, out = run([py, "-m", "pytest", mut["test_cmd"], "-q", "--tb=short"], dest, env)
     shutil.rmtree(dest, ignore_errors=True)
     if code == 0:
         raise SystemExit(f"mutated test unexpectedly passed for {sample['sample_id']}")
     # Scrub absolute paths and keep only the test failure summary (up to 700 chars).
-    cleaned = out.replace(str(dest) + "/", "")
-    cleaned = re.sub(r"/[^\s:]+/src/", "src/", cleaned)
+    cleaned = out.replace(str(dest) + "/", "").replace(str(dest), "")
+    cleaned = re.sub(r"/[^\s:]+/(src|tests)/", r"\1/", cleaned)
     lines = [ln for ln in cleaned.splitlines() if not ln.startswith(("=", "_"))]
     excerpt = "\n".join(lines[:18])
     return excerpt[:700]
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", default="", help="corpus config JSON (default: cattrs v2)")
+    args = parser.parse_args()
+    if args.config:
+        apply_config(Path(args.config))
     if not CORPUS.exists():
         raise SystemExit(f"missing corpus: {CORPUS}")
     if not Path(EG_BIN).exists():
@@ -145,9 +195,16 @@ def main() -> int:
 
     # Package corpus.pack (gzip-tar; non-.tar.gz extension prevents Kaggle from auto-extracting on upload)
     tar_path = BUNDLE / "corpus.pack"
+    def skip_noise(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        parts = tarinfo.name.split("/")
+        if any(p in {".git", ".tmp", "target", "__pycache__", ".pytest_cache"} for p in parts):
+            return None
+        return tarinfo
+
     with tarfile.open(tar_path, "w:gz") as tf:
-        for rel in ("src", "tests", "docs/DECISIONS.md", ".engram/index.db", ".engram/memory.db"):
-            tf.add(base / rel, arcname=rel)
+        for rel in PACK_PATHS:
+            if (base / rel).exists():
+                tf.add(base / rel, arcname=rel, filter=skip_noise)
 
     samples: list[dict] = []
     for cat in CATEGORIES:
@@ -173,12 +230,14 @@ def main() -> int:
     eg_sha = run(["git", "rev-parse", "--short", "HEAD"], ROOT.parents[1])[1].strip()
     tasks_doc = {
         "meta": {
-            "repo": "https://github.com/python-attrs/cattrs",
-            "commit": "150d96fa9ed27bafd5e7be744e236e6e1efc214d",
+            "repo": CONFIG.get("repo", "https://github.com/python-attrs/cattrs"),
+            "name": CONFIG.get("name", "cattrs"),
+            "reuse_scoring": "text" if TEST_RUNNER == "cargo" else "python-ast",
+            "commit": CONFIG.get("commit", "150d96fa9ed27bafd5e7be744e236e6e1efc214d"),
             "eg_version": eg_ver,
             "eg_git_sha": eg_sha,
             "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "memory_notes_count": len(json.loads((ROOT / "groundtruth" / "v2_memory_notes.json").read_text())),
+            "memory_notes_count": len(json.loads(MEMORY_NOTES.read_text())),
         },
         "samples": samples,
     }
@@ -188,8 +247,8 @@ def main() -> int:
     (BUNDLE / "dataset-metadata.json").write_text(
         json.dumps(
             {
-                "title": "engram-eval-v2-bundle",
-                "id": f"{KAGGLE_USER}/engram-eval-v2-bundle",
+                "title": BUNDLE_TITLE,
+                "id": BUNDLE_ID or f"{KAGGLE_USER}/{BUNDLE_TITLE}",
                 "isPrivate": True,
                 "licenses": [{"name": "CC0-1.0"}],
             },

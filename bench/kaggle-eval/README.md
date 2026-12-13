@@ -89,6 +89,25 @@ docker run --rm -v "$PWD/..":/src:ro -v "$PWD/results":/out \
 
 ---
 
+## Scale benchmark (multi-repo)
+
+A second corpus lives under `groundtruth/scale/<repo>/` with its own `config.json`, `parts/`, memory notes, and decisions mirror. Build and run it parametrically:
+
+```sh
+.venv/bin/python scripts/build_v2_bundle.py --config groundtruth/scale/clap/config.json
+V2_BUNDLE_DIR=results/v2-scale-clap.kaggle-dataset .venv/bin/python scripts/test_v2_scale_sandbox.py
+V2_BUNDLE_DIR=results/v2-scale-clap.kaggle-dataset SAMPLE_LIMIT=8 \
+  ARMS=baseline-fs,engram-routed LLM=openai/gpt-5.4-nano-2026-03-17 .venv/bin/python tasks/engram_eval_v2.py
+```
+
+`test_runner: "cargo"` in the config makes the builder capture real `cargo test` failure excerpts; the bundle then marks `reuse_scoring: "text"` so the reuse scorer checks the declared qualname and call text instead of parsing Python AST. Summaries accept multiple roots for pooled cross-repo confidence intervals:
+
+```sh
+.venv/bin/python scripts/summarize_runs_v2.py --root results/engram-eval-v2 --root results/v2-scale-clap --out results/summary_scale.md
+```
+
+---
+
 ## Rules
 
 - `corpus/`, `results/`, `.venv/`, and `*.run.json` are gitignored; only ground
