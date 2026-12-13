@@ -155,9 +155,11 @@ fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<Arm
             diff,
             staged,
             base,
+            symbol,
             sites,
             depth,
             co_change,
+            split_tests,
             limit,
             ..
         } => {
@@ -166,6 +168,8 @@ fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<Arm
                 depth: *depth,
                 kinds: impact_kinds.unwrap_or_default(),
                 co_change: *co_change,
+                symbol: symbol.clone(),
+                split_tests: *split_tests,
             };
             if *diff {
                 Ok(ArmOut::from_line_query(crate::query::impact_diff(

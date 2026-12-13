@@ -147,6 +147,7 @@ fn callers_transitive(
                 line,
                 tag: confidence_tag(&conf),
                 detail: format!("{qualname} [depth={level}]"),
+                section: "",
             })
         },
     )
@@ -234,6 +235,7 @@ fn callees_transitive(
                 // Parity with the transitive-callers detail: the hop depth
                 // tells the agent how far the callee sits in the graph.
                 detail: format!("{qualname} [depth={level}]"),
+                section: "",
             })
         },
     )

@@ -11,6 +11,7 @@ mod global_usage;
 mod impact;
 mod impact_cochange;
 mod impact_diff;
+mod impact_symbol;
 mod incremental;
 mod invalidation;
 mod judge_batch;

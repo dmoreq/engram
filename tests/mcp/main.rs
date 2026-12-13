@@ -7,6 +7,7 @@ mod autobuild;
 mod build_telemetry;
 mod common;
 mod impact_diff;
+mod impact_symbol;
 mod memory;
 mod memory_healing;
 mod memory_touch;

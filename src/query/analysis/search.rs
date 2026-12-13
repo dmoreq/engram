@@ -120,6 +120,7 @@ fn search_pointer(r: &rusqlite::Row<'_>) -> rusqlite::Result<Pointer> {
         line,
         tag: "",
         detail,
+        section: "",
     })
 }
 

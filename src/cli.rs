@@ -104,6 +104,9 @@ pub enum Cmd {
             conflicts_with = "file"
         )]
         base: Option<String>,
+        /// Restrict impact to one symbol defined in <file> (not with --diff)
+        #[arg(long, conflicts_with = "diff")]
+        symbol: Option<String>,
         /// Show every call-site pointer instead of one row per caller file
         #[arg(long)]
         sites: bool,
@@ -116,6 +119,9 @@ pub enum Cmd {
         /// Include git co-change pairs from commit history
         #[arg(long)]
         co_change: bool,
+        /// Split rows into production: and tests: sections (by symbols.is_test)
+        #[arg(long)]
+        split_tests: bool,
         /// Maximum results shown (default 50, max 10000)
         #[arg(long, default_value_t = crate::query::DEFAULT_LIMIT)]
         limit: usize,

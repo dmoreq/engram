@@ -224,13 +224,22 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
             let diff = a.b_spec(tool, "diff")?;
             let staged = a.b_spec(tool, "staged")?;
             let base = a.s_opt_spec(tool, "base")?;
+            let symbol = a.s_opt_spec(tool, "symbol")?;
             if diff && file.is_some() {
                 return Err(EgError::Usage("cannot pass both file and diff".to_string()));
+            }
+            if diff && symbol.is_some() {
+                return Err(EgError::Usage(
+                    "cannot pass both symbol and diff".to_string(),
+                ));
             }
             if !diff && file.is_none() {
                 return Err(EgError::Usage(
                     "impact requires file or diff=true".to_string(),
                 ));
+            }
+            if symbol.is_some() && file.is_none() {
+                return Err(EgError::Usage("symbol requires file".to_string()));
             }
             if staged && !diff {
                 return Err(EgError::Usage("staged requires diff=true".to_string()));
@@ -252,10 +261,12 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
                 diff,
                 staged,
                 base,
+                symbol,
                 sites: a.b_spec(tool, "sites")?,
                 depth: a.n_spec(tool, "depth", crate::query::DEFAULT_DEPTH)?,
                 edges: edges_raw,
                 co_change: a.b_spec(tool, "co_change")?,
+                split_tests: a.b_spec(tool, "split_tests")?,
                 limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
             })
         }

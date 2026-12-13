@@ -45,6 +45,7 @@ pub fn imports(ctx: &QueryCtx<'_>, file: &str, limit: usize) -> Result<QueryOutp
             line: r.get(0)?,
             tag: "",
             detail: r.get(1)?,
+            section: "",
         })
     })?;
     let mut out = collect_output(ctx, rows, limit, total)?;
