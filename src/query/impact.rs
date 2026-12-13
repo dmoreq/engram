@@ -81,23 +81,126 @@ fn impact_no_results(ctx: &ImpactCtx<'_>) -> EgError {
 }
 
 /// Impact query options: call-site vs grouped, traversal depth, validated
-/// edge kinds, and optional git co-change augmentation.
+/// edge kinds, optional git co-change augmentation, `--symbol` narrowing, and
+/// `--split-tests` sectioning.
 pub struct ImpactOpts {
     pub sites: bool,
     pub depth: usize,
     pub kinds: Vec<EdgeKind>,
     pub co_change: bool,
+    pub symbol: Option<String>,
+    pub split_tests: bool,
 }
 
-fn resolve_impact_target(qctx: &QueryCtx<'_>, file: &str) -> Result<(String, Option<String>)> {
-    let norm = normalize_repo_path(qctx.root, file);
-    match indexed_file_opt(qctx.conn, &norm)? {
-        Some(rel) => Ok((rel, None)),
-        None => match symbol_defining_file(qctx, &norm)? {
-            Some((rel, matched)) => Ok((rel, Some(matched))),
-            None => Err(EgError::not_indexed(file)),
-        },
+/// Section labels for `--split-tests`; empty everywhere else.
+const PRODUCTION_SECTION: &str = "production";
+const TESTS_SECTION: &str = "tests";
+
+/// The pointer section a row belongs to (`""` when `--split-tests` is off).
+fn row_section(is_test: bool, split: bool) -> &'static str {
+    match (split, is_test) {
+        (false, _) => "",
+        (true, true) => TESTS_SECTION,
+        (true, false) => PRODUCTION_SECTION,
     }
+}
+
+/// A resolved impact target: the file, the header note when the argument was a
+/// symbol name, and the symbol ids the SQL must scope to (empty = whole file).
+struct ImpactTarget {
+    rel: String,
+    symbol_origin: Option<String>,
+    target_ids: Vec<i64>,
+}
+
+fn resolve_impact_target(
+    qctx: &QueryCtx<'_>,
+    file: &str,
+    symbol: Option<&str>,
+) -> Result<ImpactTarget> {
+    let norm = normalize_repo_path(qctx.root, file);
+    if let Some(rel) = indexed_file_opt(qctx.conn, &norm)? {
+        let Some(name) = symbol else {
+            return Ok(ImpactTarget {
+                rel,
+                symbol_origin: None,
+                target_ids: Vec::new(),
+            });
+        };
+        let (ids, matched) = symbol_ids_in_file(qctx, &rel, name)?;
+        return Ok(ImpactTarget {
+            rel,
+            symbol_origin: Some(matched),
+            target_ids: ids,
+        });
+    }
+    let Some((rel, matched, ids)) = symbol_defining_file(qctx, &norm)? else {
+        return Err(EgError::not_indexed(file));
+    };
+    if let Some(name) = symbol {
+        let (scoped_ids, scoped_matched) = symbol_ids_in_file(qctx, &rel, name)?;
+        return Ok(ImpactTarget {
+            rel,
+            symbol_origin: Some(scoped_matched),
+            target_ids: scoped_ids,
+        });
+    }
+    Ok(ImpactTarget {
+        rel,
+        symbol_origin: Some(matched),
+        target_ids: ids,
+    })
+}
+
+/// Symbol ids for `name` that are defined in `rel`, plus the matched qualname.
+/// Exit 1 when `name` does not resolve inside `rel`; exit 2 when several
+/// distinct symbols inside `rel` share the name.
+fn symbol_ids_in_file(qctx: &QueryCtx<'_>, rel: &str, name: &str) -> Result<(Vec<i64>, String)> {
+    let (ids, _) = target_ids(qctx.conn, qctx.root, name)?;
+    let mut kept: Vec<(i64, i64, String)> = Vec::new();
+    if !ids.is_empty() {
+        crate::db::for_each_chunk(qctx.conn, &ids, |conn, placeholders, chunk| {
+            let sql = format!(
+                "SELECT s.id, s.line_start, s.qualname FROM symbols s
+                 WHERE s.file_path = ?1 AND s.id IN ({placeholders})
+                 ORDER BY s.line_start, s.qualname"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let mut params = id_params(chunk);
+            params.insert(0, rusqlite::types::Value::from(rel.to_string()));
+            let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                kept.push(row?);
+            }
+            Ok(())
+        })?;
+    }
+    if kept.is_empty() {
+        return Err(EgError::NoResults(format!(
+            "symbol '{name}' not found in {rel}"
+        )));
+    }
+    if kept.len() > 1 {
+        let candidates: Vec<NameCandidate> = kept
+            .iter()
+            .take(MAX_AMBIGUOUS_CANDIDATES)
+            .map(|(_, line, qualname)| (rel.to_string(), *line, qualname.clone()))
+            .collect();
+        return Err(EgError::Ambiguous {
+            name: name.to_string(),
+            total: kept.len(),
+            candidates,
+            role: None,
+        });
+    }
+    let matched = kept[0].2.clone();
+    Ok((kept.into_iter().map(|(id, _, _)| id).collect(), matched))
 }
 
 pub fn impact(
@@ -110,12 +213,16 @@ pub fn impact(
         sites,
         depth,
         kinds,
+        symbol,
+        split_tests,
         ..
     } = opts;
     let limit = clamp_limit(limit)?;
     let depth = depth.clamp(1, crate::query::MAX_DEPTH);
     let kind_sql = db::edge_kind_sql(&kinds);
-    let (rel, symbol_origin) = resolve_impact_target(qctx, file)?;
+    let target = resolve_impact_target(qctx, file, symbol.as_deref())?;
+    let target_ids = target.target_ids;
+    let rel = target.rel;
     let extended = depth > 1 || kinds.iter().any(|k| *k != EdgeKind::Calls);
     let caveat = if extended {
         if kinds.iter().any(|k| *k != EdgeKind::Calls) {
@@ -140,6 +247,8 @@ pub fn impact(
         caveat,
         kinds: &kinds,
         extended,
+        target_ids: &target_ids,
+        split_tests,
     };
     let mut out = if depth == 1 {
         if !sites {
@@ -151,7 +260,11 @@ pub fn impact(
         impact_deep(qctx, &ctx)?
     };
 
-    if let Some(matched) = symbol_origin {
+    if split_tests {
+        // Stable partition keeps each section's file order intact.
+        out.pointers.sort_by_key(|p| p.section == TESTS_SECTION);
+    }
+    if let Some(matched) = target.symbol_origin {
         prepend_header(
             &mut out,
             &format!(
@@ -160,24 +273,6 @@ pub fn impact(
                 sanitize(&matched)
             ),
         );
-    }
-    let guards =
-        crate::memory::find_guarding_notes_filtered(qctx.root, &[&rel], &[], &["decision"], 1);
-    let guard_lines = crate::memory::cap_ambient_memory_lines(
-        guards
-            .iter()
-            .map(|g| {
-                format!(
-                    "warning: guarded by decision '{}': {}",
-                    sanitize(&g.key),
-                    sanitize(&g.summary)
-                )
-            })
-            .collect(),
-        crate::memory::AMBIENT_MEMORY_CAP_BYTES,
-    );
-    for line in guard_lines {
-        prepend_header(&mut out, &line);
     }
     Ok(out)
 }
@@ -190,7 +285,7 @@ pub fn impact_cochange(
     limit: usize,
     opts: ImpactOpts,
 ) -> Result<LineQuery> {
-    let (rel, _) = resolve_impact_target(qctx, file)?;
+    let rel = resolve_impact_target(qctx, file, opts.symbol.as_deref())?.rel;
     match impact(qctx, file, limit, opts) {
         Ok(out) => {
             let excluded: std::collections::HashSet<String> =
@@ -236,10 +331,13 @@ pub fn impact_cochange(
     }
 }
 
-/// The file defining a symbol, routed through `resolve::target_ids`.
-/// Returns `EgError::Ambiguous` when the resolved candidates span >1 distinct
-/// file.
-fn symbol_defining_file(qctx: &QueryCtx<'_>, name: &str) -> Result<Option<(String, String)>> {
+/// The file defining a symbol, routed through `resolve::target_ids`, plus its
+/// matched qualname and symbol ids. Returns `EgError::Ambiguous` when the
+/// resolved candidates span >1 distinct file.
+fn symbol_defining_file(
+    qctx: &QueryCtx<'_>,
+    name: &str,
+) -> Result<Option<(String, String, Vec<i64>)>> {
     let (ids, cands) = target_ids(qctx.conn, qctx.root, name)?;
     if ids.is_empty() {
         return Ok(None);
@@ -253,7 +351,7 @@ fn symbol_defining_file(qctx: &QueryCtx<'_>, name: &str) -> Result<Option<(Strin
             role: None,
         });
     }
-    Ok(Some((first_path.clone(), cands[0].2.clone())))
+    Ok(Some((first_path.clone(), cands[0].2.clone(), ids)))
 }
 
 /// Shared, immutable arguments for the three impact phases. The phases stay
@@ -266,6 +364,22 @@ struct ImpactCtx<'a> {
     caveat: &'static str,
     kinds: &'a [EdgeKind],
     extended: bool,
+    /// Resolved symbol ids to scope to; empty means the whole file.
+    target_ids: &'a [i64],
+    split_tests: bool,
+}
+
+impl ImpactCtx<'_> {
+    /// `AND e.dst_id IN (...)` narrowing for `--symbol`; empty for file-wide
+    /// queries. Ids come from the index as `i64`, never from caller text.
+    fn dst_scope(&self) -> String {
+        if self.target_ids.is_empty() {
+            String::new()
+        } else {
+            let ids: Vec<String> = self.target_ids.iter().map(i64::to_string).collect();
+            format!(" AND e.dst_id IN ({})", ids.join(","))
+        }
+    }
 }
 
 fn impact_with_caveat(mut out: QueryOutput, caveat: &str, extended: bool) -> QueryOutput {

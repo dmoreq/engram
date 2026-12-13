@@ -1,10 +1,10 @@
--- eg memory schema (user_version 4) — the project-memory store `.engram/memory.db`
+-- eg memory schema (user_version 5) — the project-memory store `.engram/memory.db`
 -- (companion design: docs/architecture/memory-store.md). Separate
 -- file from index.db on purpose: memory is primary data, the index is derived.
--- The binary gates this store on its own compiled MEMORY_SCHEMA_VERSION
+-- The binary gates this store strictly on MEMORY_SCHEMA_VERSION: any
+-- PRAGMA user_version != MEMORY_SCHEMA_VERSION exits 5 (reset `.engram/memory.db`
+-- or restore from `eg mem export`).
 -- (src/db/memory_store.rs stamps PRAGMA user_version; this file declares no PRAGMA).
--- Older stores (v1–v3) that pass the compiled required-structure manifest
--- migrate forward cleanly on write open; newer stores exit 5.
 
 CREATE TABLE memories(
     id INTEGER PRIMARY KEY,
@@ -32,11 +32,6 @@ CREATE INDEX memories_created ON memories(created_at);
 CREATE INDEX memories_superseded ON memories(superseded_at) WHERE superseded_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS memories_active_refs ON memories(kind, created_at DESC) WHERE superseded_by IS NULL AND refs != '';
 
-CREATE TABLE memory_meta(
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-
-CREATE VIRTUAL TABLE memories_fts_v2 USING fts5(text, tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE memories_fts USING fts5(text, tokenize='unicode61 remove_diacritics 2');
 -- Single Unicode FTS5 index: rowid = memories.id; text = mem_fts_text(key, tags, body).
 -- The SQLite tokenizer folds Vietnamese tones; mem_tokens maps đ -> d.

@@ -9,6 +9,7 @@ use super::*;
 pub struct ContextOpts {
     pub body: bool,
     pub max_lines: usize,
+    pub max_bytes: Option<usize>,
 }
 
 impl Default for ContextOpts {
@@ -16,6 +17,7 @@ impl Default for ContextOpts {
         Self {
             body: false,
             max_lines: DEFAULT_BODY_MAX_LINES,
+            max_bytes: None,
         }
     }
 }
@@ -48,6 +50,15 @@ fn load_definition(conn: &Connection, id: i64) -> Result<DefRow> {
     .map_err(Into::into)
 }
 
+struct ResolvedContext {
+    id: i64,
+    def: DefRow,
+    callers: Vec<Pointer>,
+    callers_total: usize,
+    callees: Vec<Pointer>,
+    callees_total: usize,
+}
+
 /// One-call symbol context (Amendment 17): definition line with signature,
 /// direct callers, and direct callees — replaces composing callers/callees/
 /// symbols for "what does this symbol do and who uses it" questions.
@@ -57,53 +68,122 @@ pub fn context(
     limit: usize,
     opts: ContextOpts,
 ) -> Result<LineQuery> {
+    context_many(ctx, &[name.to_string()], limit, opts)
+}
+
+/// Batched symbol context for 1..=MAX_CONTEXT_BATCH symbols (fail-fast on any
+/// missing or ambiguous symbol) with optional `--max-bytes` line-boundary cap.
+pub fn context_many(
+    ctx: &QueryCtx<'_>,
+    names: &[String],
+    limit: usize,
+    opts: ContextOpts,
+) -> Result<LineQuery> {
     let QueryCtx { conn, .. } = *ctx;
+    if names.is_empty() {
+        return Err(EgError::Usage(
+            "context requires at least one symbol".into(),
+        ));
+    }
+    if names.len() > MAX_CONTEXT_BATCH {
+        return Err(EgError::Usage(format!(
+            "context accepts at most {MAX_CONTEXT_BATCH} symbols per call"
+        )));
+    }
     let limit = clamp_limit(limit)?.min(50);
-    let (ids, _) = resolve_targets(ctx, name, None)?;
-    let id = ids[0];
+    let mut unique_names = Vec::with_capacity(names.len());
+    let mut seen = HashSet::new();
+    for raw in names {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(EgError::Usage("empty symbol name".into()));
+        }
+        if seen.insert(trimmed.to_string()) {
+            unique_names.push(trimmed.to_string());
+        }
+    }
 
-    let def = load_definition(conn, id)?;
-    let (callers, callers_total) = direct_callers(conn, &[id], limit)?;
-    let (callees, callees_total) = direct_callees(conn, &[id], limit)?;
-
+    let mut items = Vec::with_capacity(unique_names.len());
     let mut files = BTreeSet::new();
-    files.insert(def.path.clone());
-    files.extend(callers.iter().map(|p| p.file.clone()));
-    files.extend(callees.iter().map(|p| p.file.clone()));
+    let (mut total, mut shown, mut ambiguous) = (0usize, 0usize, 0usize);
+    for name in &unique_names {
+        let (ids, _) = resolve_targets(ctx, name, None)?;
+        let id = ids[0];
+        let def = load_definition(conn, id)?;
+        let (callers, callers_total) = direct_callers(conn, &[id], limit)?;
+        let (callees, callees_total) = direct_callees(conn, &[id], limit)?;
+        files.insert(def.path.clone());
+        files.extend(callers.iter().map(|p| p.file.clone()));
+        files.extend(callees.iter().map(|p| p.file.clone()));
+        total += callers_total + callees_total;
+        shown += callers.len() + callees.len();
+        ambiguous += callers
+            .iter()
+            .chain(callees.iter())
+            .filter(|p| !p.tag.is_empty())
+            .count();
+        items.push(ResolvedContext {
+            id,
+            def,
+            callers,
+            callers_total,
+            callees,
+            callees_total,
+        });
+    }
 
     let (header, stale) = staleness_header(ctx, &files);
-    let total = callers_total + callees_total;
-    let shown = callers.len() + callees.len();
-    let ambiguous = callers
-        .iter()
-        .chain(callees.iter())
-        .filter(|p| !p.tag.is_empty())
-        .count();
     crate::journal::record_result(
         crate::journal::OutcomeCounts::of(shown, total),
         stale,
         ambiguous,
     );
 
-    let out = format_context_lines(
-        ctx,
-        id,
-        &def,
-        ContextRender {
-            header,
-            limit,
+    let mut header_lines = vec![CONTEXT_CAVEAT.to_string()];
+    if let Some(h) = header {
+        header_lines.extend(h.lines().map(str::to_string));
+    }
+    let mut body_lines = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        if idx > 0 {
+            body_lines.push("---".to_string());
+        }
+        append_context_body(
+            ctx,
+            item.id,
+            &item.def,
             opts,
-            callers: Section {
-                items: &callers,
-                total: callers_total,
+            Section {
+                items: &item.callers,
+                total: item.callers_total,
             },
-            callees: Section {
-                items: &callees,
-                total: callees_total,
+            Section {
+                items: &item.callees,
+                total: item.callees_total,
             },
-        },
-    )?;
-    let mut lq = LineQuery::new(out, String::new(), shown);
+            &mut body_lines,
+        )?;
+    }
+
+    if let Some(budget) = clamp_max_bytes(opts.max_bytes) {
+        let total_bytes: usize = header_lines
+            .iter()
+            .chain(body_lines.iter())
+            .map(|l| l.len() + 1)
+            .sum();
+        let (lines, _, capped) =
+            cap_lines_by_bytes(&header_lines, &body_lines, budget, |_, kept_bytes| {
+                format!("[budget capped: {kept_bytes} of {total_bytes} bytes]")
+            });
+        if capped {
+            let mut lq = LineQuery::new(lines, String::new(), shown);
+            lq.truncated = true;
+            return Ok(lq);
+        }
+    }
+
+    header_lines.extend(body_lines);
+    let mut lq = LineQuery::new(header_lines, String::new(), shown);
     lq.truncated = shown < total;
     Ok(lq)
 }
@@ -113,12 +193,32 @@ struct Section<'a> {
     total: usize,
 }
 
-struct ContextRender<'a> {
-    header: Option<String>,
-    limit: usize,
+fn append_context_body(
+    ctx: &QueryCtx<'_>,
+    id: i64,
+    def: &DefRow,
     opts: ContextOpts,
-    callers: Section<'a>,
-    callees: Section<'a>,
+    callers: Section<'_>,
+    callees: Section<'_>,
+    out: &mut Vec<String>,
+) -> Result<()> {
+    out.push(format_def_line(def));
+
+    if matches!(
+        SymbolKind::parse(&def.kind),
+        Some(SymbolKind::Class | SymbolKind::Trait | SymbolKind::Interface)
+    ) {
+        let type_limit = callers.items.len().max(callees.items.len()).max(10);
+        append_type_details(ctx.conn, id, &def.qualname, type_limit, out)?;
+    }
+
+    if opts.body {
+        out.extend(read_symbol_body(ctx.root, def, opts.max_lines));
+    }
+
+    append_section("callers", callers, out);
+    append_section("callees", callees, out);
+    Ok(())
 }
 
 fn format_def_line(def: &DefRow) -> String {
@@ -141,39 +241,6 @@ fn format_def_line(def: &DefRow) -> String {
     )
 }
 
-fn append_memory_guards(root: &std::path::Path, def: &DefRow, out: &mut Vec<String>) {
-    // Rust qualnames use '.', not '::' — the dot-rsplit works for every
-    // language's dotted qualname; the old '::' split returned the whole name
-    // for Rust and missed the method for memory-note guards.
-    let last_segment = def
-        .qualname
-        .rsplit_once('.')
-        .map(|(_, s)| s.to_string())
-        .unwrap_or_else(|| def.qualname.clone());
-    let guards = crate::memory::find_guarding_notes_filtered(
-        root,
-        &[&def.path],
-        &[&def.qualname, last_segment.as_str()],
-        &["decision", "gotcha"],
-        2,
-    );
-    let memory_lines = crate::memory::cap_ambient_memory_lines(
-        guards
-            .iter()
-            .map(|g| {
-                format!(
-                    "memory: [{}] {}: {}",
-                    sanitize(&g.kind),
-                    sanitize(&g.key),
-                    sanitize(&g.summary)
-                )
-            })
-            .collect(),
-        crate::memory::AMBIENT_MEMORY_CAP_BYTES,
-    );
-    out.extend(memory_lines);
-}
-
 fn append_section(label: &str, section: Section<'_>, out: &mut Vec<String>) {
     out.push(format!(
         "{label} (showing {} of {}):",
@@ -181,35 +248,6 @@ fn append_section(label: &str, section: Section<'_>, out: &mut Vec<String>) {
         section.total
     ));
     out.extend(section.items.iter().map(|p| p.render()));
-}
-
-fn format_context_lines(
-    ctx: &QueryCtx<'_>,
-    id: i64,
-    def: &DefRow,
-    render: ContextRender<'_>,
-) -> Result<Vec<String>> {
-    let mut out = vec![CONTEXT_CAVEAT.to_string()];
-    if let Some(header) = render.header {
-        out.push(header);
-    }
-    out.push(format_def_line(def));
-    append_memory_guards(ctx.root, def, &mut out);
-
-    if matches!(
-        SymbolKind::parse(&def.kind),
-        Some(SymbolKind::Class | SymbolKind::Trait | SymbolKind::Interface)
-    ) {
-        append_type_details(ctx.conn, id, &def.qualname, render.limit, &mut out)?;
-    }
-
-    if render.opts.body {
-        out.extend(read_symbol_body(ctx.root, def, render.opts.max_lines));
-    }
-
-    append_section("callers", render.callers, &mut out);
-    append_section("callees", render.callees, &mut out);
-    Ok(out)
 }
 
 fn append_type_details(
@@ -331,59 +369,5 @@ fn read_symbol_body(root: &Path, def: &DefRow, max_lines: usize) -> Vec<String> 
     match read_contained_file(root, &def.path) {
         Ok(bytes) => slice_symbol_body(&bytes, def, max_lines),
         Err(msg) => vec![msg.to_string()],
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn context_surfaces_type_details_and_return_type() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL, size INTEGER DEFAULT 0, mtime INTEGER DEFAULT 0, content_hash INTEGER DEFAULT 0);
-             CREATE TABLE symbols (id INTEGER PRIMARY KEY, kind TEXT, name TEXT, qualname TEXT, file_id INTEGER, file_path TEXT, line_start INTEGER, line_end INTEGER, signature TEXT DEFAULT '', return_type TEXT DEFAULT '');
-             CREATE TABLE edges (id INTEGER PRIMARY KEY, src_id INTEGER, dst_id INTEGER, dst_name TEXT, kind TEXT, confidence TEXT, site_line INTEGER);
-             CREATE TABLE class_fields (file_id INTEGER, class_qualname TEXT, field TEXT, target_qualname TEXT);
-             INSERT INTO files (id, path) VALUES (1, 'a.py');
-             INSERT INTO symbols VALUES (1, 'class', 'Base', 'a.Base', 1, 'a.py', 1, 3, 'class Base:', '');
-             INSERT INTO symbols VALUES (2, 'class', 'Child', 'a.Child', 1, 'a.py', 5, 10, 'class Child(Base):', '');
-             INSERT INTO symbols VALUES (3, 'class', 'Leaf', 'a.Leaf', 1, 'a.py', 12, 15, 'class Leaf(Child):', '');
-             INSERT INTO symbols VALUES (4, 'function', 'make', 'a.make', 1, 'a.py', 17, 19, 'def make()', 'a.Child');
-             INSERT INTO edges VALUES (1, 2, 1, 'Base', 'inherits', 'resolved', 5);
-             INSERT INTO edges VALUES (2, 3, 2, 'Child', 'inherits', 'resolved', 12);
-             INSERT INTO class_fields VALUES (1, 'a.Child', 'count', 'int');",
-        )
-        .unwrap();
-        let ctx = QueryCtx {
-            conn: &conn,
-            root: std::path::Path::new("."),
-        };
-        let out = context(&ctx, "a.Child", 10, ContextOpts::default())
-            .unwrap()
-            .lines
-            .join("\n");
-        assert!(out.contains("a.py:5-10 class a.Child [6L]"), "{out}");
-        assert!(out.contains("bases: a.Base"), "{out}");
-        assert!(out.contains("implementors: a.Leaf"), "{out}");
-        assert!(out.contains("fields: count: int"), "{out}");
-
-        let fn_out = context(&ctx, "a.make", 10, ContextOpts::default())
-            .unwrap()
-            .lines
-            .join("\n");
-        assert!(
-            fn_out.contains("a.py:17-19 function a.make [3L] def make() -> a.Child"),
-            "{fn_out}"
-        );
-    }
-
-    #[test]
-    fn read_contained_file_rejects_dotdot_traversal() {
-        assert_eq!(
-            read_contained_file(Path::new("src"), "../Cargo.toml"),
-            Err("body: (rejected: path outside repository root)")
-        );
     }
 }

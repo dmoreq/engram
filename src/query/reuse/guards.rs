@@ -17,12 +17,7 @@ pub(super) fn language_family(file: &str) -> LangFamily {
         "py" | "pyi" => LangFamily::Python,
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => LangFamily::TsJs,
         "rs" => LangFamily::Rust,
-        other => {
-            let hash = other.bytes().fold(0xcbf2_9ce4_8422_2325u64, |acc, b| {
-                (acc ^ u64::from(b.to_ascii_lowercase())).wrapping_mul(0x0000_0100_0000_01b3)
-            });
-            LangFamily::Other(hash)
-        }
+        other => LangFamily::Other(crate::hash::fnv1a64(other.to_ascii_lowercase().as_bytes())),
     }
 }
 

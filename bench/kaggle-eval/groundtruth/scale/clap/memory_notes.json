@@ -1,0 +1,406 @@
+[
+ {
+  "key": "mem.clap-lex-token-classification",
+  "kind": "fact",
+  "body": "clap_lex classifies raw tokens without a grammar: is_escape is true only for the exact token `--` (clap_lex/src/lib.rs:308-310), is_stdio only for `-` (clap_lex/src/lib.rs:303-305), is_long requires a `--` prefix and rejects the escape (clap_lex/src/lib.rs:342-344), and is_short rejects `--` and `-` (clap_lex/src/lib.rs:363-365). Reuse these predicates instead of re-implementing token classification in the parser.",
+  "refs": "clap_lex/src/lib.rs ParsedArg::is_escape ParsedArg::is_long ParsedArg::is_short ParsedArg::is_stdio"
+ },
+ {
+  "key": "mem.clap-lex-long-splits-first-equals",
+  "kind": "gotcha",
+  "body": "ParsedArg::to_long strips the leading `--`, splits once at the first `=`, and returns the flag plus an optional attached value (clap_lex/src/lib.rs:324-339). Consequently `--opt=a=b` yields the flag `opt` and the value `a=b`, and `--` alone returns None because it is handled as an escape.",
+  "refs": "clap_lex/src/lib.rs ParsedArg::to_long"
+ },
+ {
+  "key": "mem.clap-lex-short-attached-value",
+  "kind": "gotcha",
+  "body": "ShortFlags::next_flag yields one character per call and next_value_os consumes the remaining characters as an attached value (clap_lex/src/lib.rs:439-468). For `-cfile` the parser therefore sees flag `c` followed by the value `file`, which is why clustered short flags stop taking values at the first value-taking flag.",
+  "refs": "clap_lex/src/lib.rs ShortFlags::next_flag ShortFlags::next_value_os"
+ },
+ {
+  "key": "mem.clap-lex-negative-number-needs-escape",
+  "kind": "decision",
+  "body": "Any token starting with `-` is lexed as a short flag unless the caller opts out. Negative numbers such as `-1` must therefore be escaped with `--` before the positional argument.",
+  "refs": "clap_lex/src/lib.rs ParsedArg::is_short"
+ },
+ {
+  "key": "mem.clap-lex-negative-number-heuristic",
+  "kind": "decision",
+  "body": "Negative-number detection is textual, not numeric: ParsedArg::is_negative_number strips one leading `-` and checks the shape only (clap_lex/src/lib.rs:316-321), and ShortFlags exposes the same heuristic (clap_lex/src/lib.rs:432-434). clap only consults it when the current argument sets allow_negative_numbers (clap_builder/src/parser/parser.rs:892-907); it never parses the value.",
+  "refs": "clap_lex/src/lib.rs ParsedArg::is_negative_number clap_builder/src/parser/parser.rs Parser::parse_short_arg",
+  "supersedes": "mem.clap-lex-negative-number-needs-escape"
+ },
+ {
+  "key": "mem.clap-lex-rawargs-insert-at-cursor",
+  "kind": "procedure",
+  "body": "RawArgs::insert splices extra tokens at the current cursor position (clap_lex/src/lib.rs:244-254). clap uses that hook to re-inject argv0 as the applet name under multicall (clap_builder/src/builder/command.rs:866-886), so re-lexing from scratch is unnecessary.",
+  "refs": "clap_lex/src/lib.rs RawArgs::insert clap_builder/src/builder/command.rs Command::try_get_matches_from_mut"
+ },
+ {
+  "key": "mem.clap-lex-zero-runtime-deps",
+  "kind": "fact",
+  "body": "clap_lex declares no runtime dependencies; Cargo.toml lists only automod under dev-dependencies (clap_lex/Cargo.toml:29-30). Tokenization therefore stays free of regex, unicode, and terminal crates, which is why clap_builder can keep its own dependency set small (clap_builder/Cargo.toml:60-68).",
+  "refs": "clap_lex/Cargo.toml clap_lex/src/ext.rs split_at"
+ },
+ {
+  "key": "mem.clap-parse-pipeline-order",
+  "kind": "fact",
+  "body": "Parser::get_matches_with runs parse, then resolve_pending, then add_env, then add_defaults, and only then Validator::validate (clap_builder/src/parser/parser.rs:57-72). A new post-processing step must be inserted before validation or it cannot influence required/conflict errors.",
+  "refs": "clap_builder/src/parser/parser.rs Parser::get_matches_with"
+ },
+ {
+  "key": "mem.clap-parse-build-before-parse",
+  "kind": "decision",
+  "body": "Command::_do_parse calls _build_self(false) before constructing the Parser (clap_builder/src/builder/command.rs:4355). _build_self is idempotent because it early-returns once AppSettings::Built is set (clap_builder/src/builder/command.rs:4395 and :4485), so internal parse helpers may assume positional indexes and default actions already exist.",
+  "refs": "clap_builder/src/builder/command.rs Command::_do_parse Command::_build_self"
+ },
+ {
+  "key": "mem.clap-parse-pending-values-lazy",
+  "kind": "gotcha",
+  "body": "Option values accumulate in the ArgMatcher pending slot while parsing (clap_builder/src/parser/parser.rs:290-308) and are turned into matches later by resolve_pending calling react (clap_builder/src/parser/parser.rs:1118-1135). Error paths call resolve_pending first so partially parsed state stays consistent (clap_builder/src/parser/parser.rs:177-183).",
+  "refs": "clap_builder/src/parser/parser.rs Parser::resolve_pending ArgMatcher::pending_values_mut"
+ },
+ {
+  "key": "mem.clap-parse-escape-sets-trailing",
+  "kind": "fact",
+  "body": "A `--` token sets trailing_values and calls matcher.start_trailing() so every later token is treated as a value (clap_builder/src/parser/parser.rs:130-146). When the positional at pos_counter also matches a terminator, the escape advances pos_counter as well (clap_builder/src/parser/parser.rs:137-142).",
+  "refs": "clap_builder/src/parser/parser.rs Parser::parse ArgMatcher::start_trailing"
+ },
+ {
+  "key": "mem.clap-parse-infer-long-unique-prefix",
+  "kind": "gotcha",
+  "body": "infer_long_args resolves a long flag by collecting every long name and alias that starts with the input, then accepting the match only when exactly one candidate exists (clap_builder/src/parser/parser.rs:801-816). Two candidates make the lookup return None, which surfaces as ErrorKind::UnknownArgument; the doc states the same ambiguity rule (clap_builder/src/builder/command.rs:1765-1776).",
+  "refs": "clap_builder/src/parser/parser.rs Parser::parse_long_arg Command::infer_long_args"
+ },
+ {
+  "key": "mem.clap-parse-attached-value-rejected",
+  "kind": "gotcha",
+  "body": "`--flag=value` on an argument that does not take values produces ParseResult::UnneededAttachedValue (clap_builder/src/parser/parser.rs:828-850), which is converted to ErrorKind::TooManyValues (clap_builder/src/parser/parser.rs:196-204). Zero-argument actions such as SetTrue and Count therefore cannot receive `=` values.",
+  "refs": "clap_builder/src/parser/parser.rs Parser::parse_long_arg ParseResult::UnneededAttachedValue"
+ },
+ {
+  "key": "mem.clap-parse-value-delimiter-splits",
+  "kind": "decision",
+  "body": "react splits each raw value on the configured value_delimiter before pushing to the matcher (clap_builder/src/parser/parser.rs:1177-1196). Splitting is skipped for the trailing value when dont_delimit_trailing_values is set, so trailing-value semantics win over delimiters.",
+  "refs": "clap_builder/src/parser/parser.rs Parser::react Arg::value_delimiter"
+ },
+ {
+  "key": "mem.clap-parse-set-silently-overwrites",
+  "kind": "decision",
+  "body": "ArgAction::Set stores the newest occurrence without complaint. Repeating `--mode fast --mode slow` simply leaves `slow` in the matches.",
+  "refs": "clap_builder/src/parser/parser.rs Parser::react"
+ },
+ {
+  "key": "mem.clap-parse-set-rejects-repeat",
+  "kind": "gotcha",
+  "body": "react returns ErrorKind::ArgumentConflict when a second value arrives for a Set argument, unless args_override_self is enabled or the argument overrides itself (clap_builder/src/parser/parser.rs:1207-1216). The same guard exists for SetTrue and SetFalse (clap_builder/src/parser/parser.rs:1250-1281); use Append or args_override_self when last-wins is intended.",
+  "refs": "clap_builder/src/parser/parser.rs Parser::react Command::args_override_self",
+  "supersedes": "mem.clap-parse-set-silently-overwrites"
+ },
+ {
+  "key": "mem.clap-parse-zero-arg-action-defaults",
+  "kind": "decision",
+  "body": "SetTrue substitutes the literal `true` and SetFalse the literal `false` when no value was supplied (clap_builder/src/parser/parser.rs:1243-1269). Count reads the stored CountType and saturating-adds one per occurrence (clap_builder/src/parser/parser.rs:1285-1298).",
+  "refs": "clap_builder/src/parser/parser.rs Parser::react ArgAction"
+ },
+ {
+  "key": "mem.clap-parse-defaults-only-when-absent",
+  "kind": "gotcha",
+  "body": "add_default_value writes conditional defaults only after checking default_vals_ifs predicates against other matched args (clap_builder/src/parser/parser.rs:1453-1485), and writes a plain default only when matcher.contains reports the argument absent (clap_builder/src/parser/parser.rs:1490-1517). Explicit defaults never overwrite command-line input.",
+  "refs": "clap_builder/src/parser/parser.rs Parser::add_default_value"
+ },
+ {
+  "key": "mem.clap-matches-flatmap-order",
+  "kind": "fact",
+  "body": "ArgMatches holds arguments in a FlatMap<Id, MatchedArg> (clap_builder/src/parser/matches/arg_matches.rs:72), which keeps insertion order and scans keys linearly (clap_builder/src/util/flat_map.rs:5-29). ids() therefore iterates in the order arguments were first matched (clap_builder/src/parser/matches/arg_matches.rs:549).",
+  "refs": "clap_builder/src/parser/matches/arg_matches.rs ArgMatches clap_builder/src/util/flat_map.rs FlatMap"
+ },
+ {
+  "key": "mem.clap-matches-get-one-panics",
+  "kind": "gotcha",
+  "body": "get_one and get_many unwrap the fallible variant and panic when the stored value type differs from T (clap_builder/src/parser/matches/arg_matches.rs:117-120, 224-230). Use try_get_one, whose signature returns Result<Option<&T>, MatchesError> (clap_builder/src/parser/matches/arg_matches.rs:1081-1096), at trust boundaries.",
+  "refs": "clap_builder/src/parser/matches/arg_matches.rs ArgMatches::get_one ArgMatches::try_get_one"
+ },
+ {
+  "key": "mem.clap-matches-get-flag-needs-settrue",
+  "kind": "gotcha",
+  "body": "get_flag downcasts to bool and panics unless the argument action is SetTrue or SetFalse (clap_builder/src/parser/matches/arg_matches.rs:181-189). get_count downcasts to u8 and panics unless the action is Count (clap_builder/src/parser/matches/arg_matches.rs:148-152).",
+  "refs": "clap_builder/src/parser/matches/arg_matches.rs ArgMatches::get_flag ArgMatches::get_count"
+ },
+ {
+  "key": "mem.clap-matches-keeps-raw-strings",
+  "kind": "fact",
+  "body": "MatchedArg stores parsed values and raw OsString values as parallel groups, one group per occurrence (clap_builder/src/parser/matches/matched_arg.rs:15-23, 111-127). get_raw returns the OsStrings so non-UTF-8 values survive (clap_builder/src/parser/matches/arg_matches.rs:313-315).",
+  "refs": "clap_builder/src/parser/matches/matched_arg.rs MatchedArg ArgMatches::get_raw"
+ },
+ {
+  "key": "mem.clap-matches-check-value-source",
+  "kind": "decision",
+  "body": "ValueSource distinguishes DefaultValue, EnvVariable and CommandLine, and is_explicit is true only for the two non-default variants (clap_builder/src/parser/matches/value_source.rs:4-16). ArgMatches::value_source returns the stored source (clap_builder/src/parser/matches/arg_matches.rs:609-613), which is the supported way to tell user input from a default.",
+  "refs": "clap_builder/src/parser/matches/value_source.rs ValueSource ArgMatches::value_source"
+ },
+ {
+  "key": "mem.clap-matches-default-absent-from-ids",
+  "kind": "decision",
+  "body": "A default_value only documents the fallback and leaves the argument out of ArgMatches. contains_id therefore remains false until the user supplies the flag.",
+  "refs": "clap_builder/src/parser/parser.rs Parser::add_default_value"
+ },
+ {
+  "key": "mem.clap-matches-default-counts-as-present",
+  "kind": "gotcha",
+  "body": "default_value is inserted through react with ValueSource::DefaultValue (clap_builder/src/parser/parser.rs:1509-1516), so contains_id returns true even when the user passed no flag. The Arg::default_value docs state this explicitly (clap_builder/src/builder/arg.rs:1789-1795); check value_source instead of contains_id.",
+  "refs": "clap_builder/src/parser/parser.rs Parser::add_default_value Arg::default_value ArgMatches::value_source",
+  "supersedes": "mem.clap-matches-default-absent-from-ids"
+ },
+ {
+  "key": "mem.clap-arg-new-is-positional",
+  "kind": "gotcha",
+  "body": "Arg::new creates a positional that accepts a single value (clap_builder/src/builder/arg.rs:100-103, 122-124). is_positional is true exactly when neither long nor short is set (clap_builder/src/builder/arg.rs:4431-4433), so an argument built without .long or .short can never be matched as `--name`.",
+  "refs": "clap_builder/src/builder/arg.rs Arg::new Arg::is_positional"
+ },
+ {
+  "key": "mem.clap-arg-default-action-always-set",
+  "kind": "decision",
+  "body": "The implicit ArgAction is always Set, so every argument takes one value by default. A flag that must not take a value has to set ArgAction::SetTrue explicitly.",
+  "refs": "clap_builder/src/builder/arg.rs Arg::_build"
+ },
+ {
+  "key": "mem.clap-arg-default-action-shape",
+  "kind": "decision",
+  "body": "Arg::_build picks the implicit action from the argument shape: SetTrue when num_args is empty, Append for an unbounded positional, and Set otherwise (clap_builder/src/builder/arg.rs:4578-4595). The chosen action then fills num_args through default_num_args (clap_builder/src/builder/arg.rs:4618-4624, clap_builder/src/builder/action.rs:389-401).",
+  "refs": "clap_builder/src/builder/arg.rs Arg::_build ArgAction::default_num_args",
+  "supersedes": "mem.clap-arg-default-action-always-set"
+ },
+ {
+  "key": "mem.clap-arg-value-parser-inferred-from-id",
+  "kind": "decision",
+  "body": "clap derives the value type from the argument id, so an argument named `port` already parses integers. No value_parser call is required for typed access.",
+  "refs": "clap_builder/src/builder/arg.rs Arg::_build"
+ },
+ {
+  "key": "mem.clap-arg-value-parser-defaults-string",
+  "kind": "gotcha",
+  "body": "Without value_parser, Arg::_build installs ValueParser::string (clap_builder/src/builder/arg.rs:4610-4615), so the stored value is a String regardless of the id. Derive code avoids this by injecting `value_parser!(T)` from the field type (clap_derive/src/item.rs:1146-1153).",
+  "refs": "clap_builder/src/builder/arg.rs Arg::_build clap_derive/src/item.rs default_value_parser",
+  "supersedes": "mem.clap-arg-value-parser-inferred-from-id"
+ },
+ {
+  "key": "mem.clap-arg-raw-consumes-tail",
+  "kind": "decision",
+  "body": "raw(true) implies num_args(1..), allow_hyphen_values(true) and last(true) (clap_builder/src/builder/arg.rs:1754-1783). The captured values only arrive after `--`, and everything after it is one raw block rather than individually parsed flags.",
+  "refs": "clap_builder/src/builder/arg.rs Arg::raw"
+ },
+ {
+  "key": "mem.clap-arg-require-equals",
+  "kind": "gotcha",
+  "body": "require_equals(true) makes `--config file` fail with ErrorKind::NoEquals while `--config=file` succeeds (clap_builder/src/builder/arg.rs:1613-1630). The parser returns no_equals before any value is consumed (clap_builder/src/parser/parser.rs:177-183).",
+  "refs": "clap_builder/src/builder/arg.rs Arg::require_equals clap_builder/src/parser/parser.rs Parser::parse_long_arg"
+ },
+ {
+  "key": "mem.clap-command-global-args-per-subcommand",
+  "kind": "decision",
+  "body": "Mark a shared option .global(true) on every subcommand that needs it, so each level owns a copy of the argument. This keeps top-level and subcommand definitions independent.",
+  "refs": "clap_builder/src/builder/command.rs Command::_propagate_global_args"
+ },
+ {
+  "key": "mem.clap-command-global-args-declare-once",
+  "kind": "decision",
+  "body": "Declare a global argument once on the top command with .global(true): _propagate_global_args clones it into every subcommand whose keymap lacks that id (clap_builder/src/builder/command.rs:4736-4767), and _do_parse calls matcher.propagate_globals so values seen at the top level appear in subcommand matches (clap_builder/src/builder/command.rs:4369-4372). The autogenerated help subtree is deliberately skipped (clap_builder/src/builder/command.rs:4739-4748).",
+  "refs": "clap_builder/src/builder/command.rs Command::_propagate_global_args ArgMatcher::propagate_globals",
+  "supersedes": "mem.clap-command-global-args-per-subcommand"
+ },
+ {
+  "key": "mem.clap-command-build-idempotent",
+  "kind": "procedure",
+  "body": "Command::build runs _build_recursive(true) and then _build_bin_names_internal (clap_builder/src/builder/command.rs:4381-4384). Each level fills groups, positional indexes, implied settings and asserts, then sets AppSettings::Built so a second call is a no-op (clap_builder/src/builder/command.rs:4393-4488). Help, usage and completion introspection must call build first.",
+  "refs": "clap_builder/src/builder/command.rs Command::build Command::_build_self"
+ },
+ {
+  "key": "mem.clap-command-positional-index-autofill",
+  "kind": "fact",
+  "body": "During _build_self every positional without an explicit index is assigned the next counter starting at 1 (clap_builder/src/builder/command.rs:4445-4448). Two positionals sharing an index panic in debug builds (clap_builder/src/builder/debug_asserts.rs:137-150).",
+  "refs": "clap_builder/src/builder/command.rs Command::_build_self clap_builder/src/builder/debug_asserts.rs assert_app"
+ },
+ {
+  "key": "mem.clap-command-debug-asserts-duplicates",
+  "kind": "gotcha",
+  "body": "In debug builds assert_app panics on duplicate ids, duplicate longs, duplicate shorts and duplicate positional indexes (clap_builder/src/builder/debug_asserts.rs:97-150). It also rejects an ArgAction::Version argument when no version was configured (clap_builder/src/builder/debug_asserts.rs:18-38).",
+  "refs": "clap_builder/src/builder/debug_asserts.rs assert_app"
+ },
+ {
+  "key": "mem.clap-command-multicall-inserts-argv0",
+  "kind": "decision",
+  "body": "Multicall mode reads argv0, inserts its file stem back as the first token, and clears name and bin_name so help starts with the applet name (clap_builder/src/builder/command.rs:866-886). _build_self then forces SubcommandRequired and disables the help and version flags (clap_builder/src/builder/command.rs:4403-4407).",
+  "refs": "clap_builder/src/builder/command.rs Command::try_get_matches_from_mut Command::_build_self"
+ },
+ {
+  "key": "mem.clap-command-external-subcommand-empty-id",
+  "kind": "fact",
+  "body": "allow_external_subcommands accepts unknown subcommand names, with an optional external_value_parser for their trailing arguments (clap_builder/src/builder/command.rs:3209-3234). Those arguments are stored in the sub-matches under the empty id defined by Id::EXTERNAL (clap_builder/src/builder/command.rs:3194-3204, clap_builder/src/util/id.rs:16).",
+  "refs": "clap_builder/src/builder/command.rs Command::allow_external_subcommands clap_builder/src/util/id.rs Id::EXTERNAL"
+ },
+ {
+  "key": "mem.clap-command-version-flag-requires-version",
+  "kind": "gotcha",
+  "body": "is_disable_version_flag_set is true when both version and long_version are unset (clap_builder/src/builder/command.rs:4135-4139), so the auto `-V/--version` argument is only added for commands that configured a version (clap_builder/src/builder/command.rs:4824-4834). A version-less command therefore rejects `--version` as unknown.",
+  "refs": "clap_builder/src/builder/command.rs Command::is_disable_version_flag_set Command::_check_help_and_version"
+ },
+ {
+  "key": "mem.clap-command-auto-help-flag",
+  "kind": "fact",
+  "body": "Unless disable_help_flag is set, _check_help_and_version adds `-h/--help` with ArgAction::Help and switches to the two-line help text when a long help exists (clap_builder/src/builder/command.rs:4807-4822). It also builds the `help` subcommand tree (clap_builder/src/builder/command.rs:4836-4876).",
+  "refs": "clap_builder/src/builder/command.rs Command::_check_help_and_version"
+ },
+ {
+  "key": "mem.clap-command-keymap-key-types",
+  "kind": "fact",
+  "body": "MKeyMap stores arguments in declaration order and builds a key cache of Short, Long and Position keys (clap_builder/src/mkeymap.rs:15-29, 137-143). append_keys indexes positionals by Arg::index and options by every short and long alias (clap_builder/src/mkeymap.rs:165-183).",
+  "refs": "clap_builder/src/mkeymap.rs MKeyMap KeyType::append_keys"
+ },
+ {
+  "key": "mem.clap-derive-kebab-case",
+  "kind": "decision",
+  "body": "Derive defaults to CasingStyle::Kebab for names and ScreamingSnake for env names (clap_derive/src/item.rs:27-30). A field `max_retries` therefore becomes `--max-retries`, and rename_all selects another style through CasingStyle::translate (clap_derive/src/item.rs:1435-1478).",
+  "refs": "clap_derive/src/item.rs DEFAULT_CASING CasingStyle::translate"
+ },
+ {
+  "key": "mem.clap-derive-value-name-screaming",
+  "kind": "fact",
+  "body": "value_name always translates the field name with ScreamingSnake (clap_derive/src/item.rs:1034-1036), so `max_retries` renders the placeholder `<MAX_RETRIES>` in help and usage. Set value_name explicitly when the placeholder should be shorter.",
+  "refs": "clap_derive/src/item.rs Item::value_name"
+ },
+ {
+  "key": "mem.clap-derive-field-is-always-positional",
+  "kind": "decision",
+  "body": "Every derive field becomes a positional argument by default. Adding #[arg(long)] or #[arg(short)] only changes how the field is displayed in help output.",
+  "refs": "clap_derive/src/item.rs Item::push_method_"
+ },
+ {
+  "key": "mem.clap-derive-long-short-makes-option",
+  "kind": "decision",
+  "body": "Pushing a `long` or `short` method flips the derived item's is_positional flag to false (clap_derive/src/item.rs:344-352), matching Arg::is_positional, which is false when either a long or a short exists (clap_builder/src/builder/arg.rs:4431-4433). Only `long`/`short` trigger the switch; help or value_parser attributes do not.",
+  "refs": "clap_derive/src/item.rs Item::push_method_ Item::is_positional",
+  "supersedes": "mem.clap-derive-field-is-always-positional"
+ },
+ {
+  "key": "mem.clap-derive-bool-settrue",
+  "kind": "gotcha",
+  "body": "Derive picks Append for Vec and OptionVec fields, Set for Option fields, SetTrue for bool and Set otherwise (clap_derive/src/item.rs:1178-1202). A derived bool flag has num_args 0, so `--verbose=true` is rejected as an attached value (clap_builder/src/parser/parser.rs:828-850).",
+  "refs": "clap_derive/src/item.rs default_action ArgAction"
+ },
+ {
+  "key": "mem.clap-derive-subcommand-required-implicit",
+  "kind": "decision",
+  "body": "A non-Option #[command(subcommand)] field adds subcommand_required(true) and arg_required_else_help(true) to the generated command (clap_derive/src/derives/args.rs:205-228). Wrapping the field in Option removes both implicit settings, and override_required removes them for update paths (clap_derive/src/derives/args.rs:214-221).",
+  "refs": "clap_derive/src/derives/args.rs gen_augment"
+ },
+ {
+  "key": "mem.clap-derive-from-arg-matches-clones",
+  "kind": "gotcha",
+  "body": "Generated FromArgMatches::from_arg_matches clones the ArgMatches before calling the mut variant (clap_derive/src/derives/args.rs:113-115). Destructive reads such as remove_one inside derived code therefore leave the caller's ArgMatches intact, and update_from_arg_matches repeats the same clone (clap_derive/src/derives/args.rs:123-127).",
+  "refs": "clap_derive/src/derives/args.rs FromArgMatches"
+ },
+ {
+  "key": "mem.clap-derive-magic-attributes",
+  "kind": "fact",
+  "body": "Recognized derive magic attributes include rename_all, rename_all_env, flatten, value_enum, from_global, skip, default_value_t, next_help_heading and next_display_order (clap_derive/src/attr.rs:108-133). Unknown names fall through to plain builder method calls, so `#[arg(num_args = 2)]` works without a magic entry.",
+  "refs": "clap_derive/src/attr.rs MagicAttrName"
+ },
+ {
+  "key": "mem.clap-error-all-failures-stderr",
+  "kind": "decision",
+  "body": "Every parse failure writes to stderr and exits with status 2. This includes the help and version display paths.",
+  "refs": "clap_builder/src/error/mod.rs Error::stream Error::exit_code"
+ },
+ {
+  "key": "mem.clap-error-help-version-stdout",
+  "kind": "decision",
+  "body": "DisplayHelp and DisplayVersion map to stdout with exit code 0; every other kind maps to stderr with USAGE_CODE 2 (clap_builder/src/error/mod.rs:222-239). Error::exit prints with that stream and exits with exit_code (clap_builder/src/error/mod.rs:245-249), so help output never fails a build script.",
+  "refs": "clap_builder/src/error/mod.rs Error::stream Error::exit_code Error::exit",
+  "supersedes": "mem.clap-error-all-failures-stderr"
+ },
+ {
+  "key": "mem.clap-error-formatter-feature-gated",
+  "kind": "decision",
+  "body": "DefaultFormatter is RichFormatter when the error-context feature is on and KindFormatter when it is off (clap_builder/src/error/mod.rs:45-48). RichFormatter writes dynamic context plus suggestions (clap_builder/src/error/format.rs:66-95), while KindFormatter writes only the kind text (clap_builder/src/error/format.rs:39-55).",
+  "refs": "clap_builder/src/error/mod.rs DefaultFormatter clap_builder/src/error/format.rs RichFormatter KindFormatter"
+ },
+ {
+  "key": "mem.clap-error-custom-with-command",
+  "kind": "procedure",
+  "body": "Command::error builds Error::raw(kind, message).format(self) so a custom error inherits usage and styling (clap_builder/src/builder/command.rs:641-643). Error::apply::<KindFormatter>() converts an error to another formatter (clap_builder/src/error/mod.rs:172).",
+  "refs": "clap_builder/src/builder/command.rs Command::error clap_builder/src/error/mod.rs Error::apply"
+ },
+ {
+  "key": "mem.clap-error-kind-enum",
+  "kind": "fact",
+  "body": "ErrorKind covers invalid values, unknown arguments, missing equals, validation failures, too many values, wrong value counts, missing required arguments, and the help and version display paths (clap_builder/src/error/kind.rs:20-316). kind().as_str() returns a short human description for each non-display variant (clap_builder/src/error/kind.rs:336-354).",
+  "refs": "clap_builder/src/error/kind.rs ErrorKind"
+ },
+ {
+  "key": "mem.clap-error-suggestions-strsim",
+  "kind": "gotcha",
+  "body": "did_you_mean_flag runs only for an unrecognized long flag, scoring candidates from the command keymap and subcommand names (clap_builder/src/parser/parser.rs:1552-1577). Suggestion support is behind the suggestions feature (clap_builder/Cargo.toml:42), which also pulls in strsim.",
+  "refs": "clap_builder/src/parser/parser.rs Parser::did_you_mean_error clap_builder/Cargo.toml suggestions"
+ },
+ {
+  "key": "mem.clap-complete-aot-vs-engine",
+  "kind": "fact",
+  "body": "clap_complete splits static script generation (the aot module) from dynamic completion (engine and env), and the latter two are gated behind the unstable-dynamic feature (clap_complete/src/lib.rs:62-80). The aot API is what generate and generate_to expose (clap_complete/src/lib.rs:99-105).",
+  "refs": "clap_complete/src/lib.rs clap_complete/src/aot clap_complete/src/engine"
+ },
+ {
+  "key": "mem.clap-complete-generate-builds",
+  "kind": "procedure",
+  "body": "generate sets the bin name and delegates to _generate, which calls cmd.build() before generator.generate writes the script (clap_complete/src/aot/generator/mod.rs:284-296). generate_to additionally names the output file with generator.file_name and creates it (clap_complete/src/aot/generator/mod.rs:229-249).",
+  "refs": "clap_complete/src/aot/generator/mod.rs generate generate_to"
+ },
+ {
+  "key": "mem.clap-complete-value-hint-drives-shell",
+  "kind": "decision",
+  "body": "Shell generators translate Arg::value_hint into native completion behavior: zsh maps AnyPath and FilePath to _files and DirPath to `_files -/` (clap_complete/src/aot/shells/zsh.rs:404-415), and bash emits `compopt -o filenames` for FilePath (clap_complete/src/aot/shells/bash.rs:179-190). Unhinted arguments fall back to the shell default, so set ValueHint on path arguments.",
+  "refs": "clap_complete/src/aot/shells/zsh.rs clap_complete/src/aot/shells/bash.rs Arg::value_hint"
+ },
+ {
+  "key": "mem.clap-complete-env-var",
+  "kind": "gotcha",
+  "body": "CompleteEnv reads the `COMPLETE` environment variable (clap_complete/src/env/mod.rs:144), and disabling dynamic completion means setting `COMPLETE=` or `COMPLETE=0` (clap_complete/src/env/mod.rs:66). stdout must not be written before complete() runs or the script output is corrupted (clap_complete/src/env/mod.rs:81-82).",
+  "refs": "clap_complete/src/env/mod.rs CompleteEnv"
+ },
+ {
+  "key": "mem.clap-complete-shell-enum",
+  "kind": "fact",
+  "body": "Shell has exactly five variants: Bash, Elvish, Fish, PowerShell and Zsh (clap_complete/src/aot/shells/shell.rs:15-26). ValueEnum is implemented by hand so the enum works when the derive feature is disabled (clap_complete/src/aot/shells/shell.rs:50-71).",
+  "refs": "clap_complete/src/aot/shells/shell.rs Shell"
+ },
+ {
+  "key": "mem.clap-crate-layout",
+  "kind": "fact",
+  "body": "The clap crate is a facade that re-exports clap_builder::* and optionally the clap_derive macros (src/lib.rs:90-93). clap_builder owns builder, parser, output and error modules (clap_builder/src/lib.rs:40-46) and depends on clap_lex for tokenization (clap_builder/Cargo.toml:61).",
+  "refs": "src/lib.rs clap_builder/src/lib.rs clap_builder/Cargo.toml clap_lex"
+ },
+ {
+  "key": "mem.clap-feature-defaults",
+  "kind": "fact",
+  "body": "Default features are std, color, help, usage, error-context and suggestions (Cargo.toml:168-176, clap_builder/Cargo.toml:31-42). std is mandatory because clap_builder raises a compile_error without it (clap_builder/src/lib.rs:14-15).",
+  "refs": "Cargo.toml clap_builder/Cargo.toml clap_builder/src/lib.rs"
+ },
+ {
+  "key": "mem.clap-workspace-msrv",
+  "kind": "fact",
+  "body": "The workspace pins edition 2024 and rust-version 1.85 (Cargo.toml:16-17), and every crate inherits it through rust-version.workspace (clap_builder/Cargo.toml:16). New syntax must stay valid on that MSRV.",
+  "refs": "Cargo.toml clap_builder/Cargo.toml"
+ },
+ {
+  "key": "mem.clap-unsafe-forbidden-except-lex-and-completion",
+  "kind": "decision",
+  "body": "clap, clap_builder, clap_derive, clap_mangen and clap_complete_nushell all declare #![forbid(unsafe_code)] (src/lib.rs:85, clap_builder/src/lib.rs:9, clap_derive/src/lib.rs:18, clap_mangen/src/lib.rs:4, clap_complete_nushell/src/lib.rs:20). clap_lex is an intentional exception because OsStr splitting needs unsafe (clap_lex/src/lib.rs:458, clap_lex/src/ext.rs:275-276). clap_complete is the other one: its dynamic env module removes the COMPLETE variable with unsafe remove_var behind the unstable-dynamic feature (clap_complete/src/env/mod.rs:224-228).",
+  "refs": "clap_lex/src/ext.rs clap_complete/src/env/mod.rs clap_builder/src/lib.rs clap_derive/src/lib.rs"
+ },
+ {
+  "key": "mem.clap-tests-snapshot-automod",
+  "kind": "procedure",
+  "body": "tests/builder is one test binary assembled by automod::dir! (tests/builder/main.rs:1-5). Assertions compare rendered help and error text through snapbox::assert_data_eq, imported at tests/builder/utils.rs:7 and called in the helpers at tests/builder/utils.rs:36 and :56. Output changes require updating the expected strings rather than adding new harness code.",
+  "refs": "tests/builder/main.rs tests/builder/utils.rs"
+ }
+]

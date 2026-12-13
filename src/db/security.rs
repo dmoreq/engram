@@ -5,32 +5,17 @@
 
 use super::*;
 
-/// Restrict a confinement directory to its owner (`0700`) on Unix: the global
-/// store holds private notes and telemetry, so a permissive umask must not
-/// expose it to other local accounts.
+/// Restrict a confinement directory or file (`0700` dir, `0600` file) on Unix
+/// so a permissive umask does not expose private notes or telemetry.
 #[cfg(unix)]
-pub(crate) fn harden_dir_mode(path: &Path) -> Result<()> {
+pub(crate) fn harden_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     Ok(())
 }
 
 #[cfg(not(unix))]
-pub(crate) fn harden_dir_mode(_: &Path) -> Result<()> {
-    Ok(())
-}
-
-/// Restrict one confinement file (`0600`) on Unix: `usage.log` and `memory.db`
-/// carry repository paths and agent-authored notes.
-#[cfg(unix)]
-pub(crate) fn harden_file_mode(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn harden_file_mode(_: &Path) -> Result<()> {
+pub(crate) fn harden_mode(_: &Path, _: u32) -> Result<()> {
     Ok(())
 }
 
@@ -73,7 +58,7 @@ pub(crate) fn reject_unsafe_journal(root: &Path) -> Result<()> {
 /// several developers can share one working tree.
 pub(crate) fn ensure_global_dir(path: &Path) -> Result<()> {
     ensure_dir_validated(path, "global .engram directory", true)?;
-    harden_dir_mode(path)
+    harden_mode(path, 0o700)
 }
 
 /// Provenance gate for repo-local state. A repository that commits `.engram/`
@@ -178,131 +163,6 @@ fn git_tracked_engram(root: &Path) -> Option<String> {
 fn tracked_detail() -> String {
     ".engram/ contains git-tracked files — untrack and remove to prevent malicious memory injection"
         .to_string()
-}
-
-/// The exact schema a cloned `index.db` must show before the delta writer may
-/// mutate it. Every deviation — wrong version, any trigger or view, one extra
-/// or missing table or index, any object the binary does not own — answers
-/// `false`, and the caller falls back to a fresh full build instead of
-/// mutating repository-controlled bytes it does not fully understand.
-pub(crate) fn validate_delta_source(conn: &Connection) -> bool {
-    let version: i32 = match conn.query_row("PRAGMA user_version", [], |r| r.get(0)) {
-        Ok(v) => v,
-        Err(_) => return false,
-    };
-    if version != SCHEMA_VERSION {
-        return false;
-    }
-    let extras: i64 = match conn.query_row(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('trigger', 'view')",
-        [],
-        |r| r.get(0),
-    ) {
-        Ok(n) => n,
-        Err(_) => return false,
-    };
-    if extras != 0 {
-        return false;
-    }
-    let Ok(mut stmt) =
-        conn.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index')")
-    else {
-        return false;
-    };
-    let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
-        Ok(rows) => rows,
-        Err(_) => return false,
-    };
-    let mut tables = HashSet::new();
-    let mut indexes = HashSet::new();
-    for row in rows.flatten() {
-        match row.0.as_str() {
-            "table" => tables.insert(row.1),
-            "index" => indexes.insert(row.1),
-            _ => return false,
-        };
-    }
-    tables == DELTA_TABLES.iter().map(|s| (*s).to_string()).collect()
-        && indexes == DELTA_INDEXES.iter().map(|s| (*s).to_string()).collect()
-}
-
-/// The 15 tables of schema v13: 10 content tables plus the FTS5 virtual table
-/// and its 5 shadow tables.
-const DELTA_TABLES: &[&str] = &[
-    "meta",
-    "files",
-    "symbols",
-    "class_fields",
-    "edges",
-    "unresolved_calls",
-    "module_exports",
-    "module_stars",
-    "co_changes",
-    "symbols_fts",
-    "symbols_fts_config",
-    "symbols_fts_content",
-    "symbols_fts_data",
-    "symbols_fts_docsize",
-    "symbols_fts_idx",
-];
-
-/// The 16 indexes of schema v13: the declared secondary indexes plus the two
-/// implicit UNIQUE indexes on `files` and `meta`.
-const DELTA_INDEXES: &[&str] = &[
-    "edges_dst_cover",
-    "edges_src",
-    "symbols_is_test",
-    "symbols_file",
-    "symbols_file_path",
-    "symbols_qualname",
-    "unresolved_calls_file_kind_line",
-    "unresolved_calls_kind",
-    "symbols_name",
-    "class_fields_file",
-    "class_fields_class",
-    "module_exports_file",
-    "module_stars_file",
-    "co_changes_src",
-    "sqlite_autoindex_files_1",
-    "sqlite_autoindex_meta_1",
-];
-
-pub(crate) fn validate_clone_gate(
-    root: &Path,
-    dir: &Path,
-    index_db: &Path,
-    lock: &crate::db::BuildLock,
-) -> Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(dir_meta) = fs::symlink_metadata(dir) else {
-        return Ok(false);
-    };
-    if dir_meta.uid() != lock.uid()? || dir_meta.mode() & 0o002 != 0 {
-        return Ok(false);
-    }
-    let Ok(db_meta) = fs::symlink_metadata(index_db) else {
-        return Ok(false);
-    };
-    if link_count(&db_meta) != 1 {
-        return Ok(false);
-    }
-    let source = match open_readonly_hardened(index_db) {
-        Ok(source) => source,
-        Err(_) => return Ok(false),
-    };
-    let ok = validate_delta_source(&source) && reject_tracked_eg_dir(root).is_ok();
-    drop(source);
-    Ok(ok)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn validate_clone_gate(
-    _root: &Path,
-    _dir: &Path,
-    _index_db: &Path,
-    _lock: &BuildLock,
-) -> Result<bool> {
-    Ok(false)
 }
 
 #[cfg(test)]

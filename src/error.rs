@@ -33,6 +33,11 @@ pub type NameCandidate = (String, i64, String);
 #[derive(Debug)]
 pub enum EgError {
     NoResults(String),
+    /// No `.engram/index.db` under the resolved root (exit 1). Kept distinct
+    /// from the other no-result shapes because it is the only error the opt-in
+    /// lazy build (`EG_AUTO_BUILD`) is allowed to satisfy; the rendered text is
+    /// byte-identical to the previous message.
+    NoIndex(String),
     /// Empty result for a tool whose contract requires a first-line caveat
     /// on stdout even when nothing is found (dead).
     NoResultsCaveated {
@@ -64,9 +69,9 @@ pub enum EgError {
     CorruptMemory(String),
     /// `SQLITE_BUSY` after the memory `busy_timeout` expired: exit 4.
     MemoryLocked,
-    /// Memory schema skew: newer than the binary, or older but failing the
-    /// compiled required-structure manifest. `detail` carries the message body
-    /// after the `eg: memory-schema-mismatch:` class prefix.
+    /// Memory schema skew: `PRAGMA user_version != MEMORY_SCHEMA_VERSION`.
+    /// `detail` carries the message body after the `eg: memory-schema-mismatch:`
+    /// class prefix.
     MemorySchema {
         detail: String,
     },
@@ -88,12 +93,6 @@ pub enum EgError {
     Hygiene {
         reason: &'static str,
         detail: String,
-    },
-    /// Optimistic concurrency precondition (`--expected-rev`) failed (exit 2).
-    Conflict {
-        key: String,
-        expected_rev: i64,
-        current_rev: Option<i64>,
     },
     Internal(String),
 }
@@ -126,6 +125,7 @@ impl EgError {
     fn code_class(&self) -> (i32, &'static str) {
         match self {
             EgError::NoResults(_) | EgError::NoResultsCaveated { .. } => (1, "no-results"),
+            EgError::NoIndex(_) => (1, "no-results"),
             EgError::Usage(_) => (2, "usage"),
             EgError::Ambiguous { .. } => (2, "usage"),
             EgError::CorruptIndex(_) => (3, "corrupt-index"),
@@ -137,7 +137,6 @@ impl EgError {
             EgError::SchemaMismatch { .. } => (5, "schema-mismatch"),
             EgError::Security(_) => (2, "security"),
             EgError::Hygiene { .. } => (2, "hygiene"),
-            EgError::Conflict { .. } => (2, "conflict"),
             EgError::Internal(_) => (6, "internal"),
             EgError::ParseQuality { .. } => (7, "parse-quality"),
         }
@@ -151,6 +150,13 @@ impl EgError {
         EgError::NoResults(format!("path '{file}' not indexed"))
     }
 
+    /// The missing-index shape, and the only error [`crate::autobuild`] retries
+    /// after one build. Schema skew, corruption, and lock errors are excluded on
+    /// purpose: rebuilding them would hide a real contract violation.
+    pub(crate) fn is_no_index(&self) -> bool {
+        matches!(self, EgError::NoIndex(_))
+    }
+
     pub fn exit_code(&self) -> i32 {
         self.code_class().0
     }
@@ -160,10 +166,21 @@ impl EgError {
     }
 }
 
+/// Pointer format that can actually resolve the candidate set. Conditional
+/// definitions share one qualname, so the `Class.method` form stays ambiguous
+/// and only the printed `path:line` locator separates them.
+fn ambiguous_hint(candidates: &[NameCandidate]) -> &'static str {
+    match candidates.first() {
+        Some(first) if candidates.iter().all(|c| c.2 == first.2) => "use the path:line form",
+        _ => "use the Class.method qualname form",
+    }
+}
+
 impl fmt::Display for EgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EgError::NoResults(detail)
+            | EgError::NoIndex(detail)
             | EgError::NoResultsCaveated { detail, .. }
             | EgError::Usage(detail)
             | EgError::CorruptIndex(detail)
@@ -175,28 +192,20 @@ impl fmt::Display for EgError {
             EgError::Hygiene { reason, detail } => {
                 write!(f, "eg: hygiene ({reason}): {detail}")
             }
-            EgError::Conflict {
-                key,
-                expected_rev,
-                current_rev,
-            } => match current_rev {
-                Some(rev) => write!(
-                    f,
-                    "eg: conflict: revision conflict for '{key}' (expected r{expected_rev}, current r{rev})"
-                ),
-                None => write!(
-                    f,
-                    "eg: conflict: revision conflict for '{key}' (expected r{expected_rev}, no active revision)"
-                ),
-            },
-            EgError::Ambiguous { name, total, role, .. } => write!(
+            EgError::Ambiguous {
+                name,
+                total,
+                role,
+                candidates,
+            } => write!(
                 f,
-                "eg: {}: ambiguous name '{name}' — {total} candidates{}; use the Class.method qualname form",
+                "eg: {}: ambiguous name '{name}' — {total} candidates{}; {}",
                 self.class(),
                 match role {
                     Some(r) => format!(" as the {r} endpoint"),
                     None => String::new(),
-                }
+                },
+                ambiguous_hint(candidates)
             ),
             EgError::MemoryLocked => write!(
                 f,

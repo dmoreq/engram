@@ -23,6 +23,19 @@ eg [GLOBAL_OPTIONS] <SUBCOMMAND> [OPTIONS]
 
 ---
 
+## Environment Variables
+
+Optional variables adjust runtime behaviour without flags. They apply to the CLI and to `eg mcp` alike.
+
+| Variable | Default | Description |
+|---|---|---|
+| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db`, then retries the query once. Unset, `0`, or any other value keeps exit `1`. |
+| `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
+
+A lazy-build failure never replaces the query answer: the original exit `1` stands. Schema skew (`5`) and corruption (`3`) never rebuild, and a held build lock is swallowed, so the query still exits `1`. `eg doctor` never builds; it reports.
+
+---
+
 ## The 10 Core Commands
 
 ### 1. `eg build`
@@ -76,18 +89,19 @@ eg callees <NAME> [--depth <N>] [--limit <N>]
 ---
 
 ### 4. `eg context`
-Single-call consolidated symbol surroundings: definition range, signature, direct callers, and direct callees (use `--body` to include source lines).
+Single-call consolidated symbol surroundings for one or more symbols (up to 20): definition range, signature, direct callers, and direct callees (use `--body` to include source lines).
 
 ```bash
-eg context <NAME> [--limit <N>] [--body [--max-lines <N>]]
+eg context <NAME>... [--limit <N>] [--body [--max-lines <N>]] [--max-bytes <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
-| `<NAME>` | Required | Symbol name or qualified name. |
+| `<NAME>...` | Required | One or more symbol names or qualified names (max 20; fails fast if any is missing or ambiguous). |
 | `--limit <N>` | `10` | Maximum callers and callees shown per section (1 to 50). |
 | `--body` | `false` | Include the definition body lines in output. |
-| `--max-lines <N>` | `80` | Maximum body lines returned when `--body` is set (1 to 400). |
+| `--max-lines <N>` | `80` | Maximum body lines returned when `--body` is set (1 to 200). |
+| `--max-bytes <N>` | None | Soft byte budget for rendered output (clamped 128 to 32768). |
 
 - **Output Format**: Structured sections with definition header, direct callers, and direct callees.
 
@@ -97,15 +111,18 @@ eg context <NAME> [--limit <N>] [--body [--max-lines <N>]]
 Reverse dependency analysis: identify files that depend on or call into a specified target file, or analyze a git diff for modified symbols, signature changes, and affected tests.
 
 ```bash
-eg impact <FILE> [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
-eg impact --diff [--staged] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
+eg impact <FILE> [--symbol <NAME>] [--split-tests] [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
+eg impact --diff [--staged | --base <REF>] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
 | `<FILE>` | Required unless `--diff` | Repository-relative path of the indexed file. |
-| `--diff` | `false` | Analyze git diff instead of a single file; classifies `[body-only]` vs `[signature-changed]` and separates affected tests (`is_test = 1`), production callers, memory guards, and scoped reuse hints. |
-| `--staged` | `false` | Analyze staged git diff (requires `--diff`). |
+| `--diff` | `false` | Analyze git diff instead of a single file; classifies `[body-only]`, `[signature-changed]`, and `[added]` symbols and separates affected tests (`is_test = 1`), production callers, memory guards, and scoped reuse hints. |
+| `--staged` | `false` | Analyze staged git diff (requires `--diff`, conflicts with `--base`). |
+| `--base <REF>` | None | Compare `<REF>...HEAD` for branch/PR impact (requires `--diff`, conflicts with `--staged`). |
+| `--symbol <NAME>` | None | Restrict impact to one symbol resolved inside `<FILE>` (conflicts with `--diff`); sibling-symbol callers in the same file are excluded. Unknown symbol exits `1`; an ambiguous name inside the file exits `2`. |
+| `--split-tests` | `false` | Partition rows into `production:` and `tests:` sections using `symbols.is_test` (a file with both kinds appears in both sections). |
 | `--sites` | `false` | Display individual call-site pointers instead of grouping by file. |
 | `--depth <N>` | `1` (`3` for `--diff`) | Reverse traversal depth (1 to 10; capped at 3 for `--diff`). |
 | `--edges <KINDS>` | `calls,imports,inherits` | Comma-separated edge kinds: `calls`, `imports`, `inherits`, or `all`. |
@@ -129,16 +146,17 @@ eg imports <FILE> [--limit <N>]
 ---
 
 ### 8. `eg search`
-Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, and signatures, weighted by inbound caller popularity.
+Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, signatures, and indexed doc summaries (Python docstrings, Rust doc lines, TS/JS JSDoc), weighted by inbound caller popularity. Conceptual queries such as `eg search "return as is"` reach prose-named symbols (`identity`) while exact identifiers still rank first.
 
 ```bash
-eg search <TERMS> [--limit <N>]
+eg search <TERMS> [--limit <N>] [--max-bytes <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
 | `<TERMS>` | Required | Space-separated search query. camelCase and snake_case are automatically split. |
 | `--limit <N>` | `50` | Maximum results displayed (1 to 10000). |
+| `--max-bytes <N>` | None | Soft byte budget for rendered results (clamped 128 to 32768). |
 
 - **Output Format (Concise Interface Cards)**:
   `{path}:{line} {kind} {qualname} {signature} [NL] [callers=N]`
@@ -147,7 +165,7 @@ eg search <TERMS> [--limit <N>]
 ---
 
 ### 9. `eg symbols`
-List indexed definitions in a file or directory ordered by line number, with `[NL]` line count per symbol.
+List indexed definitions in a file or directory ordered by line number, with `[NL]` line count per symbol. Web files contribute `element` (`#id`, `.class`), `selector`, and `style_var` (`--token`, `@keyframes`) kinds; `.html`, `.svg`, and `.css` are accepted as file arguments.
 
 ```bash
 eg symbols <FILE_OR_DIR> [--outline] [--limit <N>]
@@ -166,7 +184,6 @@ Real-time anti-reinvention engine. Detects cross-file and intra-file duplicate f
 
 ```bash
 eg reuse [PATHS]... [--limit <N>] [--min-confidence <low|provisional|medium|high>] [--explain]
-eg reuse --propose "<signature>" [--callees <a,b>] [--explain]
 ```
 
 | Option / Argument | Default | Description |
@@ -174,19 +191,15 @@ eg reuse --propose "<signature>" [--callees <a,b>] [--explain]
 | `[PATHS]...` | Empty (repo) | File, directory, `file:line`, or unique symbol name to inspect. Multiple paths form a union. |
 | `--limit <N>` | `10` | Maximum candidate pairs displayed (0 to 100; 0 = count-only). |
 | `--min-confidence <tier>` | `low` | Minimum confidence shown: `low`, `provisional`, `medium`, or `high`. |
-| `--propose <signature>` | — | Pre-finalize proposal matched against indexed symbols; paths are rejected. |
-| `--callees <a,b>` | — | Proposed callee names used with `--propose`. |
 | `--show-suppressed` | `false` | Include allowlisted candidates and report the suppressed count. |
 | `--judge` | `false` | Ask a local `eg-judge` binary to arbitrate gray-zone candidates. |
 | `--explain` | `false` | Append `detector=...; reasons=[...]` to each candidate line. |
 
 Path targets are validated before the scan: absolute paths, `..`, backslashes, and symlinks exit `2`; missing or unindexed targets exit `1`. A `file:line` target selects the innermost production function or method containing that line. Directory targets match at a path-component boundary. When a target or canonical file changed since the build, the candidate is downgraded and the output carries a reuse-specific freshness header.
 
-Proposal mode never creates a file. It matches the proposed name tokens and callees against resolved index data and returns only existing canonical symbols.
-
 Allowlist notes use the key `reuse-allow/<target>-><canonical>` in the local memory store; `--global` is rejected and imported notes cannot create allowlist keys. High-confidence pairs are never suppressed. A note with `--refs` is ignored after any referenced file changes or disappears from the index. `--show-suppressed` keeps the candidate visible and adds `N suppressed` to the summary.
 
-Judge mode is best-effort. It arbitrates gray-band candidates AFTER judging but BEFORE the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, so `--min-confidence medium` no longer starves the judge. The CLI runs one `eg-judge` subprocess per call (one checkpoint load, up to 40 pairs, 256 KiB stdin/stdout cap, 20 s deadline); `eg mcp` holds one persistent `eg-judge serve` child for the session (per-verdict line protocol, ~60 ms warm) and falls back to the one-shot batch when the child cannot serve. A missing binary, model, timeout, malformed output, or unknown verdict leaves the static result unchanged and prints one `eg: judge unavailable:` stderr note; a batch with no judgeable candidates prints `eg: judge: 0 judgeable candidates`. Set `EG_JUDGE_BIN` and `EG_JUDGE_MODEL` to pin the executable and checkpoint directory; the child runs with a cleared environment and passes source through stdin as `{"code_a","code_b"}`, never through argv. A `recipe.json` next to the checkpoint is passed through as `--recipe` automatically. Successful runs add a `judge` object (`reviewed`/`rejected`/`failed`/`rejected_loc`) to the reuse journal line, which `eg usage --quality` aggregates and `/api/reuse` exposes as `summary.judge`.
+Judge mode is best-effort. It arbitrates gray-band candidates AFTER judging but BEFORE the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, so `--min-confidence medium` no longer starves the judge. Both CLI and MCP run one `eg-judge` subprocess per call (one checkpoint load, up to 40 pairs, 256 KiB stdin/stdout cap, 20 s deadline). A missing binary, model, timeout, malformed output, or unknown verdict leaves the static result unchanged and prints one `eg: judge unavailable:` stderr note; a batch with no judgeable candidates prints `eg: judge: 0 judgeable candidates`. Set `EG_JUDGE_BIN` and `EG_JUDGE_MODEL` to pin the executable and checkpoint directory; the child runs with a cleared environment and passes source through stdin as `{"code_a","code_b"}`, never through argv. A `recipe.json` next to the checkpoint is passed through as `--recipe` automatically. Verdicts are cached in `.engram/judge-cache.jsonl` keyed by the two source texts plus the checkpoint identity, so an unchanged pair is judged once and later runs skip the child process; delete the file to force a re-judge. Successful runs add a `judge` object (`reviewed`/`rejected`/`failed`/`rejected_loc`) to the reuse journal line, which `eg usage --quality` aggregates and the dashboard's Reuse tab exposes.
 
 #### Detectors
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Identifies functions sharing $\ge 80\%$ of their called functions (symmetric containment with size guard).
@@ -218,19 +231,16 @@ eg mem write <KEY> --body <TEXT> --kind <KIND> [OPTIONS]
 | `--ttl <SECS>` | `604800` (7 days)| Expiration lifetime in seconds (only valid with `--scope session`). |
 | `--supersedes <KEY>`| None | Mark the specified key as superseded by this note in one atomic transaction. |
 | `--touch` | `false` | Refresh `created_at` (last asserted) and re-assert the invocation's TTL (`expires_at`) on the active revision when the content hash matches; no new revision. |
-| `--expected-rev <N>` | None | Optimistic concurrency check: abort if the current active revision differs from `N`. |
 | `--confirm` | `false` | Required for `reuse-allow/...` writes over MCP and to override durable ref hygiene checks. |
 | `--global` | `false` | Persist to global store (`~/.engram/memory.db`) instead of repository (`.engram/memory.db`). |
-
-When the new note is at least 80% Jaccard-similar to an existing current note under another key, `mem write` appends an advisory `eg: mem hint:` line suggesting `--supersedes`. The write still succeeds; the hint is never a hard failure.
 
 ---
 
 ### `eg mem query`
-Retrieve and rank memory notes using SQLite FTS5 BM25, reference token overlap, and recency decay.
+Retrieve and rank memory notes using SQLite FTS5 BM25, reference token overlap, and recency decay. Every row header starts with `key=<bare-key> r<rev> <kind> <scope> <created_at>` so the exact key can be copied verbatim into `mem get`/`mem write`/`mem touch`.
 
 ```bash
-eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--max-bytes <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain]
+eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--max-bytes <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain] [--stale]
 ```
 
 | Option | Default | Description |
@@ -248,13 +258,13 @@ eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--
 | `--since <TIME>` | None | Inclusive lower bound on `created_at` (last assertion). |
 | `--until <TIME>` | None | Exclusive upper bound on `created_at`. |
 | `--explain` | `false` | Add one causal `why:` line per shown ranked note; requires terms. |
+| `--stale` | `false` | Only list notes whose code refs are modified or broken (`[stale-ref]`). |
 
 Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. Bounds are UTC and half-open: `[since, until)`. Invalid dates, timezone offsets, fractional seconds, bare integers, and `since > until` are usage errors (exit 2).
 
 - **Layered Precedence**: Default queries seamlessly search **both** local repository notes and global preferences. Local notes shadow colliding global keys. Global notes are marked with `[global]`. `--local` restricts to the project store and never falls back to global.
-- **Unicode Retrieval**: Notes are indexed in `memories_fts_v2` using `remove_diacritics 2`, so `bo nho` finds `Bộ nhớ` while bare consonant queries such as `nh` do not.
-- **Explain**: `--explain` emits labels such as `lexical match`, `ref src/memory/rank.rs`, `graph depth 2`, and `age 3d`; it never prints bm25 values, normalized scores, weights, or note bodies.
-- **Graph Expansion**: When `.engram/index.db` is readable, query terms seed a bounded traversal of resolved `calls` edges (depth $\le 3$, decay $0.5^{depth}$), so notes attached to downstream callees still surface. A missing or unreadable index silently falls back to plain FTS5 ranking.
+- **Unicode Retrieval**: Notes are indexed in `memories_fts` using `remove_diacritics 2`, so `bo nho` finds `Bộ nhớ` while bare consonant queries such as `nh` do not.
+- **Explain**: `--explain` emits labels such as `lexical match`, `ref src/memory/rank.rs`, and `age 3d`; it never prints bm25 values, normalized scores, weights, or note bodies.
 - **Citation-Lock Verification**: Automatically verifies `--refs` anchors against `.engram/index.db`. Broken targets missing from the index are badged with `[stale-ref] [broken-ref]`, while targets modified after note creation are badged with `[stale-ref] [modified-ref]`. Candidates are also retrieved directly by matching code-anchored reference tokens.
 
 ---
@@ -263,13 +273,12 @@ Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. B
 
 | Subcommand | Syntax | Description |
 |---|---|---|
-| `touch` | `eg mem touch <KEY> [--global] [--expected-rev <N>]` | Refresh `anchored_at` (last verified) on the active revision without creating a new revision. |
+| `touch` | `eg mem touch <KEY> [--global]` | Refresh `anchored_at` (last verified) on the active revision without creating a new revision. |
 | `get` | `eg mem get <KEY> [--global] [--include-superseded]` | Fetch current revision (or latest superseded/retired revision with `--include-superseded`) and total revision count for an exact key. |
-| `delete` | `eg mem delete <KEY> [--global] [--expected-rev <N>]` | Hard-delete all revisions and FTS rows for a key. |
+| `delete` | `eg mem delete <KEY> [--global]` | Hard-delete all revisions and FTS rows for a key. |
 | `export` | `eg mem export [--limit <N>] [--global] [--since <TIME>] [--until <TIME>] [--scan]` | Export active notes as JSONL to stdout. `--scan` reports suspected secrets on stderr without changing stdout or the exit code. |
 | `import` | `eg mem import <PATH> [--force] [--global]` | Restore a JSONL export (use `-` for stdin). Conflicting keys are skipped unless `--force` overwrites; imported rows carry `[imported]`. MCP import targets the project store unless `global: true`. |
 | `gc` | `eg mem gc [--global]` | Purge expired session notes and superseded revisions older than 30 days. |
-| `reindex` | `eg mem reindex [--global]` | Rebuild the derived Unicode FTS index (`memories_fts_v2`); notes are primary data and are untouched. |
 
 ---
 
@@ -295,10 +304,11 @@ eg stats [--path <PATH>]
 Analyze where static resolution could not resolve call targets.
 
 ```bash
-eg unresolved [--names] [--path <PATH>] [--limit <N>]
+eg unresolved [--names] [--internal] [--path <PATH>] [--limit <N>]
 ```
 
-- `--names`: Lists individual unresolved call sites with file:line pointers instead of aggregated per-file counts. `[internal]` indicates an unresolved call to a symbol that exists in the index.
+- `--names`: Lists individual unresolved call sites with file:line pointers instead of aggregated per-file counts. Each row carries `[internal]` when the name exists in the index.
+- `--internal`: Keeps only unresolved names that exist in the index, i.e. resolver gaps rather than genuinely external callees.
 
 ### `eg usage`
 Display local performance telemetry, query distribution, latency percentiles, and token savings.
@@ -313,7 +323,7 @@ eg usage [--global] [--quality]
 ### Dashboard Launcher (`eg-dashboard`)
 Convenience launcher for the native dashboard: it resolves the installed `eg`
 binary (falling back to `cargo run` in a source checkout) and executes
-`eg dashboard --global "$@"`.
+`eg dashboard "$@"`.
 
 ```bash
 eg-dashboard [dashboard flags]
@@ -329,7 +339,7 @@ Launch the interactive 3-tab terminal dashboard (Overview, Reuse, Memories) buil
 eg dashboard [--local] [--refresh-ms 5000] [--no-color]
 ```
 
-- `--local`: Scope telemetry exclusively to the current repository (`.engram/usage.log`) instead of global (`--global` is accepted as a deprecated alias).
+- `--local`: Scope telemetry exclusively to the current repository (`.engram/usage.log`) instead of global.
 - `--refresh-ms <MS>`: Auto-refresh interval in milliseconds (default: `5000`; `0` disables auto-refresh).
 - `--no-color`: Disable ANSI colors in the terminal UI.
 
@@ -347,8 +357,8 @@ Serve `eg` as an MCP stdio server over newline-delimited JSON-RPC 2.0.
 eg mcp [--compact]
 ```
 
-- **Default (Core Surface)**: Exposes the 13 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
-- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_touch`). Use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+- **Default (Core Surface)**: Exposes the 14 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `unresolved`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
+- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_touch`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only; niche optional parameters (for example `base`, `staged`, `co_change`, `since`, `until`, `ttl`, `touch`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
 ---
 

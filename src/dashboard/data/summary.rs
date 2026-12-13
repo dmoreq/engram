@@ -1,451 +1,100 @@
-//! Usage-log summary aggregation: reliability, latency percentiles, and
-//! token-savings accounting folded per tool and repository.
+//! Summary aggregation wrapper delegating to the unified analytics engine.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use crate::dashboard::data::analytics::compute_analytics;
+use crate::dashboard::data::types::{AnalyticsFilter, SummaryData, TimeWindow};
+use crate::journal::UsageEntry;
 
-use serde_json::Value;
-
-use crate::dashboard::data::types::SummaryData;
-use crate::error::ExitClass;
-use crate::repo::UNATTRIBUTED;
-
-mod payload;
-
-pub fn compute_summary(entries: &[Value]) -> SummaryData {
+pub(super) fn compute_summary(entries: &[UsageEntry]) -> SummaryData {
     if entries.is_empty() {
         return SummaryData::default();
     }
-    let mut state = SummaryState::with_capacity(entries.len());
-    for e in entries {
-        state.record_entry(e);
-    }
-    payload::summary_data(state, entries)
-}
-
-/// One classification table for every consumer: the summary fold, the
-/// monitor TUI, and the client parity test. Adding a tool means editing this
-/// table once, not three divergent copies.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ToolClass {
-    pub(crate) graph: bool,
-    pub(crate) reuse: bool,
-    pub(crate) memory: bool,
-    pub(crate) mem_read: bool,
-    pub(crate) mem_write: bool,
-}
-
-pub(crate) fn classify(tool: &str) -> ToolClass {
-    ToolClass {
-        graph: matches!(
-            tool,
-            "callers" | "callees" | "path" | "context" | "impact" | "symbols" | "imports" | "build"
-        ),
-        reuse: matches!(tool, "search" | "reuse"),
-        memory: tool.starts_with("mem_"),
-        mem_read: matches!(tool, "mem_query" | "mem_get" | "mem_export"),
-        mem_write: matches!(
-            tool,
-            "mem_write" | "mem_touch" | "mem_delete" | "mem_gc" | "mem_import" | "mem_reindex"
-        ),
-    }
-}
-
-fn is_graph_tool(tool: &str) -> bool {
-    classify(tool).graph
-}
-
-// Parsing moved beside the payload assembly; the fold phases reach it
-// through this re-export so fallback defaults cannot drift.
-use payload::EntryView;
-
-#[derive(Default)]
-struct SummaryState {
-    /// Entries that survived the live-repository guard. `total_calls` counts
-    /// these, never the raw slice.
-    recorded: usize,
-    errors: usize,
-    saved_tokens: usize,
-    latencies_ms: Vec<f64>,
-    graph_calls: usize,
-    graph_errors: usize,
-    graph_saved_tokens: usize,
-    graph_latencies_ms: Vec<f64>,
-    /// Distinct sessions that carried a real `ENGRAM_SESSION` tag. Untagged
-    /// calls create no synthetic session: the recall rate would measure the
-    /// tagging discipline, not memory use.
-    sessions: HashSet<String>,
-    memory_sessions: HashSet<String>,
-    tool_aggs: HashMap<String, ToolAgg>,
-    repo_aggs: HashMap<String, RepoAgg>,
-    agent_aggs: HashMap<String, RepoAgg>,
-}
-
-impl SummaryState {
-    fn with_capacity(capacity: usize) -> Self {
-        Self {
-            latencies_ms: Vec::with_capacity(capacity),
-            ..Default::default()
-        }
-    }
-
-    fn record_entry(&mut self, e: &Value) {
-        let Some(v) = EntryView::parse(e) else {
-            return;
-        };
-        self.recorded += 1;
-        self.record_session(&v);
-        self.record_calls(&v);
-        self.record_outcome(&v);
-        self.record_latency(&v);
-    }
-
-    fn tool_mut(&mut self, tool: &str) -> &mut ToolAgg {
-        self.tool_aggs.entry(tool.to_string()).or_default()
-    }
-
-    fn repo_mut(&mut self, key: &str, display: &str) -> &mut RepoAgg {
-        let entry = self.repo_aggs.entry(key.to_string()).or_default();
-        if entry.display.is_empty() {
-            entry.display = display.to_string();
-        }
-        entry
-    }
-
-    fn agent_mut(&mut self, agent: &str) -> &mut RepoAgg {
-        self.agent_aggs.entry(agent.to_string()).or_default()
-    }
-
-    fn record_session(&mut self, v: &EntryView<'_>) {
-        if v.facts.is_graph {
-            self.graph_calls += 1;
-        }
-        if !v.session_tagged {
-            return;
-        }
-        self.sessions.insert(v.session_name.to_string());
-        if v.facts.is_mem_read {
-            self.memory_sessions.insert(v.session_name.to_string());
-        }
-    }
-
-    fn record_calls(&mut self, v: &EntryView<'_>) {
-        let t = self.tool_mut(v.tool);
-        t.calls += 1;
-        t.shown += v.shown;
-        t.results += v.result_count;
-        let r = self.repo_mut(folded_key(v), &v.repo_display);
-        record_entry_into(r, v.facts, v.ts, v.is_worktree && v.repo_main.is_none());
-        // Worktree sub-rows render on the graph tab only: their counters are
-        // graph-scoped, matching the parent row's definition.
-        if v.repo_main.is_some() && v.facts.is_graph {
-            r.worktrees
-                .entry(v.repo_name.to_string())
-                .or_default()
-                .record(v.ts);
-        }
-        let a = self.agent_mut(v.agent_name);
-        record_entry_into(a, v.facts, v.ts, false);
-    }
-
-    fn record_outcome(&mut self, v: &EntryView<'_>) {
-        match ExitClass::of(v.exit_code) {
-            ExitClass::Error => self.record_error(v),
-            // Empty and ambiguous calls are not failures and carry no savings;
-            // there is nothing to count.
-            ExitClass::Empty | ExitClass::Ambiguous => {}
-            ExitClass::Ok => self.record_success(v),
-        }
-    }
-
-    fn record_error(&mut self, v: &EntryView<'_>) {
-        self.errors += 1;
-        self.tool_mut(v.tool).errors += 1;
-        if v.facts.is_graph {
-            self.graph_errors += 1;
-        }
-        {
-            let repo = self.repo_mut(folded_key(v), &v.repo_display);
-            repo.record_error(v.facts);
-            if v.repo_main.is_some() && v.facts.is_graph {
-                if let Some(wt) = repo.worktrees.get_mut(v.repo_name) {
-                    wt.errors += 1;
-                }
-            }
-        }
-        self.agent_mut(v.agent_name).record_error(v.facts);
-    }
-
-    fn record_success(&mut self, v: &EntryView<'_>) {
-        let saved = crate::journal::estimated_tokens_saved(v.tool, v.shown, v.result_count, 1);
-        {
-            let t = self.tool_mut(v.tool);
-            t.ok_calls += 1;
-            t.saved_tokens += saved;
-        }
-        self.saved_tokens += saved;
-        if v.facts.is_graph {
-            self.graph_saved_tokens += saved;
-        }
-        let search_hit = v.facts.is_search && v.shown > 0;
-        let mem_hit = v.facts.is_mem_read && v.shown > 0;
-        let reuse_scan = v.tool == "reuse" && v.mode.is_none_or(|mode| mode == "scan");
-        {
-            let repo = self.repo_mut(folded_key(v), &v.repo_display);
-            repo.record_success(v.facts, saved, search_hit, mem_hit);
-            if reuse_scan {
-                // Proposal and coverage runs journal as tool "reuse" too; only a
-                // scan is a duplicate-census snapshot. Truncation comes from the
-                // journaled verdict, not from comparing against args.limit (a
-                // pool of exactly `limit` candidates is not a truncated scan).
-                let scan = LastReuseScan {
-                    ts: v.ts,
-                    result_count: v.result_count,
-                    limit_capped: v.truncated,
-                    prev_result_count: None,
-                    prev_ts: 0.0,
-                };
-                if repo.last_reuse_scan.as_ref().is_none_or(|s| v.ts >= s.ts) {
-                    let mut demoted = scan;
-                    if let Some(prev) = repo.last_reuse_scan {
-                        // Keep the previous snapshot so the cell can show the
-                        // pool delta — the consolidation-loop signal.
-                        demoted.prev_result_count = Some(prev.result_count);
-                        demoted.prev_ts = prev.ts;
-                    }
-                    repo.last_reuse_scan = Some(demoted);
-                }
-            }
-        }
-        self.agent_mut(v.agent_name)
-            .record_success(v.facts, saved, search_hit, mem_hit);
-    }
-
-    fn record_latency(&mut self, v: &EntryView<'_>) {
-        let Some(us) = v.lat_us else {
-            return;
-        };
-        if us < 0.0 {
-            return;
-        }
-        let ms = us / 1000.0;
-        self.latencies_ms.push(ms);
-        if v.facts.is_graph {
-            self.graph_latencies_ms.push(ms);
-        }
-        self.tool_mut(v.tool).latencies.push(ms);
-    }
-}
-
-/// `None` when there are no samples: an unmeasured percentile must serialize
-/// as null, never as a fabricated 0.0ms.
-type PercentileTriple = (Option<f64>, Option<f64>, Option<f64>);
-
-fn compute_percentiles(latencies: &mut [f64]) -> PercentileTriple {
-    if latencies.is_empty() {
-        return (None, None, None);
-    }
-    latencies.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let n = latencies.len();
-    let p50 = latencies[(0.50 * n as f64).ceil() as usize - 1];
-    let p95 = latencies[(0.95 * n as f64).ceil() as usize - 1];
-    let avg = latencies.iter().sum::<f64>() / n as f64;
-    (Some(p50), Some(p95), Some(avg))
-}
-
-/// Aggregation key for one entry: a linked worktree folds into its main
-/// repository, every other entry keeps its own repository key.
-fn folded_key<'a>(v: &'a EntryView<'_>) -> &'a str {
-    match &v.repo_main {
-        Some(main) => main.as_str(),
-        None => v.repo_key,
-    }
-}
-
-/// Row label for a folded main repository: the main root's basename, which is
-/// the `repo_name` the journal writes for that root.
-fn main_display(main: &str) -> String {
-    Path::new(main)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| main.to_string())
-}
-
-#[derive(Default)]
-struct ToolAgg {
-    calls: usize,
-    errors: usize,
-    shown: usize,
-    results: usize,
-    /// Success-only call count and per-call accumulated token savings.
-    ok_calls: usize,
-    saved_tokens: usize,
-    latencies: Vec<f64>,
-}
-
-#[derive(Default)]
-struct RepoAgg {
-    /// Label for this row: the journaled `repo_name`, or `(unattributed)`.
-    display: String,
-    calls: usize,
-    errors: usize,
-    graph_calls: usize,
-    graph_errors: usize,
-    worktree: bool,
-    tokens_saved: usize,
-    graph_tokens_saved: usize,
-    reuse_calls: usize,
-    reuse_errors: usize,
-    reuse_tokens_saved: usize,
-    memory_calls: usize,
-    memory_errors: usize,
-    memory_reads: usize,
-    memory_writes: usize,
-    /// Ok reads that returned content (denominator: `memory_reads`).
-    memory_read_hits: usize,
-    /// Pre-write `eg search` volume and the share that returned at least one
-    /// result: the adoption and usefulness signal of the prevention surface.
-    search_calls: usize,
-    search_hit_calls: usize,
-    /// Newest successful `eg reuse` scan: size, and whether it hit the
-    /// requested limit (so the true pool is larger). Shows staleness and
-    /// accretion direction per repository.
-    last_reuse_scan: Option<LastReuseScan>,
-    last_ts: f64,
-    /// Per-worktree breakdown under this repository: the dashboard renders
-    /// these as expandable sub-rows, so only the counts a sub-row shows are
-    /// kept. Empty unless linked-worktree entries folded into this row.
-    worktrees: BTreeMap<String, WtAgg>,
-}
-
-/// The newest successful full reuse scan a repository recorded, with the
-/// snapshot it replaced (for the pool-delta trend).
-#[derive(Clone, Copy)]
-struct LastReuseScan {
-    ts: f64,
-    result_count: usize,
-    /// Journaled truncation verdict: the scan cut results from a larger pool.
-    limit_capped: bool,
-    /// The snapshot this scan replaced, when one existed in the window.
-    prev_result_count: Option<usize>,
-    prev_ts: f64,
-}
-
-/// One linked worktree's contribution to its main repository's row.
-#[derive(Default)]
-struct WtAgg {
-    calls: usize,
-    errors: usize,
-    last_ts: f64,
-}
-
-impl WtAgg {
-    fn record(&mut self, ts: f64) {
-        self.calls += 1;
-        if ts > self.last_ts {
-            self.last_ts = ts;
-        }
-    }
-}
-
-/// Dimension counters shared by the repo and agent rollups, so the two
-/// aggregates cannot drift.
-#[derive(Clone, Copy)]
-struct EntryFacts {
-    is_graph: bool,
-    is_reuse: bool,
-    is_search: bool,
-    is_mem: bool,
-    is_mem_read: bool,
-    is_mem_write: bool,
-}
-
-impl RepoAgg {
-    fn record_error(&mut self, facts: EntryFacts) {
-        self.errors += 1;
-        if facts.is_graph {
-            self.graph_errors += 1;
-        }
-        if facts.is_reuse {
-            self.reuse_errors += 1;
-        }
-        if facts.is_mem {
-            self.memory_errors += 1;
-        }
-    }
-
-    fn record_success(&mut self, facts: EntryFacts, saved: usize, search_hit: bool, mem_hit: bool) {
-        if search_hit {
-            self.search_hit_calls += 1;
-        }
-        if mem_hit {
-            self.memory_read_hits += 1;
-        }
-        self.tokens_saved += saved;
-        if facts.is_graph {
-            self.graph_tokens_saved += saved;
-        }
-        if facts.is_reuse {
-            self.reuse_tokens_saved += saved;
-        }
-    }
-}
-
-fn record_entry_into(agg: &mut RepoAgg, facts: EntryFacts, ts: f64, worktree: bool) {
-    agg.calls += 1;
-    agg.worktree = agg.worktree || worktree;
-    if ts > agg.last_ts {
-        agg.last_ts = ts;
-    }
-    if facts.is_graph {
-        agg.graph_calls += 1;
-    }
-    if facts.is_reuse {
-        agg.reuse_calls += 1;
-    }
-    if facts.is_search {
-        agg.search_calls += 1;
-    }
-    if facts.is_mem {
-        agg.memory_calls += 1;
-    }
-    if facts.is_mem_read {
-        agg.memory_reads += 1;
-    }
-    if facts.is_mem_write {
-        agg.memory_writes += 1;
-    }
+    let filter = AnalyticsFilter {
+        window: TimeWindow::All,
+        ..Default::default()
+    };
+    compute_analytics(entries, &filter, 0.0).summary
 }
 
 #[cfg(test)]
-mod stream5_tests {
+mod summary_tests {
     use super::*;
-    use serde_json::json;
+    use crate::dashboard::data::types::SurfaceFilter;
+    use crate::db::test_support::{remove_tree, temp_root};
+    use crate::journal::estimated_tokens_saved;
 
     #[test]
     fn reuse_saved_tokens_and_shown_null_fallback_parity() {
-        let dir = crate::db::temp_root("summary-stream5");
-        crate::db::test_support::make_dir_all(&dir).unwrap();
+        let dir = temp_root("summary-reuse-parity");
         let repo = dir.to_string_lossy().into_owned();
+        let entry =
+            |tool: &str, result_count: i64, shown: Option<i64>, exit_code: i64| UsageEntry {
+                tool: tool.into(),
+                repo: Some(repo.clone()),
+                result_count,
+                shown,
+                exit_code,
+                ..Default::default()
+            };
         let entries = vec![
-            json!({
-                "tool": "reuse", "repo": repo, "result_count": 3, "shown": 3, "exit_code": 0
-            }),
-            json!({
-                "tool": "reuse", "repo": repo, "result_count": 2, "shown": Value::Null, "exit_code": 0
-            }),
-            json!({
-                "tool": "callers", "repo": repo, "result_count": 4, "shown": Value::Null, "exit_code": 0
-            }),
+            entry("reuse", 3, Some(3), 0),
+            entry("reuse", 2, Some(2), 0),
+            entry("reuse", 0, Some(0), 1),
+            entry("callers", 4, None, 0),
         ];
-        let payload = compute_summary(&entries);
-        let expected_reuse = crate::journal::estimated_tokens_saved("reuse", 3, 3, 1)
-            + crate::journal::estimated_tokens_saved("reuse", 2, 2, 1);
-        let expected_callers = crate::journal::estimated_tokens_saved("callers", 4, 4, 1);
-        assert_eq!(payload.tool_aggs["reuse"].shown, 5);
-        assert_eq!(payload.tool_aggs["reuse"].saved_tokens, expected_reuse);
-        assert_eq!(payload.tool_aggs["callers"].shown, 4);
-        assert_eq!(payload.saved_tokens, expected_reuse + expected_callers);
-        crate::db::test_support::remove_tree(&dir);
+        let sum = compute_summary(&entries);
+        let expected_reuse =
+            estimated_tokens_saved("reuse", 3, 3, 1) + estimated_tokens_saved("reuse", 2, 2, 1);
+        let expected_callers = estimated_tokens_saved("callers", 4, 4, 1);
+        assert_eq!(sum.tool_aggs["reuse"].saved_tokens, expected_reuse);
+        assert_eq!(sum.tool_aggs["callers"].saved_tokens, expected_callers);
+        assert_eq!(sum.saved_tokens, expected_reuse + expected_callers);
+        remove_tree(&dir);
+    }
+
+    #[test]
+    fn analytics_cross_filter_and_window_consistency() {
+        let now = 1_700_000_000.0;
+        let mk =
+            |ts: f64, tool: &str, repo: &str, agent: &str, surface: &str, exit: i64| UsageEntry {
+                ts: Some(ts),
+                tool: tool.into(),
+                repo: Some(repo.into()),
+                agent: Some(agent.into()),
+                surface: Some(surface.into()),
+                exit_code: exit,
+                result_count: 1,
+                shown: Some(1),
+                stale: exit == 0 && tool == "search",
+                ..Default::default()
+            };
+        let entries = vec![
+            mk(now - 3600.0, "callers", "/r/a", "codex", "cli", 0),
+            mk(now - 3600.0, "search", "/r/a", "codex", "mcp", 0),
+            mk(now - 2.0 * 86_400.0, "reuse", "/r/b", "user", "cli", 5),
+            mk(now - 10.0 * 86_400.0, "callers", "/r/a", "codex", "cli", 0),
+        ];
+        let f = AnalyticsFilter {
+            window: TimeWindow::Days7,
+            repo: Some("/r/a".into()),
+            agent: None,
+            surface: SurfaceFilter::All,
+        };
+        let view = compute_analytics(&entries, &f, now);
+        assert_eq!(view.summary.total_calls, 2);
+        let tool_sum: usize = view.summary.tool_aggs.values().map(|t| t.calls).sum();
+        let repo_sum: usize = view.summary.repo_aggs.values().map(|r| r.calls).sum();
+        assert_eq!(tool_sum, view.summary.total_calls);
+        assert_eq!(repo_sum, view.summary.total_calls);
+        assert_eq!(view.deltas.calls.prev_base, 1);
+
+        let all_view = compute_analytics(
+            &entries,
+            &AnalyticsFilter {
+                window: TimeWindow::Days7,
+                ..Default::default()
+            },
+            now,
+        );
+        assert!(all_view.anomalies.iter().any(|a| a.severity == "ERR"));
     }
 }

@@ -60,12 +60,8 @@ pub fn normalize_note(input: NoteInput<'_>) -> Result<NormalizedNote> {
         ttl,
     } = input;
     let key = validate_key(key)?;
-    let kind = MemKind::parse(kind).ok_or_else(|| {
-        EgError::Usage(format!(
-            "mem write: kind must be one of {} (got '{kind}')",
-            MEM_KINDS.map(MemKind::as_str).join("|")
-        ))
-    })?;
+    let kind =
+        parse_kind_filter("mem write", Some(kind))?.expect("Some(kind) yields Some(MemKind)");
     let (tags, refs) = normalize_body_and_meta(body, tags.unwrap_or(""), refs.unwrap_or(""))?;
     let (scope, ttl_secs) = normalize_ttl(scope, ttl)?;
     Ok(NormalizedNote {
@@ -202,81 +198,6 @@ fn normalize_ttl(scope: &str, ttl: Option<u64>) -> Result<(MemScope, i64)> {
     Ok((scope, ttl_secs))
 }
 
-/// Wire format version for the Markdown note envelope. A future incompatible
-/// field change bumps this string; import rejects anything else.
-pub const IMPORT_FORMAT: &str = "engram-note/1";
-
-/// Single-line Markdown front-matter for one exported note. Parsed by hand
-/// from `serde_json::Value`: the crate deliberately ships `serde_json` only
-/// (no derive macros), so this DTO owns its own field mapping.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NoteFrontmatter {
-    pub format: String,
-    pub key: String,
-    pub kind: MemKind,
-    pub scope: MemScope,
-    pub tags: Vec<String>,
-    pub refs: Vec<String>,
-    pub expires_at: i64,
-    /// Exported authorship date (unix seconds); absent in handwritten notes.
-    pub created_at: Option<i64>,
-}
-
-impl NoteFrontmatter {
-    /// Parse one front-matter JSON object at the import trust boundary. A
-    /// missing/unknown `format`, kind, or scope is a usage error (exit 2).
-    pub fn from_json(value: &serde_json::Value) -> Result<Self> {
-        let format = value
-            .get("format")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| EgError::Usage("mem import: front-matter is missing 'format'".into()))?;
-        if format != IMPORT_FORMAT {
-            return Err(EgError::Usage(format!(
-                "mem import: unsupported note format '{format}' (expected {IMPORT_FORMAT})"
-            )));
-        }
-        let key = value
-            .get("key")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
-        let kind_raw = value.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        let kind = MemKind::parse(kind_raw).ok_or_else(|| {
-            EgError::Usage(format!(
-                "mem import: kind must be one of {} (got '{kind_raw}')",
-                MEM_KINDS.map(MemKind::as_str).join("|")
-            ))
-        })?;
-        let scope_raw = value
-            .get("scope")
-            .and_then(|v| v.as_str())
-            .unwrap_or("durable");
-        let scope = MemScope::parse(scope_raw).ok_or_else(|| {
-            EgError::Usage(format!(
-                "mem import: scope must be 'durable' or 'session' (got '{scope_raw}')"
-            ))
-        })?;
-        let expires_at = value
-            .get("expires_at")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        let created_at = value
-            .get("created_at")
-            .and_then(|v| v.as_i64())
-            .filter(|ts| *ts > 0);
-        Ok(Self {
-            format: format.to_string(),
-            key,
-            kind,
-            scope,
-            tags: string_list(value.get("tags")),
-            refs: string_list(value.get("refs")),
-            expires_at,
-            created_at,
-        })
-    }
-}
-
 /// Accept both the Markdown array form and the JSONL whitespace-string form.
 fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
     match value {
@@ -307,31 +228,69 @@ pub struct NormalizedImport {
     pub expired: bool,
 }
 
-/// Validate and normalize one imported note. Field validation is the same as
-/// `mem write` (key/body caps, control characters, secret screening, tag/ref
-/// caps); the difference is the deadline: the front-matter carries an absolute
-/// `expires_at`, which is clamped to `now + MAX_SESSION_TTL_SECS` so a crafted
-/// export cannot pin a session note far into the future. Counter-TTL drift:
-/// the relative `ttl_secs` is never used on this path.
-pub fn normalize_import_note(
-    fm: &NoteFrontmatter,
-    body: &str,
+/// Parse, validate, and normalize one exported JSONL object into a [`NormalizedImport`].
+pub fn parse_import_json(
+    value: &serde_json::Value,
+    line_no: usize,
     now: i64,
 ) -> Result<NormalizedImport> {
-    let key = validate_key(&fm.key)?.to_string();
-    let raw_tags = fm.tags.join(" ");
-    let raw_refs = fm.refs.join(" ");
-    let (tags, refs) = normalize_body_and_meta(body, &raw_tags, &raw_refs)?;
-    let expires_at = resolve_import_expiry(fm.scope, fm.expires_at, now)?;
+    if let Some(fmt_val) = value.get("format") {
+        let format = fmt_val.as_str().ok_or_else(|| {
+            EgError::Usage("mem import: 'format' must be a string (expected engram-note/1)".into())
+        })?;
+        if format != "engram-note/1" {
+            return Err(EgError::Usage(format!(
+                "mem import: unsupported note format '{format}' (expected engram-note/1)"
+            )));
+        }
+    }
+    let body = value
+        .get("body")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| EgError::Usage(format!("mem import: line {line_no}: missing 'body'")))?
+        .to_string();
+    let key_raw = value
+        .get("key")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let kind_raw = value.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    let kind = MemKind::parse(kind_raw).ok_or_else(|| {
+        EgError::Usage(format!(
+            "mem import: kind must be one of {} (got '{kind_raw}')",
+            MEM_KINDS.map(MemKind::as_str).join("|")
+        ))
+    })?;
+    let scope_raw = value
+        .get("scope")
+        .and_then(|v| v.as_str())
+        .unwrap_or("durable");
+    let scope = MemScope::parse(scope_raw).ok_or_else(|| {
+        EgError::Usage(format!(
+            "mem import: scope must be 'durable' or 'session' (got '{scope_raw}')"
+        ))
+    })?;
+    let raw_expires = value
+        .get("expires_at")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let created_at = value
+        .get("created_at")
+        .and_then(|v| v.as_i64())
+        .filter(|ts| *ts > 0);
+    let key = validate_key(key_raw)?.to_string();
+    let raw_tags = string_list(value.get("tags")).join(" ");
+    let raw_refs = string_list(value.get("refs")).join(" ");
+    let (tags, refs) = normalize_body_and_meta(&body, &raw_tags, &raw_refs)?;
+    let expires_at = resolve_import_expiry(scope, raw_expires, now)?;
     Ok(NormalizedImport {
         key,
-        kind: fm.kind,
+        kind,
         tags,
         refs,
-        scope: fm.scope,
-        body: body.to_string(),
+        scope,
+        body,
         expires_at,
-        created_at: fm.created_at,
+        created_at,
         expired: expires_at != 0 && expires_at <= now,
     })
 }

@@ -1,0 +1,456 @@
+{
+  "category": "rootcause",
+  "test_runner": "cargo",
+  "samples": [
+    {
+      "sample_id": "rootcause-01",
+      "category": "rootcause",
+      "question": "Running `cargo test -p clap_builder --lib builder::range::test::from_range -- --exact` fails: converting the exclusive range `5..10` to a `ValueRange` reports `end_bound()` as `Included(10)`, so the assertion fails with left `Included(10)` and right `Included(9)`. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/builder/range.rs",
+        "root_symbol": "clap_builder::builder::range::ValueRange::from",
+        "cause_code": "off-by-one"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/builder/range.rs",
+            "old": "    fn from(range: std::ops::Range<usize>) -> Self {\n        let start_inclusive = range.start;\n        let end_inclusive = range.end.saturating_sub(1);",
+            "new": "    fn from(range: std::ops::Range<usize>) -> Self {\n        let start_inclusive = range.start;\n        let end_inclusive = range.end;"
+          }
+        ],
+        "test_cmd": "-p clap_builder --lib builder::range::test::from_range -- --exact"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::builder::range::ValueRange::from",
+          "--body",
+          "--max-lines",
+          "60"
+        ],
+        [
+          "callers",
+          "clap_builder::builder::range::ValueRange::from",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/builder/range.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'from_range' tests/builder",
+        "rg -n 'impl From<std::ops::Range<usize>> for ValueRange' clap_builder/src",
+        "rg -n 'saturating_sub\\(1\\)' clap_builder/src/builder/range.rs"
+      ],
+      "verified_by": "baseline: cargo test -p clap_builder --lib builder::range::test::from_range -- --exact ok; mutant: cargo test -p clap_builder --lib builder::range::test::from_range -- --exact FAILED at clap_builder/src/builder/range.rs:244: assertion `left == right` (left: Included(10), right: Included(9))"
+    },
+    {
+      "sample_id": "rootcause-02",
+      "category": "rootcause",
+      "question": "The test `parser::features::suggestions::test::ambiguous` fails when run with `cargo test -p clap_builder --lib suggestions::test::ambiguous`: `did_you_mean(\"te\", [\"test\", \"temp\", \"possible\", \"values\"])` returns an empty list while the test expects `[\"test\", \"temp\"]`; the assertion reports left `[]` and right `[\"test\", \"temp\"]`. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/parser/features/suggestions.rs",
+        "root_symbol": "clap_builder::parser::features::suggestions::did_you_mean",
+        "cause_code": "wrong-condition"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/parser/features/suggestions.rs",
+            "old": "        if confidence > 0.7 {",
+            "new": "        if confidence > 0.9 {"
+          }
+        ],
+        "test_cmd": "-p clap_builder --lib suggestions::test::ambiguous"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::parser::features::suggestions::did_you_mean",
+          "--body",
+          "--max-lines",
+          "60"
+        ],
+        [
+          "callers",
+          "clap_builder::parser::features::suggestions::did_you_mean",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/parser/features/suggestions.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'did_you_mean' clap_builder/src",
+        "rg -n 'confidence > 0' clap_builder/src/parser/features/suggestions.rs",
+        "rg -n 'fn ambiguous' clap_builder/src/parser/features/suggestions.rs"
+      ],
+      "verified_by": "baseline: cargo test -p clap_builder --lib suggestions::test::ambiguous ok; mutant: cargo test -p clap_builder --lib suggestions::test::ambiguous FAILED at clap_builder/src/parser/features/suggestions.rs:101: assertion `left == right` (left: [], right: [\"test\", \"temp\"])"
+    },
+    {
+      "sample_id": "rootcause-03",
+      "category": "rootcause",
+      "question": "Running `cargo test --test builder --features env env::opt_user_override -- --exact` fails: with `CLP_TEST_ENV_OR=env` set, parsing `[\"\", \"--arg\", \"opt\"]` aborts with `error: the argument '--arg [<FILE>]' cannot be used multiple times`, so the command-line value is not kept. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/parser/parser.rs",
+        "root_symbol": "clap_builder::parser::parser::Parser::add_env",
+        "cause_code": "missing-guard"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/parser/parser.rs",
+            "old": "            if matcher.contains(&arg.id) {\n                debug!(\"Parser::add_env: Skipping existing arg `{arg}`\");\n                continue;\n            }\n\n",
+            "new": ""
+          }
+        ],
+        "test_cmd": "--test builder --features env env::opt_user_override -- --exact"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::parser::parser::Parser::add_env",
+          "--body",
+          "--max-lines",
+          "60"
+        ],
+        [
+          "callees",
+          "clap_builder::parser::parser::Parser::add_env",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/parser/parser.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'fn add_env' clap_builder/src",
+        "rg -n 'Skipping existing arg' clap_builder/src",
+        "rg -n 'ValueSource::EnvVariable' clap_builder/src"
+      ],
+      "verified_by": "baseline: cargo test --test builder --features env env::opt_user_override -- --exact ok; mutant: cargo test --test builder --features env env::opt_user_override -- --exact FAILED at tests/builder/env.rs:187: error: the argument '--arg [<FILE>]' cannot be used multiple times"
+    },
+    {
+      "sample_id": "rootcause-04",
+      "category": "rootcause",
+      "question": "Running `cargo test --test builder require::group_required_2 -- --exact` fails: after parsing `[\"\", \"-f\", \"--some\"]`, the flag `--other` was never passed but `get_one::<bool>(\"other\")` returns `true`, so `assert!(!*m.get_one::<bool>(\"other\").expect(\"defaulted by clap\"))` fails. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/builder/action.rs",
+        "root_symbol": "clap_builder::builder::action::ArgAction::default_value",
+        "cause_code": "wrong-default"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/builder/action.rs",
+            "old": "            Self::SetTrue => Some(std::ffi::OsStr::new(\"false\")),",
+            "new": "            Self::SetTrue => Some(std::ffi::OsStr::new(\"true\")),"
+          }
+        ],
+        "test_cmd": "--test builder require::group_required_2 -- --exact"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::builder::action::ArgAction::default_value",
+          "--body",
+          "--max-lines",
+          "40"
+        ],
+        [
+          "callees",
+          "clap_builder::builder::action::ArgAction::default_value",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/builder/action.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'fn default_value' clap_builder/src/builder/action.rs",
+        "rg -n 'SetTrue =>' clap_builder/src/builder/action.rs",
+        "rg -n 'group_required_2' tests/builder"
+      ],
+      "verified_by": "baseline: cargo test --test builder require::group_required_2 -- --exact ok; mutant: cargo test --test builder require::group_required_2 -- --exact FAILED at tests/builder/require.rs:169: assertion failed: !*m.get_one::<bool>(\"other\").expect(\"defaulted by clap\")"
+    },
+    {
+      "sample_id": "rootcause-05",
+      "category": "rootcause",
+      "question": "Running `cargo test --test builder error::unknown_argument_flag -- --exact` fails: the rendered error for an unknown flag lost its quoting. The snapshot expects `error: unexpected argument '--ignored' found` but the actual output is `error: unexpected argument --ignored found`. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/error/format.rs",
+        "root_symbol": "clap_builder::error::format::write_dynamic_context",
+        "cause_code": "message-format"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/error/format.rs",
+            "old": "                    \"unexpected argument '{invalid}{invalid_arg}{invalid:#}' found\",",
+            "new": "                    \"unexpected argument {invalid}{invalid_arg}{invalid:#} found\","
+          }
+        ],
+        "test_cmd": "--test builder error::unknown_argument_flag -- --exact"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::error::format::write_dynamic_context",
+          "--body",
+          "--max-lines",
+          "80"
+        ],
+        [
+          "callers",
+          "clap_builder::error::format::write_dynamic_context",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/error/format.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'unexpected argument' clap_builder/src",
+        "rg -n 'fn write_dynamic_context' clap_builder/src",
+        "rg -n 'unknown_argument_flag' tests/builder"
+      ],
+      "verified_by": "baseline: cargo test --test builder error::unknown_argument_flag -- --exact ok; mutant: cargo test --test builder error::unknown_argument_flag -- --exact FAILED at tests/builder/error.rs:345: snapshot: expected \"unexpected argument '--ignored' found\", actual \"unexpected argument --ignored found\""
+    },
+    {
+      "sample_id": "rootcause-06",
+      "category": "rootcause",
+      "question": "Running `cargo test --test builder flag_subcommands::flag_subcommand_short_with_alias -- --exact` fails: parsing `[\"myprog\", \"-Bt\"]` panics on `unwrap()` with an unknown-argument error for `-B`, although `-B` is registered as a short-flag alias of the `some` subcommand. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/builder/command.rs",
+        "root_symbol": "clap_builder::builder::command::Command::short_flag_aliases_to",
+        "cause_code": "alias-resolution"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/builder/command.rs",
+            "old": "        Some(flag) == self.short_flag\n            || self.get_all_short_flag_aliases().any(|alias| flag == alias)",
+            "new": "        Some(flag) == self.short_flag\n            && self.get_all_short_flag_aliases().any(|alias| flag == alias)"
+          }
+        ],
+        "test_cmd": "--test builder flag_subcommands::flag_subcommand_short_with_alias -- --exact"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::builder::command::Command::short_flag_aliases_to",
+          "--body",
+          "--max-lines",
+          "40"
+        ],
+        [
+          "callers",
+          "clap_builder::builder::command::Command::short_flag_aliases_to",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/builder/command.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'short_flag_aliases_to' clap_builder/src",
+        "rg -n 'short_flag_alias' tests/builder/flag_subcommands.rs",
+        "rg -n 'fn short_flag_alias' clap_builder/src"
+      ],
+      "verified_by": "baseline: cargo test --test builder flag_subcommands::flag_subcommand_short_with_alias -- --exact ok; mutant: cargo test --test builder flag_subcommands::flag_subcommand_short_with_alias -- --exact FAILED at tests/builder/flag_subcommands.rs:150: unwrap on Err(UnknownArgument) for \"-B\""
+    },
+    {
+      "sample_id": "rootcause-07",
+      "category": "rootcause",
+      "question": "Running `cargo test --test builder default_vals::default_ifs_arg_present_order -- --exact` fails: when both `--opt=some` and `--flag` are present, the positional takes the conditional default `\"flg\"` instead of the first matching default `\"default\"`; the assertion reports left `\"flg\"` and right `\"default\"`. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/parser/parser.rs",
+        "root_symbol": "clap_builder::parser::parser::Parser::add_default_value",
+        "cause_code": "wrong-order"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/parser/parser.rs",
+            "old": "                for (id, val, default) in arg.default_vals_ifs.iter() {",
+            "new": "                for (id, val, default) in arg.default_vals_ifs.iter().rev() {"
+          }
+        ],
+        "test_cmd": "--test builder default_vals::default_ifs_arg_present_order -- --exact"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::parser::parser::Parser::add_default_value",
+          "--body",
+          "--max-lines",
+          "80"
+        ],
+        [
+          "callees",
+          "clap_builder::parser::parser::Parser::add_default_value",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/parser/parser.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'default_vals_ifs' clap_builder/src",
+        "rg -n 'default_ifs_arg_present_order' tests/builder",
+        "rg -n 'fn add_default_value' clap_builder/src"
+      ],
+      "verified_by": "baseline: cargo test --test builder default_vals::default_ifs_arg_present_order -- --exact ok; mutant: cargo test --test builder default_vals::default_ifs_arg_present_order -- --exact FAILED at tests/builder/default_vals.rs:886: assertion `left == right` (left: \"flg\", right: \"default\")"
+    },
+    {
+      "sample_id": "rootcause-08",
+      "category": "rootcause",
+      "question": "Running `cargo test --test builder flags::flag_using_short -- --exact` fails: after parsing `[\"\", \"-f\", \"-c\"]` for two `SetTrue` flags, `get_one::<bool>(\"flag\")` returns `false`, so `assert!(*m.get_one::<bool>(\"flag\").expect(\"defaulted by clap\"))` fails. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/builder/value_parser.rs",
+        "root_symbol": "clap_builder::builder::value_parser::BoolValueParser::parse_ref",
+        "cause_code": "type-mismatch"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/builder/value_parser.rs",
+            "old": "        let value = if value == std::ffi::OsStr::new(\"true\") {\n            true\n        } else if value == std::ffi::OsStr::new(\"false\") {\n            false",
+            "new": "        let value = if value == std::ffi::OsStr::new(\"true\") {\n            false\n        } else if value == std::ffi::OsStr::new(\"false\") {\n            true"
+          }
+        ],
+        "test_cmd": "--test builder flags::flag_using_short -- --exact"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::builder::value_parser::BoolValueParser::parse_ref",
+          "--body",
+          "--max-lines",
+          "60"
+        ],
+        [
+          "callers",
+          "clap_builder::builder::value_parser::BoolValueParser::parse_ref",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/builder/value_parser.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'OsStr::new\\(\"true\"\\)' clap_builder/src",
+        "rg -n 'BoolValueParser' clap_builder/src",
+        "rg -n 'flag_using_short' tests/builder"
+      ],
+      "verified_by": "baseline: cargo test --test builder flags::flag_using_short -- --exact ok; mutant: cargo test --test builder flags::flag_using_short -- --exact FAILED at tests/builder/flags.rs:15: assertion failed: *m.get_one::<bool>(\"flag\").expect(\"defaulted by clap\")"
+    },
+    {
+      "sample_id": "rootcause-09",
+      "category": "rootcause",
+      "question": "Running `cargo test --test builder require::flag_required -- --exact` fails: parsing `[\"\", \"-f\"]` where `-f` requires `--color` now succeeds, so `assert!(result.is_err())` fails and no `MissingRequiredArgument` error is returned. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/parser/parser.rs",
+        "root_symbol": "clap_builder::parser::parser::Parser::get_matches_with",
+        "cause_code": "error-swallow"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/parser/parser.rs",
+            "old": "        Validator::new(self.cmd).validate(matcher)",
+            "new": "        let _ = Validator::new(self.cmd).validate(matcher);\n        Ok(())"
+          }
+        ],
+        "test_cmd": "--test builder require::flag_required -- --exact"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::parser::parser::Parser::get_matches_with",
+          "--body",
+          "--max-lines",
+          "80"
+        ],
+        [
+          "callees",
+          "clap_builder::parser::parser::Parser::get_matches_with",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/parser/parser.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'validate\\(matcher\\)' clap_builder/src",
+        "rg -n 'MissingRequiredArgument' clap_builder/src",
+        "rg -n 'fn flag_required' tests/builder"
+      ],
+      "verified_by": "baseline: cargo test --test builder require::flag_required -- --exact ok; mutant: cargo test --test builder require::flag_required -- --exact FAILED at tests/builder/require.rs:13: assertion failed: result.is_err()"
+    },
+    {
+      "sample_id": "rootcause-10",
+      "category": "rootcause",
+      "question": "Running `cargo test --test builder require::required_unless_present_err -- --exact` fails: an argument declared `required_unless_present(\"dbg\")` is not reported missing when neither it nor `--debug` is supplied, so `assert!(res.is_err())` fails. Identify the production file and symbol responsible, and classify the defect. Reply with JSON only: {\"root_file\": \"<repo-relative path>\", \"root_symbol\": \"<dotted qualname>\", \"cause_code\": \"<code>\"}. cause_code is one of: \"wrong-condition\", \"missing-guard\", \"wrong-default\", \"wrong-order\", \"off-by-one\", \"type-mismatch\", \"message-format\", \"cache-staleness\", \"error-swallow\", \"alias-resolution\".",
+      "gt": {
+        "root_file": "clap_builder/src/parser/validator.rs",
+        "root_symbol": "clap_builder::parser::validator::Validator::fails_arg_required_unless",
+        "cause_code": "wrong-condition"
+      },
+      "mutation": {
+        "edits": [
+          {
+            "file": "clap_builder/src/parser/validator.rs",
+            "old": "        (a.r_unless_all.is_empty() || !a.r_unless_all.iter().all(exists))\n            && !a.r_unless.iter().any(exists)",
+            "new": "        (a.r_unless_all.is_empty() && !a.r_unless_all.iter().all(exists))\n            && !a.r_unless.iter().any(exists)"
+          }
+        ],
+        "test_cmd": "--test builder require::required_unless_present_err -- --exact"
+      },
+      "eg_pack": [
+        [
+          "context",
+          "clap_builder::parser::validator::Validator::fails_arg_required_unless",
+          "--body",
+          "--max-lines",
+          "40"
+        ],
+        [
+          "callers",
+          "clap_builder::parser::validator::Validator::fails_arg_required_unless",
+          "--limit",
+          "20"
+        ],
+        [
+          "imports",
+          "clap_builder/src/parser/validator.rs"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'fails_arg_required_unless' clap_builder/src",
+        "rg -n 'required_unless_present_err' tests/builder",
+        "rg -n 'r_unless_all' clap_builder/src"
+      ],
+      "verified_by": "baseline: cargo test --test builder require::required_unless_present_err -- --exact ok; mutant: cargo test --test builder require::required_unless_present_err -- --exact FAILED at tests/builder/require.rs:293: assertion failed: res.is_err()"
+    }
+  ]
+}

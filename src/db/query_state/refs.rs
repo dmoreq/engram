@@ -101,19 +101,12 @@ fn check_disk_ref_inner(
     Some((meta.len(), mtime_secs, is_dir))
 }
 
-/// Check whether `r` is a safe repo-relative file or directory under `root`
-/// (not a symlink, contained in `root`), returning `(size_bytes, mtime_secs)`.
-#[cfg(test)]
-pub(crate) fn check_disk_ref(root: &Path, r: &str) -> Option<(u64, i64)> {
-    check_disk_ref_inner(root, None, r).map(|(size, mtime, _)| (size, mtime))
-}
-
 pub(crate) fn check_ref_status(
     index_conn: &rusqlite::Connection,
     r: &str,
     anchor: i64,
 ) -> RefStatus {
-    check_ref_status_with_root(index_conn, None, r, anchor)
+    resolve_ref_detail(Some(index_conn), None, r, anchor).status
 }
 
 pub fn resolve_ref_detail(
@@ -123,6 +116,31 @@ pub fn resolve_ref_detail(
     anchor: i64,
 ) -> ResolvedRef {
     resolve_ref_detail_with_canon(index_conn, root, None, r, anchor)
+}
+
+fn disk_ref_resolved(
+    root: Option<&Path>,
+    canon_root: Option<&Path>,
+    r_path: &str,
+    anchor: i64,
+) -> Option<ResolvedRef> {
+    let (size, mtime_secs, is_dir) =
+        root.and_then(|repo| check_disk_ref_inner(repo, canon_root, r_path))?;
+    let (kind, detail) = if is_dir {
+        ("path", format!("{r_path}/"))
+    } else {
+        ("file", format!("{r_path} ({size} bytes)"))
+    };
+    Some(ResolvedRef {
+        status: if mtime_secs > anchor {
+            RefStatus::Modified
+        } else {
+            RefStatus::Valid
+        },
+        kind,
+        detail,
+        mtime_secs: Some(mtime_secs),
+    })
 }
 
 /// Resolve one `--refs` token against `index_conn` and optional `root`,
@@ -143,27 +161,15 @@ pub fn resolve_ref_detail_with_canon(
         kind,
         detail,
         mtime_secs: Some(mtime_secs),
-        failure_kind: None,
     };
     let r_path = split_line_suffix(r);
     let Some(iconn) = index_conn else {
-        if let Some((size, mtime_secs, is_dir)) =
-            root.and_then(|repo| check_disk_ref_inner(repo, canon_root, r_path))
-        {
-            let (kind, detail) = if is_dir {
-                ("path", format!("{r_path}/"))
-            } else {
-                ("file", format!("{r_path} ({size} bytes)"))
-            };
-            return from_mtime(kind, detail, mtime_secs);
-        }
-        return ResolvedRef {
+        return disk_ref_resolved(root, canon_root, r_path, anchor).unwrap_or(ResolvedRef {
             status: RefStatus::Unverified,
             kind: "path",
             detail: String::new(),
             mtime_secs: None,
-            failure_kind: None,
-        };
+        });
     };
     let query_file = |sql: &str, param: &str| -> Option<(String, i64, i64)> {
         iconn
@@ -202,67 +208,12 @@ pub fn resolve_ref_detail_with_canon(
             mtime_nanos / 1_000_000_000,
         );
     }
-    if let Some((size, mtime_secs, is_dir)) =
-        root.and_then(|repo| check_disk_ref_inner(repo, canon_root, r_path))
-    {
-        let (kind, detail) = if is_dir {
-            ("path", format!("{r_path}/"))
-        } else {
-            ("file", format!("{r_path} ({size} bytes)"))
-        };
-        return from_mtime(kind, detail, mtime_secs);
-    }
-    ResolvedRef {
+    disk_ref_resolved(root, canon_root, r_path, anchor).unwrap_or(ResolvedRef {
         status: RefStatus::Broken,
         kind: "path",
         detail: String::new(),
         mtime_secs: None,
-        failure_kind: Some(classify_broken_ref(r_path, root)),
-    }
-}
-
-fn classify_broken_ref(clean: &str, root: Option<&Path>) -> RefFailureKind {
-    if clean.is_empty() || clean.contains('\0') || clean.contains('\\') {
-        return RefFailureKind::SymlinkOrEscape;
-    }
-    let p = Path::new(clean);
-    if p.is_absolute() {
-        return RefFailureKind::ExternalAbsPath;
-    }
-    if p.components()
-        .any(|c| matches!(c, std::path::Component::ParentDir))
-    {
-        return RefFailureKind::SymlinkOrEscape;
-    }
-    if let Some(repo) = root {
-        let mut cur = repo.to_path_buf();
-        for comp in p.components() {
-            cur.push(comp);
-            if let Ok(meta) = std::fs::symlink_metadata(&cur) {
-                if meta.file_type().is_symlink() {
-                    return RefFailureKind::SymlinkOrEscape;
-                }
-            } else {
-                break;
-            }
-        }
-    }
-    if let Some(std::path::Component::Normal(first)) = p.components().next() {
-        if first == ".tmp" || first == "tmp" {
-            return RefFailureKind::EphemeralTmpPath;
-        }
-    }
-    if clean.starts_with("docs/")
-        || clean.ends_with(".md")
-        || clean.ends_with(".txt")
-        || clean.ends_with(".rst")
-    {
-        return RefFailureKind::MissingDocOrReport;
-    }
-    if clean.contains("::") || (!clean.contains('/') && !has_known_file_ext(clean)) {
-        return RefFailureKind::MissingSymbol;
-    }
-    RefFailureKind::MissingCodePath
+    })
 }
 
 pub(crate) fn lookup_symbol_ref(iconn: &Connection, r: &str) -> Option<(String, i64, i64, i64)> {
@@ -300,13 +251,4 @@ pub(crate) fn lookup_symbol_ref(iconn: &Connection, r: &str) -> Option<(String, 
         return query_sym(SUFFIX_SQL, &format!("%.{}", like_escape(&norm)));
     }
     None
-}
-
-pub(crate) fn check_ref_status_with_root(
-    index_conn: &rusqlite::Connection,
-    root: Option<&Path>,
-    r: &str,
-    anchor: i64,
-) -> RefStatus {
-    resolve_ref_detail(Some(index_conn), root, r, anchor).status
 }

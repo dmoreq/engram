@@ -26,7 +26,9 @@ impl Drop for Server {
 pub(crate) fn eg_cmd(repo: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_eg"));
     c.arg("--root").arg(repo);
-    c.env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"));
+    c.env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"))
+        .env_remove("EG_AUTO_BUILD")
+        .env_remove("EG_AUTO_BUILD_MAX_FILES");
     c
 }
 
@@ -44,6 +46,8 @@ pub(crate) fn spawn_compact(repo: &Path) -> Server {
         .arg("--root")
         .arg(repo)
         .env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"))
+        .env_remove("EG_AUTO_BUILD")
+        .env_remove("EG_AUTO_BUILD_MAX_FILES")
         .args(["mcp", "--compact"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -64,6 +68,8 @@ pub(crate) fn spawn_with_env(repo: &Path, _all_tools: bool, envs: &[(&str, &Path
         .arg("--root")
         .arg(repo)
         .env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"))
+        .env_remove("EG_AUTO_BUILD")
+        .env_remove("EG_AUTO_BUILD_MAX_FILES")
         .arg("mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

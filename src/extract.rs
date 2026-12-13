@@ -23,7 +23,7 @@ pub use paths::module_path_for;
 pub(crate) use paths::{is_test_name, is_test_path};
 use paths::{rust_crate_root, rust_lib_root};
 
-pub const SCHEMA_VERSION: i32 = 13;
+pub const SCHEMA_VERSION: i32 = 15;
 
 #[derive(Debug, Clone, Default)]
 pub struct NewSymbol {
@@ -38,6 +38,9 @@ pub struct NewSymbol {
     /// line-wrapped parameters, whitespace collapsed, hard cap 160 chars.
     /// Empty for module/synthetic symbols. No body text.
     pub signature: String,
+    /// Bounded first-sentence documentation summary (schema v15): the Python
+    /// docstring, attached Rust doc lines, or leading JSDoc. Empty when absent.
+    pub doc_summary: String,
     /// Test-symbol flag (schema v8), classified from path, name, and test attrs.
     pub is_test: bool,
     /// Resolved return-type class qualname (schema v11), empty when absent.
@@ -234,6 +237,8 @@ struct FileBindings {
     from_import_parents: HashSet<(usize, String)>,
     /// Python function/method/`@property` return type annotations: (qualname, chain).
     return_types: Vec<(String, Vec<String>)>,
+    /// Cross-language web references (DOM ids/classes, CSS vars/keyframes).
+    web_refs: Vec<WebRef>,
 }
 
 #[derive(Clone)]
@@ -242,15 +247,6 @@ pub struct FileExtraction {
     /// Repo-relative path; the interface-diff planner keys files by it.
     pub rel: String,
     pub module: String,
-    /// Set by the language walkers when a module-level binding re-exports a
-    /// whole module (`import pkg.mod` in Python, `export * as ns from ...` in
-    /// TypeScript, `pub use a::b;` in Rust). Such a binding is re-exportable
-    /// and schema v12 has no `module_roots` table, so an edited file that
-    /// carries one must propagate to its importers even when its own symbol
-    /// list looks unchanged. The walkers own the decision because they know
-    /// the binding's scope and (for Rust) its visibility: a post-hoc alias
-    /// scan cannot tell `use a::b;` from `pub use a::b;`.
-    pub module_root_export: bool,
     /// Rust crate root: a directory segment such as "src", or "" for a
     /// repo-root lib.rs/main.rs.
     pub crate_root: Option<String>,
@@ -308,7 +304,6 @@ impl FileExtraction {
             file_idx,
             rel: rel.to_string(),
             module: module.clone(),
-            module_root_export: false,
             crate_root,
             lib_root,
             crate_name: None,
@@ -324,6 +319,7 @@ impl FileExtraction {
                 line_start: 1,
                 line_end: 1,
                 signature: String::new(),
+                doc_summary: String::new(),
 
                 is_test: is_test_file,
                 return_type: String::new(),
@@ -415,8 +411,12 @@ fn extract_file_nodes_inner(
     let mut fx = FileExtraction::for_file(input.file_idx, input.rel, input.lang);
     fx.crate_name = crate_name;
     fx.symbols[0].line_end = root.end_position().row + 1;
-    let mut ctx = WalkCtx::for_file(fx.lang, input.src);
-    walk_children(root, input.src, &mut fx, &mut ctx);
+    if fx.lang.is_web() {
+        walk::extract_web_file(root, input.src, &mut fx);
+    } else {
+        let mut ctx = WalkCtx::for_file(fx.lang, input.src);
+        walk_children(root, input.src, &mut fx, &mut ctx);
+    }
     finalize_rust_impls(&mut fx);
     fx
 }
@@ -447,7 +447,7 @@ mod vocab;
 use vocab::{is_builtin, is_stdlib_module};
 pub use vocab::{
     CarriedIndex, CarriedInherits, CarriedSymbol, Confidence, EdgeKind, EdgeSiteKind,
-    ResolvedModuleExport, ResolvedModuleStar, SymbolKind,
+    ResolvedModuleExport, ResolvedModuleStar, SymbolKind, WebOrigin, WebRef, WebRefKind,
 };
 
 /// Per-language metric tables computed once per file instead of once per

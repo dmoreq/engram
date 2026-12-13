@@ -40,6 +40,7 @@ fn single_pass_page(
             line,
             tag: confidence_tag(&conf),
             detail,
+            section: "",
         });
     }
     Ok((pointers, total.unwrap_or(0)))

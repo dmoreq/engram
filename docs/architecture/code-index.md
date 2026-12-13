@@ -37,10 +37,12 @@ partially migrated tree.
 2. **Hash** (`src/hash.rs`) — FNV-1a 64 over the file bytes, combined with size
    and nanosecond mtime to decide whether a file can be carried forward.
 3. **Parse** (`src/parse.rs`) — Tree-sitter grammars for Python, JavaScript,
-   TypeScript/TSX, and Rust. A parse error is recorded per file, not fatal.
+   TypeScript/TSX, Rust, HTML/SVG (`tree-sitter-html`), and CSS
+   (`tree-sitter-css`). A parse error is recorded per file, not fatal.
 4. **Extract** (`src/extract/walk/`) — symbols (module, class, function, method,
-   trait, interface), signatures capped at 160 characters, and call, import,
-   and inheritance sites with their line numbers.
+   trait, interface, and the web kinds `element`, `selector`, `style_var`),
+   signatures capped at 160 characters, and call, import, inheritance, and
+   cross-language web reference sites with their line numbers.
 5. **Resolve** (`src/extract/resolve/`) — bind call sites and imports to
    extracted symbols using module/class scopes, aliases, re-exports, and
    receiver typing. One destination yields `EXTRACTED`; several yield
@@ -56,40 +58,85 @@ partially migrated tree.
    manifest, fsync the new file, then rename it onto `index.db`. A concurrent
    reader sees the old database or the new one, never a partial file.
 
+### Web stack (HTML, SVG, CSS)
+
+Markup and stylesheets keep their file extension in the module identity, so
+`index.html`, `index.css`, and `index.js` are three distinct modules.
+
+- **Elements**: every `id` becomes an `element` symbol named `#id`; every class
+  token in `class` becomes one named `.class`. Duplicate declarations in one
+  file emit one symbol at the first line and a reference from every usage.
+- **Selectors and style variables**: CSS `#id` / `.class` rules emit
+  `selector` symbols; `--token` declarations and `@keyframes` names emit
+  `style_var` symbols.
+- **Imports**: `<script src>`, `<link rel="stylesheet|modulepreload">`, SVG
+  `<img>/<object>/<use>` targets, CSS `@import`, and JS `import './x.css'` /
+  `import './icon.svg'` become `imports` edges. External URLs (`https://`,
+  `data:`, `#fragment`) and `.json` assets never do; a JSON import is a data
+  asset, not an unresolved gap.
+- **Inline blocks**: `<script>` and `<style>` bodies are parsed with the JS and
+  CSS grammars at their real source line offset, so inline functions and calls
+  carry the line numbers of the host HTML file.
+- **Cross-language references**: JS `getElementById`, `querySelector`,
+  `classList.*`, and `getPropertyValue`/`setProperty` resolve to HTML/SVG
+  elements (falling back to CSS selectors), HTML `id`/`class` anchors resolve to
+  CSS selectors, and CSS `var(--token)` / `animation` resolve to the custom
+  property and `@keyframes` symbol. One target yields `EXTRACTED`; several stay
+  `AMBIGUOUS`; none emits nothing, because JS can create elements dynamically.
+  These are `calls` edges, so `eg callers '#game-canvas'` and `eg impact
+  styles.css` answer rename-blast-radius questions.
+
 The whole build holds one advisory `flock` on `.engram/build.lock`. A second
 build exits `4` immediately and reports the holder's pid.
 
-### Incremental fast path
+### No-op fast path & atomic rebuild
 
-Unchanged files (same FNV-1a hash, size, and mtime) carry their rows from the
-previous database **with their ids**, so carried call edges stay valid without
-re-extracting their sources.
+When an existing `.engram/index.db` matches the repository's current file paths,
+sizes, mtimes, and FNV-1a hashes (with matching schema, grammar, signature, and
+metrics versions), `eg build` exits via a no-op fast path without modifying the
+database.
 
-A changed file is re-extracted and its resolved interface — symbols,
-inheritance, class-field types, module exports, star re-exports — is compared
-with the previous index:
+Otherwise, `eg build` runs a parallel extraction and resolution pass over the
+repository, writes a fresh `.engram/index.db.new`, calls `fsync`, and atomically
+swaps it into `.engram/index.db`. `--force` skips the no-op check and rebuilds
+unconditionally.
 
-- an identical interface (a body-only edit) touches no other file;
-- a different interface propagates to structural dependents (subclasses, field
-  holders, barrel importers) and one hop of inbound callers, bounded to eight
-  rounds before the build falls back to a full rebuild.
+### Opt-in lazy build
 
-A carried file is also re-extracted when a newly added or renamed symbol matches
-one of its unresolved call sites, or when the grammar, signature, or metrics
-version changed.
+A query never creates an index on its own unless the host opts in. With
+`EG_AUTO_BUILD=1` (or `true`), a query that fails because `.engram/index.db` is
+missing runs one synchronous build and retries the query once. This removes the
+first-run blocker for MCP hosts, where a new repository would otherwise answer
+exit `1` until a human ran `eg build`.
 
-The build prints `carried=N` and a per-phase wall-time breakdown. `--force`
-skips the fast path and re-extracts everything.
+| Aspect | Behaviour |
+|---|---|
+| Trigger | A command fails with the missing-index error (exit `1`). Nothing else starts a build. |
+| Gate | `EG_AUTO_BUILD` accepts exactly `1` or `true`; unset, `0`, or any other value keeps the default exit `1`. |
+| Size cap | `EG_AUTO_BUILD_MAX_FILES` (default `50000`) bounds the indexed file count. Above the cap the build is skipped and the original exit `1` answer stands. |
+| Parse gate | The build uses the CLI default `0.05` parse-error rate, so an auto-build publishes nothing a manual `eg build` would reject. |
+| Retry | One retry, inside the same invocation. Both the CLI and MCP share it, and the invocation is journaled once. |
+| Failure policy | Every build failure is swallowed: the caller sees the original exit `1` answer, never a build diagnostic. |
+
+Schema skew (exit `5`) and corruption (exit `3`) never trigger a rebuild. A
+present-but-skewed index stays exit `5`; the operator decides when to recreate
+it. A busy build lock (exit `4`) is swallowed like any other build failure, so
+the query keeps its exit `1` answer and the next call retries the build.
+`eg doctor` is excluded from the gate: a diagnostic reports, it never mutates the
+repository. The cap bounds parsing, not enumeration: the file walk runs once to
+count, then `crate::build` walks again. The build itself uses the normal `crate::build`
+path, so writes stay inside `.engram/`, no daemon or watcher runs, and no
+network access happens.
 
 ## Query engines
 
 | Surface | Module | Mechanism |
 |---|---|---|
-| `callers`, `callees`, `path`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges, depth `1..10`; `context --body [--max-lines N]` slices bounded AST bodies |
+| `callers`, `callees`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges, depth `1..10`; `context --body [--max-lines N]` slices bounded AST bodies |
 | `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with `--diff [--staged]` test/caller separation and optional `--co-change` git history augmentation |
 | `imports`, `symbols`, `unresolved` | `src/query/analysis/` | Direct table scans with deterministic ordering (`symbols` emits `[NL]` line counts) |
 | `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, and caller-count ranking |
-| `reuse` | `src/query/reuse/` | Seven static duplicate detectors over the symbol corpus (D1–D4, D5, D1L, DT) plus opt-in `--judge` gray-band arbitration |
+| `reuse` | `src/query/reuse/` | Four static duplicate detectors over the symbol corpus (D1–D4) plus opt-in `--judge` gray-band arbitration |
 | `stats`, `doctor` | `src/insights.rs`, `src/doctor.rs` | Meta counters and integrity/staleness probes |
 
 Every ordering ends with deterministic tie-breakers (`qualname`, `file_path`,

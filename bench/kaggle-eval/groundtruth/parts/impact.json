@@ -1,0 +1,493 @@
+{
+  "category": "impact",
+  "samples": [
+    {
+      "sample_id": "impact-01",
+      "category": "impact",
+      "question": "In the cattrs repository, the function `identity` is defined at src/cattrs/fns.py:14 (qualname cattrs.fns.identity). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count imports and code references, not strings or comments.",
+      "gt": {
+        "affected_files": [
+          "src/cattrs/cols.py",
+          "src/cattrs/converters.py",
+          "src/cattrs/gen/__init__.py",
+          "src/cattrs/gen/typeddicts.py",
+          "src/cattrs/preconf/__init__.py",
+          "src/cattrs/preconf/bson.py",
+          "src/cattrs/preconf/cbor2.py",
+          "src/cattrs/preconf/json.py",
+          "src/cattrs/preconf/msgpack.py",
+          "src/cattrs/preconf/msgspec.py",
+          "src/cattrs/preconf/orjson.py",
+          "src/cattrs/preconf/tomlkit.py",
+          "src/cattrs/preconf/tomllib.py",
+          "src/cattrs/preconf/ujson.py",
+          "tests/preconf/test_msgspec_cpython.py",
+          "tests/test_literals.py",
+          "tests/test_preconf.py"
+        ],
+        "affected_tests": [
+          "tests/preconf/test_msgspec_cpython.py",
+          "tests/test_literals.py",
+          "tests/test_preconf.py"
+        ]
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs.fns.identity",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs.fns.identity",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/fns.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n '\\bidentity\\b' src tests",
+        "rg -n 'from .* import .*identity|identity,' src tests"
+      ],
+      "verified_by": "ast oracle (results/scratch/impact_oracle.py src/cattrs/fns.py:identity): 17 affected files / 3 tests, defining file excluded. Cross-check rg -lw 'identity' src tests returned 20 files: the extra 3 are comment-only hits (src/cattrs/preconf/pyyaml.py:57, tests/test_unstructure_collections.py:158) plus the defining file; no Name/Attribute node in them."
+    },
+    {
+      "sample_id": "impact-02",
+      "category": "impact",
+      "question": "In the cattrs repository, the function `wrap` is defined at src/cattrs/preconf/__init__.py:36 (qualname cattrs.preconf.wrap). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count imports and code references, not strings or comments.",
+      "gt": {
+        "affected_files": [
+          "src/cattrs/preconf/bson.py",
+          "src/cattrs/preconf/cbor2.py",
+          "src/cattrs/preconf/json.py",
+          "src/cattrs/preconf/msgpack.py",
+          "src/cattrs/preconf/msgspec.py",
+          "src/cattrs/preconf/orjson.py",
+          "src/cattrs/preconf/pyyaml.py",
+          "src/cattrs/preconf/tomlkit.py",
+          "src/cattrs/preconf/tomllib.py",
+          "src/cattrs/preconf/ujson.py"
+        ],
+        "affected_tests": []
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs.preconf.wrap",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs.preconf.wrap",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/preconf/__init__.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n '\\bwrap\\b' src/cattrs/preconf tests",
+        "rg -n 'from \\. import .*wrap|import wrap' src tests"
+      ],
+      "verified_by": "ast oracle (results/scratch/impact_oracle.py src/cattrs/preconf/__init__.py:wrap): 10 affected files / 0 tests. Cross-check rg -lw 'wrap' src tests returned 12 files: src/cattrs/gen/_shared.py:67 is a comment and src/cattrs/preconf/__init__.py:36 is the definition; the remaining 10 import it via `from . import ... wrap` (e.g. src/cattrs/preconf/pyyaml.py:14)."
+    },
+    {
+      "sample_id": "impact-03",
+      "category": "impact",
+      "question": "In the cattrs repository, the function `is_subclass` is defined at src/cattrs/_compat.py:184 (qualname cattrs._compat.is_subclass). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count imports and code references, not strings or comments.",
+      "gt": {
+        "affected_files": [
+          "src/cattrs/cols.py",
+          "src/cattrs/converters.py",
+          "src/cattrs/preconf/__init__.py",
+          "src/cattrs/preconf/bson.py",
+          "src/cattrs/preconf/msgspec.py",
+          "src/cattrs/preconf/orjson.py",
+          "src/cattrs/preconf/tomlkit.py",
+          "src/cattrs/preconf/tomllib.py",
+          "src/cattrs/strategies/_unions.py"
+        ],
+        "affected_tests": []
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs._compat.is_subclass",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs._compat.is_subclass",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/_compat.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'is_subclass' src tests",
+        "rg -n 'from .*_compat import' -A 20 src/cattrs/preconf"
+      ],
+      "verified_by": "ast oracle (results/scratch/impact_oracle.py src/cattrs/_compat.py:is_subclass): 9 affected files / 0 tests. Cross-check rg -lw 'is_subclass' src tests returned exactly 10 files: the 9 affected plus the defining file src/cattrs/_compat.py; no string or comment matches."
+    },
+    {
+      "sample_id": "impact-04",
+      "category": "impact",
+      "question": "In the cattrs repository, the function `is_literal_containing_enums` is defined at src/cattrs/literals.py:9 (qualname cattrs.literals.is_literal_containing_enums). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count imports and code references, not strings or comments.",
+      "gt": {
+        "affected_files": [
+          "src/cattrs/converters.py",
+          "src/cattrs/preconf/bson.py",
+          "src/cattrs/preconf/cbor2.py",
+          "src/cattrs/preconf/json.py",
+          "src/cattrs/preconf/msgpack.py",
+          "src/cattrs/preconf/msgspec.py",
+          "src/cattrs/preconf/orjson.py",
+          "src/cattrs/preconf/ujson.py"
+        ],
+        "affected_tests": []
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs.literals.is_literal_containing_enums",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs.literals.is_literal_containing_enums",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/literals.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'is_literal_containing_enums' src tests",
+        "rg -n 'literals import' src tests"
+      ],
+      "verified_by": "ast oracle (results/scratch/impact_oracle.py src/cattrs/literals.py:is_literal_containing_enums): 8 affected files / 0 tests. Cross-check rg -lw 'is_literal_containing_enums' src tests returned exactly 9 files: the 8 affected plus the defining file src/cattrs/literals.py."
+    },
+    {
+      "sample_id": "impact-05",
+      "category": "impact",
+      "question": "In the cattrs repository, the function `is_namedtuple` is defined at src/cattrs/cols.py:76 (qualname cattrs.cols.is_namedtuple). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count imports and code references, not strings or comments.",
+      "gt": {
+        "affected_files": [
+          "src/cattrs/converters.py",
+          "src/cattrs/preconf/msgspec.py",
+          "src/cattrs/preconf/orjson.py",
+          "src/cattrs/preconf/pyyaml.py",
+          "tests/test_annotated_overrides.py",
+          "tests/test_tuples.py"
+        ],
+        "affected_tests": [
+          "tests/test_annotated_overrides.py",
+          "tests/test_tuples.py"
+        ]
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs.cols.is_namedtuple",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs.cols.is_namedtuple",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/cols.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'is_namedtuple' src tests",
+        "rg -n 'from .*cols import' -A 10 src tests"
+      ],
+      "verified_by": "ast oracle (results/scratch/impact_oracle.py src/cattrs/cols.py:is_namedtuple): 6 affected files / 2 tests. Cross-check rg -lw 'is_namedtuple' src tests returned exactly 7 files: the 6 affected plus the defining file src/cattrs/cols.py."
+    },
+    {
+      "sample_id": "impact-06",
+      "category": "impact",
+      "question": "In the cattrs repository, the function `generate_mapping` is defined at src/cattrs/gen/_generics.py:32 (qualname cattrs.gen._generics.generate_mapping). Which repository files break if it is removed or renamed, counting re-exports? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count imports and code references, not strings or comments.",
+      "gt": {
+        "affected_files": [
+          "src/cattrs/gen/__init__.py",
+          "src/cattrs/gen/typeddicts.py",
+          "src/cattrs/typealiases.py",
+          "tests/test_generics.py",
+          "tests/test_generics_696.py",
+          "tests/test_typeddicts.py"
+        ],
+        "affected_tests": [
+          "tests/test_generics.py",
+          "tests/test_generics_696.py",
+          "tests/test_typeddicts.py"
+        ]
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs.gen._generics.generate_mapping",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs.gen._generics.generate_mapping",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/gen/_generics.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'generate_mapping' src tests",
+        "rg -n 'from .*import generate_mapping' src tests"
+      ],
+      "verified_by": "ast oracle (results/scratch/impact_oracle.py src/cattrs/gen/_generics.py:generate_mapping): 6 affected files / 3 tests after following the same-name re-export chain through src/cattrs/gen/__init__.py:34, which is what makes tests/test_generics_696.py:10 (`from cattrs.gen import generate_mapping`) break. Cross-check rg -lw 'generate_mapping' src tests returned exactly 7 files: the 6 affected plus the defining file."
+    },
+    {
+      "sample_id": "impact-07",
+      "category": "impact",
+      "question": "In the cattrs repository, the function `is_supported_union` is defined at src/cattrs/disambiguators.py:31 (qualname cattrs.disambiguators.is_supported_union). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count imports and code references, not strings or comments.",
+      "gt": {
+        "affected_files": [
+          "src/cattrs/converters.py",
+          "tests/test_disambiguators.py"
+        ],
+        "affected_tests": [
+          "tests/test_disambiguators.py"
+        ]
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs.disambiguators.is_supported_union",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs.disambiguators.is_supported_union",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/disambiguators.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'is_supported_union' src tests"
+      ],
+      "verified_by": "ast oracle (results/scratch/impact_oracle.py src/cattrs/disambiguators.py:is_supported_union): 2 affected files / 1 test. Cross-check rg -lw 'is_supported_union' src tests returned exactly 3 files: the 2 affected plus the defining file src/cattrs/disambiguators.py."
+    },
+    {
+      "sample_id": "impact-08",
+      "category": "impact",
+      "question": "In the cattrs repository, the function `find_structure_handler` is defined at src/cattrs/gen/_shared.py:32 (qualname cattrs.gen._shared.find_structure_handler). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Either list may be empty. Count imports and code references, not strings or comments.",
+      "gt": {
+        "affected_files": [
+          "src/cattrs/gen/__init__.py",
+          "src/cattrs/gen/typeddicts.py"
+        ],
+        "affected_tests": []
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs.gen._shared.find_structure_handler",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs.gen._shared.find_structure_handler",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/gen/_shared.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'find_structure_handler' src tests",
+        "rg -n '_shared import' src tests"
+      ],
+      "verified_by": "ast oracle (results/scratch/impact_oracle.py src/cattrs/gen/_shared.py:find_structure_handler): 2 affected files / 0 tests. Cross-check rg -lw 'find_structure_handler' src tests returned exactly 3 files: the 2 affected plus the defining file src/cattrs/gen/_shared.py; no test references it."
+    },
+    {
+      "sample_id": "impact-09",
+      "category": "impact",
+      "question": "In the cattrs repository, the private helper `_is_extended_factory` is defined at src/cattrs/converters.py:177 (qualname cattrs.converters._is_extended_factory). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Both lists may be empty, and empty is correct when nothing outside the defining file uses it.",
+      "gt": {
+        "affected_files": [],
+        "affected_tests": []
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs.converters._is_extended_factory",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs.converters._is_extended_factory",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/converters.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n '_is_extended_factory' src tests"
+      ],
+      "verified_by": "Leaf sample. ast oracle (results/scratch/impact_oracle.py src/cattrs/converters.py:_is_extended_factory): 0 external files / 0 tests. Cross-check rg -lw '_is_extended_factory' src tests returned only src/cattrs/converters.py (definition at line 177 plus four call sites at lines 468, 485, 609 and 625, all inside BaseConverter)."
+    },
+    {
+      "sample_id": "impact-10",
+      "category": "impact",
+      "question": "In the cattrs repository, the helper `validate_date` is defined at src/cattrs/preconf/pyyaml.py:21 (qualname cattrs.preconf.pyyaml.validate_date). Which repository files break if it is removed or renamed? Reply with JSON only: {\"affected_files\": [...], \"affected_tests\": [...]}. Use repo-relative POSIX paths; affected_tests is the subset under tests/. Both lists may be empty, and empty is correct when nothing outside the defining file uses it.",
+      "gt": {
+        "affected_files": [],
+        "affected_tests": []
+      },
+      "eg_pack": [
+        [
+          "callers",
+          "src.cattrs.preconf.pyyaml.validate_date",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ],
+        [
+          "context",
+          "src.cattrs.preconf.pyyaml.validate_date",
+          "--limit",
+          "40"
+        ],
+        [
+          "impact",
+          "src/cattrs/preconf/pyyaml.py",
+          "--sites",
+          "--edges",
+          "calls,imports",
+          "--depth",
+          "1",
+          "--limit",
+          "40"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'validate_date' src tests"
+      ],
+      "verified_by": "Leaf sample. ast oracle (results/scratch/impact_oracle.py src/cattrs/preconf/pyyaml.py:validate_date): 0 external files / 0 tests. Cross-check rg -lw 'validate_date' src tests returned only src/cattrs/preconf/pyyaml.py (definition at line 21 and a single call at line 61 inside configure_converter; line 60 uses the separate symbol validate_datetime); tests/preconf/test_pyyaml.py does not reference it."
+    }
+  ]
+}

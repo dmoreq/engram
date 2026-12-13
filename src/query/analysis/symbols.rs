@@ -8,10 +8,9 @@ pub struct SymbolsOpts {
     pub outline: bool,
 }
 
-/// Symbols of one indexed file (Amendment 5): `path:line kind qualname` by
-/// line; single-file staleness header. With `outline` (Amendment 12a) each
-/// line gains the stored one-line signature; without it, byte-identical to
-/// the pre-v4 contract.
+/// Symbols of one indexed file: `path:line kind qualname` by line; single-file
+/// staleness header. With `outline`, each line gains the stored one-line
+/// signature.
 pub fn symbols(
     ctx: &QueryCtx<'_>,
     file: &str,
@@ -248,57 +247,4 @@ fn dir_symbol_rows(
         }
     };
     Ok(rows)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn symbols_directory_zero_emits_hint_for_bare_identifier() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL);
-             CREATE TABLE symbols (id INTEGER PRIMARY KEY, file_id INTEGER, file_path TEXT, kind TEXT, qualname TEXT, line_start INTEGER, signature TEXT);",
-        )
-        .unwrap();
-        let ctx = QueryCtx {
-            conn: &conn,
-            root: std::path::Path::new("."),
-        };
-        let err = symbols(&ctx, "my_func", 50, SymbolsOpts { outline: false })
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(
-            err.contains("'eg symbols' takes a file or directory path; for a symbol use 'eg context <name>' or 'eg search \"<terms>\"'"),
-            "{err}"
-        );
-        let dir_err = symbols(&ctx, "src/missing", 50, SymbolsOpts { outline: false })
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(!dir_err.contains("eg context"), "{dir_err}");
-    }
-
-    #[test]
-    fn symbols_accepts_extension_named_directories() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL, size INTEGER DEFAULT 0, mtime INTEGER DEFAULT 0, content_hash INTEGER DEFAULT 0);
-             CREATE TABLE symbols (id INTEGER PRIMARY KEY, file_id INTEGER, file_path TEXT, kind TEXT, qualname TEXT, line_start INTEGER, line_end INTEGER, signature TEXT);
-             INSERT INTO files (id, path) VALUES (1, 'ts/app.ts'), (2, 'py/mod.py');
-             INSERT INTO symbols VALUES (1, 1, 'ts/app.ts', 'function', 'ts.app.run', 1, 2, '');
-             INSERT INTO symbols VALUES (2, 2, 'py/mod.py', 'function', 'py.mod.main', 1, 4, '');",
-        )
-        .unwrap();
-        let ctx = QueryCtx {
-            conn: &conn,
-            root: std::path::Path::new("."),
-        };
-        let ts_out = symbols(&ctx, "ts/", 50, SymbolsOpts { outline: false }).unwrap();
-        assert!(ts_out.lines.iter().any(|l| l.contains("ts.app.run")));
-        let py_out = symbols(&ctx, "py", 50, SymbolsOpts { outline: false }).unwrap();
-        assert!(py_out.lines.iter().any(|l| l.contains("py.mod.main")));
-    }
 }

@@ -1,5 +1,4 @@
-//! Build-phase inserts: files, symbols, edges, FTS population, and the carried
-//! loaders' entry point under the caller-owned transaction.
+//! Build-phase inserts: files, symbols, edges, and FTS population under the caller-owned transaction.
 
 use super::*;
 
@@ -28,46 +27,6 @@ pub fn insert_unresolved_calls(
     Ok(())
 }
 
-/// Targeted version of `symbol_qualname_files` for incremental gap healing:
-/// only queries the qualnames touched by fresh or changed files.
-pub fn symbol_qualname_files_for(
-    conn: &Connection,
-    qualnames: &[String],
-) -> Result<HashMap<String, HashSet<String>>> {
-    let mut out: HashMap<String, HashSet<String>> = HashMap::new();
-    if qualnames.is_empty() {
-        return Ok(out);
-    }
-    for_each_chunk(conn, qualnames, |conn, placeholders, chunk| {
-        let mut stmt = conn.prepare(&format!(
-            "SELECT qualname, file_path FROM symbols WHERE qualname IN ({placeholders})"
-        ))?;
-        let mut rows = stmt.query(rusqlite::params_from_iter(chunk.iter()))?;
-        while let Some(r) = rows.next()? {
-            let qualname: String = r.get(0)?;
-            let path: String = r.get(1)?;
-            out.entry(qualname).or_default().insert(path);
-        }
-        Ok(())
-    })?;
-    Ok(out)
-}
-
-/// Largest primary keys in the previous index. New rows allocate above these so
-/// a preserved id and a fresh id can never collide.
-pub fn max_old_ids(old: &Connection) -> Result<(i64, i64)> {
-    let file_max: i64 =
-        old.query_row("SELECT COALESCE(MAX(id), 0) FROM files", [], |r| r.get(0))?;
-    let sym_max: i64 =
-        old.query_row("SELECT COALESCE(MAX(id), 0) FROM symbols", [], |r| r.get(0))?;
-    Ok((file_max, sym_max))
-}
-
-mod carry;
-pub use carry::{
-    attach_old_index, carry_forward_edges_and_exports, carry_forward_prefix, load_carried, CarryRow,
-};
-
 #[derive(Debug, Clone)]
 pub struct FilesRow {
     pub rel: String,
@@ -80,31 +39,15 @@ pub struct FilesRow {
     pub unresolved: usize,
 }
 
-/// Insert one row per extracted file, reusing `preserved` ids where the file
-/// kept its identity and allocating monotonically above `first_new` otherwise.
-/// Amendment 11b: the caller holds the build transaction; 500-row prepared
-/// batches remain (statement reuse), the per-chunk BEGIN/COMMIT fsyncs do not.
-pub fn insert_files_with_ids(
-    conn: &Connection,
-    rows: &[FilesRow],
-    preserved: &HashMap<String, i64>,
-    first_new: i64,
-) -> Result<Vec<i64>> {
+/// Insert one row per extracted file, returning assigned IDs in input order.
+pub fn insert_files(conn: &Connection, rows: &[FilesRow]) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(rows.len());
-    let mut next = first_new;
     let mut stmt = conn.prepare(
         "INSERT INTO files(id, path, size, mtime, content_hash, parse_status, error_nodes, unresolved)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )?;
-    for r in rows {
-        let id = match preserved.get(&r.rel) {
-            Some(&kept) => kept,
-            None => {
-                let allocated = next;
-                next += 1;
-                allocated
-            }
-        };
+    for (idx, r) in rows.iter().enumerate() {
+        let id = (idx + 1) as i64;
         stmt.execute(rusqlite::params![
             id,
             r.rel,
@@ -120,30 +63,20 @@ pub fn insert_files_with_ids(
     Ok(ids)
 }
 
-/// Insert fresh symbols, reusing each entry's preserved id when one matched and
-/// allocating above `first_new` otherwise. Returns ids in input order.
-pub fn insert_symbols_with_ids(
+/// Insert extracted symbols, returning assigned IDs in input order.
+pub fn insert_symbols(
     conn: &Connection,
-    symbols: &[(&NewSymbol, Option<i64>)],
+    symbols: &[NewSymbol],
     file_ids: &[i64],
     file_paths: &[String],
-    first_new: i64,
 ) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(symbols.len());
-    let mut next = first_new;
     let mut stmt = conn.prepare(
-        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, is_test, return_type)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, doc_summary, is_test, return_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?;
-    for (s, preserved) in symbols {
-        let id = match preserved {
-            Some(kept) => *kept,
-            None => {
-                let allocated = next;
-                next += 1;
-                allocated
-            }
-        };
+    for (idx, s) in symbols.iter().enumerate() {
+        let id = (idx + 1) as i64;
         stmt.execute(rusqlite::params![
             id,
             s.kind.as_str(),
@@ -154,6 +87,7 @@ pub fn insert_symbols_with_ids(
             s.line_start as i64,
             s.line_end as i64,
             s.signature,
+            s.doc_summary,
             i64::from(s.is_test),
             s.return_type
         ])?;
@@ -264,6 +198,7 @@ pub(crate) fn write_fts_text(
     name: &str,
     path: &str,
     signature: &str,
+    doc_summary: &str,
 ) {
     use std::fmt::Write;
     buf.clear();
@@ -271,7 +206,8 @@ pub(crate) fn write_fts_text(
     let n = crate::extract::split_ident(name);
     let p = crate::extract::split_ident(path);
     let s = crate::extract::split_ident(signature);
-    let _ = write!(buf, "{q} {q} {n} {n} {p} {s}");
+    let d = crate::extract::split_ident(doc_summary);
+    let _ = write!(buf, "{q} {q} {n} {n} {p} {s} {d}");
 }
 
 /// Populate the FTS5 symbol-search index for every symbol that has no row yet.
@@ -283,7 +219,7 @@ pub(crate) fn write_fts_text(
 pub fn populate_symbols_fts(conn: &Connection) -> Result<()> {
     let mut ins = conn.prepare("INSERT INTO symbols_fts(rowid, text) VALUES (?1, ?2)")?;
     let mut stmt = conn.prepare(
-        "SELECT id, qualname, name, file_path, signature
+        "SELECT id, qualname, name, file_path, signature, doc_summary
          FROM symbols
          WHERE NOT EXISTS (SELECT 1 FROM symbols_fts WHERE rowid = symbols.id)
          ORDER BY id",
@@ -296,7 +232,8 @@ pub fn populate_symbols_fts(conn: &Connection) -> Result<()> {
         let name = r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
         let path = r.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
         let signature = r.get_ref(4)?.as_str().map_err(rusqlite::Error::from)?;
-        write_fts_text(&mut buf, qualname, name, path, signature);
+        let doc_summary = r.get_ref(5)?.as_str().map_err(rusqlite::Error::from)?;
+        write_fts_text(&mut buf, qualname, name, path, signature, doc_summary);
         ins.execute(rusqlite::params![id, buf.as_str()])?;
     }
     Ok(())
@@ -314,14 +251,5 @@ pub fn insert_co_changes<'a>(
     for (src, dst, co_count, src_commits, prob) in rows {
         stmt.execute(rusqlite::params![src, dst, co_count, src_commits, prob])?;
     }
-    Ok(())
-}
-
-/// Carry forward `co_changes` rows from the attached `old_db` when `HEAD` is unchanged.
-pub fn carry_forward_co_changes(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "INSERT INTO co_changes(src_path, dst_path, co_count, src_commits, prob)
-         SELECT src_path, dst_path, co_count, src_commits, prob FROM old_db.co_changes;",
-    )?;
     Ok(())
 }

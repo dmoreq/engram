@@ -75,7 +75,7 @@ fn ref_only_candidate_has_no_lexical_label() {
     let lines: Vec<&str> = out.lines().collect();
     let start = lines
         .iter()
-        .position(|l| l.starts_with("refnote r"))
+        .position(|l| l.starts_with("key=refnote r"))
         .unwrap_or_else(|| panic!("refnote header missing: {out}"));
     let block: Vec<&str> = lines[start + 1..]
         .iter()
@@ -142,7 +142,7 @@ use rusqlite::Connection;
 fn sql_time(repo: &Path, statement: &str) {
     // The bundled rusqlite build has FTS5 enabled; the runner's sqlite3 CLI
     // (system build) can lack the fts5 module, which `DROP TABLE` of the
-    // memories_fts_v2 virtual table requires.
+    // memories_fts virtual table requires.
     let conn = Connection::open(repo.join(".engram/memory.db")).expect("open memory.db");
     if let Err(err) = conn.execute_batch(statement) {
         panic!("sqlite3 failed: {err}");

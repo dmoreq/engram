@@ -149,14 +149,13 @@ pub(super) fn ctor_target(t: &Tables, class_idx: usize) -> Option<usize> {
     None
 }
 
-/// Latest annotation or assignment at or before `site_line` in one scope.
-/// `include_params` treats a parameter annotation as a binding at line 0.
+/// Latest annotation or assignment at or before `site_line` in one scope,
+/// falling back to parameter annotations.
 pub(super) fn latest_binding<'a>(
     fctx: &'a FileCtx,
     scope: &str,
     var: &str,
     site_line: usize,
-    include_params: bool,
 ) -> Option<&'a Vec<String>> {
     if let Some(events) = fctx
         .bindings
@@ -169,12 +168,32 @@ pub(super) fn latest_binding<'a>(
             return Some(&events[idx - 1].1);
         }
     }
-    if include_params {
-        if let Some(ann) = fctx.bindings.params.get(scope).and_then(|m| m.get(var)) {
-            return Some(ann);
+    fctx.bindings.params.get(scope).and_then(|m| m.get(var))
+}
+
+/// The recorded initializer/annotation chain for a receiver at a site, walking
+/// enclosing scopes. Used to recognize DOM/host receivers (`const el =
+/// document.getElementById(...)`) that have no class type.
+pub(super) fn receiver_binding_chain<'a>(
+    fctx: &'a FileCtx,
+    scope: &str,
+    var: &str,
+    site_line: usize,
+) -> Option<&'a Vec<String>> {
+    let mut current = scope;
+    loop {
+        if let Some(chain) = latest_binding(fctx, current, var, site_line) {
+            return (!chain.is_empty()).then_some(chain);
         }
+        let Some((parent, _)) = current.rsplit_once('.') else {
+            break;
+        };
+        current = parent;
     }
-    None
+    if scope.is_empty() {
+        return None;
+    }
+    latest_binding(fctx, "", var, site_line).filter(|chain| !chain.is_empty())
 }
 
 /// Receiver typing at a call site: the latest annotation or assignment at or
@@ -190,17 +209,17 @@ pub(super) fn resolve_var_class(
     depth: usize,
 ) -> Option<String> {
     let fctx = &t.file_ctx[fi];
-    let mut scopes: Vec<(&str, bool)> = vec![(scope, true)];
+    let mut scopes: Vec<&str> = vec![scope];
     let mut parent = scope;
     while let Some((p, _)) = parent.rsplit_once('.') {
-        scopes.push((p, true));
+        scopes.push(p);
         parent = p;
     }
     if !scope.is_empty() {
-        scopes.push(("", true));
+        scopes.push("");
     }
-    for &(s, inc_params) in &scopes {
-        if let Some(target) = latest_binding(fctx, s, var, site_line, inc_params) {
+    for s in scopes {
+        if let Some(target) = latest_binding(fctx, s, var, site_line) {
             if target.is_empty() {
                 return None;
             }
@@ -441,29 +460,8 @@ fn direct_class_attr_type(t: &Tables, class_qn: &str, attr: &str) -> Option<Stri
 
 /// MRO-aware field / `@property` type lookup for `self.field` and `obj.field`.
 pub(super) fn resolve_self_attr_type(t: &Tables, class_qn: &str, attr: &str) -> Option<String> {
-    if let Some(found) = direct_class_attr_type(t, class_qn, attr) {
-        return Some(found);
-    }
-    let mut level = t.class_bases.get(class_qn)?.clone();
-    let mut seen: HashSet<String> = HashSet::from([class_qn.to_string()]);
-    for _ in 0..5 {
-        let mut next: Vec<String> = Vec::new();
-        let mut found: Vec<String> = Vec::new();
-        for qn in &level {
-            if !seen.insert(qn.clone()) {
-                continue;
-            }
-            if let Some(target) = direct_class_attr_type(t, qn, attr) {
-                found.push(target);
-            } else if let Some(bases) = t.class_bases.get(qn) {
-                next.extend(bases.iter().cloned());
-            }
-        }
-        match found.len() {
-            1 => return found.into_iter().next(),
-            0 if !next.is_empty() => level = next,
-            _ => return None,
-        }
-    }
-    None
+    let found = mro_bfs(t, class_qn, |qn| {
+        direct_class_attr_type(t, qn, attr).into_iter().collect()
+    });
+    (found.len() == 1).then(|| found.into_iter().next().unwrap())
 }

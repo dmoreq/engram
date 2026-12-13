@@ -52,7 +52,7 @@ fn mem_write_query_get_shapes_and_idempotent_replay() {
         "eg: memory — agent-authored notes, candidates only, never proof of current behavior"
     );
     assert!(
-        lines[1].starts_with("resolver-tiers r1 decision durable "),
+        lines[1].starts_with("key=resolver-tiers r1 decision durable "),
         "row header is `key rev kind scope created_at`: {:?}",
         lines[1]
     );
@@ -64,7 +64,7 @@ fn mem_write_query_get_shapes_and_idempotent_replay() {
     let (code, stdout, _stderr) = mem_out(&repo, &["get", "resolver-tiers"]);
     assert_eq!(code, 0);
     assert!(
-        stdout.contains("resolver-tiers r1 decision durable "),
+        stdout.contains("key=resolver-tiers r1 decision durable "),
         "{stdout}"
     );
     assert!(stdout.ends_with("revs: 1\n"), "{stdout:?}");
@@ -303,7 +303,7 @@ fn mem_schema_gates_newer_incomplete_and_corrupt() {
     let (code, _stdout, stderr) = mem_out(&repo, &["query", "--all"]);
     assert_eq!(code, 5);
     assert!(
-        stderr.contains("memory.db schema v99 is newer than the binary expects (v4)"),
+        stderr.contains("memory.db schema v99 does not match expected v5"),
         "{stderr}"
     );
     assert!(
@@ -311,17 +311,16 @@ fn mem_schema_gates_newer_incomplete_and_corrupt() {
         "{stderr}"
     );
 
-    // Older but failing the compiled manifest -> the other exit-5 message.
+    // Older -> exit 5.
     let repo = temp_repo("mem-incomplete");
     let _ = mem_write(&repo, "k", "b", "fact");
     let conn = Connection::open(repo.join(".engram/memory.db")).unwrap();
-    conn.execute_batch("PRAGMA user_version = 0; DROP TABLE memories_fts_v2;")
-        .unwrap();
+    conn.execute_batch("PRAGMA user_version = 1;").unwrap();
     drop(conn);
     let (code, _stdout, stderr) = mem_out(&repo, &["get", "k"]);
     assert_eq!(code, 5);
     assert!(
-        stderr.contains("is missing required structure for this binary"),
+        stderr.contains("memory.db schema v1 does not match expected v5"),
         "{stderr}"
     );
 

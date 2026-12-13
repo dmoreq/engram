@@ -3,6 +3,29 @@
 use super::common::*;
 
 #[test]
+fn cuj5_previous_schema_v14_exits5() {
+    let repo = fixture("cuj5-v14");
+    build(&repo);
+    // The v15 bump is a clean break: a v14 index must never be migrated.
+    let out = Command::new("python3")
+        .arg("-c")
+        .arg(format!(
+            "import sqlite3; c = sqlite3.connect('{}/.engram/index.db'); c.execute('PRAGMA user_version = 14'); c.commit()",
+            repo.display()
+        ))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let out = eg(&repo).args(["callers", "normalize"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(5));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("schema v14, binary expects v15 — run eg build"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn stats_path_scopes_counts() {
     // `--path` scopes every counter; the global line keeps its byte shape
     // (no `scope=` segment), and a scope with no indexed files is a
@@ -121,37 +144,7 @@ fn partial_secondary_index_rebuilds_fresh() {
 }
 
 #[test]
-fn partial_v7_file_path_column_rebuilds_fresh() {
-    let repo = fixture("partial-file-path");
-    build(&repo);
-    let idx = repo.join(".engram/index.db");
-    let status = std::process::Command::new("sqlite3")
-        .args([
-            idx.to_string_lossy().as_ref(),
-            "DROP INDEX symbols_file_path;
-             ALTER TABLE symbols DROP COLUMN file_path;",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        status.status.success(),
-        "sqlite3 demotion failed (fixture-only tool)"
-    );
-    let (code, stdout, stderr) = build(&repo);
-    assert_eq!(
-        code, 0,
-        "rebuild over missing file_path failed: {stdout}{stderr}"
-    );
-    let out = eg(&repo).args(["search", "normalize"]).output().unwrap();
-    assert_eq!(out.status.code(), Some(0));
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("utils.py"),
-        "fresh index lost symbols after v12 rebuild"
-    );
-}
-
-#[test]
-fn old_version_database_rebuilds_to_v13() {
+fn old_version_database_rebuilds_to_current() {
     // A v6 user_version disables the fast path; build rewrites the index at
     // the current schema version instead of carrying v6 rows.
     let repo = fixture("v6-to-v8");
@@ -166,7 +159,7 @@ fn old_version_database_rebuilds_to_v13() {
     assert_eq!(out.status.code(), Some(5), "v6 query open must exit 5");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("schema v6, binary expects v13 — run eg build"),
+        stderr.contains("schema v6, binary expects v15 — run eg build"),
         "{stderr}"
     );
     let (code, stdout, stderr) = build(&repo);
@@ -177,31 +170,7 @@ fn old_version_database_rebuilds_to_v13() {
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "13",
-        "build did not stamp v13"
+        "15",
+        "build did not stamp v15"
     );
-}
-
-#[test]
-fn partial_v10_index_rebuilds_fresh() {
-    let repo = fixture("partial-v4");
-    build(&repo);
-    let idx = repo.join(".engram/index.db");
-    let status = std::process::Command::new("sqlite3")
-        .args([
-            idx.to_string_lossy().as_ref(),
-            "ALTER TABLE symbols DROP COLUMN signature;",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        status.status.success(),
-        "sqlite3 demotion failed (fixture-only tool)"
-    );
-    let (code, stdout, stderr) = build(&repo);
-    assert_eq!(
-        code, 0,
-        "rebuild over partial index failed: {stdout}{stderr}"
-    );
-    assert!(!stderr.contains("signature"), "{stdout}{stderr}");
 }

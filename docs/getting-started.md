@@ -41,7 +41,7 @@ eg --help
 
 ## 2. The First 5 Minutes: Core USPs in Action
 
-Navigate to any supported code repository (Python, TypeScript, JavaScript, or Rust). You can also run these commands directly inside the `engram` checkout.
+Navigate to any supported code repository (Python, TypeScript, JavaScript, Rust, HTML, CSS, or SVG). You can also run these commands directly inside the `engram` checkout.
 
 ### Step 1: Build the Local Index (USP 1)
 
@@ -51,7 +51,7 @@ Generate the local SQLite AST graph:
 eg build
 ```
 
-`eg` indexes source files into `.engram/index.db`. Initial builds complete in a few hundred milliseconds; subsequent incremental rebuilds take **~0.02s**.
+`eg` indexes source files into `.engram/index.db`. Initial and clean rebuilds complete in a few hundred milliseconds; no-op rebuilds take **~0.02s**.
 
 Verify index health and coverage:
 

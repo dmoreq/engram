@@ -157,40 +157,55 @@ pub(super) fn emit_inherit_edge(
 
 /// MRO walk, level by level: fast-path level 0 with `&str` (zero allocs when
 /// the class defines the method or has no bases); BFS up to 6 levels otherwise.
-pub(super) fn mro_outcome(t: &Tables, class_qn: &str, method: &str) -> Outcome {
-    if let Some(idxs) = t.class_methods.get(class_qn).and_then(|m| m.get(method)) {
-        return match idxs.len() {
-            1 => Outcome::Extracted(idxs[0]),
-            0 => Outcome::Unresolved,
-            _ => Outcome::Ambiguous(format!("{class_qn}.{method}")),
-        };
+pub(super) fn mro_bfs<T>(
+    t: &Tables,
+    class_qn: &str,
+    mut lookup: impl FnMut(&str) -> Vec<T>,
+) -> Vec<T> {
+    let direct = lookup(class_qn);
+    if !direct.is_empty() {
+        return direct;
     }
     let Some(bases) = t.class_bases.get(class_qn) else {
-        return Outcome::Unresolved;
+        return Vec::new();
     };
     let mut level = bases.clone();
-    let mut seen: HashSet<String> = HashSet::from([class_qn.to_string()]);
+    let mut seen = HashSet::from([class_qn.to_string()]);
     for _ in 0..5 {
-        let mut next: Vec<String> = Vec::new();
-        let mut found: Vec<usize> = Vec::new();
+        let mut next = Vec::new();
+        let mut found = Vec::new();
         for qn in &level {
             if !seen.insert(qn.clone()) {
                 continue;
             }
-            if let Some(idxs) = t.class_methods.get(qn).and_then(|m| m.get(method)) {
-                found.extend_from_slice(idxs);
+            let hits = lookup(qn);
+            if !hits.is_empty() {
+                found.extend(hits);
             } else if let Some(bases) = t.class_bases.get(qn) {
                 next.extend(bases.iter().cloned());
             }
         }
-        match found.len() {
-            1 => return Outcome::Extracted(found[0]),
-            0 if next.is_empty() => return Outcome::Unresolved,
-            0 => level = next,
-            _ => return Outcome::Ambiguous(format!("{class_qn}.{method}")),
+        if !found.is_empty() || next.is_empty() {
+            return found;
         }
+        level = next;
     }
-    Outcome::Unresolved
+    Vec::new()
+}
+
+pub(super) fn mro_outcome(t: &Tables, class_qn: &str, method: &str) -> Outcome {
+    let found = mro_bfs(t, class_qn, |qn| {
+        t.class_methods
+            .get(qn)
+            .and_then(|m| m.get(method))
+            .cloned()
+            .unwrap_or_default()
+    });
+    match found.len() {
+        0 => Outcome::Unresolved,
+        1 => Outcome::Extracted(found[0]),
+        _ => Outcome::Ambiguous(format!("{class_qn}.{method}")),
+    }
 }
 
 fn find_file_symbol(t: &Tables, qualname: &str, file_idx: usize) -> Option<usize> {
