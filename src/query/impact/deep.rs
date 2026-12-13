@@ -3,7 +3,11 @@
 use super::*;
 
 struct TraversalState {
-    records: std::collections::HashMap<String, (usize, i64)>,
+    /// Keyed by `(file, is_test)` so `--split-tests` keeps production and test
+    /// callers of one file in separate sections.
+    records: std::collections::HashMap<(String, bool), (usize, i64)>,
+    /// Distinct files reached; the BFS cap is a file count, not a row count.
+    files: HashSet<String>,
     frontier: Vec<i64>,
     visited: HashSet<i64>,
 }
@@ -12,13 +16,15 @@ impl TraversalState {
     fn new() -> Self {
         Self {
             records: std::collections::HashMap::new(),
+            files: HashSet::new(),
             frontier: Vec::new(),
             visited: HashSet::new(),
         }
     }
 
-    fn insert(&mut self, path: String, depth: usize, line: i64) {
-        let entry = self.records.entry(path).or_insert((depth, line));
+    fn insert(&mut self, path: String, is_test: bool, depth: usize, line: i64) {
+        self.files.insert(path.clone());
+        let entry = self.records.entry((path, is_test)).or_insert((depth, line));
         if (depth, line) < *entry {
             *entry = (depth, line);
         }
@@ -30,12 +36,13 @@ fn seed_impact(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalStat
     state.visited = file_symbol_ids(conn, ctx.rel)?.into_iter().collect();
     let kind_sql = ctx.kind_sql;
     let sql = format!(
-        "SELECT e.src_id, MIN(e.site_line), s.file_path
+        "SELECT e.src_id, MIN(e.site_line), s.file_path, MAX(s.is_test)
          FROM edges e
          {IMPACT_DST_JOIN}
          {EDGE_SRC_JOIN}
-         WHERE ds.file_path = ?1 AND e.kind IN ({kind_sql})
-         GROUP BY e.src_id"
+         WHERE ds.file_path = ?1{} AND e.kind IN ({kind_sql})
+         GROUP BY e.src_id",
+        ctx.dst_scope()
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([ctx.rel], |r| {
@@ -43,11 +50,12 @@ fn seed_impact(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalStat
             r.get::<_, i64>(0)?,
             r.get::<_, i64>(1)?,
             r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)? != 0,
         ))
     })?;
     for row in rows {
-        let (src_id, line, path) = row?;
-        state.insert(path, 1, line);
+        let (src_id, line, path, is_test) = row?;
+        state.insert(path, is_test, 1, line);
         if state.visited.insert(src_id) {
             state.frontier.push(src_id);
         }
@@ -59,7 +67,7 @@ fn seed_impact(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalStat
 fn walk_levels(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalState) -> Result<bool> {
     let total_files = impact_source_files(conn, ctx)?;
     for d in 2..=ctx.depth {
-        if state.records.len() >= total_files || state.frontier.is_empty() {
+        if state.files.len() >= total_files || state.frontier.is_empty() {
             return Ok(false);
         }
         let next = level_impact(conn, ctx, state, d)?;
@@ -68,7 +76,7 @@ fn walk_levels(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalStat
         }
         state.frontier = next;
     }
-    if state.records.len() < total_files && !state.frontier.is_empty() {
+    if state.files.len() < total_files && !state.frontier.is_empty() {
         return has_unvisited_in_edge(conn, ctx, &state.frontier, &state.visited);
     }
     Ok(false)
@@ -113,20 +121,22 @@ pub(super) fn impact_deep(qctx: &QueryCtx<'_>, ctx: &ImpactCtx<'_>) -> Result<Qu
     let mut state = TraversalState::new();
     seed_impact(conn, ctx, &mut state)?;
     let truncated = walk_levels(conn, ctx, &mut state)?;
-    let total = state.records.len();
+    let total = state.files.len();
     if total == 0 {
         return Err(impact_no_results(ctx));
     }
-    let mut entries: Vec<(String, (usize, i64))> = state.records.into_iter().collect();
+    let mut entries: Vec<((String, bool), (usize, i64))> = state.records.into_iter().collect();
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     entries.truncate(ctx.limit);
+    let split = ctx.split_tests;
     let pointers: Vec<Pointer> = entries
         .into_iter()
-        .map(|(file, (_, line))| Pointer {
+        .map(|((file, is_test), (_, line))| Pointer {
             file,
             line,
             tag: "",
             detail: String::new(),
+            section: row_section(is_test, split),
         })
         .collect();
     let out = collect_output(qctx, pointers.into_iter().map(Ok), ctx.limit, total)?;
@@ -195,7 +205,7 @@ fn level_impact(
     let mut next = Vec::new();
     crate::db::for_each_chunk(conn, &frontier, |conn, placeholders, chunk| {
         let sql = format!(
-            "SELECT e.src_id, e.site_line, s.file_path
+            "SELECT e.src_id, e.site_line, s.file_path, s.is_test
              FROM edges e
              {EDGE_SRC_JOIN}
              WHERE e.dst_id IN ({placeholders}) AND e.kind IN ({kind_sql})"
@@ -207,11 +217,12 @@ fn level_impact(
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)? != 0,
             ))
         })?;
         for r in rows {
-            let (src, line, path) = r?;
-            state.insert(path, depth, line);
+            let (src, line, path, is_test) = r?;
+            state.insert(path, is_test, depth, line);
             if state.visited.insert(src) {
                 next.push(src);
             }

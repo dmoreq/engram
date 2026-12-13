@@ -151,6 +151,9 @@ pub struct Pointer {
     /// Optional trailing detail rendered after the tag (search hits carry the
     /// qualname here, Amendment 12b; empty for call-edge pointers).
     pub detail: String,
+    /// Optional section label printed once above the run of rows carrying it
+    /// (impact `--split-tests` uses `production` / `tests`; empty elsewhere).
+    pub section: &'static str,
 }
 
 impl Pointer {
@@ -385,7 +388,14 @@ pub fn render_output(out: &QueryOutput) -> String {
         text.push_str(h);
         text.push('\n');
     }
+    let mut section = "";
     for p in &out.pointers {
+        // Section labels are emitted once per contiguous run, above their rows.
+        if !p.section.is_empty() && p.section != section {
+            text.push_str(p.section);
+            text.push_str(":\n");
+            section = p.section;
+        }
         text.push_str(&p.render());
         text.push('\n');
     }

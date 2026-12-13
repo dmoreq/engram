@@ -32,10 +32,12 @@ fn all_commands() -> Vec<Cmd> {
             diff: false,
             staged: false,
             base: None,
+            symbol: None,
             sites: false,
             depth: 1,
             edges: "calls".into(),
             co_change: false,
+            split_tests: false,
             limit: 50,
         },
         Cmd::Unresolved {

@@ -267,9 +267,11 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
             diff,
             staged,
             base,
+            symbol,
             depth,
             edges,
             co_change,
+            split_tests,
             limit,
             ..
         } => {
@@ -281,9 +283,13 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
             if let Some(b) = base {
                 out.push(("base", b.clone()));
             }
+            if let Some(sym) = symbol {
+                out.push(("symbol", sym.clone()));
+            }
             out.push(("depth", depth.to_string()));
             out.push(("edges", edges.clone()));
             out.push(("co_change", co_change.to_string()));
+            out.push(("split_tests", split_tests.to_string()));
             out.push(("limit", limit.to_string()));
         }
         Cmd::Unresolved {
