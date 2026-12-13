@@ -3,8 +3,8 @@
 
 Arms:
 - `baseline-fs`: `grep_search`, `find_files`, `read_file` (capped at 150 lines/call).
-- `engram-routed`: `baseline-fs` + 10 read-only `eg_*` tools + `engram-first` routing.
-- `engram-unrouted`: `baseline-fs` + 10 `eg_*` tools without routing instructions.
+- `engram-routed`: `baseline-fs` + 6 advertised read-only `eg_*` tools + `engram-first` routing.
+- `engram-unrouted`: `baseline-fs` + the same `eg_*` tools without routing instructions.
 
 Protocol: Structured JSON ReAct (`{"tool": ..., "args": ...}` or `{"final": {...}}`),
 verified in Phase 0 across all 5 proxy models (native tools + reasoning=low is
@@ -85,7 +85,7 @@ def resolve_eg_bin(bundle_dir: Path) -> str:
             dst.chmod(0o755)
         _RUNTIME_EG_BIN = str(dst)
         return _RUNTIME_EG_BIN
-    local_rel = bundle_dir.parents[1] / ".." / "target" / "release" / "eg"
+    local_rel = bundle_dir.parents[1] / ".." / ".." / "target" / "release" / "eg"
     if local_rel.exists():
         _RUNTIME_EG_BIN = str(local_rel.resolve())
         return _RUNTIME_EG_BIN
@@ -151,6 +151,8 @@ class SandboxTools:
         self.eg_calls = 0
         self.read_calls = 0
         self.grep_calls = 0
+        # Ordered tool names for the episode (persisted as `seq=` in the assertion).
+        self.seq: list[str] = []
 
     def _safe_path(self, rel: str) -> Path:
         norm = str(rel).strip().replace("\\", "/")
@@ -251,6 +253,7 @@ class SandboxTools:
 
     def dispatch(self, name: str, args: dict) -> str:
         self.tool_calls += 1
+        self.seq.append(name)
         try:
             if name == "grep_search":
                 return self.grep_search(str(args.get("pattern", "")), str(args.get("path", ".")), str(args.get("glob", "")))
@@ -274,6 +277,10 @@ class SandboxTools:
                 return self._run_eg(["callees", str(args.get("name", "")), "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))])
             if name == "eg_impact":
                 cmd = ["impact", str(args.get("file", "")), "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))]
+                if args.get("symbol"):
+                    cmd += ["--symbol", str(args["symbol"])]
+                if args.get("split_tests"):
+                    cmd.append("--split-tests")
                 if args.get("sites"):
                     cmd.append("--sites")
                 if args.get("edges"):
@@ -307,24 +314,22 @@ FS_TOOLS_DOC = (
     f'- read_file(path, start_line=1, end_line=120): read up to {MAX_READ_LINES} lines.\n'
 )
 
+# Default multi-turn arm advertises six core tools; EG_TOOLS_DOC + ROUTING_DOC
+# must stay <= 750 chars so tool-schema prose does not dominate input tokens.
 EG_TOOLS_DOC = (
-    '- eg_search(terms, limit=10): FTS5 symbol search with [callers=N] popularity.\n'
-    '- eg_context(names, body=false, max_lines=60): definition, callers, callees (and body).\n'
-    '- eg_callers(name, depth=1, limit=30): inbound call sites.\n'
-    '- eg_callees(name, depth=1, limit=30): outbound callees.\n'
-    '- eg_impact(file, depth=1, sites=false, edges="calls,imports"): reverse dependents.\n'
-    '- eg_imports(file, limit=30): outbound resolved imports of a file.\n'
-    '- eg_symbols(path, outline=false, limit=30): list symbols in file/dir.\n'
-    '- eg_reuse(paths=[], limit=10): detect duplicate/canonical helpers.\n'
-    '- eg_mem_query(terms, limit=5): query active project memory rules (auto-filters superseded).\n'
-    '- eg_mem_get(key): fetch full revision of an exact memory key.\n'
+    "- eg_search(terms, limit=10): FTS5 symbol search with [callers=N].\n"
+    "- eg_context(names, body=false, max_lines=60): def/callers/callees, batched.\n"
+    "- eg_callers(name, depth=1, limit=30): inbound call sites.\n"
+    "- eg_impact(file, symbol=\"\", split_tests=false, depth=1): callers of a file or one symbol; tests split.\n"
+    "- eg_symbols(path, outline=false, limit=30): symbols in a file/dir.\n"
+    "- eg_mem_query(terms, limit=5): active project memory rules (not superseded).\n"
 )
 
 ROUTING_DOC = (
-    "Workflow policy (engram-first):\n"
-    "1. For architecture rules/gotchas, call eg_mem_query first (verify [stale-ref] notes with read_file).\n"
-    "2. Before writing any helper, call eg_search (prefer [callers=N]) or eg_reuse.\n"
-    "3. For callers/callees/impact/root-cause, query eg_callers/eg_callees/eg_impact/eg_imports/eg_context first, then verify exact lines with read_file.\n"
+    "Workflow (engram-first):\n"
+    "1. Rules/gotchas: eg_mem_query first (verify [stale-ref]).\n"
+    "2. Before writing a helper: eg_search (prefer [callers=N]).\n"
+    "3. Blast radius/root cause: eg_impact or eg_context (batch path:line) first; 1-2 queries, then answer.\n"
 )
 
 
@@ -549,7 +554,8 @@ def engram_eval_v2(llm, sample_id: str, arm: str) -> float:
         expectation=(
             f"meta={sample_id}|{arm}|{row['category']} score={score_val:.4f} parse_ok={parse_ok} "
             f"turns={turns} tool_calls={sandbox.tool_calls} eg_calls={sandbox.eg_calls} "
-            f"read_calls={sandbox.read_calls} grep_calls={sandbox.grep_calls} exhausted={exhausted} {detail_txt}"
+            f"read_calls={sandbox.read_calls} grep_calls={sandbox.grep_calls} exhausted={exhausted} "
+            f"seq={','.join(sandbox.seq) if sandbox.seq else 'none'} {detail_txt}"
         ),
     )
     return score_val

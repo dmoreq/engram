@@ -47,6 +47,15 @@ def main() -> int:
         assert "mem.dispatch-prepend-wins" in mem_q and "mem.dispatch-append-wins" not in mem_q
         assert "mem.detailed-validation-default" in sb.dispatch("eg_mem_get", {"key": "mem.detailed-validation-default"})
 
+        # 3b. v2.1: symbol-scoped impact with test/production split + seq trace
+        scoped = sb.dispatch(
+            "eg_impact",
+            {"file": "src/cattrs/dispatch.py", "symbol": "FunctionDispatch.register", "split_tests": True},
+        )
+        assert "symbol resolved" in scoped, scoped[:200]
+        assert sb.seq[-1] == "eg_impact", sb.seq
+        assert "eg_search" in sb.seq and "eg_context" in sb.seq, sb.seq
+
         # 4. Mutation reflected in materialized workspace
         mut_txt = (workdir / "src/cattrs/dispatch.py").read_text()
         assert "self._handler_pairs.append(" in mut_txt
