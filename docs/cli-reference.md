@@ -111,7 +111,7 @@ eg context <NAME>... [--limit <N>] [--body [--max-lines <N>]] [--max-bytes <N>]
 Reverse dependency analysis: identify files that depend on or call into a specified target file, or analyze a git diff for modified symbols, signature changes, and affected tests.
 
 ```bash
-eg impact <FILE> [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
+eg impact <FILE> [--symbol <NAME>] [--split-tests] [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
 eg impact --diff [--staged | --base <REF>] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
 ```
 
@@ -121,6 +121,8 @@ eg impact --diff [--staged | --base <REF>] [--depth <N>] [--edges <KINDS>] [--co
 | `--diff` | `false` | Analyze git diff instead of a single file; classifies `[body-only]`, `[signature-changed]`, and `[added]` symbols and separates affected tests (`is_test = 1`), production callers, memory guards, and scoped reuse hints. |
 | `--staged` | `false` | Analyze staged git diff (requires `--diff`, conflicts with `--base`). |
 | `--base <REF>` | None | Compare `<REF>...HEAD` for branch/PR impact (requires `--diff`, conflicts with `--staged`). |
+| `--symbol <NAME>` | None | Restrict impact to one symbol resolved inside `<FILE>` (conflicts with `--diff`); sibling-symbol callers in the same file are excluded. Unknown symbol exits `1`; an ambiguous name inside the file exits `2`. |
+| `--split-tests` | `false` | Partition rows into `production:` and `tests:` sections using `symbols.is_test` (a file with both kinds appears in both sections). |
 | `--sites` | `false` | Display individual call-site pointers instead of grouping by file. |
 | `--depth <N>` | `1` (`3` for `--diff`) | Reverse traversal depth (1 to 10; capped at 3 for `--diff`). |
 | `--edges <KINDS>` | `calls,imports,inherits` | Comma-separated edge kinds: `calls`, `imports`, `inherits`, or `all`. |
@@ -144,7 +146,7 @@ eg imports <FILE> [--limit <N>]
 ---
 
 ### 8. `eg search`
-Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, and signatures, weighted by inbound caller popularity.
+Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, signatures, and indexed doc summaries (Python docstrings, Rust doc lines, TS/JS JSDoc), weighted by inbound caller popularity. Conceptual queries such as `eg search "return as is"` reach prose-named symbols (`identity`) while exact identifiers still rank first.
 
 ```bash
 eg search <TERMS> [--limit <N>] [--max-bytes <N>]
@@ -235,7 +237,7 @@ eg mem write <KEY> --body <TEXT> --kind <KIND> [OPTIONS]
 ---
 
 ### `eg mem query`
-Retrieve and rank memory notes using SQLite FTS5 BM25, reference token overlap, and recency decay.
+Retrieve and rank memory notes using SQLite FTS5 BM25, reference token overlap, and recency decay. Every row header starts with `key=<bare-key> r<rev> <kind> <scope> <created_at>` so the exact key can be copied verbatim into `mem get`/`mem write`/`mem touch`.
 
 ```bash
 eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--max-bytes <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain] [--stale]
@@ -356,7 +358,7 @@ eg mcp [--compact]
 ```
 
 - **Default (Core Surface)**: Exposes the 14 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `unresolved`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
-- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_touch`). Use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_touch`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only; niche optional parameters (for example `base`, `staged`, `co_change`, `since`, `until`, `ttl`, `touch`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
 ---
 

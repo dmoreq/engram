@@ -131,9 +131,9 @@ Add to `antigravity.json` in your project or global configuration directory:
 
 ## MCP Tools Reference
 
-### Default Core Surface (13 Tools) & Compact Surface (`--compact`, 10 Tools)
+### Default Core Surface (14 Tools) & Compact Surface (`--compact`, 10 Tools)
 
-By default, `eg mcp` exposes 13 high-ROI tools focused on navigation, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call; if `rootUri` was omitted, `eg mcp` falls back to `roots/list` or infers the root from `file`/`path`/`paths[]`/`refs`). Pass `--compact` to expose only the 10 essential agent tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`):
+By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call; if `rootUri` was omitted, `eg mcp` falls back to `roots/list` or infers the root from `file`/`path`/`paths[]`/`refs`). Pass `--compact` to expose only the 10 essential agent tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`):
 
 | Tool Name | Parameters | Responsibility |
 |---|---|---|
@@ -141,7 +141,7 @@ By default, `eg mcp` exposes 13 high-ROI tools focused on navigation, anti-reinv
 | `callers` | `name`, `depth?`, `limit?` | Find incoming caller sites |
 | `callees` | `name`, `depth?`, `limit?` | Trace outgoing function calls |
 | `context` | `name?`, `names?`, `limit?`, `body?`, `max_lines?`, `max_bytes?` | 1-call definition, optional bounded body, callers, and callees (`names[]` batches up to 20 symbols) |
-| `impact` | `file?`, `diff?`, `staged?`, `base?`, `co_change?`, `sites?`, `depth?`, `edges?`, `limit?` | Reverse dependency analysis for modified files or branch diffs |
+| `impact` | `file?`, `diff?`, `staged?`, `base?`, `symbol?`, `sites?`, `depth?`, `edges?`, `co_change?`, `split_tests?`, `limit?` | Reverse dependency analysis; `symbol` narrows to one definition, `split_tests` separates `production:`/`tests:` rows |
 | `imports` | `file`, `limit?` | Outbound resolved imports |
 | `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
 | `search` | `terms`, `limit?`, `max_bytes?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
@@ -152,6 +152,8 @@ By default, `eg mcp` exposes 13 high-ROI tools focused on navigation, anti-reinv
 | `mem_get` | `key`, `global?`, `include_superseded?` | Show current note (or latest superseded revision with `include_superseded=true`) for one exact key plus revision count |
 
 *Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem gc`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+
+Compact schemas advertise the core call knobs only (about 35% smaller payload). Optional niche parameters remain accepted if a host already passes them. Memory row headers print `key=<bare-key>`; copy that value verbatim into `mem_write`, `mem_touch`, and `mem_get`.
 
 ---
 
