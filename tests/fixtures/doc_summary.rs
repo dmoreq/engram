@@ -72,3 +72,13 @@ fn doc_summary_is_single_line_and_capped() {
     assert!(doc.chars().count() <= 160, "{} chars", doc.chars().count());
     assert!(!doc.contains('\n'), "{doc}");
 }
+
+#[test]
+fn rust_doc_across_attributes_is_extracted() {
+    let fx = extract(
+        "attr.rs",
+        "/// Immutable parser configuration.\n#[derive(Debug, Clone)]\npub struct Config;\n\n/// Fast inline helper.\n#[inline]\npub fn fast() {}\n",
+    );
+    assert_eq!(doc_of(&fx, "attr.Config"), "Immutable parser configuration");
+    assert_eq!(doc_of(&fx, "attr.fast"), "Fast inline helper");
+}

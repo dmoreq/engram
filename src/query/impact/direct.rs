@@ -38,39 +38,68 @@ fn importer_caveat_detail(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<Stri
     }
 }
 
-/// Depth-1 grouped total: distinct source files with any matching edge.
+/// Depth-1 grouped total: distinct source files (or `(file, is_test)` rows
+/// when `--split-tests` is active) with any matching edge.
 fn impact_grouped_total(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<usize> {
-    Ok(conn.query_row(
-        &format!(
+    let sql = if ctx.split_tests {
+        format!(
+            "SELECT COUNT(*) FROM (
+                 SELECT 1 FROM edges e
+                 {IMPACT_DST_JOIN}
+                 {EDGE_SRC_JOIN}
+                 WHERE ds.file_path = ?1{} AND e.kind IN ({})
+                 GROUP BY s.file_path, s.is_test
+             )",
+            ctx.dst_scope(),
+            ctx.kind_sql
+        )
+    } else {
+        format!(
             "SELECT COUNT(DISTINCT s.file_path) FROM edges e
              {IMPACT_DST_JOIN}
              {EDGE_SRC_JOIN}
              WHERE ds.file_path = ?1{} AND e.kind IN ({})",
             ctx.dst_scope(),
             ctx.kind_sql
-        ),
-        [ctx.rel],
-        |r| r.get::<_, i64>(0),
-    )? as usize)
+        )
+    };
+    Ok(conn.query_row(&sql, [ctx.rel], |r| r.get::<_, i64>(0))? as usize)
 }
 
 /// Depth-1 grouped rows: one pointer per impacting file with its site count.
-/// Grouping also carries `is_test` so `--split-tests` can separate a file that
-/// has both production and test callers.
+/// When `--split-tests` is set, groups by `(s.file_path, s.is_test)` and orders
+/// production rows before test rows so `production:` precedes `tests:`.
 fn impact_grouped_rows(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<Vec<Pointer>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT s.file_path, MIN(e.site_line) AS line,
-                COUNT(DISTINCT {}) AS n, s.is_test
-         FROM edges e
-         {IMPACT_DST_JOIN}
-         {EDGE_SRC_JOIN}
-         WHERE ds.file_path = ?1{} AND e.kind IN ({})
-         GROUP BY s.file_path, s.is_test
-         ORDER BY s.file_path, s.is_test LIMIT ?2",
-        impact_site_key(),
-        ctx.dst_scope(),
-        ctx.kind_sql
-    ))?;
+    let sql = if ctx.split_tests {
+        format!(
+            "SELECT s.file_path, MIN(e.site_line) AS line,
+                    COUNT(DISTINCT {}) AS n, s.is_test
+             FROM edges e
+             {IMPACT_DST_JOIN}
+             {EDGE_SRC_JOIN}
+             WHERE ds.file_path = ?1{} AND e.kind IN ({})
+             GROUP BY s.file_path, s.is_test
+             ORDER BY s.is_test, s.file_path LIMIT ?2",
+            impact_site_key(),
+            ctx.dst_scope(),
+            ctx.kind_sql
+        )
+    } else {
+        format!(
+            "SELECT s.file_path, MIN(e.site_line) AS line,
+                    COUNT(DISTINCT {}) AS n, 0 AS is_test
+             FROM edges e
+             {IMPACT_DST_JOIN}
+             {EDGE_SRC_JOIN}
+             WHERE ds.file_path = ?1{} AND e.kind IN ({})
+             GROUP BY s.file_path
+             ORDER BY s.file_path LIMIT ?2",
+            impact_site_key(),
+            ctx.dst_scope(),
+            ctx.kind_sql
+        )
+    };
+    let mut stmt = conn.prepare(&sql)?;
     let split = ctx.split_tests;
     let rows = stmt.query_map(rusqlite::params![ctx.rel, ctx.limit as i64], |r| {
         Ok(Pointer {

@@ -119,21 +119,32 @@ fn resolve_impact_target(
     symbol: Option<&str>,
 ) -> Result<ImpactTarget> {
     let norm = normalize_repo_path(qctx.root, file);
-    let rel = match indexed_file_opt(qctx.conn, &norm)? {
-        Some(rel) => rel,
-        None => match symbol_defining_file(qctx, &norm)? {
-            Some((rel, _)) => rel,
-            None => return Err(EgError::not_indexed(file)),
-        },
-    };
-    let Some(name) = symbol else {
+    if let Some(rel) = indexed_file_opt(qctx.conn, &norm)? {
+        let Some(name) = symbol else {
+            return Ok(ImpactTarget {
+                rel,
+                symbol_origin: None,
+                target_ids: Vec::new(),
+            });
+        };
+        let (ids, matched) = symbol_ids_in_file(qctx, &rel, name)?;
         return Ok(ImpactTarget {
             rel,
-            symbol_origin: None,
-            target_ids: Vec::new(),
+            symbol_origin: Some(matched),
+            target_ids: ids,
         });
+    }
+    let Some((rel, matched, ids)) = symbol_defining_file(qctx, &norm)? else {
+        return Err(EgError::not_indexed(file));
     };
-    let (ids, matched) = symbol_ids_in_file(qctx, &rel, name)?;
+    if let Some(name) = symbol {
+        let (scoped_ids, scoped_matched) = symbol_ids_in_file(qctx, &rel, name)?;
+        return Ok(ImpactTarget {
+            rel,
+            symbol_origin: Some(scoped_matched),
+            target_ids: scoped_ids,
+        });
+    }
     Ok(ImpactTarget {
         rel,
         symbol_origin: Some(matched),
@@ -320,10 +331,13 @@ pub fn impact_cochange(
     }
 }
 
-/// The file defining a symbol, routed through `resolve::target_ids`.
-/// Returns `EgError::Ambiguous` when the resolved candidates span >1 distinct
-/// file.
-fn symbol_defining_file(qctx: &QueryCtx<'_>, name: &str) -> Result<Option<(String, String)>> {
+/// The file defining a symbol, routed through `resolve::target_ids`, plus its
+/// matched qualname and symbol ids. Returns `EgError::Ambiguous` when the
+/// resolved candidates span >1 distinct file.
+fn symbol_defining_file(
+    qctx: &QueryCtx<'_>,
+    name: &str,
+) -> Result<Option<(String, String, Vec<i64>)>> {
     let (ids, cands) = target_ids(qctx.conn, qctx.root, name)?;
     if ids.is_empty() {
         return Ok(None);
@@ -337,7 +351,7 @@ fn symbol_defining_file(qctx: &QueryCtx<'_>, name: &str) -> Result<Option<(Strin
             role: None,
         });
     }
-    Ok(Some((first_path.clone(), cands[0].2.clone())))
+    Ok(Some((first_path.clone(), cands[0].2.clone(), ids)))
 }
 
 /// Shared, immutable arguments for the three impact phases. The phases stay

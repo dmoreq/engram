@@ -3,28 +3,33 @@
 use super::*;
 
 struct TraversalState {
-    /// Keyed by `(file, is_test)` so `--split-tests` keeps production and test
-    /// callers of one file in separate sections.
+    /// Keyed by `(file, is_test && split_tests)` so `--split-tests` separates
+    /// production and test callers of one file while default mode stays 1 row/file.
     records: std::collections::HashMap<(String, bool), (usize, i64)>,
     /// Distinct files reached; the BFS cap is a file count, not a row count.
     files: HashSet<String>,
     frontier: Vec<i64>,
     visited: HashSet<i64>,
+    split_tests: bool,
 }
 
 impl TraversalState {
-    fn new() -> Self {
+    fn new(split_tests: bool) -> Self {
         Self {
             records: std::collections::HashMap::new(),
             files: HashSet::new(),
             frontier: Vec::new(),
             visited: HashSet::new(),
+            split_tests,
         }
     }
 
     fn insert(&mut self, path: String, is_test: bool, depth: usize, line: i64) {
         self.files.insert(path.clone());
-        let entry = self.records.entry((path, is_test)).or_insert((depth, line));
+        let entry = self
+            .records
+            .entry((path, is_test && self.split_tests))
+            .or_insert((depth, line));
         if (depth, line) < *entry {
             *entry = (depth, line);
         }
@@ -118,15 +123,19 @@ fn has_unvisited_in_edge(
 /// expand from R1's source symbols, so deeper search is monotone.
 pub(super) fn impact_deep(qctx: &QueryCtx<'_>, ctx: &ImpactCtx<'_>) -> Result<QueryOutput> {
     let conn = qctx.conn;
-    let mut state = TraversalState::new();
+    let mut state = TraversalState::new(ctx.split_tests);
     seed_impact(conn, ctx, &mut state)?;
     let truncated = walk_levels(conn, ctx, &mut state)?;
-    let total = state.files.len();
+    let total = state.records.len();
     if total == 0 {
         return Err(impact_no_results(ctx));
     }
     let mut entries: Vec<((String, bool), (usize, i64))> = state.records.into_iter().collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if ctx.split_tests {
+        entries.sort_by(|a, b| a.0 .1.cmp(&b.0 .1).then_with(|| a.0 .0.cmp(&b.0 .0)));
+    } else {
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+    }
     entries.truncate(ctx.limit);
     let split = ctx.split_tests;
     let pointers: Vec<Pointer> = entries

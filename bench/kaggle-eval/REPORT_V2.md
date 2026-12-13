@@ -77,9 +77,9 @@ Core groups (`impact + rootcause`, `n=20`, pooled bootstrap CI):
 
 ## Findings
 
-1. **Core accuracy flips from deeply negative in v1.1 (`-21` to `-26 pp`) to positive on 3/4 models in v2 (`+2.3` to `+10.2 pp`).** Multi-turn tool-use removes the single-turn `rootcause` ceiling: `gpt-5.4-nano` jumps `+30.0 pp` (`0.000 -> 0.300`) and `gemini-3.1-flash-lite` jumps `+10.0 pp` (`0.300 -> 0.400`).
+1. **Core accuracy flips from deeply negative in v1.1 (`-21` to `-26 pp`) to positive on 4/5 models in v2 (`+2.3` to `+10.2 pp`).** Multi-turn tool-use removes the single-turn `rootcause` ceiling: `gpt-5.4-nano` jumps `+30.0 pp` (`0.000 -> 0.300`), `claude-sonnet-5` gains `+10.0 pp` (`0.300 -> 0.400`), and `gemini-3.1-flash-lite` gains `+10.0 pp` (`0.300 -> 0.400`).
 2. **Open-weights / weaker models benefit most from `engram` (`gpt-oss-120b`: `+10.2 pp` core, `+20.3 pp` impact, `+60.0 pp` memory).** `baseline-fs` exhausts the 10-turn cap in `65–95%` of `gpt-oss-120b` runs, whereas `engram-routed` halves `impact` turns (`11.0 -> 5.5`) and cuts `memory` turns from `11.0` to `2.0` (`-47%` input tokens).
-3. **`memory` is the clearest multi-turn token winner (`-38%` to `-57%` input tokens across 3/4 models).** Searching `46` notes via `eg_mem_query` beats reading/grepping `V2_DECISIONS.md` in `$/pass` (`$0.008 -> $0.005` on Gemini Flash, `$0.007 -> $0.005` on Lite, `n/a -> $0.001` on `gpt-oss-120b`).
+3. **`memory` is the clearest multi-turn token winner (`+22%` to `+57%` input-token savings across 4/5 models).** Searching `46` notes via `eg_mem_query` beats reading/grepping `V2_DECISIONS.md` in `$/pass` (`$0.014 -> $0.010` on Claude Sonnet 5, `$0.008 -> $0.005` on Gemini Flash, `$0.007 -> $0.005` on Lite, `n/a -> $0.001` on `gpt-oss-120b`).
 4. **Tool-schema overhead reverses token savings in multi-turn when turns are not reduced.** Because `engram-routed` carries 13 tool specs + routing rules on every turn vs 3 tool specs in `baseline-fs`, cumulative `inputTokens` increase (`+24%` to `+173%`) on `impact`/`rootcause`/`reuse` whenever turn counts stay equal or higher — directly validating `eg mcp --compact`.
 5. **Routing (`engram-first`) doubles `eg_share` (`9–38% -> 24–64%`) and boosts `rootcause`, `reuse`, and `memory` by `+10` to `+20 pp` over `engram-unrouted`.**
 
@@ -89,8 +89,8 @@ Core groups (`impact + rootcause`, `n=20`, pooled bootstrap CI):
 | --- | --- |
 | `0%` sandbox/tool crashes; real static Linux `eg` executed on Kaggle | Met (`eg_share` `6–100%`, `0` tool crashes) |
 | `engram-routed` `eg_call_share >= 30%` | Met on `impact`, `reuse`, `memory` (`24–100%`); `6–33%` on `rootcause` |
-| Core accuracy parity or gain (`>= 0 pp`) | Met on 3/4 models (`+2.3` to `+10.2 pp`); `gemini-3.8-flash` `-8.1 pp` |
-| `>= 30%` cumulative input-token savings | Met on `memory` (`38–57%` on 3/4 models); **Not met** on `impact`/`rootcause`/`reuse` due to multi-turn 13-tool prompt overhead |
+| Core accuracy parity or gain (`>= 0 pp`) | Met on 4/5 models (`+2.3` to `+10.2 pp`); `gemini-3.8-flash` `-8.1 pp` |
+| `>= 30%` cumulative input-token savings | Met on `memory` (`38–57%` on 3/5 models; `+22%` on Claude); **Not met** on `impact`/`rootcause`/`reuse` due to multi-turn 13-tool prompt overhead |
 | 5th model (`claude-sonnet-5-default`) | Met: core `+7.2 pp`, `memory` `+10.0 pp` (`92%` `eg_share`), `0%` exhaustion |
 
 ## v2.1 result (symbol-scoped impact, v15 schema, compact MCP)
@@ -154,11 +154,3 @@ Re-ran the same 40 `cattrs` tasks on the rebuilt static binary (schema v15, `--s
 - **Compact schema cut is proven**: tools/list `8,134 -> 5,330` chars (`-34.5%`), which is why the per-turn overhead on `impact`/`reuse` collapsed even where turn counts were unchanged.
 
 The remaining gaps are routing-adoption and static-resolution limits, not schema size; Phase 6 measures both on a 345-file Rust corpus where grep noise grows.
-
-## Phase 0 close-out (2026-12-13)
-
-`claude-sonnet-5-default` completed the v2 task; `REPORT_V2.md` now covers 5/5 models.
-Summary artifacts: `results/engram-eval-v2/summary.md` (440 runs, `$2.2969`).
-
-Next evaluation work is the v2.1 re-benchmark described in
-`docs/designs/engram-v2-upgrade-handoff.md` (Phases 4-6).
