@@ -24,6 +24,15 @@ pub struct ParamSpec {
     pub kind: ParamKind,
     pub required: bool,
     pub description: &'static str,
+    /// Advertised in `eg mcp --compact` schemas. Optional knobs off the core
+    /// agent route stay accepted but hidden to keep the compact payload small.
+    pub compact: bool,
+}
+
+/// Mark an optional param hidden from the compact schema (still accepted).
+const fn hidden(mut p: ParamSpec) -> ParamSpec {
+    p.compact = false;
+    p
 }
 
 pub struct ToolSpec {
@@ -41,7 +50,8 @@ const LIMIT_PARAM: ParamSpec = ParamSpec {
         max: Some(crate::query::MAX_LIMIT as i64),
     },
     required: false,
-    description: "Max rows (default 50)",
+    description: "Max rows (50)",
+    compact: true,
 };
 
 const DEPTH_PARAM: ParamSpec = ParamSpec {
@@ -52,6 +62,7 @@ const DEPTH_PARAM: ParamSpec = ParamSpec {
     },
     required: false,
     description: "Depth (default 1)",
+    compact: true,
 };
 
 const NAME_PARAM: ParamSpec = ParamSpec {
@@ -59,6 +70,7 @@ const NAME_PARAM: ParamSpec = ParamSpec {
     kind: ParamKind::Str,
     required: true,
     description: "Symbol or qualname",
+    compact: true,
 };
 
 const FILE_PARAM: ParamSpec = ParamSpec {
@@ -66,6 +78,7 @@ const FILE_PARAM: ParamSpec = ParamSpec {
     kind: ParamKind::Str,
     required: true,
     description: "Indexed file path",
+    compact: true,
 };
 
 const KEY_PARAM: ParamSpec = ParamSpec {
@@ -73,6 +86,7 @@ const KEY_PARAM: ParamSpec = ParamSpec {
     kind: ParamKind::Str,
     required: true,
     description: "Note key",
+    compact: true,
 };
 
 macro_rules! p_str {
@@ -82,6 +96,7 @@ macro_rules! p_str {
             kind: ParamKind::Str,
             required: $req,
             description: $desc,
+            compact: true,
         }
     };
 }
@@ -93,6 +108,7 @@ macro_rules! p_bool {
             kind: ParamKind::Bool,
             required: false,
             description: $desc,
+            compact: true,
         }
     };
 }
@@ -107,6 +123,7 @@ macro_rules! p_int {
             },
             required: $req,
             description: $desc,
+            compact: true,
         }
     };
 }
@@ -118,6 +135,7 @@ macro_rules! p_str_arr {
             kind: ParamKind::StrArray,
             required: false,
             description: $desc,
+            compact: true,
         }
     };
 }
@@ -125,21 +143,22 @@ macro_rules! p_str_arr {
 pub const TOOL_SPECS: &[ToolSpec] = &[
     ToolSpec {
         name: "build",
-        description: "Index repo into .engram/index.db (atomic)",
+        description: "Index repo (atomic)",
         params: &[
-            p_bool!("force", "Re-extract all; bypass parse-error abort"),
+            p_bool!("force", "Re-extract all"),
             ParamSpec {
                 name: "max_parse_error_rate",
                 kind: ParamKind::Float { min: 0.0, max: 1.0 },
                 required: false,
-                description: "Abort above error fraction (default 0.05)",
+                description: "Abort above rate (0.05)",
+                compact: false,
             },
         ],
         compact: true,
     },
     ToolSpec {
         name: "callers",
-        description: "Callers of symbol (name, qualname, or path:line — not file path/terms); depth for transitive",
+        description: "Callers of symbol (name/qualname/path:line, not a file); depth for transitive",
         params: &[NAME_PARAM, DEPTH_PARAM, LIMIT_PARAM],
         compact: true,
     },
@@ -151,20 +170,20 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "context",
-        description: "Symbol context (name, qualname, or path:line — not file path): def, sig, optional body, callers, callees; supports batch names[]",
+        description: "Symbol context: def, sig, body, callers, callees; batch via names[]",
         params: &[
-            p_str!("name", false, "Symbol, qualname, or path:line (omit when passing names)"),
-            p_str_arr!("names", "Batch of 1..=20 symbols, qualnames, or path:line pointers (omit when passing name)"),
-            p_int!("limit", 1, Some(50), false, "Rows/section (default 10)"),
-            p_bool!("body", "Include bounded symbol body from disk"),
+            p_str!("name", false, "Symbol/qualname/path:line (omit with names)"),
+            p_str_arr!("names", "Batch 1..=20 of name/path:line (not with name)"),
+            p_int!("limit", 1, Some(50), false, "Rows/section (10)"),
+            p_bool!("body", "Include body"),
             p_int!(
                 "max_lines",
                 1,
                 Some(crate::query::MAX_BODY_LINES as i64),
                 false,
-                "Max body lines when body=true (default 80, max 200)"
+                "Body lines, body=true (80)"
             ),
-            p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
+            hidden(p_int!("max_bytes", 128, Some(32768), false, "Byte cap (128..=32768)")),
         ],
         compact: true,
     },
@@ -176,18 +195,18 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "impact",
-        description: "Files calling <file> or git diff (diff=true): 1 row/file, sites=true, edges/depth, or affected tests",
+        description: "Callers of <file> or of symbol; diff=true for git diff; split_tests sections",
         params: &[
-            p_str!("file", false, "Indexed repo-relative file path (omit when diff=true)"),
-            p_bool!("diff", "Analyze git diff instead of a single file"),
-            p_bool!("staged", "Analyze staged git diff (requires diff=true)"),
-            p_str!("base", false, "Base git ref for branch/PR diff (e.g. origin/main; requires diff=true, not with staged)"),
-            p_str!("symbol", false, "Restrict impact to one resolved symbol in file (narrower than the whole file)"),
-            p_bool!("sites", "List all call sites"),
+            p_str!("file", false, "Indexed path (omit with diff)"),
+            p_bool!("diff", "Git diff mode (not with file)"),
+            hidden(p_bool!("staged", "Staged diff (with diff)")),
+            hidden(p_str!("base", false, "Base ref for diff (not staged)")),
+            p_str!("symbol", false, "One resolved symbol in file"),
+            p_bool!("sites", "All call sites"),
             DEPTH_PARAM,
-            p_str!("edges", false, "Edges: calls,imports,inherits,all (default calls,imports,inherits)"),
-            p_bool!("co_change", "Append git co-change pairs from commit history"),
-            p_bool!("split_tests", "Partition rows into production: and tests: sections"),
+            p_str!("edges", false, "Edges: calls,imports,inherits,all"),
+            hidden(p_bool!("co_change", "Append git co-change pairs")),
+            p_bool!("split_tests", "Partition rows into production:/tests:"),
             LIMIT_PARAM,
         ],
         compact: true,
@@ -205,79 +224,79 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "symbols",
-        description: "Symbols in an indexed file or directory path (not a symbol name), ordered by line; outline=true adds signatures",
+        description: "Symbols in a file/directory by line; outline=sigs",
         params: &[
-            p_str!("file", true, "Repo-relative file or directory path"),
-            p_bool!("outline", "Append one-line signature"),
+            p_str!("file", true, "File or directory path"),
+            p_bool!("outline", "Add signatures"),
             LIMIT_PARAM,
         ],
         compact: true,
     },
     ToolSpec {
         name: "reuse",
-        description: "Detect duplicates, suggest reuse; paths scopes scan, limit=0 count-only, judge=true arbitrates gray-band",
+        description: "Duplicate/reuse scan; limit=0 count-only; judge=arbitrate",
         params: &[
-            p_str_arr!("paths", "Files/symbols (default: all)"),
-            p_int!("limit", 0, Some(100), false, "Max results; 0 = count-only (default 10)"),
-            p_str!("min_confidence", false, "Min: low, provisional, medium, high (default low)"),
-            p_bool!("explain", "Add detector/reason codes"),
-            p_bool!("show_suppressed", "Include allowlisted + count"),
-            p_bool!("judge", "Arbitrate gray-zone via eg-judge"),
+            p_str_arr!("paths", "Paths (default all)"),
+            p_int!("limit", 0, Some(100), false, "Max results; 0=count-only"),
+            p_str!("min_confidence", false, "low,provisional,medium,high (low)"),
+            hidden(p_bool!("explain", "Add reason codes")),
+            hidden(p_bool!("show_suppressed", "Include allowlisted")),
+            p_bool!("judge", "Judge gray zone"),
         ],
         compact: true,
     },
     ToolSpec {
         name: "search",
-        description: "Symbol search: bm25 + caller-ranked interface cards",
+        description: "Symbol search: bm25 + caller-ranked cards",
         params: &[
-            p_str!("terms", true, "Space-separated terms (splits camel/snake_case)"),
+            p_str!("terms", true, "Terms (splits camel/snake_case)"),
             LIMIT_PARAM,
-            p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
+            hidden(p_int!("max_bytes", 128, Some(32768), false, "Byte cap (128..=32768)")),
         ],
         compact: true,
     },
     ToolSpec {
         name: "mem_write",
-        description: "Save memory note (prose only, no source dumps); same content=no-op, changed=new rev",
+        description: "Save memory note (prose); same content=no-op, change=new rev",
         params: &[
             p_str!("key", true, "Key (<=200 chars, no control chars)"),
             p_str!("body", true, "Note prose (<=8192 bytes)"),
             p_str!("kind", true, "decision, gotcha, fact, task, procedure"),
-            p_str!("tags", false, "Space-sep lowercase tags (<=16 x 32 chars)"),
-            p_str!("refs", false, "Space-sep qualnames/repo paths (durable rejects .tmp/, .gitignore, external unless confirm=true)"),
-            p_str!("scope", false, "durable (default, no expiry) or session (ttl, default 7d)"),
-            p_int!("ttl", 1, None, false, "Session TTL sec; only with scope=session (default 604800=7d)"),
-            p_str!("supersedes", false, "Replaced key (unknown=exit 1)"),
-            p_bool!("global", "Write to global ~/.engram/memory.db"),
-            p_bool!("touch", "Refresh created_at + re-assert TTL (expires_at) on matching content_hash"),
-            p_bool!("confirm", "Required for reuse-allow/ & durable ref overrides"),
+            p_str!("tags", false, "Space-sep lowercase tags"),
+            p_str!("refs", false, "Space-sep paths/symbols (durable needs confirm)"),
+            p_str!("scope", false, "durable (default) or session"),
+            hidden(p_int!("ttl", 1, None, false, "Session TTL sec (7d)")),
+            hidden(p_str!("supersedes", false, "Replaced key (unknown=exit 1)")),
+            p_bool!("global", "Write to global store"),
+            hidden(p_bool!("touch", "Refresh created_at on same content_hash")),
+            hidden(p_bool!("confirm", "Required for reuse-allow/durable refs")),
         ],
         compact: true,
     },
     ToolSpec {
         name: "mem_query",
-        description: "Rank memory notes for terms (not with all=true); filter ref/kind/scope/since/until",
+        description: "Rank memory notes for terms (not with all=true)",
         params: &[
-            p_str!("terms", false, "Space-separated terms (not with all)"),
-            p_bool!("all", "List by recency instead of ranking"),
+            p_str!("terms", false, "Terms (not with all)"),
+            p_bool!("all", "List by recency, not rank"),
             p_str!("ref", false, "Filter by path or symbol"),
             p_str!("kind", false, "decision, gotcha, fact, task, procedure"),
             p_str!("scope", false, "durable or session"),
             p_int!("limit", 1, Some(100), false, "Max rows (default 10)"),
-            p_bool!("include_superseded", "With all=true, include [superseded]"),
-            p_bool!("global", "Global store only (default: local+global)"),
-            p_str!("since", false, "created_at >= YYYY-MM-DD, YYYY-MM-DDTHH:MM:SSZ, or @unix"),
-            p_str!("until", false, "created_at < YYYY-MM-DD, YYYY-MM-DDTHH:MM:SSZ, or @unix"),
-            p_bool!("local", "Local store only (not with global)"),
-            p_bool!("explain", "Add causal why: per ranked note"),
-            p_int!("max_bytes", 128, Some(32768), false, "Max output bytes (clamped 128..=32768)"),
-            p_bool!("stale", "Only notes with [stale-ref] ([modified-ref] or [broken-ref])"),
+            hidden(p_bool!("include_superseded", "With all=true, include [superseded]")),
+            p_bool!("global", "Global only (default both)"),
+            hidden(p_str!("since", false, ">= date, RFC3339, or @unix")),
+            hidden(p_str!("until", false, "< date, RFC3339, or @unix")),
+            hidden(p_bool!("local", "Local only (not with global)")),
+            p_bool!("explain", "Add causal why per note"),
+            hidden(p_int!("max_bytes", 128, Some(32768), false, "Byte cap (128..=32768)")),
+            hidden(p_bool!("stale", "Only notes with [stale-ref]")),
         ],
         compact: true,
     },
     ToolSpec {
         name: "mem_touch",
-        description: "Refresh anchored_at (last verified) on active revision without revision churn",
+        description: "Refresh anchored_at without revision churn",
         params: &[
             KEY_PARAM,
             p_bool!("global", "Touch in global store"),

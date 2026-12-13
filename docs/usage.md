@@ -39,7 +39,12 @@ eg impact src/build.rs
 
 # Detailed call sites across calls, imports, and inheritance
 eg impact src/build.rs --sites --edges all --depth 2
+
+# One symbol only, split into production and test callers
+eg impact src/build.rs --symbol write_index --split-tests
 ```
+
+`--symbol <name>` narrows the query to one definition in the file (`exit 1` when the name is not defined there, `exit 2` when it is ambiguous inside the file). `--split-tests` prints `production:` and `tests:` sections so test callers never blur the blast radius.
 
 ---
 
@@ -54,7 +59,7 @@ Before authoring a new helper (e.g., reading a bounded file or computing a hash)
 eg search "read bounded file"
 ```
 
-`eg search` returns **Concise Interface Cards** (signatures, types, and caller counts) ranked by caller frequency (`BM25 + log(1 + callers)`):
+`eg search` returns **Concise Interface Cards** (signatures, types, and caller counts) ranked by caller frequency (`BM25 + log(1 + callers)`). The index also carries a bounded documentation summary per symbol, so conceptual terms ("return as is") find prose-named helpers even when the identifier differs.
 
 ```text
 src/walk.rs:250 fn read_bounded(path: &Path) -> Result<Vec<u8>> [22L] [callers=8]

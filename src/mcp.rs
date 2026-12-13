@@ -51,10 +51,13 @@ fn param_schema(param: &ParamSpec) -> (String, Value, bool) {
     (param.name.to_string(), schema, param.required)
 }
 
-fn tool_schema(spec: &ToolSpec) -> Value {
+fn tool_schema(spec: &ToolSpec, compact: bool) -> Value {
     let mut props = serde_json::Map::new();
     let mut required: Vec<Value> = Vec::new();
     for param in spec.params {
+        if compact && !param.compact {
+            continue;
+        }
         let (name, schema, is_required) = param_schema(param);
         props.insert(name, schema);
         if is_required {
@@ -64,7 +67,7 @@ fn tool_schema(spec: &ToolSpec) -> Value {
     props.entry("root").or_insert_with(|| {
         json!({
             "type": "string",
-            "description": "Repo root override",
+            "description": "Repo root",
         })
     });
     json!({
@@ -87,7 +90,7 @@ fn tools(compact: bool) -> Value {
     let list: Vec<Value> = TOOL_SPECS
         .iter()
         .filter(|spec| tool_allowed(spec, compact))
-        .map(tool_schema)
+        .map(|spec| tool_schema(spec, compact))
         .collect();
     Value::Array(list)
 }
