@@ -15,6 +15,27 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.3.9] - 2026-12-13
+
+Patch release: symbol-scoped `eg impact`, docstring-enriched symbol search
+(`SCHEMA_VERSION = 15`), compact MCP schema trimming, verbatim `key=` memory
+headers, Python `src/`-layout import resolution, and the multi-turn Kaggle
+evaluation harness. The schema bump stays a patch because a version mismatch
+resets `.engram/index.db` by contract.
+
+### Added
+- **Symbol-scoped impact & test/production splitting**: `eg impact <file> --symbol <name>` (and MCP `symbol`) restricts reverse impact queries to a single resolved symbol, exiting `1` when missing and `2` when ambiguous inside the file. Positional `eg impact <symbol>` preserves the resolved symbol header and scopes edges to that symbol instead of scanning the entire defining file. `--split-tests` (MCP `split_tests`) partitions results into `production:` and `tests:` sections using `symbols.is_test` while keeping default output one row per caller file.
+- **Docstring-enriched symbol search (`SCHEMA_VERSION = 15`)**: Added `symbols.doc_summary` (bounded 160-character first-sentence summary extracted from Python docstrings, Rust `///`/`//!` doc comments across attributes, and TS/JS JSDoc) and indexed it in `symbols_fts` so conceptual searches reach prose-documented symbols. Existing v14 indexes exit `5` and rebuild cleanly via `eg build`.
+- **Multi-turn evaluation harness**: Added local Kaggle Benchmarks harness (`bench/kaggle-eval/`) and empirical multi-turn evaluation reports across `cattrs` (Python) and `clap` (Rust).
+
+### Changed
+- **Explicit `key=` prefix in memory headers**: `eg mem query` and `eg mem get` now render `key=<key> r<rev> ...` so agents copy note keys verbatim.
+- **Compact MCP schema & refined `engram-first` routing**: Trimmed `eg mcp --compact` `tools/list` schema payload by ~35% (`8,134` to `5,330` chars) by tightening parameter descriptions and hiding niche optional knobs from compact schemas while keeping argument parsing unchanged; updated `skills/engram-first/SKILL.md` and docs with symbol-scoped impact, traceback batch context, stop-and-answer budget, and verbatim `key=` rules.
+
+### Fixed
+- **Python `src/`-layout absolute import resolution**: Normalized `from pkg.mod import name` imports against packages living under `src/` (without `src/__init__.py`) while preserving stdlib and root-package shadowing semantics.
+- **Default `eg impact` row deduplication**: Fixed a grouping edge case where a file containing both production and inline `#[cfg(test)]` callers could emit two rows when `--split-tests` was off.
+
 ## [1.3.8] - 2026-12-10
 
 Patch release: the web game stack (HTML, SVG, CSS) joins the code graph, with
