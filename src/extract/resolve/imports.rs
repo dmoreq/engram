@@ -276,3 +276,88 @@ pub(super) fn reconcile_python_imports(t: &mut Tables) {
         !parent_candidate || !module_children.contains(&key) || symbol_children.contains(&key)
     });
 }
+
+fn collect_python_src_roots(t: &Tables) -> HashSet<String> {
+    if t.module_paths.contains("src") {
+        return HashSet::new();
+    }
+    let root_pkgs: HashSet<&str> = t
+        .module_paths
+        .iter()
+        .filter(|m| !m.starts_with("src."))
+        .filter_map(|m| m.split('.').next())
+        .collect();
+    let mut roots = HashSet::new();
+    for m in &t.module_paths {
+        let Some(rest) = m.strip_prefix("src.") else {
+            continue;
+        };
+        if rest.ends_with(".html") || rest.ends_with(".css") || rest.ends_with(".svg") {
+            continue;
+        }
+        if let Some(&fi) = t.file_by_module.get(m) {
+            if t.file_ctx[fi].lang != Lang::Python {
+                continue;
+            }
+        }
+        let Some(pkg) = rest.split('.').next() else {
+            continue;
+        };
+        if !pkg.is_empty() && !root_pkgs.contains(pkg) && !is_stdlib_module(Lang::Python, pkg) {
+            roots.insert(pkg.to_string());
+        }
+    }
+    roots
+}
+
+fn rewrite_python_target(target: &mut ImportTarget, src_roots: &HashSet<String>) {
+    let head = match target {
+        ImportTarget::Module { path } | ImportTarget::ModuleRoot { path } => path,
+        ImportTarget::Symbol { module, .. } => module,
+    };
+    let top = head.split('.').next().unwrap_or("");
+    if src_roots.contains(top) {
+        *head = format!("src.{head}");
+    }
+}
+
+/// Normalize Python imports that target packages under a `src/` layout
+/// (`src/<pkg>/...` without `src/__init__.py`) so `from <pkg>.x import y`
+/// resolves to `src.<pkg>.x.y`.
+pub(super) fn normalize_python_src_layout_imports(t: &mut Tables) {
+    let src_roots = collect_python_src_roots(t);
+    if src_roots.is_empty() {
+        return;
+    }
+    for fctx in &mut t.file_ctx {
+        if fctx.lang != Lang::Python {
+            continue;
+        }
+        for edge in &mut fctx.import_edges {
+            rewrite_python_target(&mut edge.target, &src_roots);
+        }
+        for entries in fctx.bindings.aliases.values_mut() {
+            for (_, target) in entries {
+                rewrite_python_target(target, &src_roots);
+            }
+        }
+        for (module, _) in &mut fctx.bindings.stars {
+            let top = module.split('.').next().unwrap_or("");
+            if src_roots.contains(top) {
+                *module = format!("src.{module}");
+            }
+        }
+        let parents = std::mem::take(&mut fctx.bindings.from_import_parents);
+        fctx.bindings.from_import_parents = parents
+            .into_iter()
+            .map(|(line, module)| {
+                let top = module.split('.').next().unwrap_or("");
+                if src_roots.contains(top) {
+                    (line, format!("src.{module}"))
+                } else {
+                    (line, module)
+                }
+            })
+            .collect();
+    }
+}

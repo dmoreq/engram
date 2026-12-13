@@ -160,6 +160,7 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
     merge_fresh(&mut t, &mut files);
     merge_carried(&mut t, carried);
     prune_external_rust_imports(&mut t);
+    normalize_python_src_layout_imports(&mut t);
     let mut unresolved_calls = seed_unresolved_inherits(&t);
     emit_inherit_phase(EmitCtx {
         t: &mut t,
