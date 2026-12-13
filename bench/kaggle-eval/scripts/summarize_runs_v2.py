@@ -14,6 +14,7 @@ CATEGORIES = ("impact", "rootcause", "reuse", "memory")
 SAMPLE_RE = re.compile(r"(impact|rootcause|reuse|memory)-\d+")
 PARSE_RE = re.compile(r"parse_ok=(True|False)")
 EXH_RE = re.compile(r"exhausted=(True|False)")
+SEQ_RE = re.compile(r"seq=([^\s,]*(?:,[^\s]*)*)")
 KV_INT_RE = {
     k: re.compile(rf"{k}=(\d+)")
     for k in ("turns", "tool_calls", "eg_calls", "read_calls", "grep_calls")
@@ -71,6 +72,8 @@ def load_runs(root: Path) -> list[dict]:
         exp = " ".join(str(a.get("expectation", "")) for a in payload.get("assertions") or [])
         pm = PARSE_RE.search(exp)
         em = EXH_RE.search(exp)
+        sm = SEQ_RE.search(exp)
+        seq = [t for t in (sm.group(1).split(",") if sm else []) if t and t != "none"]
         kv = {k: (int(rx.search(exp).group(1)) if rx.search(exp) else 0) for k, rx in KV_INT_RE.items()}
         rows.append(
             {
@@ -81,6 +84,7 @@ def load_runs(root: Path) -> list[dict]:
                 "score": score,
                 "parse_ok": (pm.group(1) == "True") if pm else False,
                 "exhausted": (em.group(1) == "True") if em else False,
+                "seq": seq,
                 "input_tokens": in_tok,
                 "output_tokens": out_tok,
                 "truncated": max_req_out >= 4096,
@@ -119,7 +123,7 @@ def render_model(rows: list[dict], model: str) -> list[str]:
     lines = [
         f"## {model}",
         "",
-        "| category | n | base | engram | delta (pp) | 95% CI | W/T/L | in-tok base | in-tok eg | savings | turns (B/E) | eg_share | $/pass (B/E) | exh % | parse err |",
+        "| category | n | base | engram | delta (pp) | 95% CI | W/T/L | in-tok base | in-tok eg | savings | turns (B/E) | eg_share | $/pass (B/E) | exh % (B/E) | parse err |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for cat in CATEGORIES:
@@ -145,13 +149,14 @@ def render_model(rows: list[dict], model: str) -> list[str]:
         eg_ec = sum(e[s]["eg_calls"] for s in shared)
         eg_share = eg_ec / eg_tc if eg_tc else 0.0
         merged = [b[s] for s in shared] + [e[s] for s in shared]
-        exh = mean([float(r["exhausted"]) for r in merged])
+        exh_b = mean([float(b[s]["exhausted"]) for s in shared])
+        exh_e = mean([float(e[s]["exhausted"]) for s in shared])
         perr = mean([float(not r["parse_ok"]) for r in merged])
         lines.append(
             f"| {cat} | {len(shared)} | {mean([b[s]['score'] for s in shared]):.3f} | {mean([e[s]['score'] for s in shared]):.3f} | "
             f"{100 * mean(deltas):+.1f} | [{100 * lo:+.1f}, {100 * hi:+.1f}] | {wins}/{len(shared) - wins - losses}/{losses} | "
             f"{bt:.0f} | {et:.0f} | {sav:.0%} | {median([b[s]['turns'] for s in shared]):.1f}/{median([e[s]['turns'] for s in shared]):.1f} | "
-            f"{eg_share:.0%} | {cpb}/{cpe} | {exh:.0%} | {perr:.0%} |"
+            f"{eg_share:.0%} | {cpb}/{cpe} | {exh_b:.0%}/{exh_e:.0%} | {perr:.0%} |"
         )
     core_deltas = []
     for cat in ("impact", "rootcause"):
@@ -186,6 +191,32 @@ def render_ablation(rows: list[dict]) -> list[str]:
     return lines
 
 
+def render_sequences(rows: list[dict]) -> list[str]:
+    """Tool-name frequencies and top full sequences per arm (v2.1 `seq=`)."""
+    tracked = [r for r in rows if r["seq"] and r["arm"] in ("baseline-fs", "engram-routed")]
+    if not tracked:
+        return []
+    lines = ["## Tool sequences (`seq=`)", "", "| arm | calls | tool mix (share) |", "| --- | --- | --- |"]
+    for arm in ("baseline-fs", "engram-routed"):
+        sub = [r for r in tracked if r["arm"] == arm]
+        if not sub:
+            continue
+        counts = Counter(t for r in sub for t in r["seq"])
+        total = sum(counts.values())
+        mix = ", ".join(f"{tool} {n / total:.0%}" for tool, n in counts.most_common())
+        lines.append(f"| {arm} | {total} | {mix} |")
+    lines += ["", "| arm | top sequences | n |", "| --- | --- | --- |"]
+    for arm in ("baseline-fs", "engram-routed"):
+        sub = [r for r in tracked if r["arm"] == arm]
+        if not sub:
+            continue
+        seq_counts = Counter(" -> ".join(r["seq"]) for r in sub)
+        for seq, n in seq_counts.most_common(5):
+            lines.append(f"| {arm} | `{seq}` | {n} |")
+    lines.append("")
+    return lines
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".")
@@ -207,6 +238,7 @@ def main() -> int:
         if any(r["arm"] in ("baseline-fs", "engram-routed") for r in rows if r["model"] == model):
             lines += render_model(rows, model)
     lines += render_ablation(rows)
+    lines += render_sequences(rows)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines), encoding="utf-8")

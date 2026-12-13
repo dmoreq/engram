@@ -67,6 +67,28 @@ remains unmet in single-turn context packs (`-26.1` to `+6.0 pp`). See
 `REPORT.md` for the full 5-model table, retrieval ceiling, `blind` probe, and
 failure split.
 
+## v2.1 harness (current)
+
+`tasks/engram_eval_v2.py` advertises six core `eg_*` tools (`eg_search`, `eg_context`, `eg_callers`, `eg_impact` with `symbol` + `split_tests`, `eg_symbols`, `eg_mem_query`) and keeps `EG_TOOLS_DOC + ROUTING_DOC <= 750` characters. The older handlers (`eg_callees`, `eg_imports`, `eg_reuse`, `eg_mem_get`) stay dispatchable for hallucinated calls but are not advertised. Every assertion carries `seq=<tool,...>` so downloaded runs keep full tool trajectories; `summarize_runs_v2.py` reports per-arm exhaustion (`exh % (B/E)`) and `seq=` tool frequencies.
+
+Local 16-row smoke (2 arms x 8 stratified samples, <= $0.10):
+
+```sh
+set -a; . ./.env; set +a
+SAMPLE_LIMIT=8 ARMS=baseline-fs,engram-routed \
+  LLM=openai/gpt-5.4-nano-2026-03-17 .venv/bin/python tasks/engram_eval_v2.py
+```
+
+Static Linux rebuild for the bundle:
+
+```sh
+docker run --rm -v "$PWD/..":/src:ro -v "$PWD/results":/out \
+  -e CARGO_TARGET_DIR=/tmp/target -w /src rust:1-alpine \
+  sh -c "cargo build --release --locked --target x86_64-unknown-linux-musl && cp /tmp/target/x86_64-unknown-linux-musl/release/eg /out/eg-linux-x86_64"
+```
+
+---
+
 ## Rules
 
 - `corpus/`, `results/`, `.venv/`, and `*.run.json` are gitignored; only ground
