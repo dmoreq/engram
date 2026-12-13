@@ -123,6 +123,7 @@ fn rust_leading_doc(node: Node<'_>, src: &[u8]) -> String {
                 };
                 parts.push(rest.trim().to_string());
             }
+            "attribute_item" => {}
             _ => break,
         }
         prev = sib.prev_sibling();
