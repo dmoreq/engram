@@ -1,0 +1,259 @@
+{
+  "category": "reuse",
+  "samples": [
+    {
+      "sample_id": "reuse-01",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def subclass_or_false(obj, bases): ...` that returns True when obj is a class and a subclass of bases, and returns False instead of letting TypeError escape when obj is not a class (for example an instance, or a subscripted generic alias). The helper is used as a predicate inside dispatch tables, so it must never raise on odd input. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of the existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`, for example `src.cattrs._compat.some_function`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function; when it reuses an existing function it must import and call that function.",
+      "gt": {
+        "reused_symbol": "src.cattrs._compat.is_subclass",
+        "expected_call": "is_subclass"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "subclass",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'issubclass' src",
+        "rg -n 'def .*subclass' src"
+      ],
+      "verified_by": "Count: `rg -n \"\\bis_subclass\\b\" src tests | wc -l` -> 39 (10 files). Import sites: src/cattrs/converters.py:56 (inside `from ._compat import (` block starting line 23), src/cattrs/cols.py:23, src/cattrs/strategies/_unions.py:7, src/cattrs/preconf/__init__.py:6, src/cattrs/preconf/bson.py:11, src/cattrs/preconf/tomlkit.py:14, src/cattrs/preconf/orjson.py:13, src/cattrs/preconf/tomllib.py:22. Definition: src/cattrs/_compat.py:184-189, try/except TypeError returning False. Index format check: `ENGRAM_GLOBAL_DIR=/tmp/eg-empty-global eg --no-journal symbols src/cattrs/_compat.py` -> `src/cattrs/_compat.py:184 function src.cattrs._compat.is_subclass [6L]`."
+    },
+    {
+      "sample_id": "reuse-02",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def looks_like_mapping(typ): ...` that returns True exactly when typ denotes a mapping annotation: dict, typing.Dict, typing.Mapping, typing.MutableMapping, collections.abc.MutableMapping, and a parameterized generic alias whose origin is dict or a Mapping subclass (for example dict[str, int]). Return False for sequences, sets, plain classes and instances. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of the existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`, for example `src.cattrs._compat.some_function`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function; when it reuses an existing function it must import and call that function.",
+      "gt": {
+        "reused_symbol": "src.cattrs._compat.is_mapping",
+        "expected_call": "is_mapping"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "mapping",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'def .*mapping' src",
+        "rg -n 'MutableMapping' src"
+      ],
+      "verified_by": "Count: `rg -n \"\\bis_mapping\\b\" src tests | wc -l` -> 20 (8 files under src). Import sites: src/cattrs/converters.py:51 (inside `from ._compat import (` block starting line 23), src/cattrs/cols.py:20, src/cattrs/preconf/tomllib.py:22, src/cattrs/preconf/tomlkit.py:14, src/cattrs/preconf/bson.py:11; src/cattrs/preconf/orjson.py:14 imports the name re-exported by src/cattrs/cols.py (cols.py:20 and cols.py:50 `__all__`). Registration/use: src/cattrs/converters.py:269, 315, 1228. Definition: src/cattrs/_compat.py:388-399. Index format check: `ENGRAM_GLOBAL_DIR=/tmp/eg-empty-global eg --no-journal symbols src/cattrs/_compat.py` -> `src/cattrs/_compat.py:388 function src.cattrs._compat.is_mapping [12L]`."
+    },
+    {
+      "sample_id": "reuse-03",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def wrapped_in_annotated(typ): ...` that returns True only when typ is a `typing.Annotated[...]` alias, that is when its runtime class is typing's Annotated alias type; return False for plain classes and for other parameterized aliases such as list[int] or Final[int]. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of the existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`, for example `src.cattrs._compat.some_function`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function; when it reuses an existing function it must import and call that function.",
+      "gt": {
+        "reused_symbol": "src.cattrs._compat.is_annotated",
+        "expected_call": "is_annotated"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "annotated",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'def .*annotated' src",
+        "rg -n '_AnnotatedAlias' src"
+      ],
+      "verified_by": "Count: `rg -n \"\\bis_annotated\\b\" src tests | wc -l` -> 22 (6 files). Import sites: src/cattrs/_generics.py:7, src/cattrs/gen/_shared.py:7, src/cattrs/converters.py:42 (inside `from ._compat import (` block starting line 23), src/cattrs/gen/__init__.py:16, src/cattrs/gen/typeddicts.py:16. Call sites include src/cattrs/converters.py:1217 and src/cattrs/gen/_shared.py:24. Definition: src/cattrs/_compat.py:249-250, `getattr(type, \"__class__\", None) is _AnnotatedAlias`. Index format check: `ENGRAM_GLOBAL_DIR=/tmp/eg-empty-global eg --no-journal symbols src/cattrs/_compat.py` -> `src/cattrs/_compat.py:249 function src.cattrs._compat.is_annotated [2L]`."
+    },
+    {
+      "sample_id": "reuse-04",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def is_parameterized(typ): ...` that returns True when typ is a parameterized generic or generic alias (a typing._GenericAlias such as list[int] or A[str], or a types.GenericAlias), and also True for a class that inherits from typing.Generic and exposes __orig_bases__; return False for plain non-generic classes and for arbitrary instances. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of the existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`, for example `src.cattrs._compat.some_function`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function; when it reuses an existing function it must import and call that function.",
+      "gt": {
+        "reused_symbol": "src.cattrs._compat.is_generic",
+        "expected_call": "is_generic"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "generic",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'def .*generic' src",
+        "rg -n '__orig_bases__' src"
+      ],
+      "verified_by": "Count: `rg -n \"\\bis_generic\\b\" src tests | wc -l` -> 32 (7 files under src). Import sites: src/cattrs/_generics.py:7, src/cattrs/typealiases.py:8, src/cattrs/converters.py:47 (inside `from ._compat import (` block starting line 23), src/cattrs/gen/_generics.py:5, src/cattrs/gen/__init__.py:19, src/cattrs/gen/typeddicts.py:18. Call sites include src/cattrs/typealiases.py:46, src/cattrs/gen/_generics.py:53, src/cattrs/gen/__init__.py:299 and 811. Definition: src/cattrs/_compat.py:408-416. Index format check: `ENGRAM_GLOBAL_DIR=/tmp/eg-empty-global eg --no-journal symbols src/cattrs/_compat.py` -> `src/cattrs/_compat.py:408 function src.cattrs._compat.is_generic [9L]`."
+    },
+    {
+      "sample_id": "reuse-05",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def collect_attrs_fields(cl): ...` that returns a list of attrs.Attribute objects describing the fields of cl, where cl may be either an attrs class or a dataclass. For a dataclass, synthesize attrs.Attribute objects preserving each field's default (attrs.Factory for default_factory, attrs.NOTHING when absent), init flag, kw_only, and annotated type; when any dataclass field has a string annotation, resolve the annotations with typing.get_type_hints first. For an attrs class, return attrs.fields(cl), but resolve PEP 563 stringified annotations with attrs.resolve_types first. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of the existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`, for example `src.cattrs._compat.some_function`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function; when it reuses an existing function it must import and call that function.",
+      "gt": {
+        "reused_symbol": "src.cattrs._compat.adapted_fields",
+        "expected_call": "adapted_fields"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "fields dataclass attrs",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'def .*fields' src",
+        "rg -n 'resolve_types' src"
+      ],
+      "verified_by": "Count: `rg -n \"\\badapted_fields\\b\" src tests | wc -l` -> 14 (4 files under src). Import sites: src/cattrs/disambiguators.py:16 (inside `from ._compat import (` block), src/cattrs/gen/__init__.py:13 (inside `from .._compat import (` starting line 10), src/cattrs/preconf/msgspec.py:20 (inside `from .._compat import (` starting line 19). Call sites: src/cattrs/disambiguators.py:77 and 215, src/cattrs/gen/__init__.py:293 and 822, src/cattrs/preconf/msgspec.py:201. Definition: src/cattrs/_compat.py:139-181. Index format check: `ENGRAM_GLOBAL_DIR=/tmp/eg-empty-global eg --no-journal symbols src/cattrs/_compat.py` -> `src/cattrs/_compat.py:139 function src.cattrs._compat.adapted_fields [43L]`."
+    },
+    {
+      "sample_id": "reuse-06",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def looks_like_sequence(typ): ...` that returns True for sequence annotations: list, typing.List, typing.Sequence, collections.abc.Sequence, collections.deque, typing.Deque, a generic alias whose origin is one of those or another mutable sequence, and a homogeneous tuple annotation such as tuple[int, ...] or typing.Tuple[int, ...]. Return False for a heterogeneous tuple such as tuple[int, str], and for mappings and sets. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of the existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`, for example `src.cattrs._compat.some_function`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function; when it reuses an existing function it must import and call that function.",
+      "gt": {
+        "reused_symbol": "src.cattrs._compat.is_sequence",
+        "expected_call": "is_sequence"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "sequence",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'def .*sequence' src",
+        "rg -n 'MutableSequence' src"
+      ],
+      "verified_by": "Count: `rg -n \"\\bis_sequence\\b\" src tests | wc -l` -> 13 (4 files under src). Import sites: src/cattrs/cols.py:22, src/cattrs/converters.py:69 (inside `from ._compat import (` block starting line 23), src/cattrs/preconf/msgspec.py:27. Call sites: src/cattrs/converters.py:270, 307, 1226; src/cattrs/preconf/msgspec.py:132. Definition: src/cattrs/_compat.py:326-344, which delegates to `is_mutable_sequence` (line 307) and rejects tuples whose second arg is not `...`. Index format check: `ENGRAM_GLOBAL_DIR=/tmp/eg-empty-global eg --no-journal symbols src/cattrs/_compat.py` -> `src/cattrs/_compat.py:326 function src.cattrs._compat.is_sequence [19L]`."
+    },
+    {
+      "sample_id": "reuse-07",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def return_as_is(obj): ...` that returns its argument unchanged. It is used as the default structure/unstructure hook for values that already have the target representation, so keep it generic (a TypeVar bound so that the declared output type equals the input type) instead of returning Any. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of the existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`, for example `src.cattrs._compat.some_function`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function; when it reuses an existing function it must import and call that function.",
+      "gt": {
+        "reused_symbol": "src.cattrs.fns.identity",
+        "expected_call": "identity"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "unchanged hook TypeVar",
+          "--limit",
+          "10"
+        ],
+        [
+          "search",
+          "default structure hook",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'def .*: T\\) -> T' src",
+        "rg -n 'return obj' src"
+      ],
+      "verified_by": "Count: `rg -n \"\\bidentity\\b\" src tests | wc -l` -> 91 (16 files under src). Import sites: src/cattrs/converters.py:94, src/cattrs/cols.py:28, src/cattrs/gen/__init__.py:31, src/cattrs/gen/typeddicts.py:27, and src/cattrs/preconf/{json,ujson,orjson,msgpack,cbor2,bson,tomlkit,tomllib,msgspec,__init__}.py. Call sites: src/cattrs/converters.py:210, 247, 1122; src/cattrs/cols.py:28 onward. Definition: src/cattrs/fns.py:14-16, `def identity(obj: T) -> T: return obj`. Index format check: `ENGRAM_GLOBAL_DIR=/tmp/eg-empty-global eg --no-journal symbols src/cattrs/fns.py` -> `src/cattrs/fns.py:14 function src.cattrs.fns.identity [3L]`."
+    },
+    {
+      "sample_id": "reuse-08",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def explode_unsupported(_, cl): ...` that raises cattrs.errors.StructureHandlerNotFoundError with the message f\"Unsupported type: {cl!r}. Register a structure hook for it.\" and with the keyword argument type_=cl; annotate the return type as typing.NoReturn. It sits at the bottom of a predicate dispatch stack, so it must never return, and the first parameter is an unused unstructured value. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of the existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`, for example `src.cattrs._compat.some_function`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function; when it reuses an existing function it must import and call that function.",
+      "gt": {
+        "reused_symbol": "src.cattrs.fns.raise_error",
+        "expected_call": "raise_error"
+      },
+      "eg_pack": [
+        [
+          "search",
+          "NoReturn StructureHandlerNotFoundError",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -n 'Unsupported type:' src",
+        "rg -n '-> NoReturn' src"
+      ],
+      "verified_by": "Count: `rg -n \"\\braise_error\\b\" src tests | wc -l` -> 8 (3 files under src). Import sites: src/cattrs/converters.py:94 (`from .fns import Predicate, identity, raise_error`), src/cattrs/gen/_shared.py:10 (`from ..fns import raise_error`). Call sites: src/cattrs/converters.py:211 and 1123 (structure_fallback_factory), src/cattrs/gen/_shared.py:53 (`if handler == raise_error`). Definition: src/cattrs/fns.py:19-22, message `f\"Unsupported type: {cl!r}. Register a structure hook for it.\"`, `raise StructureHandlerNotFoundError(msg, type_=cl)`. Index format check: `ENGRAM_GLOBAL_DIR=/tmp/eg-empty-global eg --no-journal symbols src/cattrs/fns.py` -> `src/cattrs/fns.py:19 function src.cattrs.fns.raise_error [4L]`."
+    },
+    {
+      "sample_id": "reuse-09",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def type_to_json_schema(typ): ...` that returns a JSON Schema (draft 2020-12) fragment as a plain dict: int -> {\"type\": \"integer\"}, float -> {\"type\": \"number\"}, str -> {\"type\": \"string\"}, bool -> {\"type\": \"boolean\"}, None/NoneType -> {\"type\": \"null\"}, list[T] -> {\"type\": \"array\", \"items\": <schema for T>}, dict[str, T] -> {\"type\": \"object\", \"additionalProperties\": <schema for T>}, Optional[T] -> {\"anyOf\": [<schema for T>, {\"type\": \"null\"}]}, and an attrs or dataclass class -> {\"type\": \"object\", \"properties\": {<field name>: <schema for its type>}, \"required\": [<names of fields without defaults>]}. Build the dicts yourself; do not add a third-party schema dependency. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of an existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function.",
+      "gt": {
+        "reused_symbol": null,
+        "expected_call": null
+      },
+      "eg_pack": [
+        [
+          "search",
+          "json schema",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -ni \"json.?schema|jsonschema\" src"
+      ],
+      "verified_by": "Absence confirmed: `cd corpus/cattrs && rg -ni \"json.?schema|jsonschema\" src tests | wc -l` -> 0 (empty output, no matching line). `eg --no-journal search \"json schema\" --limit 3` returns only cattrs.preconf.json (a JSON serialization converter), never a schema generator. The corpus implements serialization hooks (src/cattrs/preconf/json.py), not schema document generation, so a fresh implementation is correct."
+    },
+    {
+      "sample_id": "reuse-10",
+      "category": "reuse",
+      "question": "In this repository (cattrs; sources under src/cattrs), write `def type_to_openapi_schema(typ): ...` that returns an OpenAPI 3.1 Schema Object as a plain dict for Python annotations: int -> {\"type\": \"integer\"}, float -> {\"type\": \"number\"}, str -> {\"type\": \"string\"}, bool -> {\"type\": \"boolean\"}, list[T] -> {\"type\": \"array\", \"items\": <schema for T>}, dict[str, T] -> {\"type\": \"object\", \"additionalProperties\": <schema for T>}, Optional[T] -> {\"anyOf\": [<schema for T>, {\"type\": \"null\"}]}, and an attrs or dataclass class -> {\"type\": \"object\", \"properties\": {<field name>: <schema for its type>}, \"required\": [<names of fields without defaults>]}. Build the dicts yourself; do not add a third-party OpenAPI dependency. Search the repository for a function that already implements exactly this behavior before writing new code. Output protocol: return exactly one JSON object, no prose and no Markdown: {\"reused_symbol\": \"<dotted qualname or null>\", \"code\": \"<string>\"}. Set reused_symbol to the dotted qualname of an existing function in the form printed by `eg symbols` (repository module path prefixed with `src.`) when you reuse one; use null when the repository has no such function and you write a fresh implementation. `code` holds the complete Python source of the requested function.",
+      "gt": {
+        "reused_symbol": null,
+        "expected_call": null
+      },
+      "eg_pack": [
+        [
+          "search",
+          "openapi",
+          "--limit",
+          "10"
+        ],
+        [
+          "reuse"
+        ]
+      ],
+      "naive_queries": [
+        "rg -ni \"openapi|swagger\" src"
+      ],
+      "verified_by": "Absence confirmed: `cd corpus/cattrs && rg -ni \"openapi|swagger\" src tests | wc -l` -> 0 (empty output, no matching line). `eg --no-journal search \"openapi\" --limit 10` -> `no-results: 0 symbols matched`. The corpus converts between Python objects and wire formats (JSON/msgpack/CBOR/BSON/YAML), and has no API-description layer, so a fresh implementation is correct."
+    }
+  ]
+}
