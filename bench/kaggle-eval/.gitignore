@@ -1,0 +1,9 @@
+corpus/
+.venv/
+results/
+*.run.json
+*.task.json
+__pycache__/
+.env
+example_task.py
+kaggle_benchmarks_reference.md
