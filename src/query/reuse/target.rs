@@ -22,6 +22,11 @@ impl ResolvedScope {
     pub(super) fn target_names(&self) -> Option<&HashSet<String>> {
         (!self.symbols.is_empty()).then_some(&self.symbols)
     }
+
+    /// True when the caller named a target instead of scanning the whole repo.
+    pub(super) fn is_scoped(&self) -> bool {
+        self.path_filter().is_some() || self.target_names().is_some()
+    }
 }
 
 #[derive(Default)]

@@ -53,9 +53,17 @@ pub(super) struct Corpus<'a> {
     /// Explicit guard rejections seen while matching pairs. The scan reports
     /// this as `guarded_out`; it is not part of the candidate pool.
     pub(super) guarded_out: Cell<usize>,
+    /// True when the caller named an explicit target. A scoped scan reports the
+    /// named symbol against every duplicate it has, even when that duplicate is
+    /// the more canonical side; a repo-wide scan still reports each pair once.
+    pub(super) scoped: bool,
 }
 
 impl Corpus<'_> {
+    pub(super) fn scoped(&self) -> bool {
+        self.scoped
+    }
+
     fn guard(&self) {
         self.guarded_out.set(self.guarded_out.get() + 1);
     }
@@ -161,7 +169,7 @@ fn best_by_overlap<S>(
             corpus.guard();
             continue;
         }
-        if !is_more_canonical(candidate, target) {
+        if !corpus.scoped() && !is_more_canonical(candidate, target) {
             corpus.guard();
             continue;
         }
@@ -368,7 +376,7 @@ fn check_d3(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> 
             let Some(candidate) = corpus.symbols.get(id) else {
                 continue;
             };
-            if !is_more_canonical(candidate, target) {
+            if !corpus.scoped() && !is_more_canonical(candidate, target) {
                 corpus.guard();
                 break;
             }
