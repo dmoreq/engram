@@ -15,6 +15,23 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [Unreleased]
+
+### Changed
+- **Pinned Rust toolchain**: `rust-toolchain.toml` fixes development, CI, and
+  release builds to `1.100.1` with `rustfmt` and `clippy`, so a new upstream
+  Rust release can no longer turn `-D warnings` red on unchanged code. MSRV
+  stays `1.90` and CI still proves it with an explicit
+  `RUSTUP_TOOLCHAIN=1.90.0` build.
+- **Non-blocking advisory and lint monitoring**: `cargo audit` and latest
+  `stable` Clippy moved out of blocking `ci.yml` into
+  `.github/workflows/weekly-check.yml` (weekly cron plus manual dispatch).
+
+### Fixed
+- **Clippy `1.100.1` warnings**: `render_outcome_funnel` uses
+  `NonZeroUsize` for the funnel bar instead of a manual zero check, and the
+  `f16` decoders use `slice::as_chunks` instead of `chunks_exact(2)`.
+
 ## [1.4.0] - 2026-12-14
 
 Minor release: `eg-judge` v1.1.3+ multi-language registry & persistent `serve`
