@@ -34,7 +34,8 @@ Current, maintained specifications of the shipping system:
 
 | Document | Description |
 |---|---|
-| **[Evaluation](evaluation.md)** | Empirical measurements: recall benchmarks, token savings, latency, and methodology limits. |
+| **[Evaluation](evaluation.md)** | Seven measurement eras: recall, token savings, latency, anti-reinvention, and methodology limits. |
+| **[Kaggle Benchmarks](https://github.com/dmoreq/engram/tree/main/bench/kaggle-eval)** | Harness, task definitions, and reports for the v1.1 / v2 / v3 public Kaggle runs. |
 | **[Feature Value Evaluation](feature-value-evaluation.md)** | Post-release evaluation rubric, harvesting commands, and sunset criteria for agent-facing features. |
 | **[Pointer Benchmark](../bench/README.md)** | Reproducible regression benchmark suite for static code navigation pointers. |
 

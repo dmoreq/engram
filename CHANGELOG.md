@@ -43,10 +43,17 @@ integration, opt-in `eg build --embed` (`SCHEMA_VERSION = 16`), D5 Type-4 semant
 clone detection, clean-break removal of `$EG_JUDGE_MODEL`/`--recipe`/`probability`
 verdict aliases, and end-to-end judge/client hardening.
 
+### Fixed
+- **Scoped `eg reuse <file>` asymmetry**: A named target now reports the duplicate it has even when the canonical side sorts later by `(callers, file, line, qualname)`. Repo-wide scans still report each pair exactly once. Regression tests: `tests/cli/judge_d5.rs::d5_scoped_scan_reports_clone_that_sorts_after_the_target` and `d5_scoped_scan_ignores_unrelated_file`; contract tests in `tests/cli/reuse.rs` and `tests/cli/reuse_phase1.rs` updated.
+- **Native deterministic near-miss veto**: `src/query/reuse/judge/veto.rs` (`<= 220` LOC, zero crates) rejects a judge verdict when the two bodies differ by exactly one operator, literal, negation, or uniform `and`/`or` swap. It runs inside `judge_pair_cached`, so it covers both D1–D4 arbitration and D5 verification with no IPC round-trip and no cache pollution. Canonical-pair false positives: `5/16 -> 0/16` (Python D1–D4), `16/16 -> 3/16` (Python D5), `4/4 -> 0/4` (Rust); recall unchanged.
+- **D5 `f16` prefilter boundary**: The prefilter admits candidates within `0.005` of the calibrated threshold (`PREFILTER_MARGIN`) before the authoritative `eg-judge` call, so `f16` quantisation cannot hide a clone that sits exactly on the threshold.
+
 ### Added
 - **Multi-language `eg-judge` integration**: Discovers `$EG_ENGRAM_MODELS` (`~/.engram/judge/models/index.json`), validates `spec.dir` containment inside canonicalized root, routes Python and Rust via a single persistent `eg-judge serve` session (`JudgeSession`), and explicitly skips `TsJs`/`Other` languages.
 - **Opt-in `eg build --embed` & `SCHEMA_VERSION = 16`**: Added `symbol_embeddings` (`f16`, `768 B/symbol`) with automatic carry-forward for unchanged symbols on default `eg build` and pre-transaction planning.
 - **D5 semantic clone detector**: `f16` cosine prefilter over `symbol_embeddings` verified via `eg-judge serve`, integrated with `reuse-allow/`, `--show-suppressed`, freshness checks, and `judge_sim=<score>` under `--explain`.
+- **Seeded and agentic anti-reinvention benchmarks**: `bench/kaggle-eval/scripts/track_b1_seeded.py`, `track_b1_fieldscan.py`, and `track_b2_agentic.py` with results in [`bench/kaggle-eval/REPORT_V3_JUDGE.md`](bench/kaggle-eval/REPORT_V3_JUDGE.md).
+- **Seven-era evidence consolidation**: [`docs/evaluation.md`](docs/evaluation.md) now indexes Eras 1–7 with separate protocols, and the README carries a reproducible multi-model summary.
 - **Hardened `eg doctor` & `JudgeSession`**: `eg doctor` probes `eg-judge --version` with a 2 s cap (`>= 1.1.3` check) and reports `embedded=N/M`; `JudgeSession` uses bounded reader/writer `sync_channel(1)`, desync detection, idle reaping, and `/bin/kill` group cleanup.
 
 ### Changed
