@@ -90,13 +90,14 @@ Every candidate prints `confidence=low|provisional|medium|high`. A target or can
 
 For an intentional exception, write a local memory note keyed `reuse-allow/<target>-><canonical>` and add `--refs` for the source files. High-confidence pairs cannot be suppressed; `--show-suppressed` keeps the candidate visible and reports the count. `--judge` is optional and degrades to static output when `eg-judge` or its model is unavailable.
 
-With `--judge`, gray-band candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, and the note reports `eg: judge: reviewed N, rejected M, promoted K`. Both CLI and MCP run one `eg-judge` subprocess per call (up to 40 pairs). Pairs the judge calls distinct are removed; runs with no gray-band candidates say `eg: judge: 0 judgeable candidates` instead of staying silent. A `recipe.json` next to the checkpoint calibrates the decision threshold automatically, and `judge` totals (including the measured rejected-symbol LOC) flow into `eg usage --quality` and the dashboard's data-gated judge tile.
+With `--judge`, `low`/`provisional`/`medium` candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence, and `--explain` appends `judge_sim=<score>`. Both CLI and MCP use `eg-judge serve` (up to 100 pairs) routed per language via `~/.engram/judge/models/index.json` (`$EG_ENGRAM_MODELS`). When `eg build --embed` has stored `symbol_embeddings`, `--judge` also runs **D5** semantic clone recall for Python and Rust functions. Unsupported languages are skipped explicitly, and `judge` totals flow into `eg usage --quality` and the dashboard's Reuse tab.
 
-`eg reuse` executes four structural detectors across files and within the same file:
+`eg reuse` executes four structural detectors (plus opt-in D5 semantic recall) across files and within the same file:
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Flags functions that invoke virtually identical sets of subroutines (symmetric containment with size ratio guard).
 - **D2: Interface Token Overlap ($\ge 60\%$)**: Surfaces functions with overlapping parameter names, types, and return signatures.
 - **D3: Raw Client Bypass**: Detects callers invoking raw primitives directly when a high-level wrapper exists.
 - **D4: 1-Caller Wrappers**: Highlights trivial single-caller forwarders that inflate codebase complexity.
+- **D5: Semantic Clone (`--judge` + `build --embed`)**: Flags semantically equivalent Python/Rust functions via `f16` embedding cosine prefilter and `eg-judge` verification.
 
 ---
 

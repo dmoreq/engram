@@ -30,6 +30,8 @@ Optional variables adjust runtime behaviour without flags. They apply to the CLI
 | Variable | Default | Description |
 |---|---|---|
 | `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db`, then retries the query once. Unset, `0`, or any other value keeps exit `1`. |
+| `EG_JUDGE_BIN` | `~/.cargo/bin/eg-judge` | Path to the local `eg-judge` binary for `--judge` and `eg build --embed`. |
+| `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `eg-judge` registry `index.json`. |
 | `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
 
 A lazy-build failure never replaces the query answer: the original exit `1` stands. Schema skew (`5`) and corruption (`3`) never rebuild, and a held build lock is swallowed, so the query still exits `1`. `eg doctor` never builds; it reports.
@@ -42,7 +44,7 @@ A lazy-build failure never replaces the query answer: the original exit `1` stan
 Compile or incrementally update the local SQLite AST index (`.engram/index.db`). Uses content-addressed hashing to skip unchanged files and atomically swaps the database file upon completion.
 
 ```bash
-eg build [--force] [--max-parse-error-rate <FRACTION>]
+eg build [--force] [--embed] [--max-parse-error-rate <FRACTION>]
 ```
 
 | Option | Default | Description |
@@ -183,7 +185,7 @@ eg symbols <FILE_OR_DIR> [--outline] [--limit <N>]
 Real-time anti-reinvention engine. Detects cross-file and intra-file duplicate functions, callee footprint overlap, client bypasses, and wrapper inflation.
 
 ```bash
-eg reuse [PATHS]... [--limit <N>] [--min-confidence <low|provisional|medium|high>] [--explain]
+eg reuse [PATHS]... [--limit <N>] [--min-confidence <low|provisional|medium|high>] [--explain] [--show-suppressed] [--judge]
 ```
 
 | Option / Argument | Default | Description |
@@ -199,13 +201,14 @@ Path targets are validated before the scan: absolute paths, `..`, backslashes, a
 
 Allowlist notes use the key `reuse-allow/<target>-><canonical>` in the local memory store; `--global` is rejected and imported notes cannot create allowlist keys. High-confidence pairs are never suppressed. A note with `--refs` is ignored after any referenced file changes or disappears from the index. `--show-suppressed` keeps the candidate visible and adds `N suppressed` to the summary.
 
-Judge mode is best-effort. It arbitrates gray-band candidates AFTER judging but BEFORE the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict promotes it to medium confidence, so `--min-confidence medium` no longer starves the judge. Both CLI and MCP run one `eg-judge` subprocess per call (one checkpoint load, up to 40 pairs, 256 KiB stdin/stdout cap, 20 s deadline). A missing binary, model, timeout, malformed output, or unknown verdict leaves the static result unchanged and prints one `eg: judge unavailable:` stderr note; a batch with no judgeable candidates prints `eg: judge: 0 judgeable candidates`. Set `EG_JUDGE_BIN` and `EG_JUDGE_MODEL` to pin the executable and checkpoint directory; the child runs with a cleared environment and passes source through stdin as `{"code_a","code_b"}`, never through argv. A `recipe.json` next to the checkpoint is passed through as `--recipe` automatically. Verdicts are cached in `.engram/judge-cache.jsonl` keyed by the two source texts plus the checkpoint identity, so an unchanged pair is judged once and later runs skip the child process; delete the file to force a re-judge. Successful runs add a `judge` object (`reviewed`/`rejected`/`failed`/`rejected_loc`) to the reuse journal line, which `eg usage --quality` aggregates and the dashboard's Reuse tab exposes.
+Judge mode is best-effort. It arbitrates `low`, `provisional`, and `medium` candidates AFTER judging but BEFORE the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence (preserving `reuse-allow/` suppression) and appends `judge_sim=<score>` under `--explain`. When `eg build --embed` has populated `symbol_embeddings` (schema v16), `--judge` also runs **D5** semantic clone recall over Python and Rust functions (`f16` cosine prefilter verified via `eg-judge serve`). Both CLI and MCP communicate with `eg-judge serve` over NDJSON (up to 100 pairs, 256 KiB per-line cap, 20 s cold / 5 s warm deadline); `eg mcp` keeps the pipe warm across calls until EOF. A missing binary, registry, timeout, or malformed verdict leaves static results unchanged and prints `eg: judge unavailable:`. Set `EG_JUDGE_BIN` and `EG_ENGRAM_MODELS` to pin the executable and registry directory (`~/.engram/judge/models/index.json`). Unsupported languages (such as TypeScript/JavaScript) are skipped explicitly instead of being mis-scored. Verdicts are cached in `.engram/judge-cache.jsonl` keyed by `model_stamp` plus both source texts.
 
 #### Detectors
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Identifies functions sharing $\ge 80\%$ of their called functions (symmetric containment with size guard).
 - **D2: Interface Token Overlap ($\ge 60\%$)**: Flags functions with heavily overlapping signatures and parameter types.
 - **D3: Raw Client Bypass**: Warns when callers invoke raw primitives rather than existing canonical wrappers.
 - **D4: 1-Caller Wrappers**: Surfaces redundant single-use forwarding functions.
+- **D5: Semantic Clone (`--judge` + `eg build --embed`)**: Prefilters `f16` `symbol_embeddings` for Python/Rust functions and verifies top candidates via `eg-judge serve`.
 
 ---
 
@@ -289,6 +292,8 @@ Verify index integrity, versions, parse errors, and changed file ratios.
 
 ```bash
 eg doctor [--invalidate]
+```
+Checks `.engram/index.db` integrity, stale file ratio, `symbol_embeddings` coverage (`embedded=N/M`), `eg-judge` version (`>= 1.1.3`), and `reuse-allow/` note status.
 ```
 
 - `--invalidate`: Resets derived `.engram/` data (removes `.engram/index.db`, journals, and orphan locks). Primary memory data (`.engram/memory.db`) is safely preserved.

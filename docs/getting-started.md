@@ -120,7 +120,7 @@ Verify that your changes did not introduce duplicate logic or bypass existing he
 eg reuse
 ```
 
-`eg reuse` analyzes callee footprints and interface similarities across four structural detectors to surface duplicate function candidates.
+`eg reuse` analyzes callee footprints and interface similarities across four structural detectors (D1–D4) and optional `--judge` / D5 semantic clone recall (`eg build --embed`).
 
 ---
 
