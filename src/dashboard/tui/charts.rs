@@ -205,17 +205,17 @@ pub fn render_outcome_funnel(frame: &mut Frame, area: Rect, funnel: &OutcomeFunn
     let total = funnel.ok + funnel.empty_miss + funnel.usage_ambig + funnel.engine_err;
     let bar_w = (inner.width as usize).saturating_sub(4).clamp(10, 48);
     let mut bar = String::with_capacity(bar_w);
-    if total == 0 {
-        bar.push_str(&".".repeat(bar_w));
-    } else {
-        let ok_w = (funnel.ok * bar_w) / total;
-        let miss_w = (funnel.empty_miss * bar_w) / total;
-        let amb_w = (funnel.usage_ambig * bar_w) / total;
+    if let Some(total_nz) = std::num::NonZeroUsize::new(total) {
+        let ok_w = (funnel.ok * bar_w) / total_nz;
+        let miss_w = (funnel.empty_miss * bar_w) / total_nz;
+        let amb_w = (funnel.usage_ambig * bar_w) / total_nz;
         let err_w = bar_w.saturating_sub(ok_w + miss_w + amb_w);
         bar.push_str(&"=".repeat(ok_w));
         bar.push_str(&"-".repeat(miss_w));
         bar.push_str(&":".repeat(amb_w));
         bar.push_str(&"!".repeat(err_w));
+    } else {
+        bar.push_str(&".".repeat(bar_w));
     }
 
     let surf_total = funnel.cli_calls + funnel.mcp_calls;

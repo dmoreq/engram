@@ -64,8 +64,10 @@ pub(crate) fn decode_f16_le(bytes: &[u8]) -> Vec<f32> {
         return Vec::new();
     }
     bytes
-        .chunks_exact(2)
-        .map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]])))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| f16_to_f32(u16::from_le_bytes(*c)))
         .collect()
 }
 
@@ -74,8 +76,8 @@ pub(crate) fn dot_f32_f16_le(a: &[f32], b: &[u8]) -> f32 {
         return 0.0;
     }
     let mut sum = 0.0f32;
-    for (&va, cb) in a.iter().zip(b.chunks_exact(2)) {
-        let vb = f16_to_f32(u16::from_le_bytes([cb[0], cb[1]]));
+    for (&va, cb) in a.iter().zip(b.as_chunks::<2>().0) {
+        let vb = f16_to_f32(u16::from_le_bytes(*cb));
         if !va.is_finite() || !vb.is_finite() {
             return 0.0;
         }
@@ -94,9 +96,9 @@ pub(crate) fn dot_f16_le(a: &[u8], b: &[u8]) -> f32 {
         return 0.0;
     }
     let mut sum = 0.0f32;
-    for (ca, cb) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
-        let va = f16_to_f32(u16::from_le_bytes([ca[0], ca[1]]));
-        let vb = f16_to_f32(u16::from_le_bytes([cb[0], cb[1]]));
+    for (ca, cb) in a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0.iter()) {
+        let va = f16_to_f32(u16::from_le_bytes(*ca));
+        let vb = f16_to_f32(u16::from_le_bytes(*cb));
         if !va.is_finite() || !vb.is_finite() {
             return 0.0;
         }

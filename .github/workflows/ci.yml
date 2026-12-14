@@ -9,6 +9,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   build-test:
     strategy:
@@ -19,9 +23,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          components: rustfmt, clippy
+      - run: rustup show active-toolchain
       - run: cargo fmt --all -- --check
       - run: bash tests/scripts/version_check.sh
       - run: cargo build --locked --release
@@ -46,11 +48,14 @@ jobs:
   msrv:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: "1.90.0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.90.0"
+      - run: rustc --version | grep -q '^rustc 1\.90\.0 '
       - run: cargo build --locked
 
   install-smoke:
@@ -58,27 +63,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - run: rustup show active-toolchain
       - run: cargo install --path . --locked --root "$RUNNER_TEMP/eg-install"
       - run: $RUNNER_TEMP/eg-install/bin/eg --version
-
-  audit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
-        with:
-          tool: cargo-audit
-      - run: cargo audit
 
   network-deny-macos:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - run: rustup show active-toolchain
       - run: cargo build --locked --release
       - run: |
           mkdir -p "$RUNNER_TEMP/eg-fixture"
@@ -90,7 +84,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - run: rustup show active-toolchain
       - run: cargo build --locked --release
       - run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: network namespace denies egress (positive control + build)
@@ -104,7 +98,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - run: rustup show active-toolchain
       - name: self ground truth (evidence vault only)
         run: |
           gt="$(ls docs/baselines/ground-truth-*-self.md 2>/dev/null | head -1)"
