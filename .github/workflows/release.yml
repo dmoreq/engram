@@ -4,15 +4,18 @@ on:
     tags: ["v*"]
 permissions:
   contents: write
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          components: rustfmt, clippy
+      - run: rustup show active-toolchain
       - run: cargo fmt --all -- --check
       - run: bash tests/scripts/version_check.sh "${GITHUB_REF_NAME}"
       - run: cargo clippy --all-targets -- -D warnings
@@ -35,9 +38,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          targets: ${{ matrix.target }}
+      - run: rustup show active-toolchain
+      - run: rustup target add ${{ matrix.target }}
       - run: cargo build --locked --release --target ${{ matrix.target }}
       - name: package
         run: |
