@@ -374,10 +374,23 @@ mod tests {
         let root = temp_root("judge-desync");
         let reg = test_registry(&root);
         let bin = root.join("eg-judge");
-        make_exec(&bin, "#!/bin/sh\necho '{\"unsolicited\":true}'\nsleep 1\n");
+        let ready = root.join("ready");
+        make_exec(
+            &bin,
+            &format!(
+                "#!/bin/sh\nprintf '{{\"unsolicited\":true}}\\n'\ntouch '{}'\nsleep 1\n",
+                ready.display()
+            ),
+        );
         let mut sess = JudgeSession::new(bin.clone(), reg.clone());
         sess.process = ServeProcess::spawn(&bin, &reg, None);
-        std::thread::sleep(Duration::from_millis(150));
+        for _ in 0..100 {
+            if ready.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(20));
         let proc = sess.process.as_mut().unwrap();
         assert!(proc.request(b"{}\n", Duration::from_millis(200)).is_none());
         assert!(proc.force_kill);
