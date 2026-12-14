@@ -32,20 +32,20 @@ fn dashboard_local_rejects_tracked_engram_dir() {
     let repo = temp_repo("dash-tui-sec");
     fs::create_dir_all(repo.join(".engram")).unwrap();
     fs::write(repo.join(".engram/usage.log"), b"").unwrap();
-    let status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&repo)
-        .args(["init", "-q"])
-        .status();
+    let run_git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        for key in std::env::vars().map(|(k, _)| k).collect::<Vec<_>>() {
+            if key.starts_with("GIT_") {
+                command.env_remove(key);
+            }
+        }
+        command.arg("-C").arg(&repo).args(args).status()
+    };
+    let status = run_git(&["init", "-q"]);
     if !matches!(status, Ok(s) if s.success()) {
         return;
     }
-    let added = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&repo)
-        .args(["add", "-f", ".engram/usage.log"])
-        .status()
-        .unwrap();
+    let added = run_git(&["add", "-f", ".engram/usage.log"]).unwrap();
     assert!(added.success());
 
     let err = resolve_dashboard_context(Some(&repo), true)

@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="assets/logo.svg" width="280" height="64" alt="engram logo" />
+  <img src="assets/hero.svg" width="100%" alt="engram (eg) — Deterministic Code Graph, Anti-Reinvention & Zero-Token Memory" />
 </p>
-
-# engram (`eg`)
 
 [![CI](https://github.com/dmoreq/engram/actions/workflows/ci.yml/badge.svg)](https://github.com/dmoreq/engram/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](#license)
