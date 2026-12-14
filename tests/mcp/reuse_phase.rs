@@ -63,22 +63,28 @@ fn mcp_reuse_judge_note_is_merged() {
     let bin = repo.join("judge.sh");
     fs::write(
         &bin,
-        "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"decision\":\"distinct\",\"probability\":0.2}'\n",
+        "#!/bin/sh\nwhile IFS= read -r _; do\n  printf '%s\\n' '{\"decision\":\"distinct\",\"similarity\":0.2}'\ndone\n",
     )
     .unwrap();
     let mut perms = fs::metadata(&bin).unwrap().permissions();
     perms.set_mode(0o755);
     fs::set_permissions(&bin, perms).unwrap();
-    let model = repo.join("model");
-    fs::create_dir_all(&model).unwrap();
-    fs::write(model.join("lazy.json"), "{\"head_layers\":1}\n").unwrap();
+    let models = repo.join("models");
+    let py = models.join("python-6l");
+    fs::create_dir_all(&py).unwrap();
+    fs::write(py.join("model.safetensors"), "{}\n").unwrap();
+    fs::write(
+        models.join("index.json"),
+        r#"{"schema":1,"default":"python","languages":{"python":{"dir":"python-6l","threshold":0.52}}}"#,
+    )
+    .unwrap();
 
     let mut srv = spawn_with_env(
         &repo,
         true,
         &[
             ("EG_JUDGE_BIN", bin.as_path()),
-            ("EG_JUDGE_MODEL", model.as_path()),
+            ("EG_ENGRAM_MODELS", models.as_path()),
         ],
     );
     let judged = rpc(
@@ -91,6 +97,36 @@ fn mcp_reuse_judge_note_is_merged() {
     let text = result_text(&judged);
     assert!(text.contains("eg: judge: reviewed 1, rejected 1"), "{text}");
     assert!(text.contains("0 duplication candidate(s) found"), "{text}");
+
+    let args_log = repo.join("args.log");
+    fs::write(
+        &bin,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nwhile IFS= read -r line; do\n  printf '%s\\n' '{{\"decision\":\"duplicate\",\"similarity\":0.9}}'\ndone\n",
+            args_log.display()
+        ),
+    )
+    .unwrap();
+    let models2 = repo.join("models2");
+    fs::create_dir_all(models2.join("python-6l")).unwrap();
+    fs::write(models2.join("python-6l/model.safetensors"), "{}\n").unwrap();
+    fs::write(
+        models2.join("index.json"),
+        r#"{"schema":1,"default":"python","languages":{"python":{"dir":"python-6l","threshold":0.77}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        models.join("index.json"),
+        r#"{"schema":1,"default":"python","languages":{"python":{"dir":"python-6l","threshold":0.88}}}"#,
+    )
+    .unwrap();
+    let reloaded = rpc(
+        &mut srv,
+        2,
+        "tools/call",
+        json!({"name": "reuse", "arguments": {"paths": ["gray_b.py"], "judge": true}}),
+    );
+    assert_eq!(reloaded["result"]["isError"], false, "{reloaded}");
     let _ = fs::remove_dir_all(&repo);
 }
 

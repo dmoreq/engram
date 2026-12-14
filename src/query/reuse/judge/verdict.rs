@@ -1,14 +1,18 @@
 //! Judge verdict parsing and application: one NDJSON line per judged pair,
 //! either `distinct` (drop the candidate) or `duplicate` (promote it).
 
-use serde_json::Value;
-
 use super::super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum VerdictDecision {
+pub(crate) enum VerdictDecision {
     Duplicate,
     Distinct,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ParsedVerdict {
+    pub(crate) decision: VerdictDecision,
+    pub(crate) similarity: f32,
 }
 
 pub(super) struct BatchOutcome {
@@ -39,12 +43,13 @@ pub(super) fn apply_verdicts(
             continue;
         };
         match parse_verdict(raw) {
-            Some(VerdictDecision::Distinct) => {
+            Some(parsed) if parsed.decision == VerdictDecision::Distinct => {
                 outcome.reject_indices.push(indices[position]);
                 outcome.rejected += 1;
             }
-            Some(VerdictDecision::Duplicate) => {
+            Some(parsed) => {
                 let candidate = &mut pool[indices[position]];
+                candidate.judge_similarity = Some(parsed.similarity);
                 let canonical_stale = candidate
                     .reasons
                     .iter()
@@ -61,16 +66,39 @@ pub(super) fn apply_verdicts(
     outcome
 }
 
-pub(super) fn parse_verdict(raw: &str) -> Option<VerdictDecision> {
-    let value: Value = serde_json::from_str(raw.trim()).ok()?;
-    let decision = match value.get("decision")?.as_str()? {
+#[derive(serde::Deserialize)]
+struct RawVerdict {
+    decision: String,
+    similarity: f64,
+}
+
+pub(crate) fn parse_verdict(raw: &str) -> Option<ParsedVerdict> {
+    let parsed: RawVerdict = serde_json::from_str(raw.trim()).ok()?;
+    let decision = match parsed.decision.as_str() {
         "duplicate" => VerdictDecision::Duplicate,
         "distinct" => VerdictDecision::Distinct,
         _ => return None,
     };
-    let probability = value
-        .get("probability")
-        .or_else(|| value.get("similarity"))?
-        .as_f64()?;
-    (probability.is_finite() && (0.0..=1.0).contains(&probability)).then_some(decision)
+    (parsed.similarity.is_finite() && (-1.0..=1.0).contains(&parsed.similarity)).then_some(
+        ParsedVerdict {
+            decision,
+            similarity: parsed.similarity as f32,
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_verdict_accepts_negative_cosine_and_rejects_out_of_range_or_legacy() {
+        let neg = parse_verdict(r#"{"decision":"distinct","similarity":-0.125}"#).unwrap();
+        assert_eq!(neg.decision, VerdictDecision::Distinct);
+        assert!((neg.similarity - (-0.125)).abs() < 1e-6);
+
+        assert!(parse_verdict(r#"{"decision":"distinct","similarity":-1.01}"#).is_none());
+        assert!(parse_verdict(r#"{"decision":"duplicate","similarity":1.01}"#).is_none());
+        assert!(parse_verdict(r#"{"decision":"duplicate","probability":0.9}"#).is_none());
+    }
 }

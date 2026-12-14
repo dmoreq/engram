@@ -8,6 +8,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 mod d1;
+pub(super) mod d5;
 pub(super) use d1::find_best_d1;
 
 fn make_candidate(
@@ -38,6 +39,8 @@ fn make_candidate(
         raw_client,
         confidence,
         reasons,
+        lang: target.lang_family,
+        judge_similarity: None,
     }
 }
 
@@ -107,6 +110,8 @@ pub enum DetectorId {
     D3,
     /// Redundant Pass-Through Wrapper.
     D4,
+    /// Semantic Clone (bi-encoder embedding + judge verification).
+    D5,
 }
 
 impl DetectorId {
@@ -117,6 +122,7 @@ impl DetectorId {
             DetectorId::D2 => "D2",
             DetectorId::D3 => "D3",
             DetectorId::D4 => "D4",
+            DetectorId::D5 => "D5",
         }
     }
 }

@@ -1,125 +1,199 @@
 //! Phase 5 hardened judge: `eg reuse --judge` asks a local `eg-judge` binary
-//! for a verdict on gray-zone candidates via one bounded NDJSON child batch.
+//! for verdicts via a bounded `eg-judge serve` NDJSON session.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 use super::*;
 
-mod verdict;
+pub mod client;
+pub mod f16;
+pub(crate) mod registry;
+pub(crate) mod verdict;
 
+pub use client::JudgeSession;
+use client::SendOutcome;
+use registry::{language_name, Registry};
 use verdict::{apply_verdicts, parse_verdict};
 
-const MAX_JUDGED: usize = 40;
-const TIMEOUT: Duration = Duration::from_millis(20_000);
-const MAX_INPUT: usize = 256 * 1024;
-const MAX_OUTPUT: usize = 256 * 1024;
+const MAX_JUDGED: usize = 100;
+pub(crate) const MIN_EMBED_LINES: usize = 5;
 
-struct Setup {
-    binary: PathBuf,
-    model: PathBuf,
-    recipe: Option<PathBuf>,
-    home: Option<String>,
+pub(crate) fn is_embeddable_span(start: i64, end: i64) -> bool {
+    end.saturating_sub(start).saturating_add(1) >= MIN_EMBED_LINES as i64
+}
+
+pub(crate) fn slice_lines(lines: &[String], start: usize, end: usize) -> Option<String> {
+    let s = start.max(1) - 1;
+    let e = end.max(s + 1).min(lines.len());
+    (s < lines.len()).then(|| lines[s..e].join("\n"))
+}
+
+pub(crate) fn slice_safe_body(
+    root: &Path,
+    canon_root: &Path,
+    file_cache: &mut HashMap<String, Option<Vec<String>>>,
+    file: &str,
+    start: i64,
+    end: i64,
+) -> Option<String> {
+    if start < 1 || end < start {
+        return None;
+    }
+    let lines = file_cache
+        .entry(file.to_string())
+        .or_insert_with(|| read_safe_lines(root, canon_root, file))
+        .as_ref()?;
+    slice_lines(lines, start as usize, end as usize)
+}
+
+pub(crate) fn ensure_session(
+    session: &mut Option<JudgeSession>,
+) -> std::result::Result<&mut JudgeSession, String> {
+    let binary =
+        find_bin().ok_or_else(|| "eg-judge binary not found; set EG_JUDGE_BIN".to_string())?;
+    let registry = Registry::discover()?;
+    if session
+        .as_ref()
+        .is_some_and(|s| s.registry().stamps_differ(&registry))
+    {
+        *session = None;
+    }
+    if session.is_none() {
+        *session = Some(JudgeSession::new(binary, registry));
+    }
+    Ok(session.as_mut().expect("session initialized"))
+}
+
+pub(crate) fn judge_pair_cached(
+    sess: &mut JudgeSession,
+    cache: &HashMap<String, String>,
+    newly_cached: &mut Vec<(String, String)>,
+    lang: &str,
+    left: &str,
+    right: &str,
+) -> (Option<String>, bool) {
+    let key = pair_key(sess.registry(), lang, left, right);
+    if let Some(cached) = cache.get(&key) {
+        return (Some(cached.clone()), false);
+    }
+    match sess.similarity_outcome(lang, left, right) {
+        SendOutcome::Ok(raw) => {
+            let valid = parse_verdict(&raw).is_some();
+            if valid {
+                newly_cached.push((key, raw.clone()));
+            }
+            (Some(raw), !valid)
+        }
+        SendOutcome::Oversized | SendOutcome::Failed => (None, true),
+    }
 }
 
 pub(super) fn apply(
     ctx: &QueryCtx<'_>,
+    scope: &target::ResolvedScope,
     pool: &mut Vec<ReuseCandidate>,
-    enabled: bool,
+    opts: &ReuseOpts,
     allowed: &HashSet<(String, String)>,
-) -> Option<String> {
-    if !enabled {
-        return None;
+    session: &mut Option<JudgeSession>,
+    freshness: &mut freshness::FreshnessReport,
+) -> Result<Option<String>> {
+    if !opts.judge {
+        return Ok(None);
     }
-    let setup = match detect_setup() {
-        Ok(setup) => setup,
-        Err(note) => return Some(format!("eg: judge unavailable: {note}")),
+    let sess = match ensure_session(session) {
+        Ok(sess) => sess,
+        Err(note) => return Ok(Some(format!("eg: judge unavailable: {note}"))),
     };
-    let (indices, pairs) = collect_judge_pairs(ctx, pool, allowed);
-    if pairs.is_empty() {
+    let (indices, pairs, skipped_lang) = collect_judge_pairs(ctx, pool, allowed, sess.registry());
+    let mut cache = crate::journal::load_judge_cache(ctx.root);
+    let mut newly_cached = Vec::new();
+    let mut reviewed = 0usize;
+    let mut rejected = 0usize;
+    let mut promoted = 0usize;
+    let mut failed = 0usize;
+    let mut loc = 0usize;
+
+    if !pairs.is_empty() {
+        let mut lines: Vec<Option<String>> = Vec::with_capacity(pairs.len());
+        for (lang, left, right) in &pairs {
+            let (raw, is_err) =
+                judge_pair_cached(sess, &cache, &mut newly_cached, lang, left, right);
+            if let Some((k, v)) = newly_cached.last() {
+                cache.insert(k.clone(), v.clone());
+            }
+            if is_err && raw.is_none() {
+                reviewed += 1;
+                failed += 1;
+            }
+            lines.push(raw);
+        }
+        let outcome = apply_verdicts(pool, &indices, &lines);
+        reviewed += outcome.reviewed;
+        rejected += outcome.rejected;
+        promoted += outcome.promoted;
+        failed += outcome.failed;
+        loc += outcome
+            .reject_indices
+            .iter()
+            .filter_map(|&i| pool.get(i))
+            .map(|c| (c.line_end - c.line).max(0) as usize)
+            .sum::<usize>();
+        let mut index = 0usize;
+        pool.retain(|_| {
+            let keep = !outcome.reject_indices.contains(&index);
+            index += 1;
+            keep
+        });
+    }
+
+    let d5_stats = detectors::d5::detect(ctx, scope, pool, sess, &cache, &mut newly_cached);
+    crate::journal::store_judge_cache(ctx.root, &newly_cached);
+    reviewed += d5_stats.verified;
+    failed += d5_stats.failed;
+
+    if pairs.is_empty() && d5_stats.candidates.is_empty() && d5_stats.verified == 0 {
         set_judge_journal(false, 0, 0, 0, 0);
-        return Some("eg: judge: 0 judgeable candidates".to_string());
+        return Ok(Some(if skipped_lang > 0 {
+            format!(
+                "eg: judge: 0 judgeable candidates ({skipped_lang} skipped unsupported-language)"
+            )
+        } else {
+            "eg: judge: 0 judgeable candidates".to_string()
+        }));
     }
-    // One model round-trip per unique text pair: reuse a cached verdict when
-    // the pair (and the checkpoint) is unchanged, judge only the rest.
-    let keys: Vec<String> = pairs
-        .iter()
-        .map(|(left, right)| pair_key(&setup, left, right))
-        .collect();
-    let cache = crate::journal::load_judge_cache(ctx.root);
-    let mut lines: Vec<Option<String>> = vec![None; pairs.len()];
-    for (position, key) in keys.iter().enumerate() {
-        if let Some(verdict) = cache.get(key) {
-            lines[position] = Some(verdict.clone());
+
+    let mut d5_pool = d5_stats.candidates;
+    if !d5_pool.is_empty() {
+        if opts.check_freshness {
+            let d5_fresh = freshness::evaluate(ctx, scope, &mut d5_pool)?;
+            freshness.merge(d5_fresh);
         }
+        promoted += d5_pool
+            .iter()
+            .filter(|c| c.confidence.rank() >= ReuseConfidence::Medium.rank())
+            .count();
+        pool.extend(d5_pool);
     }
-    let pending: Vec<usize> = (0..pairs.len()).filter(|&i| lines[i].is_none()).collect();
-    let mut judged_now: Vec<(String, String)> = Vec::new();
-    if !pending.is_empty() {
-        let fresh: Vec<(String, String)> = pending.iter().map(|&i| pairs[i].clone()).collect();
-        match build_payload(&fresh) {
-            Some((payload, fitted)) => {
-                let child = run_child_batch(&setup, &payload);
-                for (slot, &pair_index) in pending.iter().take(fitted).enumerate() {
-                    let Some(raw) = child.as_ref().and_then(|rows| rows.get(slot)) else {
-                        break;
-                    };
-                    if parse_verdict(raw).is_some() {
-                        lines[pair_index] = Some(raw.clone());
-                        judged_now.push((keys[pair_index].clone(), raw.clone()));
-                    }
-                }
-            }
-            None if lines.iter().all(Option::is_none) => {
-                set_judge_journal(false, 1, 0, 1, 0);
-                return Some(
-                    "eg: judge unavailable: judge payload exceeds the cap; static result kept"
-                        .to_string(),
-                );
-            }
-            None => {}
-        }
-    }
-    crate::journal::store_judge_cache(ctx.root, &judged_now);
-    let outcome = apply_verdicts(pool, &indices, &lines);
-    let successes = outcome.reviewed.saturating_sub(outcome.failed);
-    let loc = outcome
-        .reject_indices
-        .iter()
-        .filter_map(|&i| pool.get(i))
-        .map(|c| (c.line_end - c.line).max(0) as usize)
-        .sum();
-    set_judge_journal(
-        successes > 0,
-        outcome.reviewed,
-        outcome.rejected,
-        outcome.failed,
-        loc,
-    );
+
+    let successes = reviewed.saturating_sub(failed);
+    set_judge_journal(successes > 0, reviewed, rejected, failed, loc);
     if successes == 0 {
-        return Some("eg: judge unavailable: arbitration failed; static result kept".to_string());
+        return Ok(Some(
+            "eg: judge unavailable: arbitration failed; static result kept".to_string(),
+        ));
     }
-    let mut index = 0usize;
-    pool.retain(|_| {
-        let keep = !outcome.reject_indices.contains(&index);
-        index += 1;
-        keep
-    });
-    let mut note = format!(
-        "eg: judge: reviewed {}, rejected {}",
-        outcome.reviewed, outcome.rejected
-    );
-    if outcome.promoted > 0 {
-        note.push_str(&format!(", promoted {}", outcome.promoted));
+    let mut note = format!("eg: judge: reviewed {reviewed}, rejected {rejected}");
+    if promoted > 0 {
+        note.push_str(&format!(", promoted {promoted}"));
     }
-    if outcome.failed > 0 {
-        note.push_str(&format!(", {} failed", outcome.failed));
+    if skipped_lang > 0 {
+        note.push_str(&format!(", skipped {skipped_lang} unsupported-language"));
     }
-    Some(note)
+    if failed > 0 {
+        note.push_str(&format!(", {failed} failed"));
+    }
+    Ok(Some(note))
 }
 
 fn set_judge_journal(judged: bool, rev: usize, rej: usize, fail: usize, loc: usize) {
@@ -136,11 +210,13 @@ fn collect_judge_pairs(
     ctx: &QueryCtx<'_>,
     pool: &[ReuseCandidate],
     allowed: &HashSet<(String, String)>,
-) -> (Vec<usize>, Vec<(String, String)>) {
+    registry: &Registry,
+) -> (Vec<usize>, Vec<(String, String, String)>, usize) {
     let canon_root = std::fs::canonicalize(ctx.root).ok();
     let mut file_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
     let mut indices = Vec::new();
     let mut pairs = Vec::new();
+    let mut skipped_lang = 0usize;
     for (index, candidate) in pool.iter().enumerate() {
         if pairs.len() >= MAX_JUDGED
             || !is_judgeable(candidate)
@@ -148,6 +224,13 @@ fn collect_judge_pairs(
         {
             continue;
         }
+        let Some(lang) = language_name(candidate.lang)
+            .filter(|name| registry.languages.contains_key(*name))
+            .map(str::to_string)
+        else {
+            skipped_lang += 1;
+            continue;
+        };
         if let Some((cr, left, right)) = canon_root.as_deref().and_then(|cr| {
             let l = source(
                 ctx.root,
@@ -169,32 +252,47 @@ fn collect_judge_pairs(
         }) {
             let _ = cr;
             indices.push(index);
-            pairs.push((left, right));
+            pairs.push((lang, left, right));
         }
     }
-    (indices, pairs)
+    (indices, pairs, skipped_lang)
 }
 
 pub(super) fn is_available() -> bool {
-    find_bin().is_some() && resolve_model_dir().is_ok()
+    find_bin().is_some() && Registry::discover().is_ok()
 }
 
 pub(super) fn is_judgeable(candidate: &ReuseCandidate) -> bool {
-    if candidate.confidence == ReuseConfidence::High {
-        return false;
-    }
     matches!(
         candidate.confidence,
-        ReuseConfidence::Low | ReuseConfidence::Provisional
-    ) || candidate.detector == DetectorId::D3
+        ReuseConfidence::Low | ReuseConfidence::Provisional | ReuseConfidence::Medium
+    )
 }
 
-fn find_bin() -> Option<PathBuf> {
+pub(crate) fn find_bin() -> Option<PathBuf> {
     find_bin_with(
         std::env::var("EG_JUDGE_BIN").ok().as_deref(),
         std::env::var_os("PATH").as_deref(),
         std::env::var_os("HOME").as_deref(),
     )
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 fn find_bin_with(
@@ -204,12 +302,12 @@ fn find_bin_with(
 ) -> Option<PathBuf> {
     if let Some(value) = bin_env.filter(|v| !v.is_empty()) {
         let path = PathBuf::from(value);
-        return path.is_file().then_some(path);
+        return (path.is_absolute() && is_executable_file(&path)).then_some(path);
     }
     if let Some(paths) = path_env {
         if let Some(found) = std::env::split_paths(paths)
             .map(|dir| dir.join("eg-judge"))
-            .find(|candidate| candidate.is_file())
+            .find(|candidate| is_executable_file(candidate))
         {
             return Some(found);
         }
@@ -218,178 +316,18 @@ fn find_bin_with(
         .join(".cargo")
         .join("bin")
         .join("eg-judge");
-    cargo_bin.is_file().then_some(cargo_bin)
+    is_executable_file(&cargo_bin).then_some(cargo_bin)
 }
 
-fn resolve_model_dir() -> std::result::Result<PathBuf, String> {
-    let model = match std::env::var("EG_JUDGE_MODEL") {
-        Ok(value) if !value.is_empty() => PathBuf::from(value),
-        _ => {
-            let home = std::env::var("HOME")
-                .map_err(|_| "HOME is unset; set EG_JUDGE_MODEL".to_string())?;
-            PathBuf::from(home)
-                .join(".engram")
-                .join("judge")
-                .join("model")
-        }
-    };
-    if !model.join("lazy.json").is_file() {
-        return Err(format!(
-            "no checkpoint at {}; set EG_JUDGE_MODEL",
-            model.display()
-        ));
-    }
-    Ok(model)
-}
-
-fn detect_setup() -> std::result::Result<Setup, String> {
-    let binary =
-        find_bin().ok_or_else(|| "eg-judge binary not found; set EG_JUDGE_BIN".to_string())?;
-    let model = resolve_model_dir()?;
-    let recipe = model
-        .join("recipe.json")
-        .is_file()
-        .then(|| model.join("recipe.json"));
-    Ok(Setup {
-        binary,
-        model,
-        recipe,
-        home: std::env::var("HOME").ok(),
-    })
-}
-
-fn build_payload(pairs: &[(String, String)]) -> Option<(Vec<u8>, usize)> {
-    let mut payload = Vec::new();
-    let mut count = 0usize;
-    for (left, right) in pairs {
-        let mut line = Vec::new();
-        serde_json::to_writer(
-            &mut line,
-            &serde_json::json!({"text_a": left, "text_b": right}),
-        )
-        .ok()?;
-        line.push(b'\n');
-        if payload.len() + line.len() > MAX_INPUT {
-            break;
-        }
-        payload.extend_from_slice(&line);
-        count += 1;
-    }
-    (count > 0).then_some((payload, count))
-}
-
-fn run_child_batch(setup: &Setup, payload: &[u8]) -> Option<Vec<String>> {
-    let mut command = Command::new(&setup.binary);
-    command.env_clear();
-    if let Some(home) = &setup.home {
-        command.env("HOME", home);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    command
-        .args(["similarity", "--dtype", "f16", "--stdin", "--model"])
-        .arg(&setup.model);
-    if let Some(recipe) = &setup.recipe {
-        command.arg("--recipe").arg(recipe);
-    }
-    let raw = run_bounded(command, payload)?;
-    Some(
-        raw.lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect(),
-    )
-}
-
-#[cfg(unix)]
-fn kill_group(child: &Child) {
-    let _ = Command::new("kill")
-        .args(["-KILL", &format!("-{}", child.id())])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(not(unix))]
-fn kill_group(_child: &Child) {}
-
-fn teardown(child: &mut Child, writer: Option<std::thread::JoinHandle<()>>) {
-    kill_group(child);
-    let _ = child.kill();
-    let _ = child.wait();
-    if let Some(w) = writer {
-        let _ = w.join();
-    }
-}
-
-fn run_bounded(mut command: Command, payload: &[u8]) -> Option<String> {
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = command.spawn().ok()?;
-    let Some(mut stdin) = child.stdin.take() else {
-        teardown(&mut child, None);
-        return None;
-    };
-    let owned = payload.to_vec();
-    let writer = Some(std::thread::spawn(move || {
-        let _ = stdin.write_all(&owned);
-    }));
-    let Some(stdout) = child.stdout.take() else {
-        teardown(&mut child, writer);
-        return None;
-    };
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut raw = String::new();
-        let result = stdout
-            .take((MAX_OUTPUT + 1) as u64)
-            .read_to_string(&mut raw)
-            .ok()
-            .map(|_| raw);
-        let _ = tx.send(result);
-    });
-
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                teardown(&mut child, writer);
-                return None;
-            }
-        }
-    }
-    if let Some(w) = writer {
-        let _ = w.join();
-    }
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    let raw = match rx.recv_timeout(remaining.max(Duration::from_millis(50))) {
-        Ok(Some(raw)) => raw,
-        _ => {
-            kill_group(&child);
-            return None;
-        }
-    };
-    (raw.len() <= MAX_OUTPUT).then_some(raw)
-}
-
-/// Cache key for one judged pair: the two texts plus the checkpoint identity,
-/// so replacing the model at the same path re-judges instead of reusing stale
-/// verdicts.
-fn pair_key(setup: &Setup, left: &str, right: &str) -> String {
-    let stamp = std::fs::metadata(setup.model.join("lazy.json"))
-        .map(|meta| format!("{}-{:?}", meta.len(), meta.modified().ok()))
-        .unwrap_or_default();
-    let mut buf = Vec::with_capacity(left.len() + right.len() + 64);
-    buf.extend_from_slice(setup.model.to_string_lossy().as_bytes());
-    buf.push(0x1f);
+/// Cache key for one judged pair: the two texts plus the language's model_stamp,
+/// so updating index.json thresholds/max_len or weights re-judges stale pairs.
+pub(crate) fn pair_key(registry: &Registry, language: &str, left: &str, right: &str) -> String {
+    let stamp = registry
+        .languages
+        .get(language)
+        .map(|spec| spec.model_stamp.as_str())
+        .unwrap_or("");
+    let mut buf = Vec::with_capacity(left.len() + right.len() + stamp.len() + 16);
     buf.extend_from_slice(stamp.as_bytes());
     buf.push(0x1f);
     buf.extend_from_slice(left.as_bytes());
@@ -406,16 +344,10 @@ fn source(
     start: i64,
     end: i64,
 ) -> Option<String> {
-    let lines = file_cache
-        .entry(file.to_string())
-        .or_insert_with(|| read_safe_lines(root, canon_root, file))
-        .as_ref()?;
-    let start = start.max(1) as usize - 1;
-    let end = end.max(start as i64 + 1) as usize;
-    (start < lines.len()).then(|| lines[start..end.min(lines.len())].join("\n"))
+    slice_safe_body(root, canon_root, file_cache, file, start, end)
 }
 
-fn read_safe_lines(root: &Path, canon_root: &Path, file: &str) -> Option<Vec<String>> {
+pub(crate) fn read_safe_lines(root: &Path, canon_root: &Path, file: &str) -> Option<Vec<String>> {
     if !crate::query::staleness::safe_index_path(file) {
         return None;
     }
@@ -428,13 +360,9 @@ fn read_safe_lines(root: &Path, canon_root: &Path, file: &str) -> Option<Vec<Str
     if !canon.starts_with(canon_root) {
         return None;
     }
-    Some(
-        std::fs::read_to_string(&canon)
-            .ok()?
-            .lines()
-            .map(str::to_string)
-            .collect(),
-    )
+    let bytes = crate::walk::read_bounded(&canon).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    Some(text.lines().map(str::to_string).collect())
 }
 
 #[cfg(test)]
@@ -450,6 +378,13 @@ mod tests {
         let cargo_bin = root.join(".cargo/bin/eg-judge");
         make_dir_all(cargo_bin.parent().unwrap()).unwrap();
         write_file(&cargo_bin, b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&cargo_bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&cargo_bin, perms).unwrap();
+        }
 
         let found = find_bin_with(None, Some(empty_path.as_os_str()), Some(root.as_os_str()));
         assert_eq!(found.as_deref(), Some(cargo_bin.as_path()));
@@ -461,24 +396,36 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn child_stdout_over_16kib_does_not_deadlock() {
+    fn session_stdout_over_16kib_does_not_deadlock() {
         use std::os::unix::fs::PermissionsExt;
         let root = temp_root("judge-child-16k");
         let script = root.join("eg-judge");
-        let body = b"#!/bin/sh\nwhile IFS= read -r _; do :; done\ni=0\nwhile [ $i -lt 700 ]; do\n  printf '{\"decision\":\"duplicate\",\"probability\":0.9,\"pad\":\"abcdefghijklmnopqrstuvwxyz0123456789\"}\\n'\n  i=$((i + 1))\ndone\n";
-        write_file(&script, body).unwrap();
+        let pad = "a".repeat(20 * 1024);
+        let body = format!(
+            "#!/bin/sh\nwhile IFS= read -r _; do\n  printf '{{\"decision\":\"duplicate\",\"similarity\":0.9,\"pad\":\"{pad}\"}}\\n'\ndone\n"
+        );
+        write_file(&script, body.as_bytes()).unwrap();
         let mut perms = std::fs::metadata(&script).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&script, perms).unwrap();
 
-        let setup = Setup {
-            binary: script,
-            model: PathBuf::from("model"),
-            recipe: None,
-            home: std::env::var("HOME").ok(),
+        let models = root.join("models");
+        let py_dir = models.join("python-6l");
+        make_dir_all(&py_dir).unwrap();
+        write_file(py_dir.join("model.safetensors"), b"{}").unwrap();
+        write_file(
+            models.join("index.json"),
+            br#"{"schema":1,"default":"python","languages":{"python":{"dir":"python-6l","threshold":0.52}}}"#,
+        )
+        .unwrap();
+
+        let mut session = JudgeSession::new(script, Registry::load(&models).unwrap());
+        let SendOutcome::Ok(line) =
+            session.similarity_outcome("python", "def a(): pass", "def b(): pass")
+        else {
+            panic!("must not deadlock on >16 KiB stdout line");
         };
-        let lines = run_child_batch(&setup, b"{}\n").expect("must not deadlock on >16 KiB stdout");
-        assert_eq!(lines.len(), 700);
+        assert!(line.len() > 20 * 1024);
         remove_tree(&root);
     }
 }

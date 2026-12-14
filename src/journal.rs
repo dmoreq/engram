@@ -41,7 +41,14 @@ pub(crate) fn judge_cache_path(root: &Path) -> PathBuf {
 /// missing or malformed line is skipped, never an error.
 pub(crate) fn load_judge_cache(root: &Path) -> std::collections::HashMap<String, String> {
     let mut cache = std::collections::HashMap::new();
-    let Ok(raw) = fs::read_to_string(judge_cache_path(root)) else {
+    if crate::db::reject_symlink(&crate::db::eg_dir(root), ".engram directory").is_err() {
+        return cache;
+    }
+    let path = judge_cache_path(root);
+    if crate::db::reject_symlink(&path, "judge cache").is_err() {
+        return cache;
+    }
+    let Some(raw) = crate::walk::read_capped(&path, ROTATE_BYTES) else {
         return cache;
     };
     for line in raw.lines() {
@@ -62,7 +69,7 @@ pub(crate) fn load_judge_cache(root: &Path) -> std::collections::HashMap<String,
 /// Append freshly judged verdicts. Best-effort: a failed cache write must
 /// never change the command's output or exit code.
 pub(crate) fn store_judge_cache(root: &Path, entries: &[(String, String)]) {
-    if entries.is_empty() {
+    if entries.is_empty() || crate::db::reject_tracked_eg_dir(root).is_err() {
         return;
     }
     let mut text = String::new();
@@ -77,13 +84,7 @@ pub(crate) fn store_judge_cache(root: &Path, entries: &[(String, String)]) {
     let Ok(dir) = crate::db::ensure_eg_dir(root) else {
         return;
     };
-    if let Ok(mut file) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("judge-cache.jsonl"))
-    {
-        let _ = file.write_all(text.as_bytes());
-    }
+    append_line(&dir.join("judge-cache.jsonl"), &text);
 }
 
 pub(super) struct Pending {
@@ -359,4 +360,31 @@ fn rotate_if_needed(path: &Path, max: u64) {
     let mut rotated = path.as_os_str().to_owned();
     rotated.push(".1");
     let _ = fs::rename(path, PathBuf::from(rotated));
+}
+
+#[cfg(unix)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_support::{make_dir_all, remove_tree, temp_root, write_file};
+
+    #[test]
+    fn judge_cache_rejects_symlink_and_caps_oversized_reads() {
+        let root = temp_root("journal-cache-sec");
+        let eg_dir = root.join(".engram");
+        make_dir_all(&eg_dir).unwrap();
+        let outside = root.join("outside.jsonl");
+        write_file(&outside, br#"{"key":"k","verdict":"v"}"#).unwrap();
+        std::os::unix::fs::symlink(&outside, eg_dir.join("judge-cache.jsonl")).unwrap();
+        assert!(load_judge_cache(&root).is_empty());
+
+        std::fs::remove_file(eg_dir.join("judge-cache.jsonl")).unwrap();
+        let big = format!(
+            "{{\"key\":\"k\",\"verdict\":\"{}\"}}\n",
+            "a".repeat(ROTATE_BYTES as usize + 64)
+        );
+        write_file(eg_dir.join("judge-cache.jsonl"), big.as_bytes()).unwrap();
+        assert!(load_judge_cache(&root).is_empty());
+        remove_tree(&root);
+    }
 }
