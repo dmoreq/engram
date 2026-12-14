@@ -28,6 +28,10 @@ patch because a version mismatch resets `.engram/index.db` by contract.
   `.github/workflows/weekly-check.yml` (weekly cron plus manual dispatch).
 
 ### Fixed
+- **`eg-judge` session shutdown deadlock**: Dropping a `ServeProcess` could
+  hang when the reader thread was blocked sending onto the bounded stdout
+  channel, stalling `eg mcp` on Linux. Shutdown now closes the channel before
+  joining the reader.
 - **Clippy `1.100.1` warnings**: `render_outcome_funnel` uses
   `NonZeroUsize` for the funnel bar instead of a manual zero check, and the
   `f16` decoders use `slice::as_chunks` instead of `chunks_exact(2)`.
