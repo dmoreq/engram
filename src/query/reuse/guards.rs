@@ -1,17 +1,38 @@
-//! Candidate guards and deterministic canonical ordering shared by D1-D4.
+//! Candidate guards and deterministic canonical ordering shared by D1-D5.
 
 use super::corpus::SymbolData;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum LangFamily {
+pub enum LangFamily {
     Python,
     TsJs,
     Rust,
     Other(u64),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CanonicalKey<'a> {
+    pub(crate) callers: i64,
+    pub(crate) file: &'a str,
+    pub(crate) line: i64,
+    pub(crate) qualname: &'a str,
+}
+
+pub(crate) fn beats_canonical(candidate: CanonicalKey<'_>, target: CanonicalKey<'_>) -> bool {
+    if candidate.callers != target.callers {
+        candidate.callers > target.callers
+    } else {
+        (candidate.file, candidate.line, candidate.qualname)
+            < (target.file, target.line, target.qualname)
+    }
+}
+
+pub(crate) fn spans_overlap(a_start: i64, a_end: i64, b_start: i64, b_end: i64) -> bool {
+    !(a_end < b_start || a_start > b_end)
+}
+
 /// GUARD-LANG: Python, TsJs, Rust, or a hash of the lowercase extension.
-pub(super) fn language_family(file: &str) -> LangFamily {
+pub(crate) fn language_family(file: &str) -> LangFamily {
     let ext = file.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     match ext {
         "py" | "pyi" => LangFamily::Python,
@@ -28,19 +49,20 @@ pub(super) fn cross_language(a: &SymbolData, b: &SymbolData) -> bool {
 /// Deterministic canonical ordering: more callers wins; ties use the
 /// ascending (file, line, qualname) key.
 pub(super) fn is_more_canonical(candidate: &SymbolData, target: &SymbolData) -> bool {
-    if candidate.inbound_callers != target.inbound_callers {
-        candidate.inbound_callers > target.inbound_callers
-    } else {
-        (
-            candidate.file_path.as_str(),
-            candidate.line_start,
-            candidate.qualname.as_str(),
-        ) < (
-            target.file_path.as_str(),
-            target.line_start,
-            target.qualname.as_str(),
-        )
-    }
+    beats_canonical(
+        CanonicalKey {
+            callers: candidate.inbound_callers,
+            file: &candidate.file_path,
+            line: candidate.line_start,
+            qualname: &candidate.qualname,
+        },
+        CanonicalKey {
+            callers: target.inbound_callers,
+            file: &target.file_path,
+            line: target.line_start,
+            qualname: &target.qualname,
+        },
+    )
 }
 
 /// Numbered siblings share a stem and are a deliberate family, not twins.

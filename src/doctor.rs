@@ -121,6 +121,7 @@ pub fn report(root: &Path) -> Result<Vec<String>> {
     ));
 
     out.push(memory_report_line(root, &conn));
+    out.push(judge_report_line(root, &conn));
 
     Ok(out)
 }
@@ -377,3 +378,6 @@ fn report_orphans(root: &Path, out: &mut Vec<String>) {
         }
     }
 }
+
+mod judge;
+use judge::judge_report_line;

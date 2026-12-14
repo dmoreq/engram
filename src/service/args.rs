@@ -163,6 +163,7 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
                 "max_parse_error_rate",
                 crate::query::DEFAULT_MAX_PARSE_ERROR_RATE,
             )?,
+            embed: a.b_spec(tool, "embed")?,
         }),
         "callers" | "callees" => {
             let name = a.req("name")?;
