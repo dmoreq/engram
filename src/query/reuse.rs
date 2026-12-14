@@ -375,9 +375,10 @@ pub(crate) fn analyze_corpus(
         index: &index,
         df_all_excl: &df_all_excl,
         guarded_out: Cell::new(0),
+        scoped: path_filter.is_some() || target_names.is_some(),
     };
     let mut candidates = Vec::new();
-    let mut seen_pairs = HashSet::new();
+    let mut seen_pairs: HashSet<String> = HashSet::new();
 
     for target in &targets {
         // Every detector weighs in; the strongest confidence wins. A first-hit
@@ -425,10 +426,15 @@ pub(super) fn sort_candidates(pool: &mut [ReuseCandidate]) {
 /// the target keeps its highest-confidence detector verdict.
 fn accept_candidate(
     candidate: ReuseCandidate,
-    seen_pairs: &mut HashSet<(String, String)>,
+    seen_pairs: &mut HashSet<String>,
     out: &mut Vec<ReuseCandidate>,
 ) {
-    if seen_pairs.insert((candidate.symbol.clone(), candidate.canonical.clone())) {
+    // Ordered key: a scoped scan can reach the same pair from either side.
+    // Qualnames only, so duplicate definitions of one qualname stay collapsed.
+    let mut ends = [candidate.symbol.clone(), candidate.canonical.clone()];
+    ends.sort();
+    let key = format!("{}|{}", ends[0], ends[1]);
+    if seen_pairs.insert(key) {
         out.push(candidate);
     }
 }
