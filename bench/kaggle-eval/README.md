@@ -118,3 +118,23 @@ V2_BUNDLE_DIR=results/v2-scale-clap.kaggle-dataset SAMPLE_LIMIT=8 \
 - The engram arm always runs with `--no-journal` and an empty
   `ENGRAM_GLOBAL_DIR`, so personal memory and `usage.log` never leak into the
   evaluation.
+
+---
+
+## v3: `engram` + `eg-judge` anti-reinvention (current)
+
+| Path | Purpose |
+| --- | --- |
+| `scripts/track_b1_seeded.py` | Injects verified Type-3/Type-4 clones and behaviour-changed decoys into isolated `cattrs`/`clap` copies; scans one proposal at a time; scores `static`, `judge`, `judge-embed`; honours `EG_BIN` so pre/post binaries can be compared |
+| `scripts/track_b1_fieldscan.py` | Unmodified `eg build --embed` + `eg reuse --judge --explain` scan on `cattrs`, `clap`, `engram`, audited by a blind three-family panel |
+| `scripts/track_b2_agentic.py` | Multi-turn anti-reinvention benchmark: `baseline-fs`, `engram-static`, `engram-judge` |
+| `scripts/llm_client.py` | Local copy of the Kaggle Model Proxy client (retries, telemetry, quota deltas) |
+| `REPORT_V3_JUDGE.md` | Results, measured precision floor, and the code fixes this campaign confirmed |
+
+```sh
+.venv/bin/python scripts/track_b1_seeded.py --count 20 --arms static,judge,judge-embed
+PYTHONPATH=scripts .venv/bin/python scripts/track_b1_fieldscan.py --limit 20
+.venv/bin/python scripts/track_b2_agentic.py --per-language 4 --arms baseline-fs,engram-static,engram-judge
+```
+
+Both scripts read the proxy credentials from `bench/kaggle-eval/.env` (refresh with `kaggle benchmarks init -y`; tokens are short-lived).

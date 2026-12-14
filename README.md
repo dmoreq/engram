@@ -30,7 +30,7 @@ Single native binary. Zero background daemons. Zero runtime network access. Zero
 |                       |  |                                   |  | (arXiv:2607.29377)    |
 | • < 2ms query latency |  | • Pre-write: eg search interface  |  |                       |
 | • 0.02s rebuild       |  |   cards with [callers=N]          |  | • 0 LLM tokens tax    |
-| • -27.3% input tokens |  | • Post-edit: instant build hints  |  | • Local: repo context |
+| • -27.3% input tokens (routed) |  | • Post-edit: instant build hints  |  | • Local: repo context |
 | • 98.6% recall        |  | • Structural detector (Cdup >= 80%)|  | • Global: dev profile |
 +-----------------------+  +-----------------------------------+  +-----------------------+
 ```
@@ -228,6 +228,22 @@ See [Security Policy](SECURITY.md) for full audit parameters.
 
 ---
 
+## Benchmarks & Empirical Evidence
+
+All published comparisons use pinned public corpora and deterministic scoring. Numbers below are measured once per protocol and never pooled across protocols.
+
+| Programme | Corpus | Models | Headline | Caveat |
+|---|---|---|---|---|
+| v1.1 single-turn context packs (400 runs) | `cattrs` | 5 | `31–80%` fewer input tokens, `$/pass` down, `memory` `+0..+40 pp` | `+15 pp` core-group target unmet (`-26.1..+6.0 pp`) |
+| v2/v2.1 multi-turn tool use (840 runs) | `cattrs` | 5 | `memory +30 pp` at `77%` fewer input tokens on one model; routing, not tool presence, drives the token result | per-category deltas cross zero |
+| v2-scale + v1.3.9 (720 runs) | `cattrs` + `clap` | 5 | Rust `memory +10..+30 pp`, `impact` within CI, Rust reuse scoring adapted | pooled core delta `-0.5..+14.0 pp`, CIs include zero |
+| v1.4.0 + `eg-judge` 1.1.5 (seeded) | `cattrs`, `clap` | 3-family panel | D5 recall `16/20` Python and `8/8` Rust; the native veto removes canonical-pair false positives (`16/16` → `3/16`) without losing recall | semantic neighbours that are not single-site edits still pass (`16/16` Python decoy FP on the D5 path) |
+| v1.4.0 + `eg-judge` 1.1.5 (agentic, `MAX_TURNS=8`) | `cattrs`, `clap` | 4 | `eg` tools lift exact match from `0.206` to `0.287` (`+8.1 pp [2.9, 14.0]`) | the `--judge` arm adds nothing at this scale (`+4.4 pp [-2.2, 11.0]`) |
+
+`eg-judge` runs on-device at `$0` per call and roughly `5–7 ms` per pair on Apple M3 Metal; a hosted frontier LLM answers the same pair in `0.5–1.1 s` at a non-zero price. The on-device judge matches hosted models on recall but not on near-miss precision, which is why `eg` keeps a deterministic veto in front of it.
+
+Reproduce locally with `python3 -I bench/run.py target/release/eg` and `python3 -I bench/test_run.py`; the Kaggle harness and every report live under [`bench/kaggle-eval/`](bench/kaggle-eval/README.md).
+
 ## Documentation
 
 - [Getting Started](docs/getting-started.md): Installation and first 5 minutes.
@@ -235,6 +251,7 @@ See [Security Policy](SECURITY.md) for full audit parameters.
 - [CLI Reference](docs/cli-reference.md): Full flag specifications, exit codes, and output contracts.
 - [Agent Integration](docs/agent-integration.md): MCP setup and routing rules.
 - [Concepts](docs/concepts.md): Graph data model, confidence tiers, and resolution boundaries.
+- [Evaluation & Benchmarks](docs/evaluation.md): Seven measurement eras, protocols, and limits.
 - [Feature Value Evaluation](docs/feature-value-evaluation.md): Post-release adoption rubric and sunset criteria.
 - [Documentation Index](docs/README.md): Complete repository documentation map.
 
