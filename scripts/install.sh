@@ -88,18 +88,17 @@ if [[ -f "$DASHBOARD_SRC" ]]; then
   ln -sf "$DASHBOARD_SRC" "$HOME/.local/bin/eg-dashboard"
 fi
 
-mkdir -p "$HOME/.engram" "$HOME/.engram/judge"
+mkdir -p "$HOME/.engram" "$HOME/.engram/judge/models"
 chmod 700 "$HOME/.engram" "$HOME/.engram/judge" 2>/dev/null || true
 
 if [[ -x "$HOME/.cargo/bin/eg-judge" ]]; then
   log_ok "Detected eg-judge at $HOME/.cargo/bin/eg-judge"
-  if [[ ! -f "$HOME/.engram/judge/model/lazy.json" ]]; then
-    log_warn "No checkpoint at ~/.engram/judge/model/lazy.json — eg reuse --judge degrades to static output."
+  if [[ ! -f "$HOME/.engram/judge/models/index.json" ]]; then
+    log_warn "No registry at ~/.engram/judge/models/index.json — eg reuse --judge degrades to static output."
   fi
   for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
-    if [[ -f "$rc" ]] && ! grep -q 'EG_JUDGE_BIN' "$rc"; then
-      printf '\nexport EG_JUDGE_BIN="%s"\nexport EG_JUDGE_MODEL="%s"\n' \
-        "$HOME/.cargo/bin/eg-judge" "$HOME/.engram/judge/model" >> "$rc"
+    if [[ -f "$rc" && ! -L "$rc" ]] && ! grep -q 'EG_ENGRAM_MODELS' "$rc"; then
+      printf '\nexport EG_JUDGE_BIN="$HOME/.cargo/bin/eg-judge"\nexport EG_ENGRAM_MODELS="$HOME/.engram/judge/models"\n' >> "$rc"
     fi
   done
 else
@@ -119,20 +118,27 @@ log_info "Configuring and verifying active coding agents (MCP servers, skills, a
 EG_INSTALL_HOOKS="$INSTALL_HOOKS" python3 - <<'PYEOF'
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 
+def _safe_abs_env(name, default_path):
+    raw = os.environ.get(name) or default_path
+    if not os.path.isabs(raw) or any(c in raw for c in ("\n", "\r", "\0")):
+        return default_path
+    return raw
+
 eg_bin = os.path.expanduser("~/.cargo/bin/eg")
 skill_source = os.path.join(os.getcwd(), "skills", "engram-first", "SKILL.md")
 
-judge_bin = os.environ.get("EG_JUDGE_BIN") or os.path.expanduser("~/.cargo/bin/eg-judge")
-judge_model = os.environ.get("EG_JUDGE_MODEL") or os.path.expanduser("~/.engram/judge/model")
+judge_bin = _safe_abs_env("EG_JUDGE_BIN", os.path.expanduser("~/.cargo/bin/eg-judge"))
+judge_models = _safe_abs_env("EG_ENGRAM_MODELS", os.path.expanduser("~/.engram/judge/models"))
 judge_env = {}
 if os.path.isfile(judge_bin) and os.access(judge_bin, os.X_OK):
     judge_env["EG_JUDGE_BIN"] = judge_bin
-    if os.path.isdir(judge_model):
-        judge_env["EG_JUDGE_MODEL"] = judge_model
+    if os.path.isfile(os.path.join(judge_models, "index.json")):
+        judge_env["EG_ENGRAM_MODELS"] = judge_models
 
 # Every MCP registration starts `eg mcp` with the lazy-build gate on, so a
 # repository without an index is indexed by its first tool call. Judge values
@@ -300,7 +306,7 @@ def upsert_toml_engram(toml_path):
     base = "".join(out_lines).rstrip()
     block = f'\n\n[mcp_servers.engram]\ncommand = "{eg_bin}"\nargs = ["mcp", "--compact"]\nenabled = true\n'
     def _toml_escape(value):
-        return str(value).replace("\\", "\\\\").replace('"', '\\"')
+        return json.dumps(str(value))[1:-1]
 
     block += "[mcp_servers.engram.env]\n" + "".join(
         f'{k} = "{_toml_escape(v)}"\n' for k, v in mcp_env.items()
@@ -425,7 +431,7 @@ if os.path.exists(zcode_dir):
             servers["engram"] = desired
             changed = True
         hooks = data.setdefault("hooks", {}).setdefault("events", {})
-        cmd = f'test -f .engram/index.db && test -n "$(git status --porcelain 2>/dev/null)" && {eg_bin} build >/dev/null 2>&1 || true'
+        cmd = f'test -f .engram/index.db && test -n "$(git status --porcelain 2>/dev/null)" && {shlex.quote(eg_bin)} build >/dev/null 2>&1 || true'
         if hooks.get("UserPromptSubmit") != [{"command": cmd}]:
             hooks["UserPromptSubmit"] = [{"command": cmd}]
             changed = True

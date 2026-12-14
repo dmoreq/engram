@@ -15,6 +15,23 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [1.4.0] - 2026-12-14
+
+Minor release: `eg-judge` v1.1.3+ multi-language registry & persistent `serve`
+integration, opt-in `eg build --embed` (`SCHEMA_VERSION = 16`), D5 Type-4 semantic
+clone detection, clean-break removal of `$EG_JUDGE_MODEL`/`--recipe`/`probability`
+verdict aliases, and end-to-end judge/client hardening.
+
+### Added
+- **Multi-language `eg-judge` integration**: Discovers `$EG_ENGRAM_MODELS` (`~/.engram/judge/models/index.json`), validates `spec.dir` containment inside canonicalized root, routes Python and Rust via a single persistent `eg-judge serve` session (`JudgeSession`), and explicitly skips `TsJs`/`Other` languages.
+- **Opt-in `eg build --embed` & `SCHEMA_VERSION = 16`**: Added `symbol_embeddings` (`f16`, `768 B/symbol`) with automatic carry-forward for unchanged symbols on default `eg build` and pre-transaction planning.
+- **D5 semantic clone detector**: `f16` cosine prefilter over `symbol_embeddings` verified via `eg-judge serve`, integrated with `reuse-allow/`, `--show-suppressed`, freshness checks, and `judge_sim=<score>` under `--explain`.
+- **Hardened `eg doctor` & `JudgeSession`**: `eg doctor` probes `eg-judge --version` with a 2 s cap (`>= 1.1.3` check) and reports `embedded=N/M`; `JudgeSession` uses bounded reader/writer `sync_channel(1)`, desync detection, idle reaping, and `/bin/kill` group cleanup.
+
+### Changed
+- `eg reuse --judge` drops legacy `probability` verdict fallback and `$EG_JUDGE_MODEL`/`--recipe` overrides, accepting signed cosine `[-1.0, 1.0]`.
+- `scripts/install.sh` exports `EG_JUDGE_BIN` and `EG_ENGRAM_MODELS` into shell rc files and MCP server `"env"` maps.
+
 ## [1.3.9] - 2026-12-13
 
 Patch release: symbol-scoped `eg impact`, docstring-enriched symbol search

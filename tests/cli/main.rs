@@ -16,6 +16,7 @@ mod impact_symbol;
 mod incremental;
 mod invalidation;
 mod judge_batch;
+mod judge_d5;
 mod memory_basics;
 mod memory_doctor;
 mod memory_enhancements;

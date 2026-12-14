@@ -99,6 +99,7 @@ struct McpState {
     root: Option<PathBuf>,
     client_supports_roots: bool,
     roots_queried: bool,
+    judge: Option<crate::query::reuse::judge::JudgeSession>,
 }
 
 /// Serve until stdin closes. All protocol output goes to stdout; the only
@@ -109,6 +110,7 @@ pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate:
         root: crate::walk::discover_root(root_arg).ok(),
         client_supports_roots: false,
         roots_queried: false,
+        judge: None,
     };
     if no_journal {
         // Amendment 6 opt-out must hold on the MCP surface too (R6d A7).
@@ -250,6 +252,9 @@ fn handle_message(
     reader: &mut impl BufRead,
     out: &mut impl Write,
 ) -> std::io::Result<()> {
+    if let Some(j) = state.judge.as_mut() {
+        j.reap_if_idle(std::time::Duration::from_secs(300));
+    }
     let Some((id, method)) = validate_envelope(&msg, out)? else {
         return Ok(());
     };
@@ -346,7 +351,7 @@ fn handle_tools_call(
         active_root
     };
     let (text, is_error, latency_ms, shown) =
-        run_tool_journaled(active_root, &tool_name, &arguments);
+        run_tool_journaled(active_root, &tool_name, &arguments, &mut state.judge);
     let text = format_mcp_output(&tool_name, text, is_error, shown, latency_ms);
     write_result(
         out,
@@ -364,20 +369,24 @@ fn run_tool_journaled(
     root: &Path,
     tool_name: &str,
     arguments: &Value,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> (String, bool, f64, Option<usize>) {
     let started = Instant::now();
     // Panic isolation (R6d A7): one tool must not kill the server.
     let (text, is_error, exit_code, shown) =
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            call_tool(root, tool_name, arguments, false)
+            call_tool(root, tool_name, arguments, false, judge)
         })) {
             Ok(v) => v,
-            Err(_) => (
-                "eg: internal: tool panicked — server still running\n".to_string(),
-                true,
-                6,
-                None,
-            ),
+            Err(_) => {
+                *judge = None;
+                (
+                    "eg: internal: tool panicked — server still running\n".to_string(),
+                    true,
+                    6,
+                    None,
+                )
+            }
         };
     let latency_us = started.elapsed().as_micros() as u64;
     let latency_ms = latency_us as f64 / 1000.0;
@@ -426,9 +435,11 @@ fn call_tool(
     tool: &str,
     args: &Value,
     no_journal: bool,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> (String, bool, i32, Option<usize>) {
     let outcome = from_tool_args(tool, args).map(|cmd| {
-        let exec = crate::service::execute(&cmd, Some(root), Surface::Mcp, !no_journal);
+        let exec =
+            crate::service::execute_with_judge(&cmd, Some(root), Surface::Mcp, !no_journal, judge);
         (exec.stdout, exec.stderr, exec.exit_code, exec.shown)
     });
     match outcome {

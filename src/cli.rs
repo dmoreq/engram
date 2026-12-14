@@ -35,6 +35,9 @@ pub enum Cmd {
         /// Abort when this fraction of files fails to parse (default 5%)
         #[arg(long, default_value_t = crate::query::DEFAULT_MAX_PARSE_ERROR_RATE)]
         max_parse_error_rate: f64,
+        /// Compute and store semantic embeddings for Python/Rust functions (for D5 clone detection)
+        #[arg(long)]
+        embed: bool,
     },
     /// Who calls this symbol
     Callers {

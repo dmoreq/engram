@@ -15,7 +15,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 
 | Intent | Command / Tool | Notes |
 |---|---|---|
-| Index currency | `eg build` | Rebuild after source edits before trusting pointers. |
+| Index currency | `eg build [--embed]` | Rebuild after source edits; `--embed` populates `symbol_embeddings` for D5 semantic clones. |
 | Inbound callers | `eg callers <name> [--depth N]` | `path:line qualname`; `--depth N` for transitive callers. |
 | Outbound calls | `eg callees <name> --depth N` | Outgoing resolved call closure (CLI fallback on `--compact` MCP). |
 | Traceback / stack frame | `eg context <path:line...> --body --max-lines 60` | Batch every traceback frame in one call; returns def, signature, bounded body, callers/callees. |
@@ -40,7 +40,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 
 ## Pillar 2: Anti-Reinvention
 - **Pre-Write**: Run `eg search '<terms>' [--max-bytes 2048]` before authoring helpers; reuse high-`[callers=N]` canonicals.
-- **Post-Edit**: Run `eg reuse <edited_files> [--judge]` (scoped to changed files, not whole repo). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
+- **Post-Edit**: Run `eg reuse <edited_files> [--judge]` (scoped to changed files, not whole repo; requires `eg build --embed` for D5 semantic clones). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle
 - **Pre-Task**: Run `eg mem query "<terms>" --limit 5 [--max-bytes 2048]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation). Cite matching decisions/gotchas; verify `[stale-ref]` against source then run `eg mem touch <key>`. On `--compact` MCP, use CLI `eg mem get <key>` for full note bodies.

@@ -16,6 +16,12 @@ pub(crate) struct FreshnessReport {
 }
 
 impl FreshnessReport {
+    pub(super) fn merge(&mut self, other: Self) {
+        self.stale |= other.stale;
+        self.changed_files += other.changed_files;
+        self.checked_files += other.checked_files;
+    }
+
     pub(super) fn headers(&self) -> Vec<String> {
         if self.changed_files > 0 {
             vec![format!(

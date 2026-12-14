@@ -11,11 +11,26 @@ pub(super) fn write_index(
     resolution: &crate::extract::Resolution,
     source_rev: &str,
     co_rows: &[cochange::CoChangeRow],
-) -> Result<(MetaTotals, f64)> {
+    carried_embeddings: &[crate::db::CarriedEmbedding],
+    session: &mut Option<crate::query::reuse::judge::JudgeSession>,
+) -> Result<(MetaTotals, f64, Option<String>)> {
     let t0 = Instant::now();
+    let pre_paths: Vec<String> = rows.iter().map(|r| r.rel.clone()).collect();
+    let pre_sym_ids: Vec<i64> = (1..=resolution.symbols.len() as i64).collect();
+    let (embed_rows, embed_warning) = embed::plan_embeddings(
+        &prep.root,
+        &resolution.symbols,
+        &pre_paths,
+        &pre_sym_ids,
+        carried_embeddings,
+        prep.opts.embed,
+        session,
+    );
     let conn = crate::db::create_fresh(&prep.root)?;
     conn.execute_batch("BEGIN")?;
-    write_rows(&conn, rows, resolution)?;
+    let (_file_paths, sym_ids) = write_rows(&conn, rows, resolution)?;
+    debug_assert_eq!(sym_ids, pre_sym_ids);
+    crate::db::insert_symbol_embeddings(&conn, &embed_rows)?;
     insert_co_change_rows(&conn, co_rows)?;
     crate::db::populate_symbols_fts(&conn)?;
     crate::db::create_secondary_indexes(&conn)?;
@@ -25,14 +40,14 @@ pub(super) fn write_index(
     conn.close()
         .map_err(|(_, e)| crate::error::EgError::from(e))?;
     crate::db::publish_new_index(&prep.root)?;
-    Ok((totals, t0.elapsed().as_secs_f64()))
+    Ok((totals, t0.elapsed().as_secs_f64(), embed_warning))
 }
 
 fn write_rows(
     conn: &rusqlite::Connection,
     rows: &[crate::db::FilesRow],
     resolution: &crate::extract::Resolution,
-) -> Result<()> {
+) -> Result<(Vec<String>, Vec<i64>)> {
     let file_ids = crate::db::insert_files(conn, rows)?;
     let file_paths: Vec<String> = rows.iter().map(|r| r.rel.clone()).collect();
     let sym_ids = crate::db::insert_symbols(conn, &resolution.symbols, &file_ids, &file_paths)?;
@@ -75,7 +90,7 @@ fn write_rows(
         .collect();
     crate::db::insert_module_exports(conn, &export_rows, &file_ids)?;
     crate::db::insert_module_stars(conn, &resolution.module_stars, &file_ids)?;
-    Ok(())
+    Ok((file_paths, sym_ids))
 }
 
 fn insert_co_change_rows(

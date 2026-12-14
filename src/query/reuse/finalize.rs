@@ -27,7 +27,8 @@ pub(crate) fn reuse_hints_for_paths(
     let Ok(scope) = target::resolve_scope(ctx, &opts.paths) else {
         return Vec::new();
     };
-    let Ok(report) = analyze_corpus_with(ctx, &opts, &scope) else {
+    let mut session = None;
+    let Ok(report) = analyze_corpus_with(ctx, &opts, &scope, &mut session) else {
         return Vec::new();
     };
     report
