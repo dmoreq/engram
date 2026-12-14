@@ -5,6 +5,7 @@ fn all_commands() -> Vec<Cmd> {
         Cmd::Build {
             force: false,
             max_parse_error_rate: 0.05,
+            embed: false,
         },
         Cmd::Callers {
             name: "x".into(),

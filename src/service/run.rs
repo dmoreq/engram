@@ -5,15 +5,26 @@ use crate::cli::{Cmd, MemAction};
 
 use super::*;
 
-pub(super) fn run(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<ArmOut> {
+pub(super) fn run_with_judge(
+    cmd: &Cmd,
+    root_arg: Option<&Path>,
+    surface: Surface,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
+) -> Result<ArmOut> {
     match cmd {
         Cmd::Build {
             force,
             max_parse_error_rate,
+            embed,
         } => {
             crate::db::evict_mcp_cache(root_arg);
-            let (line, stderr, shown) =
-                crate::build::run_build(root_arg, *force, *max_parse_error_rate)?;
+            let (line, stderr, shown) = crate::build::run_build_with_session(
+                root_arg,
+                *force,
+                *max_parse_error_rate,
+                *embed,
+                judge,
+            )?;
             Ok(ArmOut {
                 stdout: format!("{line}\n"),
                 stderr,
@@ -53,7 +64,7 @@ pub(super) fn run(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Resul
                 global,
             } => run_mem_import(path, *force, *global, root_arg),
         },
-        _ => run_query(cmd, root_arg, surface),
+        _ => run_query(cmd, root_arg, surface, judge),
     }
 }
 
@@ -89,7 +100,12 @@ fn run_usage(root_arg: Option<&Path>, quality: bool, global: bool) -> Result<Arm
     }
 }
 
-fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<ArmOut> {
+fn run_query(
+    cmd: &Cmd,
+    root_arg: Option<&Path>,
+    surface: Surface,
+    judge_session: &mut Option<crate::query::reuse::judge::JudgeSession>,
+) -> Result<ArmOut> {
     let impact_kinds = match cmd {
         Cmd::Impact { edges, .. } => Some(crate::query::parse_edge_kinds(edges)?),
         Cmd::Reuse {
@@ -236,17 +252,20 @@ fn run_query(cmd: &Cmd, root_arg: Option<&Path>, surface: Surface) -> Result<Arm
                     EgError::Usage("min-confidence must be low|provisional|medium|high".to_string())
                 })?
             };
-            Ok(ArmOut::from_line_query(crate::query::run_reuse(
-                &ctx,
-                crate::query::reuse::ReuseRunArgs {
-                    paths: paths.clone(),
-                    limit: *limit,
-                    min_confidence: min_conf,
-                    explain: *explain,
-                    show_suppressed: *show_suppressed,
-                    judge: *judge,
-                },
-            )?))
+            Ok(ArmOut::from_line_query(
+                crate::query::run_reuse_with_session(
+                    &ctx,
+                    crate::query::reuse::ReuseRunArgs {
+                        paths: paths.clone(),
+                        limit: *limit,
+                        min_confidence: min_conf,
+                        explain: *explain,
+                        show_suppressed: *show_suppressed,
+                        judge: *judge,
+                    },
+                    judge_session,
+                )?,
+            ))
         }
         Cmd::Search {
             terms,

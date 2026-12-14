@@ -153,6 +153,10 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
                 description: "Abort above rate (0.05)",
                 compact: false,
             },
+            hidden(p_bool!(
+                "embed",
+                "Compute semantic embeddings for D5 clone detection"
+            )),
         ],
         compact: true,
     },

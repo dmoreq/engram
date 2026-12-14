@@ -10,6 +10,7 @@ pub(super) fn finish_index(
     resolution: crate::extract::Resolution,
     parse_secs: f64,
     _resolve_secs: f64,
+    session: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<(String, String, usize)> {
     let FreshExtract {
         mut rows,
@@ -40,8 +41,17 @@ pub(super) fn finish_index(
     } else {
         HashSet::new()
     };
+    let carried_embeddings = embed::load_carried(prep.old.as_ref());
     drop(prep.old.take());
-    let (totals, db_secs) = write_index(prep, &rows, &resolution, &source_rev, &co_rows)?;
+    let (totals, db_secs, embed_warning) = write_index(
+        prep,
+        &rows,
+        &resolution,
+        &source_rev,
+        &co_rows,
+        &carried_embeddings,
+        session,
+    )?;
     let total_files = prep.stats.files.len();
     crate::journal::record_result(
         crate::journal::OutcomeCounts::uniform(total_files),
@@ -60,6 +70,10 @@ pub(super) fn finish_index(
     let stderr_hints =
         incremental_reuse_hints(prep, &resolution, &old_sym_qualnames, is_incremental);
     let mut stderr = skipped_notice(&prep.stats);
+    if let Some(warning) = embed_warning {
+        stderr.push_str(&warning);
+        stderr.push('\n');
+    }
     stderr.push_str(&stderr_hints);
     Ok((stdout_line, stderr, total_files))
 }
@@ -104,6 +118,7 @@ fn incremental_reuse_hints(
 pub(super) fn prepare_build(
     root: &Path,
     force: bool,
+    embed: bool,
     max_parse_error_rate: f64,
     started: Instant,
 ) -> Result<BuildPrep> {
@@ -112,6 +127,7 @@ pub(super) fn prepare_build(
     let stats = crate::walk::walk(root, &crate::walk::source_exts())?;
     let opts = BuildOpts {
         force,
+        embed,
         max_parse_error_rate,
         started,
         walk_secs: t0.elapsed().as_secs_f64(),
@@ -167,6 +183,9 @@ pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
         let head_matches = crate::db::meta_get(c, crate::db::meta_keys::CO_CHANGE_HEAD).as_deref()
             == Some(crate::db::read_head_sha(&prep.root).as_str());
         if !head_matches {
+            return Ok(None);
+        }
+        if prep.opts.embed && embed::needs_embed_fill(c) {
             return Ok(None);
         }
         prep.carried_count = prep.stats.files.len();

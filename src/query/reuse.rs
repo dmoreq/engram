@@ -9,7 +9,7 @@ mod finalize;
 mod freshness;
 mod guards;
 mod index;
-mod judge;
+pub mod judge;
 mod target;
 mod tokens;
 mod types;
@@ -29,6 +29,7 @@ use index::CorpusIndex;
 
 pub(crate) use detectors::is_raw_client;
 pub use detectors::DetectorId;
+pub(crate) use guards::{language_family, LangFamily};
 use tokens::{build_name_stoplist, build_stoplist};
 pub use types::{ReasonCode, ReuseConfidence, ReuseCounts};
 
@@ -97,6 +98,8 @@ pub struct ReuseCandidate {
     pub raw_client: Option<String>,
     pub confidence: ReuseConfidence,
     pub reasons: Vec<ReasonCode>,
+    pub lang: LangFamily,
+    pub judge_similarity: Option<f32>,
 }
 
 impl ReuseCandidate {
@@ -135,6 +138,10 @@ impl ReuseCandidate {
                 "symbol '{}' is a pass-through wrapper around existing '{}' {}",
                 symbol, canonical, tail
             ),
+            DetectorId::D5 => format!(
+                "symbol '{}' is semantically similar to existing '{}' {}",
+                symbol, canonical, tail
+            ),
         }
     }
 
@@ -152,13 +159,16 @@ impl ReuseCandidate {
                 self.detector.as_str(),
                 reasons.join(",")
             ));
+            if let Some(sim) = self.judge_similarity {
+                line.push_str(&format!("; judge_sim={sim:.3}"));
+            }
         }
         if !self.shared_items.is_empty() {
             let label = match self.detector {
                 DetectorId::D1 => "shared callees",
                 DetectorId::D2 => "shared tokens",
                 DetectorId::D3 => "client bypass",
-                DetectorId::D4 => "details",
+                DetectorId::D4 | DetectorId::D5 => "details",
             };
             let items: Vec<String> = self
                 .shared_items
@@ -177,6 +187,10 @@ impl ReuseCandidate {
         self.overlap_pct.unwrap_or(match self.detector {
             DetectorId::D3 => 90,
             DetectorId::D4 => 100,
+            DetectorId::D5 => self
+                .judge_similarity
+                .map(|s| (s * 100.0).round() as u64)
+                .unwrap_or(0),
             DetectorId::D1 | DetectorId::D2 => 0,
         })
     }
@@ -194,7 +208,8 @@ pub fn detect_hints(ctx: &QueryCtx<'_>, new_names: &HashSet<String>) -> Result<V
         files: Vec::new(),
         path_matches: 0,
     };
-    let report = analyze_corpus_with(ctx, &opts, &scope)?;
+    let mut session = None;
+    let report = analyze_corpus_with(ctx, &opts, &scope, &mut session)?;
     Ok(report
         .pool
         .iter()
@@ -216,9 +231,19 @@ pub(crate) use finalize::reuse_hints_for_paths;
 
 /// Run `eg reuse` across the whole repository or specified paths.
 pub fn run_reuse(ctx: &QueryCtx<'_>, args: ReuseRunArgs) -> Result<crate::query::LineQuery> {
+    let mut session = None;
+    run_reuse_with_session(ctx, args, &mut session)
+}
+
+/// Run `eg reuse` reusing a caller-owned `JudgeSession` (used by `eg mcp`).
+pub fn run_reuse_with_session(
+    ctx: &QueryCtx<'_>,
+    args: ReuseRunArgs,
+    session: &mut Option<judge::JudgeSession>,
+) -> Result<crate::query::LineQuery> {
     let opts = ReuseOpts::from_run_args(args)?;
     let scope = target::resolve_scope(ctx, &opts.paths)?;
-    let report = analyze_corpus_with(ctx, &opts, &scope)?;
+    let report = analyze_corpus_with(ctx, &opts, &scope, session)?;
     finalize::finalize(report, &opts)
 }
 
@@ -228,6 +253,7 @@ pub(super) fn analyze_corpus_with(
     ctx: &QueryCtx<'_>,
     opts: &ReuseOpts,
     scope: &target::ResolvedScope,
+    session: &mut Option<judge::JudgeSession>,
 ) -> Result<ReuseReport> {
     let (mut pool, _total, guarded_out) = analyze_corpus(
         ctx.conn,
@@ -235,11 +261,29 @@ pub(super) fn analyze_corpus_with(
         scope.target_names(),
         crate::query::MAX_LIMIT,
     )?;
-    let allowed = if pool.is_empty() {
+    let allowed = if pool.is_empty() && !opts.judge {
         HashSet::new()
     } else {
         allowlist::load(ctx)
     };
+    // Evaluate freshness before judge::apply so stale/unknown canonicals are
+    // demoted and never promoted by a semantic duplicate verdict.
+    let mut freshness = if opts.check_freshness {
+        freshness::evaluate(ctx, scope, &mut pool)?
+    } else {
+        freshness::FreshnessReport::default()
+    };
+    // Judge BEFORE allowlist filtering and the confidence gate so D5 semantic
+    // clones are arbitrated, freshness-checked, and suppressed uniformly.
+    let judge_note = judge::apply(
+        ctx,
+        scope,
+        &mut pool,
+        opts,
+        &allowed,
+        session,
+        &mut freshness,
+    )?;
     let mut suppressed = 0usize;
     if !allowed.is_empty() {
         if opts.show_suppressed {
@@ -258,22 +302,6 @@ pub(super) fn analyze_corpus_with(
             });
         }
     }
-    // Evaluate freshness before judge::apply so stale/unknown canonicals are
-    // demoted and never promoted by a semantic duplicate verdict.
-    let freshness = if opts.check_freshness {
-        freshness::evaluate(ctx, scope, &mut pool)?
-    } else {
-        freshness::FreshnessReport::default()
-    };
-    // Judge BEFORE the confidence gate. The judge removes gray-band candidates
-    // the semantic side calls distinct and promotes surviving gray duplicates,
-    // so a sub-threshold candidate CAN return: an early gate would drop
-    // exactly the candidates the judge exists to arbitrate, and
-    // `--min-confidence medium` used to yield "0 judgeable candidates".
-    // Without --judge the call is a no-op, so the reorder costs nothing on
-    // the default path. `for_hints()` forces min_confidence Low, so hints are
-    // unaffected.
-    let judge_note = judge::apply(ctx, &mut pool, opts.judge, &allowed);
     let below_threshold = pool
         .iter()
         .filter(|c| c.confidence.rank() < opts.min_confidence.rank())

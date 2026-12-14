@@ -1,5 +1,4 @@
--- eg schema v15 — v14 -> v15 adds symbols.doc_summary for FTS5 conceptual
--- search; v13 -> v14 added web-stack symbols and cross-language DOM/CSS edges.
+-- eg schema v16 — code index, FTS5 symbols, and opt-in `symbol_embeddings` for D5 semantic clone detection.
 -- The binary opens a DB only when PRAGMA user_version equals its own
 -- compiled schema version; older AND newer both exit 5. The DB is never
 -- migrated in place.
@@ -92,4 +91,12 @@ CREATE TABLE co_changes(
     co_count INTEGER NOT NULL,
     src_commits INTEGER NOT NULL,
     prob REAL NOT NULL
+);
+CREATE TABLE symbol_embeddings(
+    symbol_id INTEGER PRIMARY KEY REFERENCES symbols(id),
+    lang TEXT NOT NULL,
+    model_stamp TEXT NOT NULL,
+    body_hash INTEGER NOT NULL,
+    dim INTEGER NOT NULL,
+    vec BLOB NOT NULL
 );

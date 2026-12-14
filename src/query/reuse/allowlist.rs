@@ -108,5 +108,13 @@ fn ref_is_fresh(ctx: &QueryCtx<'_>, raw: &str, anchor: i64) -> bool {
 
 pub(super) fn is_allowed(pairs: &HashSet<(String, String)>, candidate: &ReuseCandidate) -> bool {
     candidate.confidence != ReuseConfidence::High
-        && pairs.contains(&(candidate.symbol.clone(), candidate.canonical.clone()))
+        && is_allowed_pair(pairs, &candidate.symbol, &candidate.canonical)
+}
+
+pub(super) fn is_allowed_pair(
+    pairs: &HashSet<(String, String)>,
+    symbol: &str,
+    canonical: &str,
+) -> bool {
+    pairs.iter().any(|(s, c)| s == symbol && c == canonical)
 }

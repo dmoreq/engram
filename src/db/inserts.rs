@@ -253,3 +253,66 @@ pub fn insert_co_changes<'a>(
     }
     Ok(())
 }
+
+#[derive(Debug, Clone)]
+pub struct CarriedEmbedding {
+    pub file_path: String,
+    pub qualname: String,
+    pub lang: String,
+    pub model_stamp: String,
+    pub body_hash: i64,
+    pub dim: i64,
+    pub vec: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SymbolEmbeddingRow {
+    pub symbol_id: i64,
+    pub lang: String,
+    pub model_stamp: String,
+    pub body_hash: i64,
+    pub dim: i64,
+    pub vec: Vec<u8>,
+}
+
+pub fn load_carried_embeddings(conn: &Connection) -> Result<Vec<CarriedEmbedding>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.file_path, s.qualname, se.lang, se.model_stamp, se.body_hash, se.dim, se.vec
+         FROM symbol_embeddings se
+         JOIN symbols s ON s.id = se.symbol_id
+         WHERE se.dim > 0 AND se.dim <= 4096 AND length(se.vec) = se.dim * 2",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(CarriedEmbedding {
+            file_path: r.get(0)?,
+            qualname: r.get(1)?,
+            lang: r.get(2)?,
+            model_stamp: r.get(3)?,
+            body_hash: r.get(4)?,
+            dim: r.get(5)?,
+            vec: r.get(6)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn insert_symbol_embeddings(conn: &Connection, rows: &[SymbolEmbeddingRow]) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut stmt = conn.prepare(
+        "INSERT INTO symbol_embeddings(symbol_id, lang, model_stamp, body_hash, dim, vec)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for r in rows {
+        stmt.execute(rusqlite::params![
+            r.symbol_id,
+            r.lang,
+            r.model_stamp,
+            r.body_hash,
+            r.dim,
+            r.vec
+        ])?;
+    }
+    Ok(())
+}

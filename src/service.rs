@@ -68,13 +68,24 @@ pub fn execute(
     surface: Surface,
     journal: bool,
 ) -> ExecutionResult {
+    let mut judge = None;
+    execute_with_judge(cmd, root_arg, surface, journal, &mut judge)
+}
+
+pub fn execute_with_judge(
+    cmd: &Cmd,
+    root_arg: Option<&Path>,
+    surface: Surface,
+    journal: bool,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
+) -> ExecutionResult {
     if journal {
         crate::journal::begin(surface.as_str(), tool_name(cmd), &journal_args(cmd));
     }
     let started = Instant::now();
     let resolved_repo = crate::repo::RepoRef::resolve(root_arg).ok();
     let resolved_root = resolved_repo.as_ref().map(|r| r.root().to_path_buf());
-    let outcome = run(cmd, resolved_root.as_deref().or(root_arg), surface);
+    let outcome = run_with_judge(cmd, resolved_root.as_deref().or(root_arg), surface, judge);
     // Opt-in lazy build: a missing index is the one error a query may repair
     // itself. The retry re-runs the same arm once; journaling below stays
     // single-shot, so the invocation is recorded once with the build included.
@@ -86,7 +97,7 @@ pub fn execute(
                 // The build wrote its indexed-file count into the armed entry;
                 // clear it so a retried miss does not journal as having results.
                 crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
-                run(cmd, resolved_root.as_deref().or(root_arg), surface)
+                run_with_judge(cmd, resolved_root.as_deref().or(root_arg), surface, judge)
             } else {
                 Err(e)
             }
@@ -235,8 +246,9 @@ fn push_time_bound(out: &mut JournalArgs, key: &'static str, command: &str, flag
 fn journal_args(cmd: &Cmd) -> JournalArgs {
     let mut out = Vec::new();
     match cmd {
-        Cmd::Build { force, .. } => {
+        Cmd::Build { force, embed, .. } => {
             out.push(("force", force.to_string()));
+            out.push(("embed", embed.to_string()));
         }
         Cmd::Callers { name, limit, depth } | Cmd::Callees { name, limit, depth } => {
             out.push(("name", name.clone()));
