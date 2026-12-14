@@ -50,7 +50,7 @@ pub(crate) enum SendOutcome {
 struct ServeProcess {
     child: Child,
     tx: Option<mpsc::SyncSender<Vec<u8>>>,
-    rx: mpsc::Receiver<Option<String>>,
+    rx: Option<mpsc::Receiver<Option<String>>>,
     writer: Option<JoinHandle<()>>,
     reader: Option<JoinHandle<()>>,
     force_kill: bool,
@@ -92,7 +92,7 @@ impl ServeProcess {
         Some(Self {
             child,
             tx: Some(in_tx),
-            rx: out_rx,
+            rx: Some(out_rx),
             writer: Some(writer),
             reader: Some(reader),
             force_kill: false,
@@ -100,7 +100,7 @@ impl ServeProcess {
     }
 
     fn request(&mut self, line: &[u8], timeout: Duration) -> Option<String> {
-        if self.rx.try_recv().is_ok() {
+        if self.rx.as_ref().is_some_and(|rx| rx.try_recv().is_ok()) {
             self.force_kill = true;
             return None;
         }
@@ -109,7 +109,7 @@ impl ServeProcess {
             self.force_kill = true;
             return None;
         }
-        match self.rx.recv_timeout(timeout) {
+        match self.rx.as_ref()?.recv_timeout(timeout) {
             Ok(Some(resp)) => Some(resp),
             _ => {
                 self.force_kill = true;
@@ -120,6 +120,10 @@ impl ServeProcess {
 
     fn shutdown(&mut self) {
         self.tx.take();
+        // Drop the receiver before joining the reader. The reader can be blocked
+        // sending a line into the bounded channel; closing the channel unblocks
+        // it so `join` cannot deadlock.
+        self.rx.take();
         if !self.force_kill {
             let deadline = Instant::now() + Duration::from_millis(400);
             loop {
@@ -405,6 +409,44 @@ mod tests {
             over.similarity_outcome("python", "def a(): pass", "def b(): pass"),
             SendOutcome::Failed
         ));
+        remove_tree(&root);
+    }
+
+    #[test]
+    fn extra_unsolicited_lines_do_not_deadlock_shutdown() {
+        let root = temp_root("judge-desync-multi");
+        let reg = test_registry(&root);
+        let bin = root.join("eg-judge");
+        let ready = root.join("ready");
+        make_exec(
+            &bin,
+            &format!(
+                "#!/bin/sh\nprintf '{{\"a\":1}}\\n{{\"b\":2}}\\n{{\"c\":3}}\\n'\ntouch '{}'\nsleep 60\n",
+                ready.display()
+            ),
+        );
+        let mut sess = JudgeSession::new(bin.clone(), reg.clone());
+        sess.process = ServeProcess::spawn(&bin, &reg, None);
+        for _ in 0..200 {
+            if ready.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let proc = sess.process.as_mut().unwrap();
+        assert!(proc.request(b"{}\n", Duration::from_millis(200)).is_none());
+        assert!(proc.force_kill);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let dropper = std::thread::spawn(move || {
+            sess.process.take();
+            let _ = done_tx.send(());
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "dropping a desynced session must not deadlock on a full stdout channel"
+        );
+        dropper.join().unwrap();
         remove_tree(&root);
     }
 
