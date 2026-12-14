@@ -136,7 +136,7 @@ network access happens.
 | `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with `--diff [--staged]` test/caller separation and optional `--co-change` git history augmentation |
 | `imports`, `symbols`, `unresolved` | `src/query/analysis/` | Direct table scans with deterministic ordering (`symbols` emits `[NL]` line counts) |
 | `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, and caller-count ranking |
-| `reuse` | `src/query/reuse/` | Four static duplicate detectors over the symbol corpus (D1–D4) plus opt-in `--judge` gray-band arbitration |
+| `reuse` | `src/query/reuse/` | Four static duplicate detectors (D1–D4) plus opt-in `--judge` arbitration and D5 semantic clone recall |
 | `stats`, `doctor` | `src/insights.rs`, `src/doctor.rs` | Meta counters and integrity/staleness probes |
 
 Every ordering ends with deterministic tie-breakers (`qualname`, `file_path`,
@@ -152,6 +152,7 @@ Grounded in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*) an
 | D2 | Interface & signature overlap | $\ge 60\%$ Jaccard overlap on parameter names, types, and return tokens |
 | D3 | Raw client / abstraction bypass | Callers invoke uncurated driver/raw primitives instead of established wrappers |
 | D4 | Guarded pass-through wrapper | Single-caller forwarder adding trivial checks over a canonical function |
+| D5 | Semantic clone (`--judge` + `eg build --embed`) | `f16` cosine prefilter over `symbol_embeddings` (schema v16, carried forward on default `eg build`) verified via `eg-judge serve` |
 
 For corpora larger than 1,000 symbols, `analyze_corpus` builds an in-memory **Inverted Posting Index** (`by_callee`, `by_token_pair`, `by_raw_client`), reducing pairwise detection from $O(N \times M)$ to a sparse posting lookup while preserving 100% byte parity with the linear scan.
 

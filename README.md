@@ -47,7 +47,7 @@ Large Language Models waste context windows dumping whole source files to find c
 ### 2. Real-Time Anti-Reinvention Engine (Prevents Duplicate Code & Exploration Collapse)
 Unguided AI coding agents duplicate existing logic at alarming rates (up to 50.8% duplicate code by Turn 5 under multi-turn benchmarks, as documented in RepoReuse, [arXiv:2609.35357](https://arxiv.org/abs/2609.35357)). Furthermore, RepoReuse proved the **Historical Memory Paradox**: dumping full source code into the agent's context window increases duplicate logic ($C_{dup}$ jumps to 70.7%–94.7%) because models copy-paste instead of importing. Conversely, providing structured **Interface Memory** (signatures, types, and caller counts) maintains clean reuse and minimizes duplication ($C_{dup} = 46.7\%$). `eg` provides two-moment protection:
 - **Pre-write Discovery**: `eg search` returns zero-body Concise Interface Cards ranked by `BM25 + log(1 + callers)` to surface canonical functions before agents author new code, closing the exploration gap without context bloat.
-- **Post-edit Defense**: Incremental `eg build` emits instant stderr hints (< 1ms), while `eg reuse` executes four structural detectors ($C_{dup}$ callee footprint $\ge 80\%$, interface token overlap $\ge 60\%$, raw client bypass, and 1-caller wrappers) and an optional local semantic judge (`--judge`).
+- **Post-edit Defense**: Incremental `eg build` emits instant stderr hints (< 1ms), while `eg reuse` executes four structural detectors (D1–D4: $C_{dup}$ callee footprint $\ge 80\%$, interface token overlap $\ge 60\%$, raw client bypass, 1-caller wrappers) and optional `--judge` arbitration plus D5 semantic clone recall (`eg build --embed`).
 
 ### 3. Zero-Token Code-Anchored Project & Global Memory (Unified Single Binary)
 External memory MCP servers introduce an expensive "Memory Tax" through prompt-injected summaries and LLM-based extractions. Furthermore, benchmark auditing by Zhou et al. ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)) proves that write-time LLM summarization causes irrecoverable information loss, while local deterministic maintenance sits on the Pareto efficiency frontier ($30\text{--}40\times$ faster than global LLM graph rebuilding). Based on Zero-Mem ([arXiv:2607.29377](https://arxiv.org/abs/2607.29377)) and Agent Zero Memory ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606)), `eg` implements zero-token persistent memory:
@@ -146,7 +146,7 @@ The 9 core command surfaces cover complete code navigation, anti-reinvention, an
 | `eg imports <file>` | Outbound resolved imports for a file | Module import targets |
 | `eg search <terms>` | BM25 + caller-weighted symbol discovery | Interface cards with `[NL]` and `[callers=N]` |
 | `eg symbols <path>` | File/directory outline with signatures | `path:line kind qualname [NL]` (`signature` with `--outline`) |
-| `eg reuse [paths...]` | Detect duplicate functions and wrappers | 4 structural anti-reinvention detectors |
+| `eg reuse [paths...]` | Detect duplicate functions and wrappers | D1–D4 structural detectors + optional `--judge`/D5 semantic recall |
 
 ### Platform & Maintenance Commands
 

@@ -137,7 +137,7 @@ By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinv
 
 | Tool Name | Parameters | Responsibility |
 |---|---|---|
-| `build` | `force?`, `max_parse_error_rate?` | Rebuild local AST index (~0.02s incremental) |
+| `build` | `force?`, `embed?`, `max_parse_error_rate?` | Rebuild local AST index (~0.02s incremental; `embed` populates `symbol_embeddings` for D5) |
 | `callers` | `name`, `depth?`, `limit?` | Find incoming caller sites |
 | `callees` | `name`, `depth?`, `limit?` | Trace outgoing function calls |
 | `context` | `name?`, `names?`, `limit?`, `body?`, `max_lines?`, `max_bytes?` | 1-call definition, optional bounded body, callers, and callees (`names[]` batches up to 20 symbols) |
