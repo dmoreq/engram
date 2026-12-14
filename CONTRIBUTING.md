@@ -26,7 +26,11 @@ Start with a focused issue or pull request that explains the user problem.
 ## Development setup
 
 Use Rust 1.90 or newer, Cargo, a C compiler, and the `rustfmt` and `clippy`
-components. The shell checks also require Bash and Python 3. Run commands from
+components. `rust-toolchain.toml` pins the development, CI, and release
+toolchain (currently `1.100.1`); `rustup` installs and activates it on the
+first `cargo` command, so local runs match CI exactly. The published crate keeps
+MSRV `1.90`, which CI verifies separately with `RUSTUP_TOOLCHAIN=1.90.0`. The
+shell checks also require Bash and Python 3. Run commands from
 the repository root. See [.github/workflows/ci.yml](.github/workflows/ci.yml)
 for the configured checks and operating-system matrix; configuration is not a
 claim that a particular run passed.
@@ -61,8 +65,13 @@ bash tests/scripts/allowlist_check.sh Cargo.lock
 bash tests/scripts/write_path_check.sh
 ```
 
-CI also configures minimum-Rust-version, installation, dependency-audit, and
-network-isolation checks. These do not all run in the command block above.
+CI also configures minimum-Rust-version, installation, and network-isolation
+checks on the pinned toolchain. The scheduled
+[weekly toolchain check](.github/workflows/weekly-check.yml) runs latest
+`stable` Clippy and `cargo audit` as early warning only, so a new upstream lint
+or advisory never blocks unrelated pull requests. These do not all run in the
+command block above.
+
 For prose-only changes, check links, examples, and `git diff --check`; do not
 rerun runtime tests. Report checks not run and any failures without lowering
 acceptance criteria.
