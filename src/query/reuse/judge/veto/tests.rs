@@ -121,3 +121,20 @@ fn comment_only_change_is_not_vetoed() {
 fn string_content_is_not_an_operator_site() {
     assert!(!py("return 'a + b'", "return 'a - b'"));
 }
+
+#[test]
+fn two_site_operator_and_literal_mutants_are_vetoed() {
+    assert!(py(
+        "def f(xs, limit):\n    total = 0\n    for x in xs:\n        if x > limit:\n            total = total + x\n    return total",
+        "def g(ys, cap):\n    total = 1\n    for y in ys:\n        if y <= cap:\n            total = total + y\n    return total"
+    ));
+}
+
+#[test]
+fn three_site_mutant_is_vetoed_but_four_site_is_not() {
+    let base = "fn f(a: i32, b: i32, c: i32) -> i32 { let mut s = 0; if a > 0 && b < 10 && c == 1 { s = a + b; } s }";
+    let three = "fn g(x: i32, y: i32, z: i32) -> i32 { let mut t = 0; if x >= 0 && y <= 10 && z != 1 { t = x + y; } t }";
+    let four = "fn h(x: i32, y: i32, z: i32) -> i32 { let mut t = 0; if x >= 0 && y <= 10 && z != 1 { t = x - y; } t }";
+    assert!(rs(base, three));
+    assert!(!rs(base, four));
+}

@@ -29,6 +29,12 @@ struct EmbedReq<'a> {
     text: &'a str,
 }
 
+#[derive(Serialize)]
+struct EmbedBatchReq<'a> {
+    language: &'a str,
+    texts: &'a [&'a str],
+}
+
 #[derive(Deserialize)]
 struct DecisionOnly {
     #[serde(default)]
@@ -39,6 +45,12 @@ struct DecisionOnly {
 struct EmbedResp {
     #[serde(default)]
     embedding: Vec<f32>,
+}
+
+#[derive(Deserialize)]
+struct EmbedBatchResp {
+    #[serde(default)]
+    embeddings: Vec<Vec<f32>>,
 }
 
 pub(crate) enum SendOutcome {
@@ -244,6 +256,34 @@ impl JudgeSession {
         let parsed: EmbedResp = serde_json::from_str(&resp).ok()?;
         let valid = !parsed.embedding.is_empty() && parsed.embedding.iter().all(|v| v.is_finite());
         valid.then_some(parsed.embedding)
+    }
+
+    pub(crate) fn embed_batch(&mut self, language: &str, texts: &[&str]) -> Option<Vec<Vec<f32>>> {
+        if texts.is_empty() {
+            return Some(Vec::new());
+        }
+        if texts.len() == 1 {
+            return self.embed(language, texts[0]).map(|v| vec![v]);
+        }
+        match self.send_json(language, &EmbedBatchReq { language, texts }) {
+            SendOutcome::Ok(resp) => {
+                let parsed: EmbedBatchResp = serde_json::from_str(&resp).ok()?;
+                let valid = parsed.embeddings.len() == texts.len()
+                    && parsed
+                        .embeddings
+                        .iter()
+                        .all(|v| !v.is_empty() && v.iter().all(|x| x.is_finite()));
+                valid.then_some(parsed.embeddings)
+            }
+            SendOutcome::Oversized => {
+                let mut out = Vec::with_capacity(texts.len());
+                for &text in texts {
+                    out.push(self.embed(language, text)?);
+                }
+                Some(out)
+            }
+            SendOutcome::Failed => None,
+        }
     }
 
     fn send_json<T: Serialize>(&mut self, language: &str, req: &T) -> SendOutcome {

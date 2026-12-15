@@ -26,7 +26,11 @@ const KEYWORDS: &[&str] = &[
     "use", "where", "while", "with", "yield",
 ];
 
-/// `true` when the two snippets differ by exactly one behavioural token edit.
+const MAX_VETO_SITES: usize = 3;
+const MAX_LCS_TOKENS: usize = 600;
+
+/// `true` when the two snippets share >= 85% of their normalized token frame
+/// and differ by `1..=3` behavioural token edits (operator/literal/negation).
 pub(crate) fn single_site_veto(left: &str, right: &str, lang: &str) -> bool {
     let rust = lang != "python";
     let a = normalize(tokenize(left, rust));
@@ -47,6 +51,13 @@ pub(crate) fn single_site_veto(left: &str, right: &str, lang: &str) -> bool {
     if la.is_empty() && rb.is_empty() {
         return false;
     }
+    if is_behavioural_hunk(la, rb) || uniform_connector_swap(la, rb) {
+        return true;
+    }
+    multi_site_veto(la, rb, a.len().max(b.len()), prefix + suffix)
+}
+
+fn is_behavioural_hunk(la: &[String], rb: &[String]) -> bool {
     let literal = |t: &str| {
         t.starts_with(|c: char| c.is_ascii_digit())
             || matches!(t, "true" | "false" | "True" | "False")
@@ -55,7 +66,59 @@ pub(crate) fn single_site_veto(left: &str, right: &str, lang: &str) -> bool {
         && rb.len() == 1
         && ((OPS.contains(&la[0].as_str()) && OPS.contains(&rb[0].as_str()))
             || (literal(&la[0]) && literal(&rb[0])));
-    swap || negation_edit(la, rb) || uniform_connector_swap(la, rb)
+    swap || negation_edit(la, rb)
+}
+
+fn multi_site_veto(la: &[String], rb: &[String], total_len: usize, outer_equal: usize) -> bool {
+    if la.len().max(rb.len()) > MAX_LCS_TOKENS || la.is_empty() || rb.is_empty() {
+        return false;
+    }
+    let (m, n) = (la.len(), rb.len());
+    let mut dp = vec![0u16; (m + 1) * (n + 1)];
+    let cols = n + 1;
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i * cols + j] = if la[i] == rb[j] {
+                dp[(i + 1) * cols + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+            };
+        }
+    }
+    let equal_inner = dp[0] as usize;
+    if (outer_equal + equal_inner) * 100 < 85 * total_len {
+        return false;
+    }
+    let (mut i, mut j, mut sites) = (0usize, 0usize, 0usize);
+    while i < m || j < n {
+        if i < m && j < n && la[i] == rb[j] {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let mut ni = i;
+        let mut nj = j;
+        while ni < m || nj < n {
+            if ni < m && nj < n && la[ni] == rb[nj] {
+                break;
+            }
+            if ni < m && (nj == n || dp[(ni + 1) * cols + nj] >= dp[ni * cols + (nj + 1)]) {
+                ni += 1;
+            } else {
+                nj += 1;
+            }
+        }
+        if !is_behavioural_hunk(&la[i..ni], &rb[j..nj]) {
+            return false;
+        }
+        sites += 1;
+        if sites > MAX_VETO_SITES {
+            return false;
+        }
+        i = ni;
+        j = nj;
+    }
+    (1..=MAX_VETO_SITES).contains(&sites)
 }
 fn negation_edit(la: &[String], rb: &[String]) -> bool {
     for (short, long) in [(la, rb), (rb, la)] {

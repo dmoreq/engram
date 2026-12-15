@@ -56,6 +56,20 @@ fn name_rows(conn: &Connection, name: &str) -> Result<Vec<CandidateRow>> {
     ))?;
     let rows = stmt.query_map(rusqlite::params![name], candidate_row)?;
     let mut all: Vec<_> = rows.collect::<std::result::Result<_, _>>()?;
+    if all.is_empty() && name.contains("::") {
+        let dotted = name.replace("::", ".");
+        let mut stmt2 = conn.prepare(&format!(
+            "{CANDIDATE_SELECT}
+             WHERE (s.name = ?1 OR s.qualname = ?1)
+             ORDER BY s.qualname, s.file_path, s.line_start",
+        ))?;
+        all = stmt2
+            .query_map(rusqlite::params![&dotted], candidate_row)?
+            .collect::<std::result::Result<_, _>>()?;
+        if all.is_empty() {
+            all = suffix_candidates(conn, &dotted)?;
+        }
+    }
     if all.is_empty() && name.contains('.') {
         all = suffix_candidates(conn, name)?;
     }
