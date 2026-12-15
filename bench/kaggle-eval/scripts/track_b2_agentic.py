@@ -159,7 +159,7 @@ class Sandbox:
                 return self._eg(["symbols", str(args.get("path", "")), "--limit", str(min(30, int(args.get("limit", 20))))])
             if name == "eg_reuse":
                 paths = [str(p) for p in (args.get("paths") or [])][:3]
-                cmd = ["reuse", *paths, "--limit", str(min(20, int(args.get("limit", 10))))]
+                cmd = ["reuse", *paths, "--explain", "--limit", str(min(20, int(args.get("limit", 10))))]
                 if self.judge:
                     cmd.append("--judge")
                 return self._eg(cmd)
@@ -235,9 +235,9 @@ def run_episode(proxy, model: str, language: str, arm: str, task: dict, repo: Pa
     sandbox = Sandbox(repo, str(REPO / "target" / "release" / "eg"), allow_eg=arm != "baseline-fs", judge=arm == "engram-judge")
     tools = FS_TOOLS + (EG_TOOLS if arm != "baseline-fs" else "")
     routing = (
-        f"Start with eg_reuse on `{task['proposal']}`, then confirm with eg_context or read_file."
+        f"MANDATORY TURN 1: Call eg_reuse(paths=[\"{task['proposal']}\"]) first before any grep_search or read_file. Then confirm with eg_context or read_file."
         if arm == "engram-judge"
-        else (f"Start with eg_reuse on `{task['proposal']}`." if arm == "engram-static" else "")
+        else (f"MANDATORY TURN 1: Call eg_reuse(paths=[\"{task['proposal']}\"]) first before any grep_search or read_file." if arm == "engram-static" else "")
     )
     message = PROMPT.format(repo=task["repo"], proposal=task["proposal"], language=language,
                             code=task["code"], turns=MAX_TURNS, tools=tools, routing=routing)

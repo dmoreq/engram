@@ -15,10 +15,11 @@ use super::super::target::{path_matches, ResolvedScope};
 use super::super::*;
 
 const MAX_D5_TARGETS: usize = 40;
-const TOP_K_VERIFY: usize = 3;
-/// `f16` storage quantises the cosine by ~1e-3, so the prefilter must admit
-/// candidates slightly below the threshold; `eg-judge` makes the real call.
-const PREFILTER_MARGIN: f32 = 0.005;
+const TOP_K_VERIFY: usize = 6;
+/// `f16` storage quantises the cosine by ~1e-3 and `embed_cache` / batching can
+/// shift borderline scores slightly, so the prefilter admits candidates within
+/// `0.02` of the threshold; `eg-judge` makes the authoritative call.
+const PREFILTER_MARGIN: f32 = 0.02;
 
 pub(crate) struct D5Stats {
     pub(crate) candidates: Vec<ReuseCandidate>,
@@ -230,7 +231,7 @@ fn verify_top_k<'a>(
     let mut verified = 0usize;
     let mut failed = 0usize;
     let mut best: Option<(f32, &'a EmbeddedSymbol)> = None;
-    for (_, cand) in top {
+    for &(_, cand) in top {
         let Some(cand_body) = slice_safe_body(
             root,
             canon_root,
@@ -261,7 +262,7 @@ fn verify_top_k<'a>(
         if parsed.decision == VerdictDecision::Duplicate
             && best.is_none_or(|(b_sim, _)| parsed.similarity > b_sim)
         {
-            best = Some((parsed.similarity, *cand));
+            best = Some((parsed.similarity, cand));
         }
     }
     Some((
