@@ -15,7 +15,11 @@ use super::super::target::{path_matches, ResolvedScope};
 use super::super::*;
 
 const MAX_D5_TARGETS: usize = 40;
-const TOP_K_VERIFY: usize = 3;
+const TOP_K_VERIFY: usize = 6;
+/// `f16` storage quantises the cosine by ~1e-3 and `embed_cache` / batching can
+/// shift borderline scores slightly, so the prefilter admits candidates within
+/// `0.02` of the threshold; `eg-judge` makes the authoritative call.
+const PREFILTER_MARGIN: f32 = 0.02;
 
 pub(crate) struct D5Stats {
     pub(crate) candidates: Vec<ReuseCandidate>,
@@ -97,7 +101,13 @@ pub(crate) fn detect(
         ) else {
             continue;
         };
-        let top = prefilter_top_k(target, &target_vec, &embedded, &call_edges);
+        let top = prefilter_top_k(
+            target,
+            &target_vec,
+            &embedded,
+            &call_edges,
+            scope.is_scoped(),
+        );
         let Some((sim, cand, v_count, f_count)) = verify_top_k(
             ctx.root,
             &canon_root,
@@ -157,6 +167,7 @@ fn prefilter_top_k<'a>(
     target_vec: &[f32],
     embedded: &'a [EmbeddedSymbol],
     call_edges: &HashSet<(i64, i64)>,
+    scoped: bool,
 ) -> Vec<(f32, &'a EmbeddedSymbol)> {
     let target_key = CanonicalKey {
         callers: target.inbound_callers,
@@ -192,11 +203,11 @@ fn prefilter_top_k<'a>(
             line: cand.line_start,
             qualname: &cand.qualname,
         };
-        if !beats_canonical(cand_key, target_key) {
+        if !scoped && !beats_canonical(cand_key, target_key) {
             continue;
         }
         let cos = dot_f32_f16_le(target_vec, &cand.vec);
-        if cos >= target.threshold {
+        if cos >= target.threshold - PREFILTER_MARGIN {
             top.push((cos, cand));
         }
     }
@@ -220,7 +231,7 @@ fn verify_top_k<'a>(
     let mut verified = 0usize;
     let mut failed = 0usize;
     let mut best: Option<(f32, &'a EmbeddedSymbol)> = None;
-    for (_, cand) in top {
+    for &(_, cand) in top {
         let Some(cand_body) = slice_safe_body(
             root,
             canon_root,
@@ -251,7 +262,7 @@ fn verify_top_k<'a>(
         if parsed.decision == VerdictDecision::Duplicate
             && best.is_none_or(|(b_sim, _)| parsed.similarity > b_sim)
         {
-            best = Some((parsed.similarity, *cand));
+            best = Some((parsed.similarity, cand));
         }
     }
     Some((

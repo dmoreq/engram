@@ -31,6 +31,20 @@ Historical experiments found better navigation recall with eg and lower input-to
 
 All measurements below are **historical results reported from private evidence**. Raw corpora, frozen answers, agent transcripts, and some runners are unavailable in the public distribution. Public source tests can check behavior, but cannot reproduce these private numbers.
 
+## Executive matrix: seven eras
+
+Each era answers a different question on a different protocol. Numbers are never pooled across rows.
+
+| Era | Date | Version | Corpus | Models | Protocol | Verified win | Verified limit |
+|---|---|---|---|---|---|---|---|
+| 1 | 2026-11-01–03 | pre-0.3.0 (`kg`) | 6 private corpora A–F | Grok Build + 3 hosts | Navigation and feature utility | 98.6% vs 81.9% navigation recall; query-first routing `-27.3%` input tokens | Unrouted `eg` raised tool calls `73%`; token savings not automatic |
+| 2 | 2026-11-12–14 | 0.3–1.0 | 5,000-note memory store, private repos | host agents | Memory parity + reuse field scan | Retrieval recall parity with the file mirror | Initial reuse field scan surfaced few confirmed duplicates |
+| 3 | 2026-12-13 | 1.3.7 | `cattrs` (126 files) | 5 (Kaggle proxy) | Single-turn context packs, 400 runs | `31–80%` input-token reduction, memory `+0..+40 pp` | Core-group `+15 pp` target unmet (`-26.1..+6.0 pp`) |
+| 4 | 2026-12-13 | 1.3.8 | `cattrs` | 5 | Multi-turn tool use, 840 runs | Memory `+30 pp` for `gemini-3.1-flash-lite`; routing ablation isolated | `rootcause` stayed at `0.000` on one model; per-category deltas cross zero |
+| 5 | 2026-12-13 | 1.3.9 | `cattrs` + `clap` (345 files) | 5 | v2-scale + Rust workspace, 400 + 320 runs | Rust `memory +10..+30 pp`, `impact` parity within CI | Pooled 2-repo core delta `-0.5..+14.0 pp`, CIs include zero |
+| 6 | 2026-12-14 | 1.3.8/1.3.9 | 24 real repositories | none | Production telemetry audit | `KEEP` verdicts for navigation, search, memory | 6 subcommands and 48 flags under the sunset threshold |
+| 7 | 2026-12-14 | 1.4.0 + `eg-judge` 1.1.5 | `cattrs`, `clap`, `engram` | 4 (agentic) / 3-family panel (field) | D1–D5 seeded + agentic anti-reinvention | D5 recall `0.60–0.88`; agentic `+8.1 pp [2.9, 14.0]` for `eg` tools | `--judge` adds nothing at this scale; judge precision floor on decoys |
+
 ## 1. How to interpret the comparisons
 
 Two different controls answer different questions. Do not interpret a feature comparison as evidence for eg versus no eg.
@@ -307,3 +321,42 @@ The project-memory resolver (design: [memory store architecture](architecture/me
 - Fewer calls do not establish lower monetary cost, latency, or production error rates. Measure those outcomes separately.
 - Host/model behavior, prompt routing, cache accounting, narrow tasks, and small samples limit transfer to other workflows.
 - Private measurements remain reported evidence, not independently reproducible public benchmarks.
+
+
+## 8. Public Kaggle Benchmarks eras (3–7)
+
+Eras 1–2 above are historical private evidence. Eras 3–7 are public, re-runnable Kaggle Benchmarks artefacts; every number below cites the report that contains it. They are never pooled with the private-era numbers.
+
+### Era 3 — v1.1 single-turn context packs (2026-12-13)
+
+- Corpus: `python-attrs/cattrs` @ `150d96fa` (126 `.py` files). Arms: `naive-grep` vs `engram-pack` fixed command templates. 400 remote runs across 5 models (`$1.0949`).
+- Verified: `31–80%` fewer input tokens and lower `$/pass` with parity or gains on `memory` (`+0..+40 pp`) and `reuse` (`-10..+20 pp`); `impact` lost `2.3 pp` on `gemini-3.8-flash`.
+- Limit: the `+15 pp` core-group target was not met (`-26.1..+6.0 pp`). Report: [`bench/kaggle-eval/REPORT.md`](../bench/kaggle-eval/REPORT.md).
+
+### Era 4 — v2 / v2.1 multi-turn tool use (2026-12-13)
+
+- Same corpus and 40 tasks; arms `baseline-fs`, `engram-routed`, `engram-unrouted`; `MAX_TURNS=10`; 840 runs (`$2.2969` scored).
+- Verified: routing, not tool presence, explains the token result; `memory` gained `+30 pp` on `gemini-3.1-flash-lite` at `77%` fewer input tokens; the compact 6-tool schema kept `EG_TOOLS_DOC + ROUTING_DOC <= 750` characters.
+- Limit: per-category deltas cross zero; `rootcause` stayed at `0.000` on one model. Report: [`bench/kaggle-eval/REPORT_V2.md`](../bench/kaggle-eval/REPORT_V2.md).
+
+### Era 5 — v2-scale and the v1.3.9 Rust workspace (2026-12-13)
+
+- Second corpus: `clap-rs/clap` @ `275db34e` (345 `.rs` files, 4,864 symbols); 400 + 320 runs with pooled two-repo CIs (`n=80`).
+- Verified: Rust `memory +40 pp`, `impact` within CI, and the reuse scorer adapted to Rust (`reuse_scoring: "text"`) with zero-leakage questions.
+- Limit: pooled core delta `-0.5..+14.0 pp`; CIs include zero. Reports: [`bench/kaggle-eval/REPORT_V2_SCALE.md`](../bench/kaggle-eval/REPORT_V2_SCALE.md) and `bench/kaggle-eval/results/engram-eval-scale-v139/summary.md`.
+
+### Era 6 — production telemetry feature-value audit (2026-12-14)
+
+- `4,873` lifetime parsed records across `24` repositories; `717` calls in the 14-day `>= 1.3.0` window.
+- Verified: navigation, search, and memory tools clear `KEEP`; `context --body` (`66` calls) and `mem_query --max-bytes` (`74` calls) are used.
+- Limit: `6` non-operator subcommands and `48` logged flags fall below the `5`-call sunset threshold. Report: [`docs/reports/2026-12-14_feature-value-audit.md`](reports/2026-12-14_feature-value-audit.md).
+
+### Era 7 — engram v1.4.0 + `eg-judge` v1.1.5 (2026-12-14)
+
+Three experiments, all on `v1.4.0` (`SCHEMA_VERSION = 16`) with `eg-judge 1.1.5`:
+
+1. **Seeded deterministic pipeline** (`cattrs`, `clap`): `20` verified Type-3/Type-4 duplicates and `16` hard decoys per Python corpus, `8` + `4` for Rust, injected into isolated copies and scanned one proposal at a time. Static `D1–D4` find `5/20` Python and `8/8` Rust; `eg build --embed` + `eg reuse --judge` finds `16/20` and `8/8`. The native single-site veto (`src/query/reuse/judge/veto.rs`) drops canonical-pair false positives from `5/16` to `0/16` (Python, D1–D4 path) and `16/16` to `3/16` (Python, D5 path), and `4/4` to `0/4` on Rust, without changing recall.
+2. **Unmodified field scan**: `eg build --embed` + `eg reuse --judge --explain` on `cattrs`, `clap`, and `engram`, audited by a blind three-family panel and reported as panel-audited precision, never as ground truth.
+3. **Multi-turn anti-reinvention** (`track_b2_agentic.py`, `MAX_TURNS=8`): `408` episodes (`34` tasks x `3` arms x `4` models). Exact match `0.206` (`baseline-fs`), `0.287` (`engram-static`, `+8.1 pp [2.9, 14.0]`), `0.250` (`engram-judge`, `+4.4 pp [-2.2, 11.0]`). Report: [`bench/kaggle-eval/REPORT_V3_JUDGE.md`](../bench/kaggle-eval/REPORT_V3_JUDGE.md).
+
+Era 7 also carries the two code fixes the campaign confirmed: a scoped `eg reuse <file>` now reports the duplicate even when the canonical side sorts later, and the D5 `f16` prefilter admits candidates within `0.005` of the threshold before the authoritative judge call.

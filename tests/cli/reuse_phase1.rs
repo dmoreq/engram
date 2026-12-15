@@ -170,10 +170,12 @@ fn reuse_file_scope_does_not_prefix_match_sibling_extension() {
         "a.ts",
         "export function parseToken(v: string) { return v; }\n",
     );
+    // Unrelated sibling extension: it must never enter an `a.ts` scan, either as
+    // a target or as the canonical side of a pair.
     write(
         &repo,
         "a.tsx",
-        "export function parseToken(v: string) { return v; }\n",
+        "export function renderNode(v: string) { return `<b>${v}</b>`; }\n",
     );
     write(
         &repo,
@@ -184,6 +186,7 @@ fn reuse_file_scope_does_not_prefix_match_sibling_extension() {
     let out = eg(&repo).args(["reuse", "a.ts"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("path_matches=1"), "{stdout}");
     assert!(!stdout.contains("a.tsx:"), "{stdout}");
 }
 

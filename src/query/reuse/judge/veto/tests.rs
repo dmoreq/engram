@@ -1,0 +1,140 @@
+//! Unit tests for the deterministic single-site veto.
+
+use super::single_site_veto;
+
+fn py(a: &str, b: &str) -> bool {
+    single_site_veto(a, b, "python")
+}
+
+fn rs(a: &str, b: &str) -> bool {
+    single_site_veto(a, b, "rust")
+}
+
+#[test]
+fn arithmetic_swap() {
+    assert!(py("x = a + b", "x = a - b"));
+}
+
+#[test]
+fn comparison_swap() {
+    assert!(rs("if n >= 3 {}", "if n > 3 {}"));
+}
+
+#[test]
+fn equality_swap() {
+    assert!(py("if a == b:", "if a != b:"));
+}
+
+#[test]
+fn logical_and_or() {
+    assert!(py("return a and b", "return a or b"));
+}
+
+#[test]
+fn logical_symbolic() {
+    assert!(rs("let ok = a && b;", "let ok = a || b;"));
+}
+
+#[test]
+fn multi_clause_uniform_boolop() {
+    assert!(py("return a and b and c", "return a or b or c"));
+}
+
+#[test]
+fn is_not_insert() {
+    assert!(py("return a is b", "return a is not b"));
+}
+
+#[test]
+fn not_in_insert() {
+    assert!(py("return a in b", "return a not in b"));
+}
+
+#[test]
+fn leading_negation() {
+    assert!(py("if flag:", "if not flag:"));
+}
+
+#[test]
+fn rust_bang_negation() {
+    assert!(rs("if ok {}", "if !ok {}"));
+}
+
+#[test]
+fn numeric_literal() {
+    assert!(py("return f(x + 1)", "return f(x + 2)"));
+}
+
+#[test]
+fn boolean_literal() {
+    assert!(py("return True", "return False"));
+}
+
+#[test]
+fn alpha_renamed_operator_swap() {
+    assert!(rs(
+        "fn f(alpha: i32) -> i32 { alpha + 1 }",
+        "fn g(beta: i32) -> i32 { beta - 1 }"
+    ));
+}
+
+#[test]
+fn redundant_parentheses() {
+    assert!(py("if (a > b):", "if a >= b:"));
+}
+
+#[test]
+fn identical_is_not_vetoed() {
+    assert!(!py("return a + b", "return a + b"));
+}
+
+#[test]
+fn pure_rename_is_not_vetoed() {
+    assert!(!py(
+        "def f(alpha):\n    return alpha",
+        "def g(beta):\n    return beta"
+    ));
+}
+
+#[test]
+fn structural_rewrite_is_not_vetoed() {
+    assert!(!py(
+        "def f(xs):\n    out = []\n    for x in xs:\n        out.append(x)\n    return out",
+        "def f(xs):\n    return [x for x in xs]"
+    ));
+}
+
+#[test]
+fn unrelated_functions_are_not_vetoed() {
+    assert!(!py(
+        "def f(a):\n    return a + 1",
+        "def g(b):\n    print(b)"
+    ));
+}
+
+#[test]
+fn comment_only_change_is_not_vetoed() {
+    assert!(!py("# one\nreturn a + b", "# two\nreturn a + b"));
+}
+
+#[test]
+fn string_content_is_not_an_operator_site() {
+    assert!(!py("return 'a + b'", "return 'a - b'"));
+}
+
+#[test]
+fn two_site_operator_and_literal_mutants_are_vetoed() {
+    assert!(py(
+        "def f(xs, limit):\n    total = 0\n    for x in xs:\n        if x > limit:\n            total = total + x\n    return total",
+        "def g(ys, cap):\n    total = 1\n    for y in ys:\n        if y <= cap:\n            total = total + y\n    return total"
+    ));
+}
+
+#[test]
+fn three_site_mutant_is_vetoed_but_four_site_is_not() {
+    let base = "fn f(a: i32, b: i32, c: i32) -> i32 { let mut s = 0; if a > 0 && b < 10 && c == 1 { s = a + b; } s }";
+    let three = "fn g(x: i32, y: i32, z: i32) -> i32 { let mut t = 0; if x >= 0 && y <= 10 && z != 1 { t = x + y; } t }";
+    let four = "fn h(x: i32, y: i32, z: i32) -> i32 { let mut t = 0; if x >= 0 && y <= 10 && z != 1 { t = x - y; } t }";
+    assert!(rs(base, three));
+    assert!(!rs(base, four));
+}

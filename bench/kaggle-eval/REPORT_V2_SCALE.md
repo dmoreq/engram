@@ -129,3 +129,11 @@ Core groups (impact + rootcause, n=20): mean delta -4.2 pp [-18.2, +7.0].
 | 40 ground-truth tasks (10 per category) with verified `rootcause` mutations | Met: 10 mutations baseline-pass/mutant-fail; 66 notes with 8 superseded chains |
 | `0%` sandbox/tool crashes with the real static binary | Met: routed arm `0/719` bad tool calls; baseline `1/756` (`open_file`); no sandbox crashes |
 | Pooled 2-repo bootstrap 95% CIs (`n=80` total, `n=40` core per model) | Met: claude `+6.6 [-6.7, +19.9]`, lite `+5.5`, oss `+5.7`, nano `-6.7`, gemini-3.8 `-11.6 [-21.6, -3.5]` |
+
+---
+
+## v1.3.9 rerun
+
+A `v1.3.9` (`2ba7b4c`) rerun of the same `clap` task re-measured four models (`google/gemini-3.1-flash-lite-preview`, `google/gemini-3.8-flash`, `openai/gpt-5.4-nano-2026-03-17`, `openai/gpt-oss-120b`). `anthropic/claude-sonnet-5@default` was **not** backfilled, so this run is a **4-model** scope, not a 5-model one; do not read the v1.3.9 rows as a drop-in replacement for the v1.3.8 table above.
+
+Per-model summaries: `results/engram-eval-scale-v139/summary.md`. The qualitative findings reproduce: Rust `impact` stays weak because method-call edges remain unresolved, `rootcause` stays near zero with `eg_share` in the same `18%–52%` band, and per-category deltas still cross zero. The v1.3.9 build changes latency and the memory surface, not the static-resolution ceiling this corpus exposes.
