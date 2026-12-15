@@ -422,7 +422,7 @@ mod tests {
         make_exec(
             &bin,
             &format!(
-                "#!/bin/sh\nprintf '{{\"unsolicited\":true}}\\n'\ntouch '{}'\nsleep 1\n",
+                "#!/bin/sh\nprintf '{{\"unsolicited\":true}}\\n'\ntouch '{}'\nsleep 2\n",
                 ready.display()
             ),
         );
@@ -434,7 +434,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(150));
         let proc = sess.process.as_mut().unwrap();
         assert!(proc.request(b"{}\n", Duration::from_millis(200)).is_none());
         assert!(proc.force_kill);
