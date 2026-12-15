@@ -2,27 +2,57 @@
   <img src="assets/hero.svg" width="100%" alt="engram (eg) — Deterministic Code Graph, Anti-Reinvention & Zero-Token Memory" />
 </p>
 
-[![CI](https://github.com/dmoreq/engram/actions/workflows/ci.yml/badge.svg)](https://github.com/dmoreq/engram/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg)](#license)
-[![Rust 1.90+](https://img.shields.io/badge/rust-1.90%2B-orange.svg)](docs/getting-started.md#requirements)
-[![Offline](https://img.shields.io/badge/runtime-100%25%20offline-success.svg)](SECURITY.md)
-[![MCP](https://img.shields.io/badge/protocol-MCP%202025--06--18-purple.svg)](docs/agent-integration.md)
+<p align="center">
+  <a href="https://github.com/dmoreq/engram/actions/workflows/ci.yml"><img src="https://github.com/dmoreq/engram/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue.svg" alt="License" /></a>
+  <a href="docs/getting-started.md#requirements"><img src="https://img.shields.io/badge/rust-1.90%2B-orange.svg" alt="Rust 1.90+" /></a>
+  <a href="SECURITY.md"><img src="https://img.shields.io/badge/runtime-100%25%20offline-success.svg" alt="100% Offline" /></a>
+  <a href="docs/agent-integration.md"><img src="https://img.shields.io/badge/protocol-MCP%202025--06--18-purple.svg" alt="MCP" /></a>
+</p>
 
-Local deterministic code graph, real-time anti-reinvention engine, and zero-token persistent memory for AI coding agents.
-Single native Rust binary. Zero background daemons. Zero runtime network access. Zero writes outside `.engram/`.
+<p align="center">
+  <strong>Local deterministic code graph, real-time anti-reinvention engine, and zero-token persistent memory for AI coding agents.</strong><br/>
+  Single native Rust binary &middot; Zero background daemons &middot; Zero runtime network access &middot; Zero writes outside <code>.engram/</code>
+</p>
+
+<p align="center">
+  <a href="#benchmarks">Benchmarks</a> &middot;
+  <a href="#how-it-works">How It Works</a> &middot;
+  <a href="#live-demo">Live Demo</a> &middot;
+  <a href="#quick-start">Quick Start</a> &middot;
+  <a href="#documentation">Documentation</a>
+</p>
 
 ---
 
-## Benchmark Results
+| Code Graph (`< 2 ms`) | Anti-Reinvention (`D1–D5`) | Zero-Token Memory (`FTS5`) |
+|---|---|---|
+| Exact `path:line` callers, callees, imports, and impact in a single in-process SQLite query (`98.6%` multi-hop recall). | Pre-write `[callers=N]` interface cards plus post-edit structural and `eg-judge` semantic clone detection. | Persistent project and global notes (`decision`, `gotcha`, `fact`, `task`) ranked with BM25 and reference currency. |
+
+---
+
+## Benchmarks
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/bench-efficiency-dark.svg" />
-    <img src="assets/bench-efficiency-light.svg" width="100%" alt="engram benchmark results: query latency, multi-hop recall, agentic match, and token savings" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/bench-latency-dark.svg" />
+    <img src="assets/bench-latency-light.svg" width="100%" alt="engram query latency benchmark (< 2 ms vs LSP and Grep)" />
   </picture>
 </p>
 
-### Navigation & Token Efficiency
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/bench-accuracy-dark.svg" />
+    <img src="assets/bench-accuracy-light.svg" width="100%" alt="engram recall, agentic accuracy, and token savings benchmark" />
+  </picture>
+</p>
+
+- **`50–2,500×` faster queries**: `< 2 ms` in-process SQLite lookups (`0.02–0.03 s` incremental rebuild) vs `50–2,000 ms` LSP and `100–5,000 ms` grep/file scans.
+- **`98.6%` multi-hop recall at `-27.3%` to `-77%` tokens**: `1–2` deterministic queries replace `5–15` grep rounds (`-57%` to `-86%` tool calls).
+- **`+8.1 pp` agentic exact-match lift**: `0.206 -> 0.287` across `408` episodes (`cattrs`, `clap`, `4` models); `eg-judge` v3 reaches `0.995` Py / `1.000` Rs F1 at `0.9–2.4 ms` (`$0`).
+
+<details>
+<summary>Navigation &amp; token efficiency comparison table (Grep vs LSP vs engram)</summary>
 
 | Metric / Capability | Grep / Whole-File Reads | Language Server (LSP) | `engram` (`eg`) |
 |---|---|---|---|
@@ -32,6 +62,8 @@ Single native Rust binary. Zero background daemons. Zero runtime network access.
 | **Tool Call Volume** | `5–15` calls | `3–8` exchanges | **`1–2` queries** (`-57%` to `-86%`) |
 | **Multi-Hop Recall** | `81.9%` | Dynamic-edge dependent | **`98.6%`** deterministic graph |
 | **Anti-Reinvention & Memory** | None | None | **Pre-write cards, D1–D5 detectors, 0-token FTS5 memory** |
+
+</details>
 
 <details>
 <summary>Detailed empirical campaigns (v1.1 – v1.4.1 across cattrs, clap, requests, ripgrep)</summary>
@@ -53,14 +85,12 @@ Reproduce locally with `python3 -I bench/run.py target/release/eg` and `python3 
 
 ## How It Works
 
-```mermaid
-flowchart LR
-    T[Agent Task] --> M["1. eg mem query<br/>(0-token FTS5)"]
-    M --> G["2. eg search / context<br/>(&lt; 2 ms SQLite graph)"]
-    G --> E[3. Edit Code]
-    E --> R["4. eg reuse --judge<br/>(D1-D5 + Metal INT8)"]
-    R --> W["5. eg mem write<br/>(persist gotchas)"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg" />
+    <img src="assets/architecture-light.svg" width="100%" alt="engram 5-step agent workflow: mem query, search/context, edit, reuse --judge, mem write" />
+  </picture>
+</p>
 
 ---
 
@@ -79,27 +109,29 @@ flowchart LR
 git clone https://github.com/dmoreq/engram.git && cd engram && ./install.sh
 # Or binary only: cargo install --path . --locked
 
-# Build index & run core workflow
+# Build index & run the core workflow
 eg build
 eg search "read bounded"          # Pre-write interface cards with [callers=N]
-eg context read_bounded           # 1-call definition, callers, and callees (< 2ms)
+eg context read_bounded           # 1-call definition, callers, and callees (< 2 ms)
 eg reuse --judge                  # Detect structural & semantic duplicates
 eg mem query "resolver"           # Zero-token project & global memory (FTS5 BM25)
 ```
+
+Supported languages: **Python**, **TypeScript / JavaScript**, **Rust**, **HTML**, **CSS**, and **SVG**.
 
 ---
 
 ## Documentation
 
-- **[Getting Started](docs/getting-started.md)** — Installation, requirements (Rust 1.90+), supported languages (Python, TS/JS, Rust, HTML, CSS, SVG), and first 5 minutes.
-- **[Usage Guide](docs/usage.md)** — Refactoring, anti-reinvention, multi-agent handoffs, and memory workflows.
-- **[CLI Reference](docs/cli-reference.md)** — Complete subcommands, flags, exit codes, and output contracts.
-- **[Agent Integration](docs/agent-integration.md)** — MCP host setup (`eg mcp`), `EG_AUTO_BUILD`, and `engram-first` routing rules.
-- **[Concepts](docs/concepts.md)** — Graph data model, confidence tiers, and static resolution boundaries.
-- **[Architecture](docs/architecture/code-index.md)** — [Code Index](docs/architecture/code-index.md) and [Memory Store](docs/architecture/memory-store.md) specifications.
-- **[Evaluation & Benchmarks](docs/evaluation.md)** — Full seven-era benchmark matrix, protocols, and [reports](docs/reports/2026-12-14_kaggle-campaign-execution.md).
-- **[Documentation Index](docs/README.md)** — Complete documentation map.
-- **[Security Policy](SECURITY.md)** — Offline guarantees, `.engram/` confinement, and audit gates.
+| Guide | Topic |
+|---|---|
+| **[Getting Started](docs/getting-started.md)** | Installation, requirements (Rust 1.90+), supported languages, and first 5 minutes. |
+| **[Usage Guide](docs/usage.md)** | Refactoring, anti-reinvention, multi-agent handoffs, and developer preferences. |
+| **[CLI Reference](docs/cli-reference.md)** | Subcommands, flags, exit codes, and output contracts. |
+| **[Agent Integration](docs/agent-integration.md)** | MCP host setup (`eg mcp`), `EG_AUTO_BUILD`, and `engram-first` routing rules. |
+| **[Concepts & Architecture](docs/concepts.md)** | [Concepts](docs/concepts.md), [Code Index](docs/architecture/code-index.md), and [Memory Store](docs/architecture/memory-store.md). |
+| **[Evaluation & Reports](docs/evaluation.md)** | Seven-era benchmark matrix, protocols, and [audit reports](docs/reports/2026-12-14_kaggle-campaign-execution.md). |
+| **[Documentation Index & Security](docs/README.md)** | [Full docs map](docs/README.md) and [Security Policy](SECURITY.md). |
 
 ---
 
