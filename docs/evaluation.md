@@ -181,7 +181,7 @@ depth>1 transitive test-selection task; API inventory needs a directory or
 multi-file export task; `clones` is partial in its seeded fixture; `dead`
 and `complexity` have no utility task. The review recorded no REMOVE
 decision; it demoted `search` filters and the `eg api` surface (later
-removed). See the historical P8 feature review and 2026-11-02 utility battery records.
+removed). See the historical feature review and 2026-11-02 utility battery records.
 
 ## 4. Static accuracy and coverage
 
