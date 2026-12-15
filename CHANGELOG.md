@@ -15,26 +15,24 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
-## [Unreleased]
+## [1.4.1] - 2026-12-16
+
+Patch release: hybrid symbol search, multi-site behavioral veto, widened D5
+prefilter, CI/toolchain stability, and benchmark-first documentation consolidation.
+
+### Added
+- Hybrid symbol search (`src/query/analysis/search_hybrid.rs`) blending FTS5 BM25 with embedding similarity when `--embed` vectors are present.
+- Multi-site behavioral veto (`src/query/reuse/judge/veto.rs`) catching `1..=3` operator/literal/negation edits on matching normalized token frames.
 
 ### Changed
-- **Pinned Rust toolchain**: `rust-toolchain.toml` fixes development, CI, and
-  release builds to `1.100.1` with `rustfmt` and `clippy`, so a new upstream
-  Rust release can no longer turn `-D warnings` red on unchanged code. MSRV
-  stays `1.90` and CI still proves it with an explicit
-  `RUSTUP_TOOLCHAIN=1.90.0` build.
-- **Non-blocking advisory and lint monitoring**: `cargo audit` and latest
-  `stable` Clippy moved out of blocking `ci.yml` into
-  `.github/workflows/weekly-check.yml` (weekly cron plus manual dispatch).
+- Widened D5 prefilter (`src/query/reuse/detectors/d5.rs`: `TOP_K_VERIFY = 6`, `PREFILTER_MARGIN = 0.02`) to guard `f16` / cache variance.
+- Rewrote `README.md` to lead with benchmark results and link concisely to `docs/`; updated `bench/kaggle-eval/scripts/track_b2_agentic.py` for mandatory turn-1 `eg_reuse --explain` routing.
+- **Pinned Rust toolchain**: `rust-toolchain.toml` fixes development, CI, and release builds to `1.100.1` with `rustfmt` and `clippy`. MSRV stays `1.90` (`RUSTUP_TOOLCHAIN=1.90.0` in CI).
+- **Non-blocking advisory and lint monitoring**: `cargo audit` and latest `stable` Clippy moved out of blocking `ci.yml` into `.github/workflows/weekly-check.yml`.
 
 ### Fixed
-- **`eg-judge` session shutdown deadlock**: Dropping a `ServeProcess` could
-  hang when the reader thread was blocked sending onto the bounded stdout
-  channel, stalling `eg mcp` on Linux. Shutdown now closes the channel before
-  joining the reader.
-- **Clippy `1.100.1` warnings**: `render_outcome_funnel` uses
-  `NonZeroUsize` for the funnel bar instead of a manual zero check, and the
-  `f16` decoders use `slice::as_chunks` instead of `chunks_exact(2)`.
+- **`eg-judge` session shutdown deadlock**: Dropping a `ServeProcess` closes the stdout channel before joining the reader thread.
+- **Clippy `1.100.1` warnings**: `render_outcome_funnel` uses `NonZeroUsize` and `f16` decoders use `slice::as_chunks`.
 
 ## [1.4.0] - 2026-12-14
 
