@@ -141,13 +141,30 @@ fn reuse_scoped_path_filters_targets_and_no_duplicate_pairs() {
         "must report b.py duplicate: {stdout_b}"
     );
 
-    // Scoped to canonical file a.py: zero candidates (a.py is not duplicating anything)
+    // Scoped to the canonical file a.py: the named target still reports the
+    // duplicate it has, pointing at b.py. Scoping decides which symbols are
+    // targets, not which direction of the pair may be shown.
     let out_a = eg(&repo).args(["reuse", "a.py"]).output().unwrap();
     let stdout_a = String::from_utf8_lossy(&out_a.stdout);
     assert_eq!(out_a.status.code(), Some(0), "{stdout_a}");
     assert!(
-        stdout_a.contains("eg: reuse — 0 duplication candidate(s) found"),
-        "canonical a.py must not be reported as a duplicate: {stdout_a}"
+        stdout_a.contains("eg: reuse — 1 duplication candidate(s) found"),
+        "named target must report its duplicate: {stdout_a}"
+    );
+    assert!(stdout_a.contains("in b.py:"), "{stdout_a}");
+
+    // Negative: an unrelated file in the same scope stays empty.
+    write(
+        &repo,
+        "c.py",
+        "def render_url(base: str) -> str:\n    return base.upper()\n",
+    );
+    build(&repo);
+    let out_c = eg(&repo).args(["reuse", "c.py"]).output().unwrap();
+    let stdout_c = String::from_utf8_lossy(&out_c.stdout);
+    assert!(
+        stdout_c.contains("eg: reuse — 0 duplication candidate(s) found"),
+        "unrelated c.py must stay empty: {stdout_c}"
     );
 }
 

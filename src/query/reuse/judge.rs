@@ -10,6 +10,7 @@ pub mod client;
 pub mod f16;
 pub(crate) mod registry;
 pub(crate) mod verdict;
+pub(crate) mod veto;
 
 pub use client::JudgeSession;
 use client::SendOutcome;
@@ -17,6 +18,8 @@ use registry::{language_name, Registry};
 use verdict::{apply_verdicts, parse_verdict};
 
 const MAX_JUDGED: usize = 100;
+/// Verdict shape a vetoed pair returns without an `eg-judge` round-trip.
+const VETOED_VERDICT: &str = r#"{"decision":"distinct","similarity":0.0}"#;
 pub(crate) const MIN_EMBED_LINES: usize = 5;
 
 pub(crate) fn is_embeddable_span(start: i64, end: i64) -> bool {
@@ -73,6 +76,9 @@ pub(crate) fn judge_pair_cached(
     left: &str,
     right: &str,
 ) -> (Option<String>, bool) {
+    if veto::single_site_veto(left, right, lang) {
+        return (Some(VETOED_VERDICT.to_string()), false);
+    }
     let key = pair_key(sess.registry(), lang, left, right);
     if let Some(cached) = cache.get(&key) {
         return (Some(cached.clone()), false);
@@ -117,10 +123,13 @@ pub(super) fn apply(
     if !pairs.is_empty() {
         let mut lines: Vec<Option<String>> = Vec::with_capacity(pairs.len());
         for (lang, left, right) in &pairs {
+            let before = newly_cached.len();
             let (raw, is_err) =
                 judge_pair_cached(sess, &cache, &mut newly_cached, lang, left, right);
-            if let Some((k, v)) = newly_cached.last() {
-                cache.insert(k.clone(), v.clone());
+            if newly_cached.len() > before {
+                if let Some((k, v)) = newly_cached.last() {
+                    cache.insert(k.clone(), v.clone());
+                }
             }
             if is_err && raw.is_none() {
                 reviewed += 1;

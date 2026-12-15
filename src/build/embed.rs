@@ -110,6 +110,7 @@ pub(super) fn plan_embeddings(
     }
 
     let mut out = Vec::new();
+    let mut pending: Vec<(i64, LangFamily, &'static str, String, i64)> = Vec::new();
     let mut skipped = 0usize;
     for (file_idx, file_syms) in by_file {
         let path = &file_paths[file_idx];
@@ -146,11 +147,13 @@ pub(super) fn plan_embeddings(
             if !embed {
                 continue;
             }
-            match embed_symbol(session.as_mut(), sym_id, lf, lang_name, &body, body_hash) {
-                Some(row) => out.push(row),
-                None => skipped += 1,
-            }
+            pending.push((sym_id, lf, lang_name, body, body_hash));
         }
+    }
+    if !pending.is_empty() {
+        let (rows, batch_skipped) = flush_pending_embeddings(session.as_mut(), pending);
+        out.extend(rows);
+        skipped += batch_skipped;
     }
     if warning.is_none() && skipped > 0 {
         warning = Some(format!(
@@ -181,6 +184,53 @@ fn try_carry_embedding(
     } else {
         None
     }
+}
+
+fn flush_pending_embeddings(
+    session: Option<&mut JudgeSession>,
+    pending: Vec<(i64, LangFamily, &'static str, String, i64)>,
+) -> (Vec<SymbolEmbeddingRow>, usize) {
+    let Some(sess) = session else {
+        return (Vec::new(), pending.len());
+    };
+    let mut by_lang: BTreeMap<&'static str, Vec<(i64, LangFamily, String, i64)>> = BTreeMap::new();
+    for (sym_id, lf, lang_name, body, body_hash) in pending {
+        by_lang
+            .entry(lang_name)
+            .or_default()
+            .push((sym_id, lf, body, body_hash));
+    }
+    let mut out = Vec::new();
+    let mut skipped = 0usize;
+    for (lang_name, items) in by_lang {
+        let Some(spec) = sess.registry().get(items[0].1).cloned() else {
+            skipped += items.len();
+            continue;
+        };
+        for chunk in items.chunks(16) {
+            let refs: Vec<&str> = chunk.iter().map(|(_, _, b, _)| b.as_str()).collect();
+            if let Some(vecs) = sess.embed_batch(lang_name, &refs) {
+                for ((sym_id, _, _, body_hash), vec) in chunk.iter().zip(vecs) {
+                    out.push(SymbolEmbeddingRow {
+                        symbol_id: *sym_id,
+                        lang: lang_name.to_string(),
+                        model_stamp: spec.model_stamp.clone(),
+                        body_hash: *body_hash,
+                        dim: vec.len() as i64,
+                        vec: encode_f16_le(&vec),
+                    });
+                }
+            } else {
+                for (sym_id, lf, body, body_hash) in chunk {
+                    match embed_symbol(Some(sess), *sym_id, *lf, lang_name, body, *body_hash) {
+                        Some(row) => out.push(row),
+                        None => skipped += 1,
+                    }
+                }
+            }
+        }
+    }
+    (out, skipped)
 }
 
 fn embed_symbol(

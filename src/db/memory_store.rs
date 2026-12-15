@@ -56,7 +56,7 @@ fn memory_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
     conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;")
         .map_err(map_memory_err)?;
     if !read_only {
-        conn.execute_batch("PRAGMA synchronous = FULL;")
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
             .map_err(map_memory_err)?;
     }
     Ok(())
