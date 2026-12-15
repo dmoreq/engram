@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 430" width="1200" height="430" role="img" aria-label="engram benchmark results">
+  <title>engram (eg) — Latency, Recall &amp; Token Efficiency</title>
+  <rect x="1" y="1" width="1198" height="428" rx="16" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#0F172A">engram (eg) — Speed, Recall &amp; Token Efficiency</text>
+  <text x="36" y="66" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" fill="#475569">Local SQLite call graph, D1–D5 anti-reinvention detectors, and zero-token FTS5 memory</text>
+  <rect x="975" y="24" width="189" height="28" rx="14" fill="#E0F2FE"/>
+  <text x="1069.5" y="42.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="600" fill="#0369A1">&lt; 2 ms · 98.6% recall</text>
+
+  <!-- Left Panel: Latency & Tool Calls -->
+  <rect x="36" y="88" width="548" height="308" rx="12" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="56" y="118" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0F172A">Query Latency (ms, log scale — lower is better)</text>
+
+  <!-- Grid ticks for log scale -->
+  <line x1="225" y1="134" x2="225" y2="250" stroke="#CBD5E1" stroke-dasharray="2,3"/>
+  <line x1="298.0" y1="134" x2="298.0" y2="250" stroke="#CBD5E1" stroke-dasharray="2,3"/>
+  <line x1="371.0" y1="134" x2="371.0" y2="250" stroke="#CBD5E1" stroke-dasharray="2,3"/>
+  <line x1="444.0" y1="134" x2="444.0" y2="250" stroke="#CBD5E1" stroke-dasharray="2,3"/>
+  <text x="225" y="264" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#64748B">1ms</text>
+  <text x="298.0" y="264" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#64748B">10</text>
+  <text x="371.0" y="264" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#64748B">100</text>
+  <text x="444.0" y="264" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#64748B">1,000</text>
+
+  <!-- Row 1: engram -->
+  <text x="56" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#0F172A">engram (eg)</text>
+  <rect x="225" y="140" width="270" height="20" rx="5" fill="#E2E8F0"/>
+  <rect x="225" y="140" width="22.0" height="20" rx="5" fill="#0EA5E9"/>
+  <text x="505" y="155" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0EA5E9">&lt; 2 ms</text>
+
+  <!-- Row 2: LSP -->
+  <text x="56" y="196" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" fill="#1E293B">Language Server (LSP)</text>
+  <rect x="225" y="180" width="270" height="20" rx="5" fill="#E2E8F0"/>
+  <rect x="225" y="180" width="241.0" height="20" rx="5" fill="#94A3B8" opacity="0.45"/>
+  <rect x="349.0" y="180" width="116.9" height="20" rx="5" fill="#94A3B8"/>
+  <text x="505" y="195" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#64748B">50–2,000 ms</text>
+
+  <!-- Row 3: Grep -->
+  <text x="56" y="236" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" fill="#1E293B">Grep / File Reads</text>
+  <rect x="225" y="220" width="270" height="20" rx="5" fill="#E2E8F0"/>
+  <rect x="225" y="220" width="270.0" height="20" rx="5" fill="#94A3B8" opacity="0.45"/>
+  <rect x="371.0" y="220" width="124.0" height="20" rx="5" fill="#94A3B8"/>
+  <text x="505" y="235" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#64748B">100–5,000 ms</text>
+
+  <!-- Left Panel Bottom: Key Operational Metrics -->
+  <line x1="56" y1="286" x2="564" y2="286" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="56" y="314" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#64748B">INCREMENTAL REBUILD</text>
+  <text x="56" y="340" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18" font-weight="700" fill="#0F172A">0.02–0.03 s</text>
+  <text x="56" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#64748B">per edit (no daemon)</text>
+
+  <text x="315" y="314" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#64748B">TOOL CALL VOLUME</text>
+  <text x="315" y="340" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18" font-weight="700" fill="#0EA5E9">1–2 queries</text>
+  <text x="315" y="362" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#64748B">-57% to -86% vs grep (5–15)</text>
+
+  <!-- Right Panel: Recall, Accuracy & Token Savings -->
+  <rect x="616" y="88" width="548" height="308" rx="12" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="636" y="118" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0F172A">Recall, Accuracy &amp; Token Savings (higher is better)</text>
+
+  <!-- Multi-hop recall -->
+  <text x="636" y="154" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F172A">Multi-Hop Recall (eg)</text>
+  <rect x="815" y="140" width="235" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="815" y="140" width="231.7" height="18" rx="4" fill="#0EA5E9"/>
+  <text x="1060" y="154" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0EA5E9">98.6%</text>
+
+  <text x="636" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#64748B">Multi-Hop Recall (Grep)</text>
+  <rect x="815" y="168" width="235" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="815" y="168" width="192.5" height="18" rx="4" fill="#94A3B8"/>
+  <text x="1060" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#64748B">81.9%</text>
+
+  <!-- Agentic Exact Match -->
+  <text x="636" y="226" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F172A">Agentic Match (eg routed)</text>
+  <rect x="815" y="212" width="235" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="815" y="212" width="67.4" height="18" rx="4" fill="#0EA5E9"/>
+  <text x="1060" y="226" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0EA5E9">28.7% (+8.1pp)</text>
+
+  <text x="636" y="254" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#64748B">Agentic Match (baseline)</text>
+  <rect x="815" y="240" width="235" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="815" y="240" width="48.4" height="18" rx="4" fill="#94A3B8"/>
+  <text x="1060" y="254" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#64748B">20.6%</text>
+
+  <!-- Token Reduction -->
+  <text x="636" y="298" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F172A">Input Tokens Saved (multi)</text>
+  <rect x="815" y="284" width="235" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="815" y="284" width="181.0" height="18" rx="4" fill="#0EA5E9"/>
+  <text x="1060" y="298" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#0EA5E9">77.0%</text>
+
+  <text x="636" y="326" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#1E293B">Input Tokens Saved (1-turn)</text>
+  <rect x="815" y="312" width="235" height="18" rx="4" fill="#E2E8F0"/>
+  <rect x="815" y="312" width="64.2" height="18" rx="4" fill="#38BDF8"/>
+  <text x="1060" y="326" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#1E293B">27.3% (31–80% packs)</text>
+
+  <text x="636" y="368" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#64748B">Measured across cattrs, clap, requests, ripgrep (408 agentic episodes, Track A + B2).</text>
+</svg>

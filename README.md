@@ -15,6 +15,13 @@ Single native Rust binary. Zero background daemons. Zero runtime network access.
 
 ## Benchmark Results
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/bench-efficiency-dark.svg" />
+    <img src="assets/bench-efficiency-light.svg" width="100%" alt="engram benchmark results: query latency, multi-hop recall, agentic match, and token savings" />
+  </picture>
+</p>
+
 ### Navigation & Token Efficiency
 
 | Metric / Capability | Grep / Whole-File Reads | Language Server (LSP) | `engram` (`eg`) |
@@ -26,7 +33,8 @@ Single native Rust binary. Zero background daemons. Zero runtime network access.
 | **Multi-Hop Recall** | `81.9%` | Dynamic-edge dependent | **`98.6%`** deterministic graph |
 | **Anti-Reinvention & Memory** | None | None | **Pre-write cards, D1–D5 detectors, 0-token FTS5 memory** |
 
-### Empirical Campaigns (`cattrs`, `clap`, `requests`, `ripgrep`)
+<details>
+<summary>Detailed empirical campaigns (v1.1 – v1.4.1 across cattrs, clap, requests, ripgrep)</summary>
 
 | Programme | Scope | Headline Result | Notes / Limits |
 |---|---|---|---|
@@ -37,7 +45,30 @@ Single native Rust binary. Zero background daemons. Zero runtime network access.
 | **v1.4.0 + `eg-judge` v1.1.5** (agentic) | `408` episodes (`cattrs`, `clap`, 4 models) | `eg` tools lift exact match `0.206 -> 0.287` (**`+8.1 pp`**) | Unrouted `--judge` `+4.4 pp` |
 | **v1.4.1 + `eg-judge` v3** (Track A + B2) | `408` Track A pairs + `120` `gemini-3-flash` episodes | `eg-judge` v3 **`0.995` Py / `1.000` Rs F1** (`0.9–2.4 ms`, `$0`); routed `engram-static` `0.125 -> 0.200` | `v3` thresholds calibrated on `dev/` (`0.5702` Py / `0.666` Rs) |
 
+</details>
+
 Reproduce locally with `python3 -I bench/run.py target/release/eg` and `python3 -I bench/test_run.py`. See [Evaluation & Benchmarks](docs/evaluation.md) and [`bench/kaggle-eval/`](bench/kaggle-eval/README.md).
+
+---
+
+## How It Works
+
+```mermaid
+flowchart LR
+    T[Agent Task] --> M["1. eg mem query<br/>(0-token FTS5)"]
+    M --> G["2. eg search / context<br/>(&lt; 2 ms SQLite graph)"]
+    G --> E[3. Edit Code]
+    E --> R["4. eg reuse --judge<br/>(D1-D5 + Metal INT8)"]
+    R --> W["5. eg mem write<br/>(persist gotchas)"]
+```
+
+---
+
+## Live Demo
+
+<p align="center">
+  <img src="assets/demo.gif" width="100%" alt="engram CLI and Ratatui dashboard demo" />
+</p>
 
 ---
 
