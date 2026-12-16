@@ -162,7 +162,7 @@ upgrade blockers for MCP hosts, where a repository would otherwise answer exit
 | Aspect | Behaviour |
 |---|---|
 | Trigger | A command fails with missing-index (exit `1`) or `.engram/index.db` schema-skew (exit `5`); an answer carries the `changed since build` header; or a lookup misses with `path '<file>' not indexed` (supported source extension) or `symbol '<name>' not in index`. Nothing else starts a build. |
-| Gate | `EG_AUTO_BUILD` accepts exactly `1` or `true`; unset, `0`, or any other value keeps the default exit `1` / `5`. |
+| Gate | `EG_AUTO_BUILD` accepts `1` or `true`; `0` (or any other explicit value) keeps exit `1` / `5`; unset defaults to enabled when an agent launcher marker is present and off in human shells. |
 | Size cap | `EG_AUTO_BUILD_MAX_FILES` (default `50000`) bounds the indexed file count. Above the cap the build is skipped and the original exit `1` / `5` answer stands. |
 | Parse gate | The build uses the CLI default `0.05` parse-error rate, so an auto-build publishes nothing a manual `eg build` would reject. |
 | Refresh | An existing index is refreshed by the incremental build (no-op fast path when nothing changed); schema-skewed `.engram/index.db` is replaced with `force = true`. `eg build` and `eg doctor` never trigger it; corruption (exit `3`) and `.engram/memory.db` skew (exit `5`) stay errors. |

@@ -1,0 +1,7 @@
+{
+  "name": "engram-sidebar",
+  "displayName": "Engram",
+  "description": "Live session telemetry, measured evidence, and tool breakdown sidecar for engram.",
+  "logo": "assets/logo.svg",
+  "version": "1.0.0"
+}

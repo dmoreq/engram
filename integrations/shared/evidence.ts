@@ -14,20 +14,47 @@ export const FOLLOW_UP = 3
 const CHARS_PER_TOKEN = 4
 const NAVIGATION = new Set(['search', 'context', 'callers', 'callees', 'symbols', 'impact', 'imports'])
 
+const GRAPH_TOOLS = new Set(['callers', 'callees', 'context', 'impact', 'imports', 'symbols'])
+const SEARCH_TOOLS = new Set(['search', 'reuse'])
+
 export type SizeRow = { key: Side; label: string; hue: Hue; calls: number; avg: number; total: number; value: string }
 export type ProofRow = { label: string; value: string; caption: string; level: Level }
 /** Headline number with its unit: `100` `tok`, caption names the shell-search side. */
 export type ProofTile = { label: string; value: string; unit: string; caption: string }
+export type EgMeasuredGroup = { calls: number; sized_calls?: number; avg_bytes: number | null }
+export type EgMeasured = {
+  calls: number
+  sized_calls?: number
+  avg_bytes: number | null
+  p50_ms: number | null
+  graph?: EgMeasuredGroup
+  search?: EgMeasuredGroup
+  memory?: EgMeasuredGroup
+}
+
 export type Proof = {
   /** Two big tiles: tokens per engram call and engram latency p50; empty value `-` until measured. */
   tiles: ProofTile[]
   sizes: SizeRow[]
+  /** Four-row design breakdown: engram graph, engram search, Read, Grep / shell. */
+  breakdown: SizeRow[]
   /** Plain-words comparison of engram answers against shell search; empty without enough calls on both sides. */
   gap: string
+  /** Multiplier callout (e.g. `engram answers are 7.5× smaller than shell search`). */
+  sizeRatio: string
+  /** Median latency speedup (e.g. `31× faster`) when both sides meet MIN_SAMPLE. */
+  speedup: string
+  /** Whether engram metrics came purely from host timing or combined with eg usage.log measurements. */
+  source?: 'host' | 'mixed'
   rows: ProofRow[]
 }
 
-const sideOf = (k: string): Side | null => (k.startsWith('eg:') ? 'engram' : k === 'discover' ? 'discover' : k === 'read' ? 'read' : null)
+const DIAGNOSTIC_EG = new Set(['session', 'usage', 'stats', 'doctor', 'dashboard', 'other', 'build'])
+
+const sideOf = (k: string): Side | null => {
+  if (k.startsWith('eg:')) return DIAGNOSTIC_EG.has(k.slice(3)) ? null : 'engram'
+  return k === 'discover' ? 'discover' : k === 'read' ? 'read' : null
+}
 const tokensOf = (chars: number) => Math.round(chars / CHARS_PER_TOKEN)
 const p50 = (xs: number[]) => (xs.length === 0 ? null : [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)]!)
 const ms = (n: number | null) => (n === null ? '-' : n < 10 ? `${n.toFixed(1)} ms` : `${Math.round(n)} ms`)
@@ -113,11 +140,101 @@ function tilesOf(list: Entry[], rows: SizeRow[]): ProofTile[] {
   ]
 }
 
+function sizeRatioOf(rows: SizeRow[]): string {
+  const [eg, sh] = rows
+  if (eg === undefined || sh === undefined || eg.calls < MIN_SAMPLE || sh.calls < MIN_SAMPLE) return ''
+  if (eg.avg <= 0 || sh.avg <= eg.avg) return ''
+  const factor = sh.avg / eg.avg
+  const label = factor >= 10 ? String(Math.round(factor)) : factor.toFixed(1).replace(/\.0$/, '')
+  return `engram answers are ${label}× smaller than shell search`
+}
+
+function breakdownOf(list: Entry[]): SizeRow[] {
+  const specs: { key: Side; label: string; hue: Hue; optional?: boolean; match: (e: Entry) => boolean }[] = [
+    { key: 'engram', label: 'engram graph', hue: 'accent', match: e => e.k.startsWith('eg:') && GRAPH_TOOLS.has(e.k.slice(3)) },
+    { key: 'engram', label: 'engram search', hue: 'accent', match: e => e.k.startsWith('eg:') && SEARCH_TOOLS.has(e.k.slice(3)) },
+    { key: 'engram', label: 'engram memory', hue: 'accent', optional: true, match: e => e.k.startsWith('eg:mem_') },
+    { key: 'read', label: 'Read', hue: 'neutral', match: e => e.k === 'read' },
+    { key: 'discover', label: 'Grep / shell', hue: 'neutral', match: e => e.k === 'discover' },
+  ]
+  const out: SizeRow[] = []
+  for (const s of specs) {
+    const rows = list.filter(x => s.match(x) && x.n !== undefined)
+    if (s.optional && rows.length === 0) continue
+    const total = rows.reduce((n, x) => n + tokensOf(x.n!), 0)
+    const avg = rows.length === 0 ? 0 : Math.round(total / rows.length)
+    out.push({ key: s.key, label: s.label, hue: s.hue, calls: rows.length, avg, total, value: rows.length === 0 ? '-' : formatTokens(avg) })
+  }
+  return out
+}
+
+function speedupOf(list: Entry[]): string {
+  const eg = list.filter(x => sideOf(x.k) === 'engram' && x.ms !== undefined).map(x => x.ms!)
+  const sh = list.filter(x => x.k === 'discover' && x.ms !== undefined).map(x => x.ms!)
+  if (eg.length < MIN_SAMPLE || sh.length < MIN_SAMPLE) return ''
+  const [a, b] = [p50(eg)!, p50(sh)!]
+  if (a <= 0 || b <= a) return ''
+  const factor = b / a
+  const label = factor >= 10 ? String(Math.round(factor)) : factor.toFixed(1).replace(/\.0$/, '')
+  return `${label}× faster`
+}
+
+function applyEgSizeFallback(rows: SizeRow[], breakdown: SizeRow[], fb: EgMeasured): boolean {
+  const sized = fb.sized_calls ?? fb.calls
+  if (rows[0]!.calls > 0 || sized <= 0 || fb.avg_bytes == null) return false
+  const avg = tokensOf(fb.avg_bytes)
+  rows[0] = { ...rows[0]!, calls: sized, avg, total: avg * sized, value: `${avg}/call  ${formatTokens(avg * sized)}` }
+  const map: [string, EgMeasuredGroup | undefined][] = [
+    ['engram graph', fb.graph],
+    ['engram search', fb.search],
+    ['engram memory', fb.memory],
+  ]
+  for (const [label, grp] of map) {
+    const gSized = grp?.sized_calls ?? grp?.calls ?? 0
+    if (!grp || gSized <= 0 || grp.avg_bytes == null) continue
+    const gAvg = tokensOf(grp.avg_bytes)
+    const idx = breakdown.findIndex(b => b.label === label)
+    const item: SizeRow = { key: 'engram', label, hue: 'accent', calls: gSized, avg: gAvg, total: gAvg * gSized, value: formatTokens(gAvg) }
+    if (idx >= 0) breakdown[idx] = item
+    else breakdown.splice(2, 0, item)
+  }
+  return true
+}
+
 /** Null until the host measured at least one call, so the pane shows nothing it cannot back. */
-export function proofOf(all: Entry[], since: number): Proof | null {
+export function proofOf(all: Entry[], since: number, fallback?: EgMeasured | null): Proof | null {
   const list = all.filter(x => x.t >= since)
   const rows = sizes(list)
-  if (rows.every(r => r.calls === 0)) return null
+  const breakdown = breakdownOf(list)
+  let usedFallback = false
+  if (fallback) {
+    usedFallback = applyEgSizeFallback(rows, breakdown, fallback) || usedFallback
+  }
+  const hasEgLatFallback = Boolean(fallback && fallback.calls > 0 && fallback.p50_ms != null)
+  if (rows.every(r => r.calls === 0) && !hasEgLatFallback) return null
+
+  const tiles = tilesOf(list, rows)
+  const shMs = p50(list.filter(x => x.k === 'discover' && x.ms !== undefined).map(x => x.ms!))
+  const hostEgMs = p50(list.filter(x => sideOf(x.k) === 'engram' && x.ms !== undefined).map(x => x.ms!))
+  let spd = speedupOf(list)
+  if (hostEgMs === null && hasEgLatFallback) {
+    usedFallback = true
+    const egMs = fallback!.p50_ms!
+    tiles[1] = { ...tiles[1]!, value: egMs < 10 ? egMs.toFixed(1) : String(Math.round(egMs)), unit: 'ms' }
+    if (spd === '' && shMs !== null && fallback!.calls >= MIN_SAMPLE && list.filter(x => x.k === 'discover' && x.ms !== undefined).length >= MIN_SAMPLE && egMs > 0 && shMs > egMs) {
+      const f = shMs / egMs
+      spd = `${f >= 10 ? String(Math.round(f)) : f.toFixed(1).replace(/\.0$/, '')}× faster`
+    }
+  }
   const extra = [secondLook(list), latency(list)].filter((r): r is ProofRow => r !== null)
-  return { tiles: tilesOf(list, rows), sizes: rows, gap: gapOf(rows), rows: [...extra, ...steering(list)] }
+  return {
+    tiles,
+    sizes: rows,
+    breakdown,
+    gap: gapOf(rows),
+    sizeRatio: sizeRatioOf(rows),
+    speedup: spd,
+    source: usedFallback ? 'mixed' : 'host',
+    rows: [...extra, ...steering(list)],
+  }
 }

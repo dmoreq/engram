@@ -8,12 +8,15 @@
  * the call took, both measured by the host; `sym` marks a discovery that looked
  * up code (engram could answer it); `h` marks a discovery that got the reminder.
  */
-export type Entry = { t: number; k: string; n?: number; ms?: number; sym?: boolean; h?: boolean }
+export type Entry = { t: number; k: string; n?: number; ms?: number; sym?: boolean; h?: boolean; code?: boolean }
 
 /** Native tools that replace an engram graph query. */
-const NATIVE_DISCOVERY = new Set(['Grep', 'Glob'])
-const NATIVE_READ = new Set(['Read'])
-const NATIVE_EDIT = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const NATIVE_DISCOVERY = new Set(['Grep', 'Glob', 'grep_search', 'find_by_name'])
+const NATIVE_READ = new Set(['Read', 'read_file', 'view_file', 'view_file_outline', 'view_code_item'])
+const NATIVE_EDIT = new Set([
+  'Edit', 'Write', 'MultiEdit', 'NotebookEdit',
+  'edit_file', 'write_file', 'replace_file_content', 'multi_replace_file_content', 'write_to_file',
+])
 const ENGRAM_PREFIX = 'mcp__engram__'
 /** First word of a pipeline that searches the tree for code. */
 const SHELL_DISCOVERY = new Set(['rg', 'grep', 'egrep', 'fgrep', 'fd', 'find', 'ag', 'ack'])
@@ -55,11 +58,36 @@ function egKind(words: string[]): string {
   return sub === 'mem' && next !== undefined ? `eg:mem_${next}` : `eg:${sub}`
 }
 
-const NOT_CODE = /\.(md|json|log|txt|ya?ml|toml|lock)\b|node_modules|\/tmp\/|\.git\//
+const NOT_CODE = /\.(md|mdx|jsonl?|log|txt|ya?ml|toml|lock)\b|\\?\.\([^)]*(?:md|jsonl?)[^)]*\)|node_modules|\/tmp\/|\.git\//
+const DOCS_ONLY_FIND = /^\s*(?:fd|find)\b.*(?:^|\s)docs(?:\/[^\s]*)?(?:\s|$)/
+const CODE_DIR_HINT = /(?:^|\s|\/)(?:src|tests?|lib|app|crates|packages|scripts|integrations)(?:\/|\s|$)/
+const NON_CODE_PATH = /\.(md|mdx|json|jsonl|toml|ya?ml|txt|lock|svg|log|csv|env|gitignore)$/i
+const NON_CODE_DIR = /(?:^|\/)(?:\.gemini|\.engram|\.git|node_modules|target)\/|\/tmp\//
+const OUT_OF_REPO_CMD = /~\/\.(?:gemini|engram)|\/tmp\/|\/\.gemini\/|\/\.engram\//
 
 /** A lookup that targets source code, so engram could answer it; false for docs, logs, config, and vendored trees. */
 export function isCodeLookup(command: string | undefined): boolean {
-  return command === undefined || !NOT_CODE.test(command)
+  if (command === undefined) return true
+  if (NOT_CODE.test(command)) return false
+  if (DOCS_ONLY_FIND.test(command) && !CODE_DIR_HINT.test(command)) return false
+  return true
+}
+
+/** True when a file path is source code inside a repository rather than docs, config, or tool state. */
+export function isCodePath(path: string | undefined): boolean {
+  if (!path) return true
+  return !NON_CODE_PATH.test(path) && !NON_CODE_DIR.test(path)
+}
+
+/** True when a shell discovery command targets the active repository's source code. */
+export function isRepoDiscovery(command: string | undefined, repoRoot?: string): boolean {
+  if (!command) return true
+  if (OUT_OF_REPO_CMD.test(command)) return false
+  if (repoRoot) {
+    const abs = command.match(/(?:^|\s)(\/[^\s"'|;&]+)/g)
+    if (abs && abs.every(m => !m.trim().startsWith(repoRoot))) return false
+  }
+  return isCodeLookup(command)
 }
 
 /** Kind of a Bash command: `eg:<tool>`, `discover`, `edit`, `read`, or null when it is none of them. */
@@ -73,13 +101,22 @@ export function classifyShell(command: string): string | null {
   return null
 }
 
+/** True when every pipeline/chain head in the shell command invokes `eg` directly. */
+export function isPureEgShell(command: string): boolean {
+  const heads = pipelineHeads(command).map(stripPrefix).filter(words => words.length > 0)
+  return heads.length > 0 && heads.every(words => words[0] === 'eg')
+}
+
 /** Kind of any tool call the host sees, or null when it does not matter to the ledger. */
-export function classifyTool(e: { tool: string; command?: unknown }): string | null {
+export function classifyTool(e: { tool: string; command?: unknown; server?: unknown; toolName?: unknown }): string | null {
   if (NATIVE_DISCOVERY.has(e.tool)) return 'discover'
   if (NATIVE_EDIT.has(e.tool)) return 'edit'
   if (NATIVE_READ.has(e.tool)) return 'read'
   if (e.tool.startsWith(ENGRAM_PREFIX)) return `eg:${e.tool.slice(ENGRAM_PREFIX.length)}`
-  if (e.tool === 'Bash' && typeof e.command === 'string') return classifyShell(e.command)
+  if (e.tool === 'call_mcp_tool' && e.server === 'engram' && typeof e.toolName === 'string' && e.toolName !== '') {
+    return `eg:${e.toolName}`
+  }
+  if ((e.tool === 'Bash' || e.tool === 'run_command') && typeof e.command === 'string') return classifyShell(e.command)
   return null
 }
 
@@ -96,7 +133,7 @@ export function annotate(list: Entry[], kind: string, patch: Partial<Entry>): En
 }
 
 export function discoveryCalls(list: Entry[], since: number): number {
-  return list.filter(x => x.k === 'discover' && x.t >= since).length
+  return list.filter(x => x.k === 'discover' && x.t >= since && x.code !== false).length
 }
 
 export type Share = { covered: number; total: number }
@@ -106,11 +143,11 @@ const BEFORE_EDIT = new Set(['search', 'context', 'callers', 'callees', 'symbols
 const SEARCH_LOOKBACK = 10
 const REUSE_LOOKAHEAD = 15
 
-/** An edit burst is a run of consecutive edit entries; it is one unit of work. */
+/** An edit burst is a run of consecutive source-code edit entries; it is one unit of work. */
 function bursts(list: Entry[]): { start: number; end: number }[] {
   const out: { start: number; end: number }[] = []
   list.forEach((x, i) => {
-    if (x.k !== 'edit') return
+    if (x.k !== 'edit' || x.code === false) return
     const last = out[out.length - 1]
     if (last !== undefined && last.end === i - 1) last.end = i
     else out.push({ start: i, end: i })
@@ -143,4 +180,17 @@ export function workflowCoverage(all: Entry[], since: number): Coverage {
   const first = found[0]
   const memory = first === undefined ? null : kinds.slice(0, first.start).includes('eg:mem_query')
   return { memory, search, reuse }
+}
+
+/** Share of edit bursts preceded by `eg:impact` within SEARCH_LOOKBACK calls. */
+export function impactCoverage(all: Entry[], since: number): Share {
+  const list = all.filter(x => x.t >= since)
+  const found = bursts(list)
+  const kinds = list.map(x => x.k)
+  let covered = 0
+  for (const b of found) {
+    const before = kinds.slice(Math.max(0, b.start - SEARCH_LOOKBACK), b.start)
+    if (before.includes('eg:impact')) covered++
+  }
+  return { covered, total: found.length }
 }

@@ -23,12 +23,30 @@ impl Drop for Server {
     }
 }
 
+const SCRUBBED_ENVS: &[&str] = &[
+    "EG_AUTO_BUILD",
+    "EG_AUTO_BUILD_MAX_FILES",
+    "CLAUDECODE",
+    "CODEX_TOOL_CALL_ID",
+    "ZCODE_MANAGED_PACKAGE",
+    "ZCODE_APP_VERSION",
+    "ZCODE_PROCESS_LABEL",
+    "OPENCODE_CLIENT",
+    "ANTIGRAVITY_AGENT",
+    "ZED_ENVIRONMENT",
+];
+
+fn scrub_env(c: &mut Command) {
+    for key in SCRUBBED_ENVS {
+        c.env_remove(key);
+    }
+}
+
 pub(crate) fn eg_cmd(repo: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_eg"));
     c.arg("--root").arg(repo);
-    c.env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"))
-        .env_remove("EG_AUTO_BUILD")
-        .env_remove("EG_AUTO_BUILD_MAX_FILES");
+    c.env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"));
+    scrub_env(&mut c);
     c
 }
 
@@ -46,12 +64,11 @@ pub(crate) fn spawn_compact(repo: &Path) -> Server {
         .arg("--root")
         .arg(repo)
         .env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"))
-        .env_remove("EG_AUTO_BUILD")
-        .env_remove("EG_AUTO_BUILD_MAX_FILES")
         .args(["mcp", "--compact"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    scrub_env(&mut command);
     let mut child = command.spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
     let reader = BufReader::new(child.stdout.take().unwrap());
@@ -68,12 +85,11 @@ pub(crate) fn spawn_with_env(repo: &Path, _all_tools: bool, envs: &[(&str, &Path
         .arg("--root")
         .arg(repo)
         .env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"))
-        .env_remove("EG_AUTO_BUILD")
-        .env_remove("EG_AUTO_BUILD_MAX_FILES")
         .arg("mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    scrub_env(&mut command);
     for (key, value) in envs {
         command.env(key, value);
     }

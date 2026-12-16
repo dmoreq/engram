@@ -214,3 +214,50 @@ test('proof comes from measured ledger entries and is null without them', () => 
   assert.equal(proof.sizes[0].avg, 100)
   assert.equal(proof.sizes[1].avg, 300)
 })
+
+test('elsewhere only surfaces when calls === 0, and stale index stays out of attention', () => {
+  const active = toViewModel({
+    ...base,
+    calls: 5,
+    elsewhere: { calls: 12, repos: [{ name: 'other', calls: 12 }] },
+    index: { symbols: 100, stale_files: 7 },
+  })
+  assert.equal(active.attention.length, 0)
+  assert.deepEqual(active.index, { symbols: 100, staleFiles: 7 })
+  const empty = toViewModel({
+    ...base,
+    calls: 0,
+    elsewhere: { calls: 12, repos: [{ name: 'other', calls: 12 }] },
+  })
+  assert.equal(empty.attention.length, 1)
+  assert.match(empty.attention[0].signal, /12 calls in other repos/)
+})
+
+test('Check N deduplicates stale anomaly and stale_rate_pct breach', () => {
+  const vm = toViewModel({
+    ...base,
+    calls: 5,
+    stale: 1,
+    stale_rate_pct: 20,
+    anomalies: [{ severity: 'ERR', signal: 'engram stale 20.0%', action: 'eg build' }],
+  })
+  assert.equal(vm.status.count, 1)
+  assert.equal(vm.status.label, 'Check 1')
+})
+
+test('suppressStaleAttention clears stale anomaly and stale breach when auto-build is active', () => {
+  const vm = toViewModel(
+    {
+      ...base,
+      calls: 3,
+      stale: 1,
+      stale_rate_pct: 33.3,
+      anomalies: [{ severity: 'ERR', signal: 'engram stale 33.3%', action: 'eg build (engram)' }],
+    },
+    { suppressStaleAttention: true },
+  )
+  assert.equal(vm.attention.length, 0)
+  assert.equal(vm.status.count, 0)
+  assert.equal(vm.status.label, 'OK')
+  assert.equal(vm.tiles.some(t => t.label === 'Stale'), false)
+})

@@ -6,12 +6,26 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SHARED="$ROOT/integrations/shared"
-MODULES=(session-view.ts tokens.ts ledger.ts steer.ts feed.ts format.ts evidence.ts panel-kit.ts panel-overview.ts panel-evidence.ts panel-tools.ts panel-chrome.ts panel-band.ts)
-TARGET_DIRS=("$ROOT/integrations/claude-code/engram-sidebar/hooks")
+ALL_MODULES=(session-view.ts tokens.ts ledger.ts steer.ts feed.ts format.ts evidence.ts panel-kit.ts panel-overview.ts panel-evidence.ts panel-tools.ts panel-chrome.ts panel-band.ts)
+CORE_MODULES=(session-view.ts tokens.ts ledger.ts steer.ts feed.ts format.ts evidence.ts)
+TARGETS=(
+  "$ROOT/integrations/claude-code/engram-sidebar/hooks:all"
+  "$ROOT/integrations/antigravity/engram-sidebar/shared:core"
+)
 
 status=0
-for dir in "${TARGET_DIRS[@]}"; do
-  for module in "${MODULES[@]}"; do
+for entry in "${TARGETS[@]}"; do
+  dir="${entry%:*}"
+  kind="${entry#*:}"
+  if [ "$kind" = "all" ]; then
+    modules=("${ALL_MODULES[@]}")
+  else
+    modules=("${CORE_MODULES[@]}")
+  fi
+  if [ "${1:-}" != "--check" ]; then
+    mkdir -p "$dir"
+  fi
+  for module in "${modules[@]}"; do
     target="$dir/$module"
     header="// GENERATED from integrations/shared/$module by scripts/sync-sidebar-view.sh. Do not edit."
     expected="$(printf '%s\n' "$header"; cat "$SHARED/$module")"

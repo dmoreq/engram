@@ -117,7 +117,7 @@ pub fn execute_with_judge(
     let (stdout, stderr, exit_code, shown) = match outcome {
         Ok(arm) => {
             if journal {
-                // record_result for the query shapes ran inside the arm.
+                crate::journal::set_output_bytes(arm.stdout.len());
                 crate::journal::finalize_repo(resolved_repo.as_ref(), 0, latency_us);
             }
             (arm.stdout, arm.stderr, 0, arm.shown)

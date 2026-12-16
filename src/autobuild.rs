@@ -29,8 +29,12 @@ const DEFAULT_FILE_CAP: usize = 50_000;
 /// publish an index a manual `eg build` would have rejected.
 const MAX_PARSE_ERROR_RATE: f64 = 0.05;
 
-fn gate_value(raw: Option<&str>) -> bool {
-    matches!(raw, Some("1") | Some("true"))
+fn gate_value(raw: Option<&str>, agent_env: bool) -> bool {
+    match raw {
+        Some("1") | Some("true") => true,
+        Some(_) => false,
+        None => agent_env,
+    }
 }
 
 fn cap_value(raw: Option<&str>) -> usize {
@@ -39,9 +43,13 @@ fn cap_value(raw: Option<&str>) -> usize {
         .unwrap_or(DEFAULT_FILE_CAP)
 }
 
-/// True when the process was started with the lazy-build gate enabled.
+/// True when the process was started with the lazy-build gate enabled, or
+/// implicitly inside a coding-agent environment unless opted out (`0`).
 pub fn enabled() -> bool {
-    gate_value(std::env::var(GATE_ENV).ok().as_deref())
+    gate_value(
+        std::env::var(GATE_ENV).ok().as_deref(),
+        crate::journal::has_agent_env_marker(),
+    )
 }
 
 fn file_cap() -> usize {
@@ -164,12 +172,14 @@ mod tests {
 
     #[test]
     fn gate_accepts_only_the_documented_values() {
-        assert!(gate_value(Some("1")));
-        assert!(gate_value(Some("true")));
-        assert!(!gate_value(None));
-        assert!(!gate_value(Some("0")));
-        assert!(!gate_value(Some("yes")));
-        assert!(!gate_value(Some("")));
+        assert!(gate_value(Some("1"), false));
+        assert!(gate_value(Some("true"), false));
+        assert!(!gate_value(None, false));
+        assert!(gate_value(None, true));
+        assert!(!gate_value(Some("0"), true));
+        assert!(!gate_value(Some("0"), false));
+        assert!(!gate_value(Some("yes"), true));
+        assert!(!gate_value(Some(""), true));
     }
 
     #[test]

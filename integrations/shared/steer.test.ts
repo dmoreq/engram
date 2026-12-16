@@ -25,4 +25,6 @@ test('hint is rate limited, skipped near engram use and for non-code targets', (
   assert.equal(hintAfter([], 0, 1000, 'rg foo node_modules'), null)
   const old = Array.from({ length: 12 }, (_, i) => ({ t: i, k: 'discover' }))
   assert.equal(hintAfter([{ t: 0, k: 'eg:search' }, ...old], 0, 1000, 'rg foo'), HINT)
+  // mem_query and build must not suppress navigation steering.
+  assert.equal(hintAfter([{ t: 990, k: 'eg:mem_query' }, { t: 991, k: 'eg:build' }], 0, 1000, 'rg foo'), HINT)
 })

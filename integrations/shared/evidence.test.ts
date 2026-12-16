@@ -59,3 +59,56 @@ test('steering counts reminders used and missed lookups', () => {
 test('the window start drops older entries', () => {
   assert.equal(proofOf([e(1, 'eg:search', 40, 1)], 5), null)
 })
+
+test('breakdown splits graph vs search and computes sizeRatio and speedup', () => {
+  const list = [
+    e(1, 'eg:context', 400, 10), e(2, 'eg:impact', 400, 10), e(3, 'eg:search', 800, 10),
+    e(4, 'discover', 4000, 200), e(5, 'discover', 4000, 200), e(6, 'discover', 4000, 200),
+    e(7, 'read', 2000, 5),
+  ]
+  const proof = proofOf(list, 0)!
+  assert.deepEqual(proof.breakdown.map(b => [b.label, b.calls, b.avg]), [
+    ['engram graph', 2, 100],
+    ['engram search', 1, 200],
+    ['Read', 1, 500],
+    ['Grep / shell', 3, 1000],
+  ])
+  assert.equal(proof.sizeRatio, 'engram answers are 7.5× smaller than shell search')
+  assert.equal(proof.speedup, '20× faster')
+})
+
+test('diagnostic eg calls are excluded from proof and mem_query appears in breakdown', () => {
+  const list = [
+    e(1, 'eg:session', 4000, 100),
+    e(2, 'eg:usage', 4000, 100),
+    e(3, 'eg:other', 4000, 100),
+    e(4, 'eg:mem_query', 800, 10),
+    e(5, 'eg:search', 400, 10),
+    e(6, 'discover', 4000, 200),
+  ]
+  const proof = proofOf(list, 0)!
+  assert.equal(proof.sizes[0].calls, 2)
+  assert.equal(proof.sizes[0].avg, 150)
+  assert.equal(proof.breakdown.some(b => b.label === 'engram memory' && b.calls === 1), true)
+})
+
+test('proofOf falls back to eg-measured output_bytes and p50_ms when host ledger lacks pure eg samples', () => {
+  const list = [
+    e(1, 'discover', 1600, 100),
+    e(2, 'discover', 1600, 200),
+    e(3, 'discover', 1600, 300),
+  ]
+  const proof = proofOf(list, 0, {
+    calls: 4,
+    sized_calls: 4,
+    avg_bytes: 800,
+    p50_ms: 10,
+    graph: { calls: 2, sized_calls: 2, avg_bytes: 600 },
+    search: { calls: 2, sized_calls: 2, avg_bytes: 1000 },
+  })!
+  assert.equal(proof.source, 'mixed')
+  assert.equal(proof.tiles[0].value, '200')
+  assert.equal(proof.tiles[1].value, '10')
+  assert.equal(proof.speedup, '20× faster')
+  assert.equal(proof.breakdown.find(b => b.label === 'engram graph')?.calls, 2)
+})

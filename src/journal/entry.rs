@@ -100,6 +100,8 @@ pub(crate) struct UsageEntry {
     pub(crate) freshness: Option<FreshnessField>,
     #[serde(default)]
     pub(crate) engram_version: Option<String>,
+    #[serde(default)]
+    pub(crate) output_bytes: Option<usize>,
 }
 
 /// Serde default for `UsageEntry::outcome`: legacy lines carry no outcome.

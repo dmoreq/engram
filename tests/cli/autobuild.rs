@@ -46,6 +46,31 @@ fn missing_index_without_gate_exits_one() {
 }
 
 #[test]
+fn agent_env_marker_enables_autobuild_unless_opted_out() {
+    let repo = temp_repo("autobuild-agent-marker");
+    write(&repo, "app.py", "def agent_fn():\n    return 1\n");
+
+    // With EG_AUTO_BUILD=0, agent marker stays opted out.
+    let off = eg(&repo)
+        .env("ANTIGRAVITY_AGENT", "1")
+        .env("EG_AUTO_BUILD", "0")
+        .args(["search", "agent_fn"])
+        .output()
+        .unwrap();
+    assert_eq!(off.status.code(), Some(1), "explicit 0 must disable");
+    assert!(!repo.join(".engram/index.db").exists());
+
+    // With EG_AUTO_BUILD unset and ANTIGRAVITY_AGENT=1, query auto-builds.
+    let on = eg(&repo)
+        .env("ANTIGRAVITY_AGENT", "1")
+        .args(["search", "agent_fn"])
+        .output()
+        .unwrap();
+    assert_eq!(on.status.code(), Some(0), "agent env must auto-build");
+    assert!(repo.join(".engram/index.db").exists());
+}
+
+#[test]
 fn gate_builds_once_and_answers_the_query() {
     let repo = temp_repo("autobuild-on");
     write(

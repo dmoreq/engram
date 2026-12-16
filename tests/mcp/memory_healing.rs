@@ -28,6 +28,36 @@ fn mcp_memory_healing_guards_unknown_keys_confirm_cas_and_triage() {
     );
     assert_eq!(bad["result"]["isError"], true, "{bad}");
     assert!(result_text(&bad).contains("unknown argument 'bogus_flag'"));
+    let log = std::fs::read_to_string(repo.join(".engram/usage.log")).unwrap();
+    assert!(
+        log.lines().any(|l| {
+            l.contains("\"tool\":\"mem_write\"")
+                && l.contains("\"exit_code\":2")
+                && l.contains("\"outcome\":\"error\"")
+        }),
+        "MCP usage error must be journaled: {log}"
+    );
+
+    // 1b. Passing 'query' instead of 'terms' on mem_query includes self-correction hint.
+    let bad_query = rpc(
+        &mut srv,
+        30,
+        "tools/call",
+        json!({
+            "name": "mem_query",
+            "arguments": {"query": "beta"}
+        }),
+    );
+    assert_eq!(bad_query["result"]["isError"], true, "{bad_query}");
+    let bad_query_text = result_text(&bad_query);
+    assert!(
+        bad_query_text.contains("unknown argument 'query'"),
+        "{bad_query_text}"
+    );
+    assert!(
+        bad_query_text.contains("did you mean 'terms'"),
+        "{bad_query_text}"
+    );
 
     // 2. Write note via MCP.
     let wr = rpc(

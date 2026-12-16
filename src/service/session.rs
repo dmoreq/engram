@@ -60,6 +60,8 @@ pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<
         .map(|s| analyze(&base, s as f64 - (now - s as f64), s as f64, &filter));
     let doc = render_json(&Render {
         diagnostics: diagnostics(&base, &entries_global(), &root, lo, now, agent.as_deref()),
+        index: index_health(&root),
+        measured: measured_summary(&base, lo, &filter),
         view: &view,
         previous: previous.as_ref(),
         timeline,
@@ -225,8 +227,78 @@ fn tool_row(name: &str, a: &ToolAggRow) -> Value {
     })
 }
 
+/// Best-effort read-only index summary (`symbols` and bounded `stale_files`).
+fn index_health(root: &Path) -> Option<Value> {
+    let conn = crate::db::try_open_index(root).ok()?;
+    let h = crate::doctor::index_health_bounded(&conn, root, 2000).ok()?;
+    Some(json!({"symbols": h.symbols, "stale_files": h.stale_files}))
+}
+
+fn is_diagnostic_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "session" | "usage" | "stats" | "doctor" | "dashboard" | "other" | "build"
+    )
+}
+
+fn measured_group(entries: &[&UsageEntry], pred: impl Fn(&str) -> bool) -> Value {
+    let mut calls = 0usize;
+    let mut sum_bytes = 0usize;
+    let mut sized = 0usize;
+    for e in entries {
+        if !pred(&e.tool) {
+            continue;
+        }
+        calls += 1;
+        if let Some(b) = e.output_bytes {
+            sum_bytes += b;
+            sized += 1;
+        }
+    }
+    let avg_bytes = (sized > 0).then(|| sum_bytes / sized);
+    json!({"calls": calls, "sized_calls": sized, "avg_bytes": avg_bytes})
+}
+
+/// Measured output sizes and p50 latency for non-diagnostic `eg` calls.
+fn measured_summary(entries: &[UsageEntry], lo: f64, filter: &AnalyticsFilter) -> Value {
+    let rows: Vec<&UsageEntry> = entries
+        .iter()
+        .filter(|e| {
+            e.ts.is_some_and(|t| t >= lo)
+                && crate::dashboard::data::analytics::entry_matches_filter(e, filter)
+                && !is_diagnostic_tool(&e.tool)
+        })
+        .collect();
+    let calls = rows.len();
+    let mut sum_bytes = 0usize;
+    let mut sized_calls = 0usize;
+    let mut lats: Vec<f64> = Vec::new();
+    for e in &rows {
+        if let Some(b) = e.output_bytes {
+            sum_bytes += b;
+            sized_calls += 1;
+        }
+        if let Some(us) = e.latency_us {
+            lats.push(us / 1000.0);
+        }
+    }
+    let avg_bytes = (sized_calls > 0).then(|| sum_bytes / sized_calls);
+    let (p50_ms, _, _) = crate::journal::percentiles_ms(&mut lats);
+    json!({
+        "calls": calls,
+        "sized_calls": sized_calls,
+        "avg_bytes": avg_bytes,
+        "p50_ms": p50_ms,
+        "graph": measured_group(&rows, |t| matches!(t, "callers" | "callees" | "context" | "impact" | "imports" | "symbols")),
+        "search": measured_group(&rows, |t| matches!(t, "search" | "reuse")),
+        "memory": measured_group(&rows, |t| t.starts_with("mem_")),
+    })
+}
+
 struct Render<'a> {
     diagnostics: Value,
+    index: Option<Value>,
+    measured: Value,
     view: &'a AnalyticsView,
     previous: Option<&'a AnalyticsView>,
     timeline: Vec<Value>,
@@ -297,6 +369,8 @@ fn render_json(r: &Render) -> Value {
         "anomalies": anomalies,
         "elsewhere": r.diagnostics["elsewhere"],
         "outdated_servers": r.diagnostics["outdated_servers"],
+        "index": r.index,
+        "measured": r.measured,
         "tools": tools,
         "pillars": pillars,
     })
@@ -342,5 +416,38 @@ mod tests {
             scope_entries(&[e], None, None)[0].agent.as_deref(),
             Some("claude-code")
         );
+    }
+
+    #[test]
+    fn index_health_is_none_without_index() {
+        let dir = std::env::temp_dir().join(format!("eg-sess-idx-{}", std::process::id()));
+        assert!(index_health(&dir).is_none());
+    }
+
+    #[test]
+    fn measured_summary_aggregates_output_bytes_and_skips_diagnostics() {
+        let mk = |tool: &str, bytes: Option<usize>, us: f64| UsageEntry {
+            tool: tool.into(),
+            ts: Some(100.0),
+            repo: Some("/r".into()),
+            latency_us: Some(us),
+            output_bytes: bytes,
+            ..Default::default()
+        };
+        let all = vec![
+            mk("session", Some(9999), 1000.0),
+            mk("search", Some(400), 10_000.0),
+            mk("context", Some(800), 20_000.0),
+            mk("mem_query", Some(600), 30_000.0),
+        ];
+        let f = AnalyticsFilter::default();
+        let m = measured_summary(&all, 0.0, &f);
+        assert_eq!(m["calls"], 3);
+        assert_eq!(m["sized_calls"], 3);
+        assert_eq!(m["avg_bytes"], 600);
+        assert_eq!(m["p50_ms"], 20.0);
+        assert_eq!(m["graph"]["calls"], 1);
+        assert_eq!(m["search"]["avg_bytes"], 400);
+        assert_eq!(m["memory"]["calls"], 1);
     }
 }
