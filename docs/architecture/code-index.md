@@ -145,20 +145,24 @@ repository, writes a fresh `.engram/index.db.new`, calls `fsync`, and atomically
 swaps it into `.engram/index.db`. `--force` skips the no-op check and rebuilds
 unconditionally.
 
-### Opt-in lazy build
+### Opt-in lazy build and refresh
 
-A query never creates an index on its own unless the host opts in. With
-`EG_AUTO_BUILD=1` (or `true`), a query that fails because `.engram/index.db` is
-missing runs one synchronous build and retries the query once. This removes the
+A query never creates or rewrites an index on its own unless the host opts in.
+With `EG_AUTO_BUILD=1` (or `true`), a query that fails because `.engram/index.db`
+is missing runs one synchronous build and retries the query once. The same gate
+also repairs a stale index: when an answer reports result files changed since
+the build, or names a source file or symbol the index has not seen, one
+incremental build runs and the query is retried once. This removes the
 first-run blocker for MCP hosts, where a new repository would otherwise answer
 exit `1` until a human ran `eg build`.
 
 | Aspect | Behaviour |
 |---|---|
-| Trigger | A command fails with the missing-index error (exit `1`). Nothing else starts a build. |
+| Trigger | A command fails with the missing-index error (exit `1`); an answer carries the `changed since build` header; or a lookup misses with `path '<file>' not indexed` (supported source extension) or `symbol '<name>' not in index`. Nothing else starts a build. |
 | Gate | `EG_AUTO_BUILD` accepts exactly `1` or `true`; unset, `0`, or any other value keeps the default exit `1`. |
 | Size cap | `EG_AUTO_BUILD_MAX_FILES` (default `50000`) bounds the indexed file count. Above the cap the build is skipped and the original exit `1` answer stands. |
 | Parse gate | The build uses the CLI default `0.05` parse-error rate, so an auto-build publishes nothing a manual `eg build` would reject. |
+| Refresh | An existing index is refreshed by the incremental build (no-op fast path when nothing changed). `eg build` and `eg doctor` never trigger it; schema skew and corruption stay errors. |
 | Retry | One retry, inside the same invocation. Both the CLI and MCP share it, and the invocation is journaled once. |
 | Failure policy | Every build failure is swallowed: the caller sees the original exit `1` answer, never a build diagnostic. |
 
@@ -182,7 +186,7 @@ sequenceDiagram
 
     Caller->>Gate: invoke query
     Gate->>Gate: check .engram/index.db
-    alt index missing & EG_AUTO_BUILD=on
+    alt index missing, stale, or lookup misses & EG_AUTO_BUILD=on
         Gate->>Lock: acquire flock
         Gate->>Build: run bounded build (EG_AUTO_BUILD_MAX_FILES)
         Build-->>Gate: index.db ready

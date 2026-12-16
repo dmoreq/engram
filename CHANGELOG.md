@@ -15,6 +15,24 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [Unreleased]
+
+### Changed
+- Sidebar redesign: on the desktop every card is an Svg on a fixed 400 px grid with the design's exact light and dark colour tables (a `prefers-color-scheme` media query inside each Svg): a paper-style header (logo mark, italic serif wordmark, a `Live \u00B7 OK` status pill, a refresh button; no project or branch), three tabs (Overview, Evidence, Tools with its row count) that keep their selection across polls, mono eyebrows, a bento grid, and one accent, one warning and one error colour. Tabs, window buttons, tool rows, `retry` and `Hide` are Buttons that hold an Svg, which needs Claude Code 2.1.347 or newer. The violet and teal pillar hues are gone: Graph, Reuse and Memory are the accent at 100%, 60% and 30%. The Evidence tab leads with two headline tiles (tokens per call, latency p50); Activity moved to the Tools tab. The footer no longer names the project. Long windows label activity with the date. Error and empty states are restyled (`> waiting for first call_`, a `retry` link). Inter, Geist Mono and Instrument Serif are used where installed, with system fallbacks. The terminal keeps Box and Text cards.
+### Added
+- `eg session --json` reports `recent[]`, the newest calls in scope, for live feeds.
+- Sidebar: an Evidence card of host-measured figures (tokens per call by path, second-look rate, latency against shell search, reminder conversion, missed lookups), and a `read` ledger kind.
+- Sidebar: a Live card (newest engram calls with latency, items, and saved tokens, interleaved with the host's discovery and edits), a capsule band above the prompt (adoption, saved, last call, index state), and an immediate refresh after each engram or discovery call.
+- `EG_AUTO_BUILD=1` now also refreshes a stale index: an answer that reports changed files, or a lookup that misses a new source file (`path '<file>' not indexed`) or a new symbol, runs one incremental build and retries once. `eg build` and `eg doctor` never trigger it.
+- `eg session --json` reports `items` per tool (items returned by successful calls).
+- Sidebar: honest adoption (shell and native discovery against engram calls), a Loop card (memory first, search before edit, reuse after edit), pillar tiles, a system-prompt routing section, and a rate-limited reminder after discovery commands.
+- `eg session [--json] [--since] [--agent] [--session]`: session-scoped, read-only telemetry export (`engram.session/1`) that reuses the dashboard analytics, for host sidebars.
+- `eg session --compare`, plus `timeline`, `funnel`, `anomalies`, and per-tool latency fields in the `engram.session/1` document (additive).
+- `eg mcp` re-infers an inferred repository root on every call that names a path, so one server shared by several projects no longer pins the first project's root. Roots from `--root`, the launch directory, `rootUri`, or `roots/list` stay final.
+- `eg session --json` reports `elsewhere` (the same agent's calls journaled under other repositories) and `outdated_servers` (calls written by an older `eg`).
+- Claude desktop's MCP client name `local-agent-mode-<server>` now canonicalizes to the `claude-code` agent slug, and `eg session --agent` compares canonical slugs so older journal lines match.
+- `integrations/`: shared sidebar view model and a Claude Code session pane, installable through the repository's `.claude-plugin/marketplace.json`.
+
 ## [1.4.1] - 2026-12-16
 
 Patch release: hybrid symbol search, multi-site behavioral veto, widened D5

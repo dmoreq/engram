@@ -2,6 +2,7 @@
 //! snapshot invariant, exercised against a throwaway fixture repo.
 
 mod autobuild;
+mod autobuild_refresh;
 mod common;
 mod context_body;
 mod cuj;
@@ -32,6 +33,7 @@ mod reuse_phase1;
 mod reuse_phase1_guards;
 mod robustness;
 mod security_guards;
+mod session_export;
 mod stats;
 mod symbols;
 mod unresolved_internal;

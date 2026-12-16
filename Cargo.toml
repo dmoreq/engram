@@ -20,6 +20,7 @@ include = [
     "/bench/queries.jsonl",
     "/bench/corpus/**",
     "/skills/**",
+    "/integrations/**",
     "/tests/cli/**",
     "/tests/fixtures/*.rs",
     "/tests/fixtures/memory/**",

@@ -35,6 +35,7 @@ const QUERY_CALL_TOKENS: usize = 100;
 pub const UNPRICED_TOOLS: &[&str] = &[
     "doctor",
     "usage",
+    "session",
     "unresolved",
     "stats",
     "mem_write",

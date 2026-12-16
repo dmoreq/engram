@@ -14,6 +14,7 @@ mod entry;
 mod render;
 mod tokens;
 
+pub(crate) use agent::canonical_agent;
 use agent::env_tag;
 pub use agent::{detect_agent, session_tag, set_agent_context, set_mcp_session};
 pub(crate) use entry::{read_usage_log, record_result, repo_is_ephemeral, UsageEntry};

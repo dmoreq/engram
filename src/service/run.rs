@@ -33,6 +33,22 @@ pub(super) fn run_with_judge(
         }
         Cmd::Doctor { invalidate } => run_doctor(root_arg, *invalidate),
         Cmd::Usage { quality, global } => run_usage(root_arg, *quality, *global),
+        Cmd::Session {
+            json,
+            since,
+            compare,
+            session,
+            agent,
+        } => super::session::run_session(
+            root_arg,
+            &super::session::SessionParams {
+                json: *json,
+                since: *since,
+                session: session.as_deref(),
+                agent: agent.as_deref(),
+                compare: *compare,
+            },
+        ),
         Cmd::Mem { action } => match action {
             MemAction::Write { .. } => run_mem_write(action, root_arg, surface),
             MemAction::Touch { key, global } => run_mem_touch(key, *global, root_arg),

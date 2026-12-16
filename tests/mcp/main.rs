@@ -15,3 +15,4 @@ mod memory_window;
 mod parity;
 mod protocol;
 mod reuse_phase;
+mod root_inference;

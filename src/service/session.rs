@@ -1,0 +1,336 @@
+//! `eg session`: session-scoped telemetry export for host sidebars.
+//!
+//! Reuses the dashboard analytics engine so every number matches `eg usage`
+//! and `eg dashboard`; this module only slices the journal and renders.
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::dashboard::data::analytics::compute_analytics;
+use crate::dashboard::data::types::{AnalyticsFilter, AnalyticsView, TimeWindow, ToolAggRow};
+use crate::error::{EgError, Result};
+use crate::journal::UsageEntry;
+
+use super::ArmOut;
+
+mod recent;
+use recent::recent_calls;
+
+/// Stable schema tag. Fields are only ever added within one version.
+const SCHEMA: &str = "engram.session/1";
+/// Timeline resolution: enough bars for a narrow pane, few enough to read.
+const TIMELINE_BUCKETS: usize = 24;
+
+pub(super) struct SessionParams<'a> {
+    pub json: bool,
+    pub since: Option<i64>,
+    pub session: Option<&'a str>,
+    pub agent: Option<&'a str>,
+    pub compare: bool,
+}
+
+pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<ArmOut> {
+    let root =
+        crate::walk::discover_root(root_arg).map_err(|e| EgError::NoResults(e.to_string()))?;
+    crate::db::reject_unsafe_journal(&root)?;
+    // A missing journal is an empty session, not an error: a sidebar must
+    // render a valid zero state before the first engram call.
+    let entries =
+        crate::journal::read_usage_log(&crate::journal::usage_log_path(&root)).unwrap_or_default();
+    let agent = p.agent.and_then(crate::journal::canonical_agent);
+    let filter = AnalyticsFilter {
+        window: TimeWindow::All,
+        repo: Some(root.to_string_lossy().into_owned()),
+        agent: agent.clone(),
+        ..Default::default()
+    };
+    let base = scope_entries(&entries, None, p.session);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs()) as f64;
+    let lo = p.since.map_or(0.0, |s| s as f64);
+    let view = analyze(&base, lo, f64::MAX, &filter);
+    let start = timeline_start(&base, lo, now);
+    let timeline = timeline(&base, start, now, &filter);
+    // A previous window of equal length exists only for an explicit start.
+    let previous = p
+        .since
+        .filter(|_| p.compare)
+        .map(|s| analyze(&base, s as f64 - (now - s as f64), s as f64, &filter));
+    let doc = render_json(&Render {
+        diagnostics: diagnostics(&base, &entries_global(), &root, lo, agent.as_deref()),
+        view: &view,
+        previous: previous.as_ref(),
+        timeline,
+        recent: recent_calls(&base, lo, &filter),
+        root: &root,
+        now,
+        p,
+        agent: agent.as_deref(),
+    });
+    let stdout = if p.json {
+        format!("{doc}\n")
+    } else {
+        text_summary(&doc)
+    };
+    Ok(ArmOut::plain(stdout, String::new()))
+}
+
+fn analyze(entries: &[UsageEntry], lo: f64, hi: f64, filter: &AnalyticsFilter) -> AnalyticsView {
+    let slice: Vec<UsageEntry> = entries
+        .iter()
+        .filter(|e| e.ts.is_some_and(|t| t >= lo && t < hi))
+        .cloned()
+        .collect();
+    compute_analytics(&slice, filter, 0.0)
+}
+
+/// First timestamp shown on the timeline: the requested start, else the
+/// earliest journaled call, else now (an empty axis).
+fn timeline_start(entries: &[UsageEntry], lo: f64, now: f64) -> f64 {
+    if lo > 0.0 {
+        return lo;
+    }
+    entries
+        .iter()
+        .filter_map(|e| e.ts)
+        .fold(now, f64::min)
+        .min(now)
+}
+
+fn timeline(entries: &[UsageEntry], start: f64, now: f64, filter: &AnalyticsFilter) -> Vec<Value> {
+    let step = ((now - start) / TIMELINE_BUCKETS as f64).max(1.0);
+    (0..TIMELINE_BUCKETS)
+        .map(|i| {
+            let lo = start + step * i as f64;
+            // The last bucket is closed so a call stamped `now` is counted.
+            let hi = if i + 1 == TIMELINE_BUCKETS {
+                f64::MAX
+            } else {
+                lo + step
+            };
+            let s = analyze(entries, lo, hi, filter).summary;
+            json!({"t": lo as i64, "calls": s.total_calls, "errors": s.error_count,
+                   "saved_tokens": s.saved_tokens})
+        })
+        .collect()
+}
+
+fn scope_entries(
+    entries: &[UsageEntry],
+    since: Option<i64>,
+    session: Option<&str>,
+) -> Vec<UsageEntry> {
+    entries
+        .iter()
+        .filter(|e| since.is_none_or(|s| e.ts.is_some_and(|ts| ts >= s as f64)))
+        .filter(|e| session.is_none_or(|s| e.session.as_deref() == Some(s)))
+        .cloned()
+        .map(|mut e| {
+            // Journal lines written under an older alias table keep their
+            // original spelling; compare on the canonical slug.
+            e.agent = e.agent.as_deref().and_then(crate::journal::canonical_agent);
+            e
+        })
+        .collect()
+}
+
+/// The machine-wide journal, empty when absent: it only feeds diagnostics.
+fn entries_global() -> Vec<UsageEntry> {
+    crate::db::global_usage_log_path()
+        .ok()
+        .and_then(|path| crate::journal::read_usage_log(&path).ok())
+        .unwrap_or_default()
+}
+
+/// Why a pane might look empty or wrong:
+/// - `elsewhere`: calls by the same agent since the window start that were
+///   journaled under another repository (a shared MCP server routed them
+///   there);
+/// - `outdated_servers`: calls in this scope written by an older `eg`
+///   (a long-lived MCP server that predates an upgrade).
+fn diagnostics(
+    local: &[UsageEntry],
+    global: &[UsageEntry],
+    root: &Path,
+    lo: f64,
+    agent: Option<&str>,
+) -> Value {
+    let here = root.to_string_lossy();
+    let in_window = |e: &&UsageEntry| e.ts.is_some_and(|t| t >= lo);
+    let agent_ok = |e: &&UsageEntry| {
+        agent.is_none_or(|a| {
+            let theirs = e.agent.as_deref().and_then(crate::journal::canonical_agent);
+            theirs.as_deref().unwrap_or("user") == a
+        })
+    };
+    let mut per_repo: std::collections::BTreeMap<String, usize> = Default::default();
+    for e in global.iter().filter(in_window).filter(agent_ok) {
+        let Some(repo) = e.repo.as_deref() else {
+            continue;
+        };
+        let (bucket, _) = crate::repo::canonical_repo_bucket(repo, e.worktree);
+        if bucket == here || repo == here || crate::journal::repo_is_ephemeral(repo) {
+            continue;
+        }
+        let name = e.repo_name.clone().unwrap_or_else(|| {
+            Path::new(&bucket)
+                .file_name()
+                .map_or(bucket.clone(), |n| n.to_string_lossy().into_owned())
+        });
+        *per_repo.entry(name).or_default() += 1;
+    }
+    let calls: usize = per_repo.values().sum();
+    let mut repos: Vec<(String, usize)> = per_repo.into_iter().collect();
+    repos.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let top: Vec<Value> = repos
+        .iter()
+        .take(3)
+        .map(|(name, n)| json!({"name": name, "calls": n}))
+        .collect();
+    let version = env!("CARGO_PKG_VERSION");
+    let outdated = local
+        .iter()
+        .filter(in_window)
+        .filter(agent_ok)
+        .filter(|e| e.repo.as_deref() == Some(&*here))
+        .filter(|e| e.engram_version.as_deref().is_some_and(|v| v != version))
+        .count();
+    json!({"elsewhere": {"calls": calls, "repos": top}, "outdated_servers": outdated})
+}
+
+fn tool_row(name: &str, a: &ToolAggRow) -> Value {
+    json!({
+        "tool": name,
+        "calls": a.calls,
+        "errors": a.errors,
+        "misses": a.misses,
+        "stale": a.stale,
+        "miss_rate_pct": a.miss_rate_pct,
+        "p50_ms": a.p50,
+        "p95_ms": a.p95,
+        "saved_tokens": a.saved_tokens,
+        "items": a.items,
+    })
+}
+
+struct Render<'a> {
+    diagnostics: Value,
+    view: &'a AnalyticsView,
+    previous: Option<&'a AnalyticsView>,
+    timeline: Vec<Value>,
+    recent: Vec<Value>,
+    root: &'a Path,
+    now: f64,
+    p: &'a SessionParams<'a>,
+    agent: Option<&'a str>,
+}
+
+fn previous_json(prev: Option<&AnalyticsView>) -> Value {
+    prev.map_or(Value::Null, |v| {
+        let s = &v.summary;
+        json!({"calls": s.total_calls, "saved_tokens": s.saved_tokens,
+               "reliability_pct": s.reliability_pct, "p95_ms": s.p95_ms})
+    })
+}
+
+fn render_json(r: &Render) -> Value {
+    let view = r.view;
+    let s = &view.summary;
+    let tools: Vec<Value> = s.tool_aggs.iter().map(|(n, a)| tool_row(n, a)).collect();
+    let pillars: Vec<Value> = view
+        .pillars
+        .iter()
+        .map(|p| {
+            json!({"pillar": p.pillar, "calls": p.calls, "saved_tokens": p.saved_tokens,
+                   "share_pct": p.share_pct})
+        })
+        .collect();
+    let f = &view.funnel;
+    let anomalies: Vec<Value> = view
+        .anomalies
+        .iter()
+        .map(|a| json!({"severity": a.severity, "signal": a.signal, "action": a.action}))
+        .collect();
+    json!({
+        "schema": SCHEMA,
+        "engram_version": env!("CARGO_PKG_VERSION"),
+        "generated_at": r.now as u64,
+        "scope": {
+            "repo": r.root.to_string_lossy(),
+            "agent": r.agent,
+            "session": r.p.session,
+            "since": r.p.since,
+        },
+        "calls": s.total_calls,
+        "errors": s.error_count,
+        "misses": s.miss_count,
+        "stale": s.stale_count,
+        "reliability_pct": s.reliability_pct,
+        "miss_rate_pct": s.miss_rate_pct,
+        "stale_rate_pct": s.stale_rate_pct,
+        "p50_ms": s.p50_ms,
+        "p95_ms": s.p95_ms,
+        "saved_tokens": s.saved_tokens,
+        "saved_dollars": {
+            "low": s.cache_weighted_dollars_low,
+            "high": s.cache_weighted_dollars_high,
+        },
+        "previous": previous_json(r.previous),
+        "timeline": r.timeline,
+        "recent": r.recent,
+        "funnel": {
+            "ok": f.ok, "empty_miss": f.empty_miss, "ambiguous": f.usage_ambig,
+            "errors": f.engine_err, "stale": f.stale, "truncated": f.truncated,
+        },
+        "anomalies": anomalies,
+        "elsewhere": r.diagnostics["elsewhere"],
+        "outdated_servers": r.diagnostics["outdated_servers"],
+        "tools": tools,
+        "pillars": pillars,
+    })
+}
+
+fn text_summary(doc: &Value) -> String {
+    let n = |k: &str| doc[k].as_u64().unwrap_or(0);
+    format!(
+        "eg session: {} calls, {} errors, {} misses, {} tokens saved (est.)\n",
+        n("calls"),
+        n("errors"),
+        n("misses"),
+        n("saved_tokens")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(ts: f64, session: &str) -> UsageEntry {
+        UsageEntry {
+            ts: Some(ts),
+            session: Some(session.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn scope_applies_since_and_session() {
+        let all = vec![entry(10.0, "a"), entry(20.0, "a"), entry(30.0, "b")];
+        assert_eq!(scope_entries(&all, Some(20), None).len(), 2);
+        assert_eq!(scope_entries(&all, None, Some("a")).len(), 2);
+        assert_eq!(scope_entries(&all, Some(20), Some("a")).len(), 1);
+        assert_eq!(scope_entries(&all, None, None).len(), 3);
+    }
+
+    #[test]
+    fn scope_canonicalizes_desktop_agent_name() {
+        let mut e = entry(10.0, "a");
+        e.agent = Some("local-agent-mode-engram".into());
+        assert_eq!(
+            scope_entries(&[e], None, None)[0].agent.as_deref(),
+            Some("claude-code")
+        );
+    }
+}

@@ -243,6 +243,8 @@ pub struct ToolAggRow {
     pub p50: Option<f64>,
     pub p95: Option<f64>,
     pub saved_tokens: usize,
+    /// Items returned by successful calls (cards, callers, notes).
+    pub items: usize,
 }
 
 #[derive(Debug, Clone)]

@@ -97,6 +97,9 @@ fn tools(compact: bool) -> Value {
 
 struct McpState {
     root: Option<PathBuf>,
+    /// True once the root came from `--root`, the launch directory, the
+    /// handshake, or `roots/list`; false while it is only inferred per call.
+    root_explicit: bool,
     client_supports_roots: bool,
     roots_queried: bool,
     judge: Option<crate::query::reuse::judge::JudgeSession>,
@@ -106,8 +109,10 @@ struct McpState {
 /// stdout bytes ever written are complete JSON-RPC messages. One loop owns
 /// the protocol state; tool dispatch is the only extraction boundary.
 pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate::error::Result<()> {
+    let launch_root = crate::walk::discover_root(root_arg).ok();
     let mut state = McpState {
-        root: crate::walk::discover_root(root_arg).ok(),
+        root_explicit: launch_root.is_some(),
+        root: launch_root,
         client_supports_roots: false,
         roots_queried: false,
         judge: None,
@@ -262,6 +267,7 @@ fn handle_message(
         "initialize" => {
             state.client_supports_roots =
                 handle_initialize(msg.get("params"), &mut state.root, id, out)?;
+            state.root_explicit |= state.root.is_some();
         }
         "initialized" | "notifications/initialized" => {}
         "ping" => {
@@ -335,8 +341,9 @@ fn handle_tools_call(
     } else {
         if state.root.is_none() && state.client_supports_roots && !state.roots_queried {
             request_client_roots(&mut state.root, &mut state.roots_queried, reader, out)?;
+            state.root_explicit |= state.root.is_some();
         }
-        infer_active_root(&mut state.root, &arguments);
+        infer_active_root(&mut state.root, state.root_explicit, &arguments);
         let Some(active_root) = state.root.as_deref() else {
             crate::journal::record_global_error("mcp", &tool_name, 2);
             return write_result(
