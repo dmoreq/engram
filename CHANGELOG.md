@@ -17,6 +17,14 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-17
+
+Minor release: breaking CLI, MCP, and memory-store contracts. `eg build --embed`,
+`eg reuse --judge`, and hybrid `eg search` are removed; semantic recall moves to
+`eg reuse --deep`. The code index (`SCHEMA_VERSION = 18`) and `memory.db`
+(`MEMORY_SCHEMA_VERSION = 6`) do not migrate in place: a mismatch exits `5`, so run
+`eg build` once and restore notes from an `eg mem export` backup.
+
 ### Changed
 - **Memory Store v6 (`MEMORY_SCHEMA_VERSION = 6`)**: Replaced append-only revision rows and TTL scopes with a 1-row-per-key `memories` schema (`rev + 1` in-place updates, `updated_at`), normalized `memory_refs` with FNV-1a 64 `anchor_hash` Citation-Lock (`file#Symbol`, `file:start-end`, `file`), saturating cross-store ranking (`|bm25| / (|bm25| + 4)`, 14-day recency, `+0.12` local prior, `-0.15` local `[broken-ref]` penalty), and adaptive `--max-bytes` overflow into `+ ` compact cards.
 - **Compact MCP Surface (`eg mcp --compact`)**: Replaced `mem_touch` with `mem_get` in the 10-tool compact schema and exposed `compact` and `max_bytes` on `mem_query`; `skills/engram-first/SKILL.md`, `scripts/install.sh`, and docs now route `mem_touch` via CLI `eg mem touch <key>` on `--compact` MCP hosts.
@@ -45,6 +53,7 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - `integrations/`: shared sidebar view model and a Claude Code session pane, installable through the repository's `.claude-plugin/marketplace.json`.
 
 ### Removed
+- `eg build --embed`, `eg reuse --judge`, and hybrid `eg search` (replaced by pure FTS5 search and `eg reuse --deep`).
 - Removed unused memory v5 flags and subcommands: `--scope`, `--ttl`, `--supersedes`, `mem write --touch`, `--include-superseded`, `--since`, `--until`, `--explain`, `mem export --limit`/`--scan`, `mem gc`, and `kind=task`.
 
 ## [1.4.1] - 2026-12-16
