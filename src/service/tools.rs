@@ -153,10 +153,6 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
                 description: "Abort above rate (0.05)",
                 compact: false,
             },
-            hidden(p_bool!(
-                "embed",
-                "Compute semantic embeddings for D5 clone detection"
-            )),
         ],
         compact: true,
     },
@@ -238,14 +234,19 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "reuse",
-        description: "Duplicate/reuse scan; limit=0 count-only; judge=arbitrate",
+        description: "Duplicate/reuse scan; limit=0 count-only; deep=semantic/arbitrate",
         params: &[
-            p_str_arr!("paths", "Paths (default all)"),
+            p_str_arr!("paths", "Paths (default git diff)"),
+            p_bool!("all", "Scan entire repo instead of git diff"),
             p_int!("limit", 0, Some(100), false, "Max results; 0=count-only"),
-            p_str!("min_confidence", false, "low,provisional,medium,high (low)"),
+            p_str!(
+                "min_confidence",
+                false,
+                "low,provisional,medium,high (medium)"
+            ),
             hidden(p_bool!("explain", "Add reason codes")),
             hidden(p_bool!("show_suppressed", "Include allowlisted")),
-            p_bool!("judge", "Judge gray zone"),
+            p_bool!("deep", "Semantic clones + gray-zone arbitration"),
         ],
         compact: true,
     },

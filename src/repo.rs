@@ -243,3 +243,133 @@ pub fn canonical_repo_bucket(repo: &str, worktree_hint: bool) -> (String, bool) 
     }
     (repo.to_string(), false)
 }
+
+/// True when `root` is the main git working tree (not a linked worktree or
+/// non-git directory), determined by comparing `--git-dir` and `--git-common-dir`.
+pub fn is_main_git_repo(root: &Path) -> bool {
+    let Some(out) = crate::db::git_cmd(root, &["rev-parse", "--git-dir", "--git-common-dir"])
+        .filter(|o| o.status.success())
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    let (Some(git_dir), Some(common_dir)) = (lines.next(), lines.next()) else {
+        return false;
+    };
+    let resolve = |raw: &str| {
+        let p = Path::new(raw.trim());
+        let joined = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            root.join(p)
+        };
+        std::fs::canonicalize(joined).ok()
+    };
+    matches!((resolve(git_dir), resolve(common_dir)), (Some(g), Some(c)) if g == c)
+}
+
+/// One working-tree entry from `git status --porcelain=v1 -z -uall` involving a
+/// supported source file.
+#[derive(Debug, Clone)]
+pub(crate) struct GitStatusEntry {
+    pub path: String,
+    pub deleted: bool,
+    pub untracked: bool,
+}
+
+/// Enumerate git-visible working-tree changes (`-uall` expands untracked
+/// directories) filtered to supported source extensions (including renames from
+/// a supported source file to a non-source extension).
+pub(crate) fn git_status_source_entries(root: &Path) -> Vec<GitStatusEntry> {
+    let Ok(out) =
+        crate::db::clean_git_command(Some(root), &["status", "--porcelain=v1", "-z", "-uall"])
+            .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() || out.stdout.is_empty() {
+        return Vec::new();
+    }
+    let mut entries = Vec::new();
+    let mut parts = out.stdout.split(|&b| b == 0);
+    while let Some(raw) = parts.next() {
+        if raw.len() < 4 {
+            continue;
+        }
+        let x = raw[0] as char;
+        let y = raw[1] as char;
+        let path = String::from_utf8_lossy(&raw[3..]).replace('\\', "/");
+        let old_path = matches!(x, 'R' | 'C')
+            .then(|| parts.next())
+            .flatten()
+            .map(|p| String::from_utf8_lossy(p).replace('\\', "/"));
+        let keep = crate::parse::Lang::from_rel(&path).is_some()
+            || old_path
+                .as_deref()
+                .is_some_and(|p| crate::parse::Lang::from_rel(p).is_some());
+        if keep && !path.starts_with(".engram/") {
+            entries.push(GitStatusEntry {
+                path,
+                deleted: x == 'D' || y == 'D',
+                untracked: x == '?' && y == '?',
+            });
+        }
+    }
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_main_git_repo;
+    use crate::db::test_support::{make_dir_all, remove_tree, stripped_git, temp_root, write_file};
+
+    #[test]
+    fn is_main_git_repo_distinguishes_main_worktree_and_plain_dir() {
+        let root = temp_root("repo-main-wt");
+        assert!(!is_main_git_repo(&root));
+
+        let main = root.join("main");
+        make_dir_all(&main).unwrap();
+        assert!(stripped_git()
+            .current_dir(&main)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+        write_file(main.join("a.py"), b"def f():\n    return 1\n").unwrap();
+        assert!(stripped_git()
+            .current_dir(&main)
+            .args(["add", "a.py"])
+            .status()
+            .unwrap()
+            .success());
+        assert!(stripped_git()
+            .current_dir(&main)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@e",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ])
+            .status()
+            .unwrap()
+            .success());
+        assert!(is_main_git_repo(&main));
+
+        let wt = root.join("wt");
+        assert!(stripped_git()
+            .current_dir(&main)
+            .args(["worktree", "add", "-q", "-b", "wt-b"])
+            .arg(&wt)
+            .status()
+            .unwrap()
+            .success());
+        assert!(!is_main_git_repo(&wt));
+        remove_tree(&root);
+    }
+}

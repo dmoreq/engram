@@ -91,7 +91,7 @@ Reproduce locally with `python3 -I bench/run.py target/release/eg` and `python3 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg" />
-    <img src="assets/architecture-light.svg" width="100%" alt="engram 5-step agent workflow: mem query, search/context, edit, reuse --judge, mem write" />
+    <img src="assets/architecture-light.svg" width="100%" alt="engram 5-step agent workflow: mem query, search/context, edit, reuse --deep, mem write" />
   </picture>
 </p>
 
@@ -116,7 +116,7 @@ git clone https://github.com/dmoreq/engram.git && cd engram && ./install.sh
 eg build
 eg search "read bounded"          # Pre-write interface cards with [callers=N]
 eg context read_bounded           # 1-call definition, callers, and callees (< 2 ms)
-eg reuse --judge                  # Detect structural & semantic duplicates
+eg reuse --deep                   # Detect structural & semantic duplicates
 eg mem query "resolver"           # Zero-token project & global memory (FTS5 BM25)
 ```
 

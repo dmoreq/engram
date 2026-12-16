@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -15,6 +15,8 @@ use super::registry::Registry;
 const MAX_LINE_BYTES: usize = 256 * 1024;
 const COLD_TIMEOUT: Duration = Duration::from_millis(20_000);
 const WARM_TIMEOUT: Duration = Duration::from_millis(5_000);
+const DEFAULT_IDLE_TTL: Duration = Duration::from_secs(120);
+const REAPER_POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Serialize)]
 struct SimilarityReq<'a> {
@@ -201,13 +203,21 @@ impl Drop for ServeProcess {
     }
 }
 
+struct SessionInner {
+    process: Option<ServeProcess>,
+    warm_langs: HashSet<String>,
+    last_used: Instant,
+    reaper_active: bool,
+    shutdown: bool,
+}
+
 pub struct JudgeSession {
     binary: PathBuf,
     registry: Registry,
     home: Option<String>,
-    process: Option<ServeProcess>,
-    warm_langs: HashSet<String>,
-    last_used: Instant,
+    idle_ttl: Duration,
+    poll_interval: Duration,
+    state: Arc<(Mutex<SessionInner>, Condvar)>,
 }
 
 impl JudgeSession {
@@ -216,9 +226,18 @@ impl JudgeSession {
             binary,
             registry,
             home: std::env::var("HOME").ok(),
-            process: None,
-            warm_langs: HashSet::new(),
-            last_used: Instant::now(),
+            idle_ttl: DEFAULT_IDLE_TTL,
+            poll_interval: REAPER_POLL_INTERVAL,
+            state: Arc::new((
+                Mutex::new(SessionInner {
+                    process: None,
+                    warm_langs: HashSet::new(),
+                    last_used: Instant::now(),
+                    reaper_active: false,
+                    shutdown: false,
+                }),
+                Condvar::new(),
+            )),
         }
     }
 
@@ -227,9 +246,13 @@ impl JudgeSession {
     }
 
     pub(crate) fn reap_if_idle(&mut self, ttl: Duration) {
-        if self.process.is_some() && self.last_used.elapsed() >= ttl {
-            self.process.take();
-            self.warm_langs.clear();
+        let (lock, cvar) = &*self.state;
+        if let Ok(mut inner) = lock.lock() {
+            if inner.process.is_some() && inner.last_used.elapsed() >= ttl {
+                inner.process.take();
+                inner.warm_langs.clear();
+                cvar.notify_all();
+            }
         }
     }
 
@@ -302,35 +325,92 @@ impl JudgeSession {
     }
 
     fn send_line(&mut self, language: &str, line: &[u8]) -> Option<String> {
-        self.last_used = Instant::now();
+        let (lock, cvar) = &*self.state;
+        let mut inner = lock.lock().ok()?;
+        inner.last_used = Instant::now();
         for attempt in 0..2 {
-            if self.process.is_none() {
-                self.warm_langs.clear();
-                self.process =
+            if inner.process.is_none() {
+                inner.warm_langs.clear();
+                inner.process =
                     ServeProcess::spawn(&self.binary, &self.registry, self.home.as_deref());
+                if inner.process.is_some() && !inner.reaper_active {
+                    inner.reaper_active = true;
+                    spawn_idle_reaper(
+                        Arc::downgrade(&self.state),
+                        self.idle_ttl,
+                        self.poll_interval,
+                    );
+                }
             }
-            let timeout = if self.warm_langs.contains(language) {
+            let timeout = if inner.warm_langs.contains(language) {
                 WARM_TIMEOUT
             } else {
                 COLD_TIMEOUT
             };
-            let proc = self.process.as_mut()?;
+            let proc = inner.process.as_mut()?;
             if let Some(resp) = proc.request(line, timeout) {
+                inner.last_used = Instant::now();
                 let is_error = serde_json::from_str::<DecisionOnly>(&resp)
                     .map(|d| d.decision == "error")
                     .unwrap_or(false);
                 if !is_error {
-                    self.warm_langs.insert(language.to_string());
+                    inner.warm_langs.insert(language.to_string());
                 }
                 return Some(resp);
             }
-            self.process.take();
+            inner.process.take();
+            cvar.notify_all();
             if attempt == 1 {
                 return None;
             }
         }
         None
     }
+}
+
+impl Drop for JudgeSession {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.state;
+        if let Ok(mut inner) = lock.lock() {
+            inner.shutdown = true;
+            inner.process.take();
+            inner.warm_langs.clear();
+            cvar.notify_all();
+        }
+    }
+}
+
+fn spawn_idle_reaper(
+    weak: std::sync::Weak<(Mutex<SessionInner>, Condvar)>,
+    idle_ttl: Duration,
+    poll_interval: Duration,
+) {
+    std::thread::spawn(move || {
+        while let Some(pair) = weak.upgrade() {
+            let (lock, cvar) = &*pair;
+            let Ok(mut guard) = lock.lock() else {
+                break;
+            };
+            if guard.shutdown || guard.process.is_none() {
+                guard.reaper_active = false;
+                break;
+            }
+            let (mut inner, _) = match cvar.wait_timeout(guard, poll_interval) {
+                Ok(res) => res,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if inner.shutdown || inner.process.is_none() {
+                inner.reaper_active = false;
+                break;
+            }
+            if inner.last_used.elapsed() >= idle_ttl {
+                inner.process.take();
+                inner.warm_langs.clear();
+                inner.reaper_active = false;
+                break;
+            }
+        }
+    });
 }
 
 #[cfg(unix)]

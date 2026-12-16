@@ -49,7 +49,10 @@ fn allowlist_note_requires_touch_after_referenced_file_changes() {
     );
     build(&repo);
 
-    let stale = eg(&repo).args(["reuse"]).output().unwrap();
+    let stale = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stale_stdout = String::from_utf8_lossy(&stale.stdout);
     assert!(
         stale_stdout.contains("symbol 'b.parse_token'"),
@@ -63,7 +66,10 @@ fn allowlist_note_requires_touch_after_referenced_file_changes() {
     );
     assert_eq!(code, 0, "eg mem touch failed: {stdout}{stderr}");
 
-    let current = eg(&repo).args(["reuse"]).output().unwrap();
+    let current = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let current_stdout = String::from_utf8_lossy(&current.stdout);
     assert!(
         current_stdout.contains("0 duplication candidate(s) found"),
@@ -85,7 +91,10 @@ fn moved_ref_does_not_suppress_through_suffix_match() {
     write_allow_note(&repo, Some("src/old.py"));
     build(&repo);
 
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("symbol 'b.parse_token'"), "{stdout}");
     assert!(!stdout.contains("suppressed"), "{stdout}");
@@ -96,7 +105,10 @@ fn refless_allowlist_note_still_suppresses() {
     let repo = duplicate_repo("reuse-allow-refless");
     write_allow_note(&repo, None);
 
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("0 duplication candidate(s) found"),
@@ -143,7 +155,10 @@ fn allowlist_suppresses_and_show_exposes_count() {
     let repo = duplicate_repo_stale("reuse-allowlist");
     allow(&repo, true);
 
-    let hidden = eg(&repo).args(["reuse"]).output().unwrap();
+    let hidden = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let hidden_stdout = String::from_utf8_lossy(&hidden.stdout);
     assert!(
         hidden_stdout.contains("0 duplication candidate(s) found"),
@@ -156,7 +171,13 @@ fn allowlist_suppresses_and_show_exposes_count() {
     assert_eq!(last["reuse"]["suppressed"], 1);
 
     let shown = eg(&repo)
-        .args(["reuse", "--show-suppressed"])
+        .args([
+            "reuse",
+            "--all",
+            "--min-confidence",
+            "low",
+            "--show-suppressed",
+        ])
         .output()
         .unwrap();
     let shown_stdout = String::from_utf8_lossy(&shown.stdout);
@@ -176,7 +197,10 @@ fn allowlist_with_changed_ref_no_longer_suppresses() {
         "b.py",
         "def parse_token(token: str):\n    return token.strip() + 'x'\n",
     );
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("symbol 'b.parse_token'"), "{stdout}");
     assert!(!stdout.contains("suppressed"), "{stdout}");

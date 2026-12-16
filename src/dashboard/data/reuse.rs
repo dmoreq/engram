@@ -76,7 +76,7 @@ fn scan_repos(repos: &[ValidRepo]) -> ((Vec<ReuseCandidateRow>, usize), Vec<Data
             continue;
         };
         let (candidates, total, _) =
-            match crate::query::reuse::analyze_corpus(&conn, None, None, SAMPLE_CAP) {
+            match crate::query::reuse::analyze_corpus(&repo.root, &conn, None, None, SAMPLE_CAP) {
                 Ok(res) => res,
                 Err(e) => {
                     errors.push(DataError {

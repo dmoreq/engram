@@ -5,7 +5,6 @@ fn all_commands() -> Vec<Cmd> {
         Cmd::Build {
             force: false,
             max_parse_error_rate: 0.05,
-            embed: false,
         },
         Cmd::Callers {
             name: "x".into(),
@@ -54,11 +53,12 @@ fn all_commands() -> Vec<Cmd> {
         },
         Cmd::Reuse {
             paths: vec!["f".into()],
+            all: false,
             limit: 10,
-            min_confidence: "low".into(),
+            min_confidence: "medium".into(),
             explain: false,
             show_suppressed: false,
-            judge: false,
+            deep: false,
         },
         Cmd::Search {
             terms: "x".into(),

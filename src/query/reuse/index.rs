@@ -26,6 +26,8 @@ pub(super) struct CorpusIndex {
     token_ids: HashMap<String, u32>,
     by_token_pair: HashMap<(u32, u32), Vec<i64>>,
     by_raw_client: HashMap<(String, LangFamily), Vec<i64>>,
+    by_minhash_band: HashMap<(u8, u32), Vec<i64>>,
+    by_stmt_hash: HashMap<u64, Vec<i64>>,
 }
 
 impl CorpusIndex {
@@ -71,6 +73,16 @@ impl CorpusIndex {
                     }
                 }
             }
+            if sym.ast_minhash.len() == 64 {
+                for (band, chunk) in sym.ast_minhash.as_chunks::<16>().0.iter().enumerate() {
+                    let key = (band as u8, minhash_band_hash(chunk));
+                    index.by_minhash_band.entry(key).or_default().push(sym.id);
+                }
+            }
+            for chunk in sym.stmt_hashes.as_chunks::<8>().0 {
+                let h = u64::from_le_bytes(*chunk);
+                index.by_stmt_hash.entry(h).or_default().push(sym.id);
+            }
         }
         // D3 picks the most canonical wrapper. Sort each raw-client posting
         // best-first so a target can stop at the first eligible candidate
@@ -96,6 +108,29 @@ impl CorpusIndex {
         self.by_raw_client
             .get(&(client.to_string(), family))
             .map(Vec::as_slice)
+    }
+
+    /// Candidate symbol IDs sharing at least one MinHash LSH band or
+    /// winnowed 6-statement hash with `target`.
+    pub(super) fn ast_candidates(&self, target: &SymbolData) -> Vec<i64> {
+        let mut out = Vec::new();
+        if target.ast_minhash.len() == 64 {
+            for (band, chunk) in target.ast_minhash.as_chunks::<16>().0.iter().enumerate() {
+                let key = (band as u8, minhash_band_hash(chunk));
+                if let Some(ids) = self.by_minhash_band.get(&key) {
+                    out.extend_from_slice(ids);
+                }
+            }
+        }
+        for chunk in target.stmt_hashes.as_chunks::<8>().0 {
+            let h = u64::from_le_bytes(*chunk);
+            if let Some(ids) = self.by_stmt_hash.get(&h) {
+                out.extend_from_slice(ids);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// Symbol ids sharing at least `min_shared` keys with `target` for the
@@ -140,6 +175,15 @@ impl CorpusIndex {
 /// and `reqwest.get` are the same client.
 pub(super) fn normalize_client(client: &str) -> String {
     client.replace("::", ".")
+}
+
+fn minhash_band_hash(band_bytes: &[u8]) -> u32 {
+    let mut h = 0x811c_9dc5_u32;
+    for &b in band_bytes {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
 }
 
 fn add_postings(postings: Option<&Vec<i64>>, counts: &mut HashMap<i64, usize>) {

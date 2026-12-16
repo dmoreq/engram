@@ -30,6 +30,7 @@ mod memory_resilience_and_security;
 mod memory_retrieval_and_hybrid;
 mod memory_surfacing;
 mod memory_v6;
+mod opt_d3;
 mod p8_impact;
 mod packaging;
 mod reuse;

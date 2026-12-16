@@ -1,5 +1,6 @@
 //! Detectors D1-D4: duplicate, bypass, and wrapper signals.
 
+use super::ast_veto::VetoCache;
 use super::corpus::SymbolData;
 use super::guards::*;
 use super::index::{normalize_client, CorpusIndex, PostingKind};
@@ -9,7 +10,9 @@ use std::collections::HashMap;
 
 mod d1;
 pub(super) mod d5;
+mod d_ast;
 pub(super) use d1::find_best_d1;
+pub(super) use d_ast::{find_best_d_ast, minhash_similarity};
 
 fn make_candidate(
     detector: DetectorId,
@@ -46,6 +49,7 @@ fn make_candidate(
 
 /// Immutable corpus view: symbols, index, and distinct caller counts.
 pub(super) struct Corpus<'a> {
+    pub(super) root: &'a std::path::Path,
     pub(super) symbols: &'a HashMap<i64, SymbolData>,
     pub(super) index: &'a CorpusIndex,
     /// Distinct callers per resolved destination.
@@ -57,6 +61,8 @@ pub(super) struct Corpus<'a> {
     /// named symbol against every duplicate it has, even when that duplicate is
     /// the more canonical side; a repo-wide scan still reports each pair once.
     pub(super) scoped: bool,
+    /// Memoized file slices and normalized token sequences for `D_AST` vetoing.
+    pub(super) veto_cache: VetoCache,
 }
 
 impl Corpus<'_> {
@@ -72,15 +78,21 @@ impl Corpus<'_> {
 pub(crate) const RAW_CLIENTS: &[&str] = &[
     "Connection::open",
     "Connection.open",
+    "sqlite3.connect",
     "sqlite3_open",
     "requests.get",
     "requests.post",
+    "httpx.get",
+    "httpx.post",
     "axios",
     "axios.get",
     "axios.post",
     "fetch",
+    "reqwest::Client",
+    "reqwest.Client",
     "reqwest::get",
     "reqwest.get",
+    "subprocess.run",
     "ureq::get",
     "ureq.get",
 ];
@@ -120,6 +132,12 @@ pub enum DetectorId {
     D4,
     /// Semantic Clone (bi-encoder embedding + judge verification).
     D5,
+    /// Structural AST Clone (MinHash + winnowed 6-statement body clones).
+    DAst,
+    /// Diff-only YAGNI: newly added 0-caller helper.
+    YagniOrphan,
+    /// Diff-only YAGNI: newly added trait/interface with <=1 implementation.
+    YagniSingleImpl,
 }
 
 impl DetectorId {
@@ -131,11 +149,20 @@ impl DetectorId {
             DetectorId::D3 => "D3",
             DetectorId::D4 => "D4",
             DetectorId::D5 => "D5",
+            DetectorId::DAst => "D_AST",
+            DetectorId::YagniOrphan => "YAGNI-ORPHAN",
+            DetectorId::YagniSingleImpl => "YAGNI-SINGLE-IMPL",
         }
     }
 }
 
-pub(super) const DETECTORS: &[Detector] = &[find_best_d1, find_best_d2, check_d3, check_d4];
+pub(super) const DETECTORS: &[Detector] = &[
+    find_best_d1,
+    find_best_d2,
+    check_d3,
+    check_d4,
+    find_best_d_ast,
+];
 
 type OverlapSignal<S> = Option<(u64, S, ReuseConfidence, Vec<ReasonCode>)>;
 
@@ -160,7 +187,12 @@ fn best_by_overlap<S>(
         }
         // If in the same file, drop enclosing/overlapping spans (e.g. methods in class or nested fns)
         if candidate.file_id == target.file_id
-            && !(candidate.line_end < target.line_start || candidate.line_start > target.line_end)
+            && spans_overlap(
+                candidate.line_start,
+                candidate.line_end,
+                target.line_start,
+                target.line_end,
+            )
         {
             corpus.guard();
             continue;
@@ -270,9 +302,14 @@ fn d2_accept(
     if strict_subset {
         reasons.push(ReasonCode::SameNameSubset);
     }
+    let ast_sim = minhash_similarity(&target.ast_minhash, &candidate.ast_minhash);
+    let untyped_pair = matches!(target.lang_family, LangFamily::Python | LangFamily::TsJs)
+        && (target.type_tokens.is_empty() || candidate.type_tokens.is_empty() || type_jac == 0.0);
     let confidence = if !reasons.is_empty() || shared.len() < 3 {
         ReuseConfidence::Low
-    } else if shared.len() >= 4 && jac >= 0.80 && type_jac >= 0.50 {
+    } else if (shared.len() >= 4 && jac >= 0.80 && type_jac >= 0.50)
+        || (untyped_pair && shared.len() >= 4 && (ast_sim >= 0.88 || jac >= 0.85))
+    {
         ReuseConfidence::High
     } else if jac >= 0.75 {
         ReuseConfidence::Medium
@@ -305,7 +342,12 @@ fn d3_accept<'a>(
     corpus: &Corpus<'_>,
 ) -> Option<&'a str> {
     let same_file_overlap = candidate.file_id == target.file_id
-        && !(candidate.line_end < target.line_start || candidate.line_start > target.line_end);
+        && spans_overlap(
+            candidate.line_start,
+            candidate.line_end,
+            target.line_start,
+            target.line_end,
+        );
     if candidate.id == target.id || same_file_overlap {
         corpus.guard();
         return None;
@@ -403,6 +445,9 @@ fn check_d3(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> 
 
 /// Detector D4: Guarded Pass-Through Wrapper.
 fn check_d4(target: &SymbolData, corpus: &Corpus<'_>) -> Option<ReuseCandidate> {
+    if (target.ast_flags & crate::extract::fingerprint::AST_FLAG_TRIVIAL_PASSTHROUGH) == 0 {
+        return None;
+    }
     let lines = target.line_end - target.line_start;
     if lines > 4
         || target.callee_ids.len() != 1

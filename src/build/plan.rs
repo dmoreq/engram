@@ -10,7 +10,6 @@ pub(super) fn finish_index(
     resolution: crate::extract::Resolution,
     parse_secs: f64,
     _resolve_secs: f64,
-    session: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<(String, String, usize)> {
     let FreshExtract {
         mut rows,
@@ -43,14 +42,13 @@ pub(super) fn finish_index(
     };
     let carried_embeddings = embed::load_carried(prep.old.as_ref());
     drop(prep.old.take());
-    let (totals, db_secs, embed_warning) = write_index(
+    let (totals, db_secs) = write_index(
         prep,
         &rows,
         &resolution,
         &source_rev,
         &co_rows,
         &carried_embeddings,
-        session,
     )?;
     let total_files = prep.stats.files.len();
     crate::journal::record_result(
@@ -70,10 +68,6 @@ pub(super) fn finish_index(
     let stderr_hints =
         incremental_reuse_hints(prep, &resolution, &old_sym_qualnames, is_incremental);
     let mut stderr = skipped_notice(&prep.stats);
-    if let Some(warning) = embed_warning {
-        stderr.push_str(&warning);
-        stderr.push('\n');
-    }
     stderr.push_str(&stderr_hints);
     Ok((stdout_line, stderr, total_files))
 }
@@ -118,7 +112,6 @@ fn incremental_reuse_hints(
 pub(super) fn prepare_build(
     root: &Path,
     force: bool,
-    embed: bool,
     max_parse_error_rate: f64,
     started: Instant,
 ) -> Result<BuildPrep> {
@@ -127,7 +120,6 @@ pub(super) fn prepare_build(
     let stats = crate::walk::walk(root, &crate::walk::source_exts())?;
     let opts = BuildOpts {
         force,
-        embed,
         max_parse_error_rate,
         started,
         walk_secs: t0.elapsed().as_secs_f64(),
@@ -167,6 +159,47 @@ fn has_deleted(
     old_map.keys().any(|rel| !current.contains(rel.as_str()))
 }
 
+pub(super) fn record_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Connection) {
+    let pairs = crate::journal::recent_surfaced_reuse_pairs(root);
+    if pairs.is_empty() {
+        return;
+    }
+    let Ok(mut exists_stmt) =
+        conn.prepare("SELECT EXISTS(SELECT 1 FROM symbols WHERE qualname = ?1)")
+    else {
+        return;
+    };
+    let Ok(mut calls_stmt) = conn.prepare(
+        "SELECT EXISTS(
+            SELECT 1 FROM edges e
+            JOIN symbols s1 ON s1.id = e.src_id
+            JOIN symbols s2 ON s2.id = e.dst_id
+            WHERE s1.qualname = ?1 AND s2.qualname = ?2 AND e.kind = 'calls'
+        )",
+    ) else {
+        return;
+    };
+    let mut resolved = 0usize;
+    for (sym, canon) in pairs {
+        let sym_exists: bool = exists_stmt
+            .query_row([sym.as_str()], |r| r.get(0))
+            .unwrap_or(true);
+        if !sym_exists {
+            resolved += 1;
+            continue;
+        }
+        let calls_canon: bool = calls_stmt
+            .query_row(rusqlite::params![sym.as_str(), canon.as_str()], |r| {
+                r.get(0)
+            })
+            .unwrap_or(false);
+        if calls_canon {
+            resolved += 1;
+        }
+    }
+    crate::journal::set_resolved_candidates(resolved);
+}
+
 pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
     let Some(c) = &prep.old else {
         return Ok(None);
@@ -183,9 +216,6 @@ pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
         let head_matches = crate::db::meta_get(c, crate::db::meta_keys::CO_CHANGE_HEAD).as_deref()
             == Some(crate::db::read_head_sha(&prep.root).as_str());
         if !head_matches {
-            return Ok(None);
-        }
-        if prep.opts.embed && embed::needs_embed_fill(c) {
             return Ok(None);
         }
         prep.carried_count = prep.stats.files.len();
@@ -229,4 +259,35 @@ fn has_any_change(
             }),
         _ => true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::record_resolved_reuse_outcomes;
+    use crate::db::test_support::{make_dir_all, remove_tree, temp_root, write_file};
+
+    #[test]
+    fn record_resolved_reuse_outcomes_uses_bounded_tail_on_50k_log() {
+        let root = temp_root("plan-resolved-tail");
+        make_dir_all(root.join(".engram")).unwrap();
+        let mut buf = String::with_capacity(50_000 * 64);
+        for i in 0..50_000usize {
+            buf.push_str(&format!(
+                "{{\"tool\":\"search\",\"args\":{{\"terms\":\"t{i}\"}}}}\n"
+            ));
+        }
+        buf.push_str("{\"tool\":\"reuse\",\"args\":{\"candidates\":\"a->b\"}}\n");
+        write_file(root.join(".engram/usage.log"), buf.as_bytes()).unwrap();
+
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE symbols(id INTEGER PRIMARY KEY, qualname TEXT);
+             CREATE TABLE edges(src_id INTEGER, dst_id INTEGER, kind TEXT);",
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        record_resolved_reuse_outcomes(&root, &conn);
+        assert!(started.elapsed().as_millis() < 250);
+        remove_tree(&root);
+    }
 }

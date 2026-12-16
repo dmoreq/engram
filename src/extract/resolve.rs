@@ -381,6 +381,10 @@ fn merge_carried(t: &mut Tables, carried: CarriedIndex) {
             signature: String::new(),
             doc_summary: String::new(),
             return_type: c.return_type,
+            ast_minhash: c.ast_minhash,
+            stmt_hashes: c.stmt_hashes,
+            ast_nodes: c.ast_nodes,
+            ast_flags: c.ast_flags,
 
             ..Default::default()
         };

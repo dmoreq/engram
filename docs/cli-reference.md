@@ -7,7 +7,7 @@ All commands operate as consultative inspection tools: zero runtime network call
 ```mermaid
 flowchart LR
     Idx[Index: build, stats, doctor] --> Nav[Navigate: search, context, callers, callees, imports, impact, symbols]
-    Nav --> Reuse[Anti-Reinvention: reuse --judge]
+    Nav --> Reuse[Anti-Reinvention: reuse --deep]
     Reuse --> Mem[Memory: mem write/query/get/touch]
     Nav --> Agent[Agent: mcp, dashboard, usage]
 ```
@@ -38,7 +38,7 @@ Optional variables adjust runtime behaviour without flags. They apply to the CLI
 | Variable | Default | Description |
 |---|---|---|
 | `EG_AUTO_BUILD` | unset (`agent` auto) | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db` (exit `1`), a schema-skewed `.engram/index.db` (exit `5`, atomic replace; `memory.db` skew stays exit `5`), or a stale/missed file or symbol, then retries the query once. When unset, agent environments (detected via launcher markers such as `ANTIGRAVITY_AGENT`, `CLAUDECODE`, `CODEX_TOOL_CALL_ID`, `ZCODE_*`, `OPENCODE_CLIENT`, `ZED_ENVIRONMENT=worktree-shell`) default to enabled; human shells remain opt-in. Set `0` to disable explicitly. |
-| `EG_JUDGE_BIN` | `~/.cargo/bin/eg-judge` | Path to the local `eg-judge` binary for `--judge` and `eg build --embed`. |
+| `EG_JUDGE_BIN` | `~/.cargo/bin/eg-judge` | Path to the local `eg-judge` binary for `--deep` (and main-repo MCP background lazy-embed). |
 | `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `eg-judge` registry `index.json`. |
 | `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
 
@@ -52,13 +52,12 @@ A lazy-build failure never replaces the query answer: the original exit `1` stan
 Compile or incrementally update the local SQLite AST index (`.engram/index.db`). Uses content-addressed hashing to skip unchanged files and atomically swaps the database file upon completion.
 
 ```bash
-eg build [--force] [--embed] [--max-parse-error-rate <FRACTION>]
+eg build [--force] [--max-parse-error-rate <FRACTION>]
 ```
 
 | Option | Default | Description |
 |---|---|---|
 | `--force` | `false` | Re-extract all files from scratch (bypasses fast-path cache and parse abort). |
-| `--embed` | `false` | Compute and store `symbol_embeddings` (`f16`) via `eg-judge` for D5 semantic clone recall and hybrid search. Default `eg build` carries forward matching embeddings and warns if a judge `model_stamp` update drops cached vectors. |
 | `--max-parse-error-rate` | `0.05` | Maximum allowable fraction of files with parse errors (0.0 to 1.0) before aborting. |
 
 - **Exit Codes**: `0` on success; `4` if build lock is held; `7` if parse error threshold is exceeded.
@@ -157,7 +156,7 @@ eg imports <FILE> [--limit <N>]
 ---
 
 ### 8. `eg search`
-Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, signatures, and indexed doc summaries (Python docstrings, Rust doc lines, TS/JS JSDoc), weighted by inbound caller popularity. When `eg build --embed` vectors and `eg-judge` are available, hybrid search blends BM25 with embedding similarity so conceptual queries such as `eg search "return as is"` reach prose-named symbols (`identity`) while exact identifiers still rank first.
+Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, signatures, and indexed doc summaries (Python docstrings, Rust doc lines, TS/JS JSDoc), weighted by inbound caller popularity. Exact identifier matches always rank first, followed by FTS5 `AND -> OR` fallback.
 
 ```bash
 eg search <TERMS> [--limit <N>] [--max-bytes <N>]
@@ -194,30 +193,31 @@ eg symbols <FILE_OR_DIR> [--outline] [--limit <N>]
 Real-time anti-reinvention engine. Detects cross-file and intra-file duplicate functions, callee footprint overlap, client bypasses, and wrapper inflation.
 
 ```bash
-eg reuse [PATHS]... [--limit <N>] [--min-confidence <low|provisional|medium|high>] [--explain] [--show-suppressed] [--judge]
+eg reuse [PATHS]... [--all] [--limit <N>] [--min-confidence <low|provisional|medium|high>] [--explain] [--show-suppressed] [--deep]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
-| `[PATHS]...` | Empty (repo) | File, directory, `file:line`, or unique symbol name to inspect. Multiple paths form a union. |
+| `[PATHS]...` | Empty (git diff) | File, directory, `file:line`, or unique symbol name to inspect. When omitted, scopes to git-diff source files unless `--all` is passed. |
+| `--all` | `false` | Scan the entire repository instead of scoping to git diff. |
 | `--limit <N>` | `10` | Maximum candidate pairs displayed (0 to 100; 0 = count-only). |
-| `--min-confidence <tier>` | `low` | Minimum confidence shown: `low`, `provisional`, `medium`, or `high`. |
+| `--min-confidence <tier>` | `medium` | Minimum confidence shown: `low`, `provisional`, `medium`, or `high`. |
 | `--show-suppressed` | `false` | Include allowlisted candidates and report the suppressed count. |
-| `--judge` | `false` | Ask a local `eg-judge` binary to arbitrate gray-zone candidates. |
+| `--deep` | `false` | Lazily embed missing symbols and run Layer 2 `D5` semantic clone detection + gray-zone arbitration via local `eg-judge`. |
 | `--explain` | `false` | Append `detector=...; reasons=[...]` to each candidate line. |
 
 Path targets are validated before the scan: absolute paths, `..`, backslashes, and symlinks exit `2`; missing or unindexed targets exit `1`. A `file:line` target selects the innermost production function or method containing that line. Directory targets match at a path-component boundary. When a target or canonical file changed since the build, the candidate is downgraded and the output carries a reuse-specific freshness header.
 
 Allowlist notes use the key `reuse-allow/<target>-><canonical>` in the local memory store; `--global` is rejected and imported notes cannot create allowlist keys. High-confidence pairs are never suppressed. A note with `--refs` is ignored after any referenced file changes or disappears from the index. `--show-suppressed` keeps the candidate visible and adds `N suppressed` to the summary.
 
-Judge mode is best-effort. It arbitrates `low`, `provisional`, and `medium` candidates AFTER judging but BEFORE the display filter: a `distinct` verdict or a deterministic multi-site behavioral veto (`1..=3` operator/literal/negation edits on matching normalized token frames) removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence (preserving `reuse-allow/` suppression) and appends `judge_sim=<score>` under `--explain`. When `eg build --embed` has populated `symbol_embeddings` (schema v16), `--judge` also runs **D5** semantic clone recall over Python and Rust functions (`f16` cosine prefilter verified via `eg-judge serve`). Both CLI and MCP communicate with `eg-judge serve` over NDJSON (up to 100 pairs, 256 KiB per-line cap, 20 s cold / 5 s warm deadline); `eg mcp` keeps the pipe warm across calls until EOF. A missing binary, registry, timeout, or malformed verdict leaves static results unchanged and prints `eg: judge unavailable:`. Set `EG_JUDGE_BIN` and `EG_ENGRAM_MODELS` to pin the executable and registry directory (`~/.engram/judge/models/index.json`). Languages without an installed model entry in `index.json` (e.g. CSS/HTML/JS) are skipped explicitly instead of being mis-scored. Verdicts are cached in `.engram/judge-cache.jsonl` keyed by `model_stamp` plus both source texts.
+Deep mode (`--deep`) is best-effort. Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-ORPHAN`, `YAGNI-SINGLE-IMPL`, and `High` `D1`) bypass judge rejection; `--deep` arbitrates ambiguous `D2`, `D3`, and `Medium`/`Low`/`Provisional` `D1` candidates and lazily populates `symbol_embeddings` (schema v18) for **D5** semantic clone recall over supported registry languages (`python-6l`, `rust-6l`, `typescript-6l`). Both CLI and MCP communicate with `eg-judge serve` over NDJSON (up to 100 pairs, 256 KiB per-line cap, 20 s cold / 5 s warm deadline); `eg mcp` keeps the pipe warm across calls until EOF (with a 120 s idle reaper). A missing binary, registry, timeout, or malformed verdict leaves static results unchanged and prints `eg: judge unavailable:`. Set `EG_JUDGE_BIN` and `EG_ENGRAM_MODELS` to pin the executable and registry directory (`~/.engram/judge/models/index.json`). Verdicts are cached in `.engram/judge-cache.jsonl` keyed by `model_stamp` plus both source texts.
 
 #### Detectors
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Identifies functions sharing $\ge 80\%$ of their called functions (symmetric containment with size guard).
 - **D2: Interface Token Overlap ($\ge 60\%$)**: Flags functions with heavily overlapping signatures and parameter types.
 - **D3: Raw Client Bypass**: Warns when callers invoke raw primitives rather than existing canonical wrappers.
 - **D4: 1-Caller Wrappers**: Surfaces redundant single-use forwarding functions.
-- **D5: Semantic Clone (`--judge` + `eg build --embed`)**: Prefilters `f16` `symbol_embeddings` for Python/Rust functions and verifies top candidates via `eg-judge serve`.
+- **D5: Semantic Clone (`--deep`)**: Lazily populates `f16` `symbol_embeddings` on demand and verifies top candidates via `eg-judge serve`.
 
 ---
 

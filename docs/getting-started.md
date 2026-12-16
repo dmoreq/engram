@@ -6,7 +6,7 @@ Get up and running with `engram` in under 5 minutes. Learn how to index a reposi
 flowchart LR
     I[1. ./install.sh] --> B[2. eg build]
     B --> N[3. eg search / context]
-    N --> R[4. eg reuse --judge]
+    N --> R[4. eg reuse --deep]
     R --> M[5. eg mem write / query]
 ```
 
@@ -128,7 +128,7 @@ Verify that your changes did not introduce duplicate logic or bypass existing he
 eg reuse
 ```
 
-`eg reuse` analyzes callee footprints and interface similarities across four structural detectors (D1–D4) and optional `--judge` / D5 semantic clone recall (`eg build --embed`).
+`eg reuse` analyzes callee footprints, AST fingerprints, and interface similarities across Layer 1 detectors (D1–D4, D_AST, diff-scoped YAGNI) and optional `--deep` D5 semantic clone recall.
 
 ---
 

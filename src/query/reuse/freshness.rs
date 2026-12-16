@@ -76,10 +76,14 @@ pub(super) fn evaluate(
     }
 
     for candidate in candidates.iter_mut() {
-        if !stale_files.contains(&candidate.canonical_file) {
+        let file_stale = stale_files.contains(&candidate.file);
+        let canon_stale = stale_files.contains(&candidate.canonical_file);
+        if !file_stale && !canon_stale {
             continue;
         }
-        let reason = if unsafe_files.contains(&candidate.canonical_file) {
+        let reason = if (file_stale && unsafe_files.contains(&candidate.file))
+            || (canon_stale && unsafe_files.contains(&candidate.canonical_file))
+        {
             ReasonCode::UnsafePath
         } else {
             ReasonCode::StaleIndex

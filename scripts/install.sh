@@ -94,7 +94,7 @@ chmod 700 "$HOME/.engram" "$HOME/.engram/judge" 2>/dev/null || true
 if [[ -x "$HOME/.cargo/bin/eg-judge" ]]; then
   log_ok "Detected eg-judge at $HOME/.cargo/bin/eg-judge"
   if [[ ! -f "$HOME/.engram/judge/models/index.json" ]]; then
-    log_warn "No registry at ~/.engram/judge/models/index.json — eg reuse --judge degrades to static output."
+    log_warn "No registry at ~/.engram/judge/models/index.json — eg reuse --deep degrades to static output."
   fi
   for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
     if [[ -f "$rc" && ! -L "$rc" ]] && ! grep -q 'EG_ENGRAM_MODELS' "$rc"; then
@@ -102,7 +102,7 @@ if [[ -x "$HOME/.cargo/bin/eg-judge" ]]; then
     fi
   done
 else
-  log_warn "eg-judge not installed at ~/.cargo/bin/eg-judge — eg reuse --judge stays disabled."
+  log_warn "eg-judge not installed at ~/.cargo/bin/eg-judge — eg reuse --deep stays disabled."
 fi
 
 log_ok "Verified CLI: $("$HOME/.cargo/bin/eg" --version 2>/dev/null || echo 'eg unknown')"
@@ -161,7 +161,7 @@ RULE_TEXT = (
     "Use `context` (`body: true`, `max_lines: 80`) or `path:line` slices instead of full-file reads. On `--compact` MCP hosts, `mem_get`, `compact`, and `max_bytes` are built in; use CLI `eg callees`, `eg imports`, and `eg mem touch <key>` when needed.\n"
     "  - **Pillar 0 (Directives)**: When the user corrects behavior or states a lasting preference, persist it via `mem_write` (`kind: \"directive\"`, `global: true` or local, `tags` = `always` or `report`/`design`/`ui`/`code`/`test`/`benchmark`/`schema`/`docs`/`git`, `body` with `DO: ...` and `AVOID: ...` lines).\n"
     "  - **Pre-Task**: Call `mem_query` (`{\"terms\": \"...\", \"limit\": 5, \"max_bytes\": 2048, \"compact\": true}`, `{\"ref\": \"...\"}`, or `{\"all\": true, \"limit\": 10, \"max_bytes\": 2048}`; CLI: `eg mem query \"<terms>\" --limit 5 --max-bytes 2048`) first; cite matching decisions/gotchas/directives, and verify + `eg mem touch <key>` (`mem_touch` on full MCP) any `[stale-ref]` note before relying on it.\n"
-    "  - **Pre-Write / Post-Edit**: Call `search` (`{\"terms\": \"...\"}`; CLI: `eg search '<terms>'`) before authoring helpers; after edits, call `reuse` (`{\"paths\": [\"<edited_files>\"], \"judge\": true}`; CLI: `eg reuse <edited_files> --judge`), record `reuse-allow/<target>-><canonical>` via `mem_write` (`confirm: true`) for intentional exceptions, and run `impact` (`{\"diff\": true, \"co_change\": true}`; CLI: `eg impact --diff --co-change`) to select affected tests and verify once before stopping.\n"
+    "  - **Pre-Write / Post-Edit**: Call `search` (`{\"terms\": \"...\"}`; CLI: `eg search '<terms>'`) before authoring helpers; after edits, call `reuse` (`{\"paths\": [\"<edited_files>\"], \"deep\": true}`; CLI: `eg reuse <edited_files> --deep`), record `reuse-allow/<target>-><canonical>` via `mem_write` (`confirm: true`) for intentional exceptions, and run `impact` (`{\"diff\": true, \"co_change\": true}`; CLI: `eg impact --diff --co-change`) to select affected tests and verify once before stopping.\n"
     "  - **Staleness & Post-Fix**: Call `build` (`{}`; CLI: `eg build`) immediately when a query warns about stale files; call `mem_write` (`{\"key\": \"...\", \"kind\": \"gotcha\", \"refs\": \"<code_path>\", \"body\": \"...\"}` where `kind` is `decision|gotcha|fact|procedure|directive`; CLI: `eg mem write <key> --kind gotcha --refs \"<code_path>\" --body ...`) before the task ends; reuse the same key to update.\n"
 )
 
@@ -364,7 +364,7 @@ try:
                 "Prefer MCP `engram` tools over shell CLI calls (pass `root` with the repo path if the host did not initialize `rootUri` or `roots/list`):\n"
                 "- **Pre-Task**: `mem_query` with `terms`, `ref`, or `stale: true` (`limit: 5`, `max_bytes: 2048`, `compact: true`); verify `[stale-ref]` notes against source then `eg mem touch <key>` (`mem_touch` on full MCP) if valid or `mem_write` to update. Persist user corrections/preferences with `kind: \"directive\"` (`DO:` / `AVOID:` lines).\n"
                 "- **Navigation**: `context` (`name` or batch `names[]`, `body: true`, `max_lines: 80`, `max_bytes`), `callers`, and `callees` take exact symbol names; `symbols` and `imports` take repo-relative paths; `search` (`max_bytes`) handles keywords.\n"
-                "- **Post-Edit**: `reuse` scoped to edited `paths` with `judge: true`; `impact` with `diff: true` (`base` for branch diff, `co_change: true`) to select affected tests; run `build` when stale.\n"
+                "- **Post-Edit**: `reuse` scoped to edited `paths` with `deep: true`; `impact` with `diff: true` (`base` for branch diff, `co_change: true`) to select affected tests; run `build` when stale.\n"
             )
         anti_cfg_json = os.path.expanduser("~/.gemini/config/config.json")
         if os.path.exists(anti_cfg_json):
