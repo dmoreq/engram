@@ -27,3 +27,23 @@ pub(super) fn refresh_and_retry(
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
     Some(run_with_judge(cmd, target, surface, judge))
 }
+
+/// Repair a missing or schema-skewed `.engram/index.db` once when `EG_AUTO_BUILD=1`.
+pub(super) fn repair_and_retry(
+    cmd: &Cmd,
+    target: Option<&Path>,
+    surface: Surface,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
+    missing: bool,
+) -> Option<crate::error::Result<ArmOut>> {
+    let repaired = if missing {
+        crate::autobuild::build_if_missing(target)
+    } else {
+        crate::autobuild::rebuild_if_skewed(target)
+    };
+    if !repaired {
+        return None;
+    }
+    crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
+    Some(run_with_judge(cmd, target, surface, judge))
+}

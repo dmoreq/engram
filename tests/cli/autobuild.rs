@@ -104,9 +104,9 @@ fn cap_skips_a_tree_over_the_limit() {
 }
 
 #[test]
-fn schema_skew_is_never_rebuilt() {
-    // A present but skewed index is exit 5, not a missing index: the gate must
-    // not rebuild it, and the stored version must stay untouched.
+fn schema_skew_rebuilds_only_with_gate() {
+    // Gate off: a skewed index stays exit 5 and the stored version stays
+    // untouched. Gate on: disposable .engram/index.db is rebuilt once.
     let repo = fixture("autobuild-skew");
     build(&repo);
     let idx = repo.join(".engram/index.db");
@@ -116,19 +116,28 @@ fn schema_skew_is_never_rebuilt() {
         .unwrap();
     assert!(status.status.success(), "sqlite3 version demotion failed");
 
-    let out = eg(&repo)
-        .env("EG_AUTO_BUILD", "1")
-        .args(["stats"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(5), "skew must stay exit 5");
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let out_off = eg(&repo).args(["stats"]).output().unwrap();
+    assert_eq!(out_off.status.code(), Some(5), "gate off must stay exit 5");
+    let stderr = String::from_utf8_lossy(&out_off.stderr);
     assert!(stderr.contains("schema v6"), "stderr: {stderr}");
     assert_eq!(
         user_version(&idx),
         "6",
-        "the gate must not rewrite a skewed index"
+        "gate off must not rewrite a skewed index"
     );
+
+    let out_on = eg(&repo)
+        .env("EG_AUTO_BUILD", "1")
+        .args(["stats"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_on.status.code(),
+        Some(0),
+        "gate on must rebuild skewed index: {}",
+        String::from_utf8_lossy(&out_on.stderr)
+    );
+    assert_ne!(user_version(&idx), "6");
 }
 
 #[test]

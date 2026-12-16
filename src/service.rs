@@ -86,21 +86,15 @@ pub fn execute_with_judge(
     let resolved_repo = crate::repo::RepoRef::resolve(root_arg).ok();
     let resolved_root = resolved_repo.as_ref().map(|r| r.root().to_path_buf());
     let outcome = run_with_judge(cmd, resolved_root.as_deref().or(root_arg), surface, judge);
-    // Opt-in lazy build: a missing index is the one error a query may repair
-    // itself. The retry re-runs the same arm once; journaling below stays
-    // single-shot, so the invocation is recorded once with the build included.
-    // `doctor` is excluded: a diagnostic must report, never mutate the repo.
+    // Opt-in lazy build: a missing or schema-skewed index is repaired once
+    // when EG_AUTO_BUILD=1 (doctor is excluded; memory.db skew is never rebuilt).
     let outcome = match outcome {
-        Err(e) if e.is_no_index() && !matches!(cmd, Cmd::Doctor { .. }) => {
+        Err(e)
+            if (e.is_no_index() || e.is_schema_mismatch())
+                && !matches!(cmd, Cmd::Doctor { .. }) =>
+        {
             let target = resolved_root.as_deref().or(root_arg);
-            if crate::autobuild::build_if_missing(target) {
-                // The build wrote its indexed-file count into the armed entry;
-                // clear it so a retried miss does not journal as having results.
-                crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
-                run_with_judge(cmd, resolved_root.as_deref().or(root_arg), surface, judge)
-            } else {
-                Err(e)
-            }
+            repair_and_retry(cmd, target, surface, judge, e.is_no_index()).unwrap_or(Err(e))
         }
         other => other,
     };
@@ -218,7 +212,7 @@ use mem_import::*;
 use mem_ops::*;
 use mem_query::*;
 use mem_write::*;
-use refresh::{refresh_and_retry, refreshable};
+use refresh::{refresh_and_retry, refreshable, repair_and_retry};
 use run::*;
 
 pub(crate) use args::from_tool_args;

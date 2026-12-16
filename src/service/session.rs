@@ -59,7 +59,7 @@ pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<
         .filter(|_| p.compare)
         .map(|s| analyze(&base, s as f64 - (now - s as f64), s as f64, &filter));
     let doc = render_json(&Render {
-        diagnostics: diagnostics(&base, &entries_global(), &root, lo, agent.as_deref()),
+        diagnostics: diagnostics(&base, &entries_global(), &root, lo, now, agent.as_deref()),
         view: &view,
         previous: previous.as_ref(),
         timeline,
@@ -155,6 +155,7 @@ fn diagnostics(
     global: &[UsageEntry],
     root: &Path,
     lo: f64,
+    now: f64,
     agent: Option<&str>,
 ) -> Value {
     let here = root.to_string_lossy();
@@ -190,10 +191,19 @@ fn diagnostics(
         .map(|(name, n)| json!({"name": name, "calls": n}))
         .collect();
     let version = env!("CARGO_PKG_VERSION");
+    // Only long-lived MCP servers go stale across upgrades; when --since is
+    // omitted, bound the check to the last 24h so pre-upgrade history does not
+    // look like an active outdated server.
+    let mcp_lo = if lo > 0.0 {
+        lo
+    } else {
+        (now - 86_400.0).max(0.0)
+    };
     let outdated = local
         .iter()
-        .filter(in_window)
+        .filter(|e| e.ts.is_some_and(|t| t >= mcp_lo))
         .filter(agent_ok)
+        .filter(|e| e.surface.as_deref() == Some("mcp"))
         .filter(|e| e.repo.as_deref() == Some(&*here))
         .filter(|e| e.engram_version.as_deref().is_some_and(|v| v != version))
         .count();

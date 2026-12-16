@@ -182,3 +182,25 @@ fn session_json_recent_lists_newest_calls_in_scope() {
     let since = session_json(&repo, &["--json", "--since", "250"]);
     assert_eq!(since["recent"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn session_json_ignores_cli_and_stale_history_for_outdated_servers() {
+    let repo = stable_repo("session-diag-filter");
+    let here = repo.canonicalize().unwrap();
+    let old_cli = format!(
+        "{{\"ts\":600,\"tool\":\"search\",\"agent\":\"opencode\",\"surface\":\"cli\",\
+         \"outcome\":\"ok\",\"exit_code\":0,\"result_count\":1,\"shown\":1,\"total\":1,\
+         \"latency_us\":1000,\"repo\":\"{}\",\"repo_name\":\"here\",\"engram_version\":\"0.0.1\"}}\n",
+        here.to_string_lossy()
+    );
+    let old_mcp = journal_line(&here.to_string_lossy(), "here", 600, "0.0.1");
+    write(&repo, ".engram/usage.log", &format!("{old_cli}{old_mcp}"));
+
+    // Without --since, ts=600 is older than 24h and CLI calls are excluded.
+    let doc = session_json(&repo, &["--json"]);
+    assert_eq!(doc["outdated_servers"], 0);
+
+    // With --since 400, only the MCP call counts (1, not 2).
+    let doc = session_json(&repo, &["--json", "--since", "400"]);
+    assert_eq!(doc["outdated_servers"], 1);
+}

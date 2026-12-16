@@ -20,6 +20,8 @@ const REUSE_RESULT_TOKENS: usize = 800;
 const REUSE_CALL_TOKENS: usize = 1200;
 /// Estimated tokens one rendered symbol row replaces.
 const SYMBOL_ROW_TOKENS: usize = 150;
+/// Estimated tokens one retrieved memory note replaces (vs reading design docs).
+const MEMORY_ROW_TOKENS: usize = 250;
 /// Estimated tokens one successful build report replaces (the incremental
 /// summary the agent would otherwise re-derive by re-running the build).
 const BUILD_CALL_TOKENS: usize = 500;
@@ -39,9 +41,7 @@ pub const UNPRICED_TOOLS: &[&str] = &[
     "unresolved",
     "stats",
     "mem_write",
-    "mem_query",
     "mem_touch",
-    "mem_get",
     "mem_delete",
     "mem_gc",
     "mem_export",
@@ -69,6 +69,8 @@ pub fn estimated_tokens_saved(
         "reuse" if result_count == 0 => 0,
         "reuse" => result_count * REUSE_RESULT_TOKENS + calls * REUSE_CALL_TOKENS,
         "symbols" => shown * SYMBOL_ROW_TOKENS,
+        "mem_query" | "mem_get" if result_count == 0 => 0,
+        "mem_query" | "mem_get" => shown * MEMORY_ROW_TOKENS + calls * QUERY_CALL_TOKENS,
         "build" => calls * BUILD_CALL_TOKENS,
         // Deliberately unpriced journaled tools (see UNPRICED_TOOLS).
         t if UNPRICED_TOOLS.contains(&t) => 0,
