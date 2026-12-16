@@ -98,6 +98,8 @@ pub(crate) struct UsageEntry {
     pub(crate) judge: Option<JudgeJournalCounts>,
     #[serde(default)]
     pub(crate) freshness: Option<FreshnessField>,
+    #[serde(default)]
+    pub(crate) engram_version: Option<String>,
 }
 
 /// Serde default for `UsageEntry::outcome`: legacy lines carry no outcome.

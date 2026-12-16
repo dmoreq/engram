@@ -37,7 +37,7 @@ Optional variables adjust runtime behaviour without flags. They apply to the CLI
 
 | Variable | Default | Description |
 |---|---|---|
-| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db`, then retries the query once. Unset, `0`, or any other value keeps exit `1`. |
+| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db`, or one incremental build when an answer is stale or misses a new file or symbol, then retries the query once. Unset, `0`, or any other value keeps exit `1`. |
 | `EG_JUDGE_BIN` | `~/.cargo/bin/eg-judge` | Path to the local `eg-judge` binary for `--judge` and `eg build --embed`. |
 | `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `eg-judge` registry `index.json`. |
 | `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
@@ -332,6 +332,20 @@ eg usage [--global] [--quality]
 
 - `--global`: Aggregates telemetry across all repositories and worktrees on the machine (`~/.engram/usage.log`), listing live repositories and recent errors for triage. Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — are skipped by the read and purged from the log on the next `eg dashboard` or `eg doctor` run.
 - `--quality`: Appends breakdown of empty results (`empty_ok` vs `empty_error`), capped queries, `Cache-Weighted Equivalent (0.05x-0.10x)` savings, and p50/p95 latency percentiles.
+
+### `eg session`
+Export session-scoped telemetry from the repository journal for host sidebars and status lines. Numbers come from the same aggregation as `eg usage` and `eg dashboard`, so the three never disagree.
+
+```bash
+eg session [--json] [--since <UNIX_SECONDS>] [--compare] [--agent <NAME>] [--session <ID>]
+```
+
+- `--json`: Emits the `engram.session/1` document: `calls`, `errors`, `misses`, `stale`, `reliability_pct`, `miss_rate_pct`, `stale_rate_pct`, `p50_ms`, `p95_ms`, `saved_tokens`, `saved_dollars{low,high}`, per-tool `tools[]` (with `p50_ms`, `p95_ms`, `miss_rate_pct`, and `items`, the sum of items returned by successful calls), per-pillar `pillars[]`, a 24-bucket `timeline[]`, `recent[]` (the newest 12 calls in scope, newest first, each with `t`, `tool`, `outcome`, `latency_ms`, `items`, `saved_tokens`, and `stale`), the outcome `funnel`, `anomalies[]` with an action each, and the applied `scope`. Without `--json`, prints one summary line.
+- `--since`: Keeps journal lines at or after the timestamp. A host passes its session start time.
+- `--compare`: Adds `previous`, the same metrics for the window of equal length that ends at `--since`. Requires `--since`.
+- `--agent`: Keeps one canonical agent slug, for example `claude-code`.
+- `--session`: Keeps lines tagged with the id (set through `ENGRAM_SESSION` or the MCP session).
+- An empty or missing journal exits `0` with a zero-valued document, so a sidebar renders before the first call. The command is read-only and is never journaled. Token savings are estimates.
 
 ### Dashboard Launcher (`eg-dashboard`)
 Convenience launcher for the native dashboard: it resolves the installed `eg`

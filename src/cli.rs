@@ -216,6 +216,29 @@ pub enum Cmd {
         #[arg(long)]
         global: bool,
     },
+    /// Export session-scoped telemetry (calls, reliability, latency, tokens
+    /// saved) from the usage journal for host sidebars and status lines
+    Session {
+        /// Emit the machine-readable `engram.session/1` JSON document
+        #[arg(long)]
+        json: bool,
+
+        /// Only journal lines at or after this Unix timestamp (seconds)
+        #[arg(long)]
+        since: Option<i64>,
+
+        /// Also report the preceding window of equal length (needs --since)
+        #[arg(long, requires = "since")]
+        compare: bool,
+
+        /// Only journal lines tagged with this session id
+        #[arg(long)]
+        session: Option<String>,
+
+        /// Only journal lines from this agent (for example `claude-code`)
+        #[arg(long)]
+        agent: Option<String>,
+    },
     /// Project memory: agent-authored notes persisted in .engram/memory.db
     /// (write/query/touch/get/delete/export/import/gc). Notes are
     /// candidates, never proof.

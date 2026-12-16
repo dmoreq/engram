@@ -104,6 +104,21 @@ pub fn execute_with_judge(
         }
         other => other,
     };
+    // Opt-in refresh: an answer that shows a stale index, or a new source file or
+    // symbol the index has not seen, is repaired by one incremental build and one retry.
+    let outcome = match outcome {
+        Ok(arm)
+            if refreshable(cmd) && crate::autobuild::answer_is_stale(&arm.stdout, &arm.stderr) =>
+        {
+            refresh_and_retry(cmd, root_arg, resolved_root.as_deref(), surface, judge)
+                .unwrap_or(Ok(arm))
+        }
+        Err(e) if refreshable(cmd) && crate::autobuild::is_refreshable_miss(&e) => {
+            refresh_and_retry(cmd, root_arg, resolved_root.as_deref(), surface, judge)
+                .unwrap_or(Err(e))
+        }
+        other => other,
+    };
     let latency_us = started.elapsed().as_micros() as u64;
     let (stdout, stderr, exit_code, shown) = match outcome {
         Ok(arm) => {
@@ -193,7 +208,9 @@ mod mem_import;
 mod mem_ops;
 mod mem_query;
 mod mem_write;
+mod refresh;
 mod run;
+mod session;
 mod tools;
 
 use mem_export::*;
@@ -201,6 +218,7 @@ use mem_import::*;
 use mem_ops::*;
 use mem_query::*;
 use mem_write::*;
+use refresh::{refresh_and_retry, refreshable};
 use run::*;
 
 pub(crate) use args::from_tool_args;
@@ -220,6 +238,7 @@ pub(crate) fn tool_name(cmd: &Cmd) -> &'static str {
         Cmd::Search { .. } => "search",
         Cmd::Stats { .. } => "stats",
         Cmd::Usage { .. } => "usage",
+        Cmd::Session { .. } => "session",
         Cmd::Doctor { .. } => "doctor",
         Cmd::Mcp { .. } => "mcp",
         Cmd::Dashboard { .. } => "dashboard",
@@ -358,6 +377,10 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
             out.push(("global", global.to_string()));
         }
         Cmd::Doctor { .. } | Cmd::Mcp { .. } | Cmd::Dashboard { .. } => {}
+        Cmd::Session { json, since, .. } => {
+            out.push(("json", json.to_string()));
+            out.push(("since", since.map(|s| s.to_string()).unwrap_or_default()));
+        }
         Cmd::Mem { action } => match action {
             MemAction::Write {
                 key,

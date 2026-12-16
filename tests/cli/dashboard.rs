@@ -146,6 +146,13 @@ fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
     // Switch to Memories tab (4), open detail pane, and verify note + analytics KPIs.
     state.handle_key(key(KeyCode::Char('4')));
     assert_eq!(state.tab, Tab::Memories);
+    // Filter to this repository's note: the machine-wide store is read from
+    // the developer's home and can hold many other notes.
+    state.handle_key(key(KeyCode::Char('/')));
+    for c in "dash-note".chars() {
+        state.handle_key(key(KeyCode::Char(c)));
+    }
+    state.handle_key(key(KeyCode::Enter));
     state.handle_key(key(KeyCode::Enter));
     assert!(state.detail_open);
     term.draw(|f| views::render(f, &state)).unwrap();

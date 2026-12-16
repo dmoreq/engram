@@ -70,6 +70,13 @@ fn all_commands() -> Vec<Cmd> {
             quality: false,
             global: false,
         },
+        Cmd::Session {
+            json: false,
+            since: None,
+            compare: false,
+            session: None,
+            agent: None,
+        },
         Cmd::Mem {
             action: MemAction::Write {
                 key: "k".into(),
@@ -153,6 +160,7 @@ fn tool_specs_cover_every_request_shape() {
                 c,
                 Cmd::Stats { .. }
                     | Cmd::Usage { .. }
+                    | Cmd::Session { .. }
                     | Cmd::Unresolved { .. }
                     | Cmd::Mem {
                         action: MemAction::Delete { .. }

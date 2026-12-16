@@ -1,12 +1,16 @@
-//! Opt-in lazy index build: one synchronous [`crate::build::run_build`] when a
-//! query finds no `.engram/index.db`. Gated by `EG_AUTO_BUILD` so a human shell
-//! never writes state implicitly, and bounded by `EG_AUTO_BUILD_MAX_FILES` so a
-//! pathological tree cannot turn a query into a long indexing job.
+//! Opt-in lazy index build and refresh: one synchronous
+//! [`crate::build::run_build`] when a query finds no `.engram/index.db`, or when
+//! the answer shows the index is behind the working tree (a result file changed
+//! since the build, or a supported source file is not indexed yet). Gated by
+//! `EG_AUTO_BUILD` so a human shell never writes state implicitly, and bounded
+//! by `EG_AUTO_BUILD_MAX_FILES` so a pathological tree cannot turn a query into
+//! a long indexing job.
 //!
-//! Contract: the caller only invokes this after an [`EgError::NoIndex`] failure,
-//! the attempt happens once per invocation, and every build failure is swallowed
-//! (the original exit-1 answer stands). No daemon, no watcher, no hook: the
-//! build is synchronous and makes no network access.
+//! Contract: the caller invokes this after an [`EgError::NoIndex`] failure
+//! ([`build_if_missing`]) or after a stale or unindexed answer
+//! ([`refresh_if_stale`]), the attempt happens once per invocation, and every
+//! build failure is swallowed (the original answer stands). No daemon, no
+//! watcher, no hook: the build is synchronous and makes no network access.
 
 use std::path::Path;
 
@@ -73,6 +77,54 @@ pub fn build_if_missing(root_arg: Option<&Path>) -> bool {
     true
 }
 
+/// True when the rendered answer says result files changed since the build.
+pub fn answer_is_stale(stdout: &str, stderr: &str) -> bool {
+    const MARKER: &str = "result files changed since build";
+    stdout.contains(MARKER) || stderr.contains(MARKER)
+}
+
+/// True for a miss that a fresher index could turn into a hit: a supported
+/// source file the index has not seen (`path '<file>' not indexed`), or a
+/// symbol the index does not know (`symbol '<name>' not in index`), which is
+/// often a function written after the last build. The refresh is one stat-only
+/// no-op when nothing changed, so a genuinely unknown name stays cheap.
+pub fn is_refreshable_miss(err: &crate::error::EgError) -> bool {
+    let crate::error::EgError::NoResults(msg) = err else {
+        return false;
+    };
+    if msg.starts_with("symbol '") && msg.contains("' not in index") {
+        return true;
+    }
+    let Some(file) = msg
+        .strip_prefix("path '")
+        .and_then(|rest| rest.strip_suffix("' not indexed"))
+    else {
+        return false;
+    };
+    Path::new(file)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| crate::walk::source_exts().contains(&ext))
+}
+
+/// Run one incremental build when an index already exists. `true` only when
+/// the build finished and the caller should retry its query.
+///
+/// An absent index is [`build_if_missing`]'s job, and a skewed or corrupt one
+/// stays an error: the refresh only repairs staleness.
+pub fn refresh_if_stale(root_arg: Option<&Path>) -> bool {
+    if !enabled() {
+        return false;
+    }
+    let Ok(root) = crate::walk::discover_root(root_arg) else {
+        return false;
+    };
+    if !crate::db::db_path(&root).exists() {
+        return false;
+    }
+    build(&root).is_ok()
+}
+
 fn build(root: &Path) -> Result<()> {
     crate::build::run_build(Some(root), false, MAX_PARSE_ERROR_RATE)?;
     // The MCP process caches read-only connections; drop any entry stamped
@@ -93,6 +145,27 @@ mod tests {
         assert!(!gate_value(Some("0")));
         assert!(!gate_value(Some("yes")));
         assert!(!gate_value(Some("")));
+    }
+
+    #[test]
+    fn refreshable_misses_are_new_sources_and_unknown_symbols_only() {
+        use crate::error::EgError;
+        assert!(is_refreshable_miss(&EgError::not_indexed("src/new.rs")));
+        assert!(is_refreshable_miss(&EgError::not_indexed("a/b/page.tsx")));
+        assert!(!is_refreshable_miss(&EgError::not_indexed("data.bin")));
+        assert!(!is_refreshable_miss(&EgError::not_indexed("Makefile")));
+        let unknown = EgError::NoResults("symbol 'fresh' not in index".into());
+        assert!(is_refreshable_miss(&unknown));
+        let other = EgError::NoResults("no callers".into());
+        assert!(!is_refreshable_miss(&other));
+    }
+
+    #[test]
+    fn stale_marker_is_found_on_either_stream() {
+        let header = "eg: 1 of 2 result files changed since build — run eg build";
+        assert!(answer_is_stale(header, ""));
+        assert!(answer_is_stale("", header));
+        assert!(!answer_is_stale("src/a.rs:1 f", "eg: 3ms"));
     }
 
     #[test]

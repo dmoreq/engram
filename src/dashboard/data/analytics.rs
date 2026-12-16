@@ -41,6 +41,7 @@ struct AggCounter {
     stale: usize,
     latencies_ms: Vec<f64>,
     saved_tokens: usize,
+    items: usize,
     search_calls: usize,
     search_hits: usize,
     memory_reads: usize,
@@ -65,7 +66,10 @@ impl AggCounter {
             ExitClass::Error => self.errors += 1,
             ExitClass::Empty => self.misses += 1,
             ExitClass::Ambiguous => {}
-            ExitClass::Ok => self.saved_tokens += saved,
+            ExitClass::Ok => {
+                self.saved_tokens += saved;
+                self.items += shown;
+            }
         }
         if let Some(ms) = lat_ms {
             self.latencies_ms.push(ms);
@@ -313,6 +317,7 @@ impl FoldAcc {
                         p50,
                         p95,
                         saved_tokens: a.saved_tokens,
+                        items: a.items,
                     },
                 )
             })

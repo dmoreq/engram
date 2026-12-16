@@ -144,8 +144,15 @@ pub(super) fn request_client_roots(
     }
 }
 
-pub(super) fn infer_active_root(root: &mut Option<PathBuf>, arguments: &Value) {
-    if root.is_some() {
+/// Pick the repository for a call that carries no `root` override.
+///
+/// An `explicit` root (`--root`, the launch directory, `rootUri`, or
+/// `roots/list`) is final. Otherwise the root is a guess and is re-inferred
+/// from every call that names a path: one server can be shared by several
+/// projects, so the first guess must not outlive its call. A call without a
+/// path keeps the last guess.
+pub(super) fn infer_active_root(root: &mut Option<PathBuf>, explicit: bool, arguments: &Value) {
+    if explicit && root.is_some() {
         return;
     }
     let path_candidate = arguments
@@ -184,7 +191,9 @@ pub(super) fn infer_active_root(root: &mut Option<PathBuf>, arguments: &Value) {
             return;
         }
     }
-    if let Ok(r) = crate::walk::discover_root(None) {
-        *root = Some(r);
+    if root.is_none() {
+        if let Ok(r) = crate::walk::discover_root(None) {
+            *root = Some(r);
+        }
     }
 }

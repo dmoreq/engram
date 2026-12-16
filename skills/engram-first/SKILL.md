@@ -25,7 +25,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 | File imports | `eg imports <file>` | Outbound resolved imports (CLI fallback on `--compact` MCP). |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
 
-- **Bootstrap**: A missing-index answer (exit `1`, "run eg build") means run `eg build` once, then repeat the query. When the host sets `EG_AUTO_BUILD=1`, the first query already builds the index, so no manual step is needed.
+- **Bootstrap**: A missing-index answer (exit `1`, "run eg build") means run `eg build` once, then repeat the query. When the host sets `EG_AUTO_BUILD=1`, the first query already builds the index, so no manual step is needed. The same gate refreshes a stale index (changed files, a new file, a new symbol) and retries once, so a `not indexed` answer on a file that exists on disk means the gate is off or the build failed: run `eg build` once before falling back to `rg`.
 
 **Command Boundaries (do not cross):**
 - `search '<terms>'`: fuzzy/keyword discovery only.
