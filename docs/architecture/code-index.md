@@ -172,7 +172,41 @@ count, then `crate::build` walks again. The build itself uses the normal `crate:
 path, so writes stay inside `.engram/`, no daemon or watcher runs, and no
 network access happens.
 
+```mermaid
+sequenceDiagram
+    participant Caller as CLI / MCP
+    participant Gate as autobuild::ensure_index
+    participant Lock as .engram/build.lock
+    participant Build as eg build
+    participant Query as QueryCtx
+
+    Caller->>Gate: invoke query
+    Gate->>Gate: check .engram/index.db
+    alt index missing & EG_AUTO_BUILD=on
+        Gate->>Lock: acquire flock
+        Gate->>Build: run bounded build (EG_AUTO_BUILD_MAX_FILES)
+        Build-->>Gate: index.db ready
+    end
+    Gate->>Query: execute query
+    Query-->>Caller: deterministic result
+```
+
 ## Query engines
+
+### Cross-Language Web Resolution (`HTML / SVG / CSS / JS`)
+
+```mermaid
+sequenceDiagram
+    participant Walk as extract_one
+    participant HTML as HTML/SVG Parser
+    participant Sub as JS/CSS Sub-parsers
+    participant Res as Cross-Lang Resolver
+
+    Walk->>HTML: parse document
+    HTML->>Sub: extract inline script/style with line_offset
+    Sub-->>Walk: SymbolKind (Element, Selector, StyleVar, Function)
+    Walk->>Res: wire DOM queries -> Element -> Selector -> StyleVar
+```
 
 | Surface | Module | Mechanism |
 |---|---|---|
