@@ -79,7 +79,31 @@ pub fn context_many(
     limit: usize,
     opts: ContextOpts,
 ) -> Result<LineQuery> {
-    let QueryCtx { conn, .. } = *ctx;
+    check_batch_size(names)?;
+    let limit = clamp_limit(limit)?.min(50);
+    let batch = resolve_batch(ctx, &unique_names(names)?, limit)?;
+
+    let (header, stale) = staleness_header(ctx, &batch.files);
+    crate::journal::record_result(
+        crate::journal::OutcomeCounts::of(batch.shown, batch.total),
+        stale,
+        batch.ambiguous,
+    );
+
+    let mut header_lines = vec![CONTEXT_CAVEAT.to_string()];
+    if let Some(h) = header {
+        header_lines.extend(h.lines().map(str::to_string));
+    }
+    let body_lines = render_bodies(ctx, &batch.items, opts)?;
+    Ok(finish_context(
+        header_lines,
+        body_lines,
+        (batch.shown, batch.total),
+        opts,
+    ))
+}
+
+fn check_batch_size(names: &[String]) -> Result<()> {
     if names.is_empty() {
         return Err(EgError::Usage(
             "context requires at least one symbol".into(),
@@ -90,8 +114,12 @@ pub fn context_many(
             "context accepts at most {MAX_CONTEXT_BATCH} symbols per call"
         )));
     }
-    let limit = clamp_limit(limit)?.min(50);
-    let mut unique_names = Vec::with_capacity(names.len());
+    Ok(())
+}
+
+/// Trimmed names in first-seen order; an empty name is a usage error.
+fn unique_names(names: &[String]) -> Result<Vec<String>> {
+    let mut unique = Vec::with_capacity(names.len());
     let mut seen = HashSet::new();
     for raw in names {
         let trimmed = raw.trim();
@@ -99,30 +127,48 @@ pub fn context_many(
             return Err(EgError::Usage("empty symbol name".into()));
         }
         if seen.insert(trimmed.to_string()) {
-            unique_names.push(trimmed.to_string());
+            unique.push(trimmed.to_string());
         }
     }
+    Ok(unique)
+}
 
-    let mut items = Vec::with_capacity(unique_names.len());
-    let mut files = BTreeSet::new();
-    let (mut total, mut shown, mut ambiguous) = (0usize, 0usize, 0usize);
-    for name in &unique_names {
+/// Resolved symbols plus the aggregate counts the journal and staleness
+/// header need.
+struct ContextBatch {
+    items: Vec<ResolvedContext>,
+    files: BTreeSet<String>,
+    total: usize,
+    shown: usize,
+    ambiguous: usize,
+}
+
+fn resolve_batch(ctx: &QueryCtx<'_>, names: &[String], limit: usize) -> Result<ContextBatch> {
+    let conn = ctx.conn;
+    let mut batch = ContextBatch {
+        items: Vec::with_capacity(names.len()),
+        files: BTreeSet::new(),
+        total: 0,
+        shown: 0,
+        ambiguous: 0,
+    };
+    for name in names {
         let (ids, _) = resolve_targets(ctx, name, None)?;
         let id = ids[0];
         let def = load_definition(conn, id)?;
         let (callers, callers_total) = direct_callers(conn, &[id], limit)?;
         let (callees, callees_total) = direct_callees(conn, &[id], limit)?;
-        files.insert(def.path.clone());
-        files.extend(callers.iter().map(|p| p.file.clone()));
-        files.extend(callees.iter().map(|p| p.file.clone()));
-        total += callers_total + callees_total;
-        shown += callers.len() + callees.len();
-        ambiguous += callers
+        batch.files.insert(def.path.clone());
+        batch.files.extend(callers.iter().map(|p| p.file.clone()));
+        batch.files.extend(callees.iter().map(|p| p.file.clone()));
+        batch.total += callers_total + callees_total;
+        batch.shown += callers.len() + callees.len();
+        batch.ambiguous += callers
             .iter()
             .chain(callees.iter())
             .filter(|p| !p.tag.is_empty())
             .count();
-        items.push(ResolvedContext {
+        batch.items.push(ResolvedContext {
             id,
             def,
             callers,
@@ -131,40 +177,21 @@ pub fn context_many(
             callees_total,
         });
     }
+    Ok(batch)
+}
 
-    let (header, stale) = staleness_header(ctx, &files);
-    crate::journal::record_result(
-        crate::journal::OutcomeCounts::of(shown, total),
-        stale,
-        ambiguous,
-    );
-
-    let mut header_lines = vec![CONTEXT_CAVEAT.to_string()];
-    if let Some(h) = header {
-        header_lines.extend(h.lines().map(str::to_string));
-    }
+fn render_bodies(
+    ctx: &QueryCtx<'_>,
+    items: &[ResolvedContext],
+    opts: ContextOpts,
+) -> Result<Vec<String>> {
     let mut body_lines = Vec::new();
     for (idx, item) in items.iter().enumerate() {
         if idx > 0 {
             body_lines.push("---".to_string());
         }
-        append_context_body(
-            ctx,
-            item.id,
-            &item.def,
-            opts,
-            Section {
-                items: &item.callers,
-                total: item.callers_total,
-            },
-            Section {
-                items: &item.callees,
-                total: item.callees_total,
-            },
-            &mut body_lines,
-        )?;
+        append_context_body(ctx, item, opts, &mut body_lines)?;
     }
-
     let target_files: Vec<String> = items.iter().map(|i| i.def.path.clone()).collect();
     let target_syms: Vec<String> = items.iter().map(|i| i.def.qualname.clone()).collect();
     crate::query::mem_surface::append_anchored_memories(
@@ -173,7 +200,16 @@ pub fn context_many(
         &target_syms,
         &mut body_lines,
     );
+    Ok(body_lines)
+}
 
+/// Join header and body, applying the `--max-bytes` cap on line boundaries.
+fn finish_context(
+    mut header_lines: Vec<String>,
+    body_lines: Vec<String>,
+    (shown, total): (usize, usize),
+    opts: ContextOpts,
+) -> LineQuery {
     if let Some(budget) = clamp_max_bytes(opts.max_bytes) {
         let total_bytes: usize = header_lines
             .iter()
@@ -187,46 +223,38 @@ pub fn context_many(
         if capped {
             let mut lq = LineQuery::new(lines, String::new(), shown);
             lq.truncated = true;
-            return Ok(lq);
+            return lq;
         }
     }
-
     header_lines.extend(body_lines);
     let mut lq = LineQuery::new(header_lines, String::new(), shown);
     lq.truncated = shown < total;
-    Ok(lq)
-}
-
-struct Section<'a> {
-    items: &'a [Pointer],
-    total: usize,
+    lq
 }
 
 fn append_context_body(
     ctx: &QueryCtx<'_>,
-    id: i64,
-    def: &DefRow,
+    item: &ResolvedContext,
     opts: ContextOpts,
-    callers: Section<'_>,
-    callees: Section<'_>,
     out: &mut Vec<String>,
 ) -> Result<()> {
+    let def = &item.def;
     out.push(format_def_line(def));
 
     if matches!(
         SymbolKind::parse(&def.kind),
         Some(SymbolKind::Class | SymbolKind::Trait | SymbolKind::Interface)
     ) {
-        let type_limit = callers.items.len().max(callees.items.len()).max(10);
-        append_type_details(ctx.conn, id, &def.qualname, type_limit, out)?;
+        let type_limit = item.callers.len().max(item.callees.len()).max(10);
+        append_type_details(ctx.conn, item.id, &def.qualname, type_limit, out)?;
     }
 
     if opts.body {
         out.extend(read_symbol_body(ctx.root, def, opts.max_lines));
     }
 
-    append_section("callers", callers, out);
-    append_section("callees", callees, out);
+    append_section("callers", &item.callers, item.callers_total, out);
+    append_section("callees", &item.callees, item.callees_total, out);
     Ok(())
 }
 
@@ -250,13 +278,9 @@ fn format_def_line(def: &DefRow) -> String {
     )
 }
 
-fn append_section(label: &str, section: Section<'_>, out: &mut Vec<String>) {
-    out.push(format!(
-        "{label} (showing {} of {}):",
-        section.items.len(),
-        section.total
-    ));
-    out.extend(section.items.iter().map(|p| p.render()));
+fn append_section(label: &str, items: &[Pointer], total: usize, out: &mut Vec<String>) {
+    out.push(format!("{label} (showing {} of {total}):", items.len()));
+    out.extend(items.iter().map(|p| p.render()));
 }
 
 fn append_type_details(

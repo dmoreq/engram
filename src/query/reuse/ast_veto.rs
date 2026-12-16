@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use super::corpus::SymbolData;
 use super::guards::LangFamily;
+use super::judge::slice_lines;
 use super::judge::veto::{normalize_snippet, single_site_veto_tokens};
 
 /// Per-scan cache of bounded file contents and normalized symbol tokens.
@@ -35,7 +36,7 @@ impl VetoCache {
         let lang = veto_lang(sym.lang_family);
         let computed = self
             .file_text(root, &sym.file_path)
-            .and_then(|text| slice_lines(&text, sym.line_start, sym.line_end))
+            .and_then(|text| slice_text(&text, sym.line_start, sym.line_end))
             .map(|snippet| Rc::new(normalize_snippet(&snippet, lang)));
         self.tokens
             .borrow_mut()
@@ -73,13 +74,12 @@ fn read_safe_file(root: &Path, rel: &str) -> Option<String> {
     String::from_utf8(crate::walk::read_bounded(&path).ok()?).ok()
 }
 
-fn slice_lines(text: &str, start: i64, end: i64) -> Option<String> {
+fn slice_text(text: &str, start: i64, end: i64) -> Option<String> {
     if start < 1 || end < start {
         return None;
     }
-    let n = (end - start + 1) as usize;
-    let lines: Vec<&str> = text.lines().skip((start - 1) as usize).take(n).collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    let lines: Vec<&str> = text.lines().collect();
+    slice_lines(&lines, start as usize, end as usize)
 }
 
 #[cfg(test)]

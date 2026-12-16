@@ -35,7 +35,13 @@ pub(super) fn carry_forward_embeddings(
     let mut out = Vec::new();
     for (file_idx, file_syms) in by_file {
         let path = &file_paths[file_idx];
-        carry_file_embeddings(root, &canon_root, path, &file_syms, &carried_map, &mut out);
+        carry_file_embeddings(
+            (root, &canon_root),
+            path,
+            &file_syms,
+            &carried_map,
+            &mut out,
+        );
     }
     out
 }
@@ -57,14 +63,15 @@ fn group_eligible_symbols<'a>(
     by_file
 }
 
+/// `roots` is `(root, canonical root)`.
 fn carry_file_embeddings(
-    root: &Path,
-    canon_root: &Path,
+    roots: (&Path, &Path),
     path: &str,
     file_syms: &[(&NewSymbol, i64)],
     carried_map: &HashMap<(&str, &str), &CarriedEmbedding>,
     out: &mut Vec<SymbolEmbeddingRow>,
 ) {
+    let (root, canon_root) = roots;
     let needs_read = file_syms
         .iter()
         .any(|(sym, _)| carried_map.contains_key(&(path, sym.qualname.as_str())));

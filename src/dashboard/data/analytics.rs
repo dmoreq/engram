@@ -1,9 +1,12 @@
 //! Pure in-memory analytics engine: time-window slicing, period-over-period
 //! deltas, pillar ROI attribution, outcome/quality funnel, and anomaly detection.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use crate::dashboard::data::analytics_agg::{
+    pct, pillar_rows, rel_pct, repo_agg_rows, tool_agg_rows, AggCounter,
+};
 use crate::dashboard::data::analytics_signals::{build_buckets, detect_anomalies};
 use crate::dashboard::data::types::*;
 use crate::error::ExitClass;
@@ -30,83 +33,6 @@ fn pillar_for(tool: &str) -> &'static str {
         t if t.starts_with("mem_") => "Memory",
         _ => "Other",
     }
-}
-
-#[derive(Default)]
-struct AggCounter {
-    display: String,
-    calls: usize,
-    errors: usize,
-    misses: usize,
-    stale: usize,
-    latencies_ms: Vec<f64>,
-    saved_tokens: usize,
-    items: usize,
-    search_calls: usize,
-    search_hits: usize,
-    memory_reads: usize,
-    memory_read_hits: usize,
-}
-
-impl AggCounter {
-    fn record(
-        &mut self,
-        tool: &str,
-        shown: usize,
-        class: ExitClass,
-        stale: bool,
-        lat_ms: Option<f64>,
-        saved: usize,
-    ) {
-        self.calls += 1;
-        if stale {
-            self.stale += 1;
-        }
-        match class {
-            ExitClass::Error => self.errors += 1,
-            ExitClass::Empty => self.misses += 1,
-            ExitClass::Ambiguous => {}
-            ExitClass::Ok => {
-                self.saved_tokens += saved;
-                self.items += shown;
-            }
-        }
-        if let Some(ms) = lat_ms {
-            self.latencies_ms.push(ms);
-        }
-        if tool == "search" {
-            self.search_calls += 1;
-            if shown > 0 {
-                self.search_hits += 1;
-            }
-        }
-        if matches!(tool, "mem_query" | "mem_get" | "mem_export") {
-            self.memory_reads += 1;
-            if shown > 0 {
-                self.memory_read_hits += 1;
-            }
-        }
-    }
-}
-
-fn pct(num: usize, den: usize) -> f64 {
-    if den > 0 {
-        100.0 * num as f64 / den as f64
-    } else {
-        0.0
-    }
-}
-
-fn rel_pct(errors: usize, calls: usize) -> f64 {
-    if calls > 0 {
-        100.0 * calls.saturating_sub(errors) as f64 / calls as f64
-    } else {
-        100.0
-    }
-}
-
-fn hit_rate(hits: usize, calls: usize) -> Option<f64> {
-    (calls > 0).then(|| 100.0 * hits as f64 / calls as f64)
 }
 
 fn main_display(main: &str) -> String {
@@ -166,6 +92,21 @@ struct FoldAcc {
     recent_graph_queries: Vec<RecentQueryRow>,
 }
 
+/// Per-entry values derived once in `FoldAcc::push` and shared by its helpers.
+struct EntryFacts<'a> {
+    tool: &'a str,
+    repo_key: &'a str,
+    repo_name: &'a str,
+    repo_main: Option<String>,
+    repo_display: String,
+    agent_name: &'a str,
+    shown: usize,
+    lat_ms: Option<f64>,
+    class: ExitClass,
+    saved: usize,
+    is_graph: bool,
+}
+
 impl FoldAcc {
     fn push(&mut self, e: &UsageEntry, collect_details: bool) {
         let Some(repo_key) = e.repo.as_deref() else {
@@ -183,16 +124,38 @@ impl FoldAcc {
             Some(main) => main_display(main),
             None => repo_name.to_string(),
         };
-        let result_count = e.result_count.max(0) as usize;
         let shown = e.shown.unwrap_or(e.result_count).max(0) as usize;
-        let lat_ms = e.latency_us.map(|us| us / 1000.0);
-        let agent_name = e
-            .agent
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("user");
-        let is_graph = is_graph_tool(tool);
+        let class = ExitClass::of(e.exit_code);
+        let saved = if class == ExitClass::Ok {
+            estimated_tokens_saved(tool, shown, e.result_count.max(0) as usize, 1)
+        } else {
+            0
+        };
+        let facts = EntryFacts {
+            tool,
+            repo_key,
+            repo_name,
+            repo_main,
+            repo_display,
+            agent_name: e
+                .agent
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("user"),
+            shown,
+            lat_ms: e.latency_us.map(|us| us / 1000.0),
+            class,
+            saved,
+            is_graph: is_graph_tool(tool),
+        };
+        self.count_totals(e, &facts);
+        self.count_outcome(e, &facts);
+        if collect_details {
+            self.record_details(e, &facts);
+        }
+    }
 
+    fn count_totals(&mut self, e: &UsageEntry, f: &EntryFacts<'_>) {
         self.total_calls += 1;
         if e.stale {
             self.stale += 1;
@@ -207,22 +170,18 @@ impl FoldAcc {
         } else {
             self.funnel.cli_calls += 1;
         }
-        if is_graph {
+        if f.is_graph {
             self.graph_calls += 1;
         }
         if let Some(sess) = e.session.as_deref().filter(|s| !s.is_empty()) {
             self.sessions.insert(sess.to_string());
-            if tool.starts_with("mem_") {
+            if f.tool.starts_with("mem_") {
                 self.memory_sessions.insert(sess.to_string());
             }
         }
+    }
 
-        let class = ExitClass::of(e.exit_code);
-        let saved = if class == ExitClass::Ok {
-            estimated_tokens_saved(tool, shown, result_count, 1)
-        } else {
-            0
-        };
+    fn count_outcome(&mut self, e: &UsageEntry, f: &EntryFacts<'_>) {
         match e.exit_code {
             0 => self.funnel.ok += 1,
             1 => self.funnel.empty_miss += 1,
@@ -231,45 +190,44 @@ impl FoldAcc {
                 self.funnel.engine_err += 1;
                 *self
                     .schema_skew_repos
-                    .entry(repo_display.clone())
+                    .entry(f.repo_display.clone())
                     .or_insert(0) += 1;
             }
             _ => self.funnel.engine_err += 1,
         }
-        match class {
+        match f.class {
             ExitClass::Error => {
                 self.errors += 1;
-                if is_graph {
+                if f.is_graph {
                     self.graph_errors += 1;
                 }
             }
             ExitClass::Empty => self.misses += 1,
             ExitClass::Ambiguous => {}
-            ExitClass::Ok => self.saved_tokens += saved,
+            ExitClass::Ok => self.saved_tokens += f.saved,
         }
-        if let Some(ms) = lat_ms {
+        if let Some(ms) = f.lat_ms {
             self.latencies_ms.push(ms);
         }
+    }
 
-        if !collect_details {
-            return;
-        }
-
+    fn record_details(&mut self, e: &UsageEntry, f: &EntryFacts<'_>) {
+        let (tool, shown, class, saved) = (f.tool, f.shown, f.class, f.saved);
         self.tool_aggs
             .entry(tool.to_string())
             .or_default()
-            .record(tool, shown, class, e.stale, lat_ms, saved);
+            .record(tool, shown, class, e.stale, f.lat_ms, saved);
 
-        let bucket_key = repo_main.as_deref().unwrap_or(repo_key);
+        let bucket_key = f.repo_main.as_deref().unwrap_or(f.repo_key);
         let ra = self.repo_aggs.entry(bucket_key.to_string()).or_default();
         if ra.display.is_empty() {
-            ra.display = repo_display;
+            ra.display = f.repo_display.clone();
         }
         ra.record(tool, shown, class, e.stale, None, saved);
 
-        let aa = self.agent_aggs.entry(agent_name.to_string()).or_default();
+        let aa = self.agent_aggs.entry(f.agent_name.to_string()).or_default();
         if aa.display.is_empty() {
-            aa.display = agent_name.to_string();
+            aa.display = f.agent_name.to_string();
         }
         aa.record(tool, shown, class, e.stale, None, saved);
 
@@ -277,16 +235,15 @@ impl FoldAcc {
         p_entry.0 += 1;
         p_entry.1 += saved;
 
-        if is_graph {
-            let repo_main_name = repo_main.as_deref().map(main_display);
+        if f.is_graph {
             self.recent_graph_queries.push(RecentQueryRow {
                 tool: tool.to_string(),
-                repo: repo_key.to_string(),
-                repo_name: repo_name.to_string(),
-                repo_main,
-                repo_main_name,
+                repo: f.repo_key.to_string(),
+                repo_name: f.repo_name.to_string(),
+                repo_main: f.repo_main.clone(),
+                repo_main_name: f.repo_main.as_deref().map(main_display),
                 shown,
-                latency_ms: lat_ms,
+                latency_ms: f.lat_ms,
                 exit_code: e.exit_code,
             });
         }
@@ -300,74 +257,10 @@ impl FoldAcc {
         let saved_dollars = self.saved_tokens as f64 * PRICE_PER_TOKEN;
         let total = self.total_calls;
 
-        let tool_aggs: BTreeMap<String, ToolAggRow> = self
-            .tool_aggs
-            .into_iter()
-            .map(|(k, mut a)| {
-                let (p50, p95, _) = percentiles_ms(&mut a.latencies_ms);
-                (
-                    k,
-                    ToolAggRow {
-                        calls: a.calls,
-                        errors: a.errors,
-                        misses: a.misses,
-                        stale: a.stale,
-                        miss_rate_pct: pct(a.misses, a.calls),
-                        stale_rate_pct: pct(a.stale, a.calls),
-                        p50,
-                        p95,
-                        saved_tokens: a.saved_tokens,
-                        items: a.items,
-                    },
-                )
-            })
-            .collect();
-
-        let format_aggs = |map: HashMap<String, AggCounter>| -> BTreeMap<String, RepoAggRow> {
-            map.into_iter()
-                .map(|(k, r)| {
-                    (
-                        k,
-                        RepoAggRow {
-                            display: r.display,
-                            calls: r.calls,
-                            errors: r.errors,
-                            misses: r.misses,
-                            stale: r.stale,
-                            reliability_pct: rel_pct(r.errors, r.calls),
-                            miss_rate_pct: pct(r.misses, r.calls),
-                            stale_rate_pct: pct(r.stale, r.calls),
-                            share_pct: pct(r.calls, total),
-                            saved_tokens: r.saved_tokens,
-                            search_hit_rate_pct: hit_rate(r.search_hits, r.search_calls),
-                            memory_read_hit_rate_pct: hit_rate(r.memory_read_hits, r.memory_reads),
-                        },
-                    )
-                })
-                .collect()
-        };
-
-        let repo_aggs = format_aggs(self.repo_aggs);
-        let agent_aggs = format_aggs(self.agent_aggs);
-
-        let mut pillars: Vec<PillarRow> = self
-            .pillar_tokens
-            .into_iter()
-            .filter(|(name, (_, tok))| *name != "Other" || *tok > 0)
-            .map(|(pillar, (calls, saved_tokens))| PillarRow {
-                pillar,
-                calls,
-                saved_tokens,
-                share_pct: pct(saved_tokens, self.saved_tokens),
-                dollars: saved_tokens as f64 * PRICE_PER_TOKEN,
-            })
-            .collect();
-        pillars.sort_by(|a, b| {
-            b.saved_tokens
-                .cmp(&a.saved_tokens)
-                .then(b.calls.cmp(&a.calls))
-        });
-
+        let tool_aggs = tool_agg_rows(self.tool_aggs);
+        let repo_aggs = repo_agg_rows(self.repo_aggs, total);
+        let agent_aggs = repo_agg_rows(self.agent_aggs, total);
+        let pillars = pillar_rows(self.pillar_tokens, self.saved_tokens);
         let anomalies = detect_anomalies(&self.schema_skew_repos, &repo_aggs, &tool_aggs);
 
         let session_count = self.sessions.len();

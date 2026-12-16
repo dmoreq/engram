@@ -99,9 +99,5 @@ pub struct ResolvedRef {
 
 mod refs;
 mod refs_detail;
-#[allow(unused_imports)]
-pub(crate) use refs::{
-    clean_ref_path, compute_ref_anchor_hash, has_known_file_ext, non_zero_hash, normalize_qualname,
-    parse_ref_spec, resolve_ref_v6, split_line_suffix, ParsedRef,
-};
+pub(crate) use refs::{compute_ref_anchor_hash, parse_ref_spec, resolve_ref_v6, split_line_suffix};
 pub(crate) use refs_detail::{check_ref_status, lookup_symbol_ref};

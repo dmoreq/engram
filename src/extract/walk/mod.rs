@@ -38,6 +38,13 @@ pub(super) fn extract_web_file(root: Node<'_>, src: &[u8], fx: &mut FileExtracti
     }
 }
 
+/// First named child of `node` with grammar kind `kind`.
+fn named_child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    let mut cursor = node.walk();
+    let found = node.named_children(&mut cursor).find(|n| n.kind() == kind);
+    found
+}
+
 pub(super) struct WalkCtx {
     class_stack: Vec<String>, // class/impl qualnames
     mod_stack: Vec<String>,   // inline `mod` qualnames (Rust)

@@ -164,6 +164,45 @@ pub(super) const DETECTORS: &[Detector] = &[
     find_best_d_ast,
 ];
 
+/// Shared pair eligibility for D1/D2/D_AST: drop self, same-file overlapping
+/// spans (enclosing methods, nested fns), cross-language, and non-canonical
+/// pairs, counting each rejection as a guard hit.
+fn eligible_pair(target: &SymbolData, candidate: &SymbolData, corpus: &Corpus<'_>) -> bool {
+    let same_file_overlap = candidate.file_id == target.file_id
+        && spans_overlap(
+            candidate.line_start,
+            candidate.line_end,
+            target.line_start,
+            target.line_end,
+        );
+    if candidate.id == target.id
+        || same_file_overlap
+        || cross_language(target, candidate)
+        || (!corpus.scoped() && !is_more_canonical(candidate, target))
+    {
+        corpus.guard();
+        return false;
+    }
+    true
+}
+
+/// Confidence ranks before raw overlap: a Low-confidence candidate with a
+/// bigger percentage must not displace a High-confidence one. `best` is the
+/// current `(pct, symbol, confidence)`.
+fn beats_best_match(
+    best: Option<(u64, &SymbolData, ReuseConfidence)>,
+    pct: u64,
+    candidate: &SymbolData,
+    confidence: ReuseConfidence,
+) -> bool {
+    let Some((best_pct, best_sym, best_conf)) = best else {
+        return true;
+    };
+    confidence.rank() > best_conf.rank()
+        || (confidence.rank() == best_conf.rank()
+            && (pct > best_pct || (pct == best_pct && is_more_canonical(candidate, best_sym))))
+}
+
 type OverlapSignal<S> = Option<(u64, S, ReuseConfidence, Vec<ReasonCode>)>;
 
 /// Shared D1/D2 scan frame: drop self/overlap/non-canonical candidates and
@@ -181,45 +220,14 @@ fn best_by_overlap<S>(
     let candidates = candidate_symbols(corpus, target, kind, min_shared);
     let mut best: Option<BestMatch<'_, S>> = None;
     for candidate in candidates {
-        if candidate.id == target.id {
-            corpus.guard();
-            continue;
-        }
-        // If in the same file, drop enclosing/overlapping spans (e.g. methods in class or nested fns)
-        if candidate.file_id == target.file_id
-            && spans_overlap(
-                candidate.line_start,
-                candidate.line_end,
-                target.line_start,
-                target.line_end,
-            )
-        {
-            corpus.guard();
-            continue;
-        }
-        if cross_language(target, candidate) {
-            corpus.guard();
-            continue;
-        }
-        if !corpus.scoped() && !is_more_canonical(candidate, target) {
-            corpus.guard();
+        if !eligible_pair(target, candidate, corpus) {
             continue;
         }
         let Some((pct, shared, confidence, reasons)) = signal(candidate) else {
             continue;
         };
-        // Confidence ranks before raw overlap: a Low-confidence candidate
-        // with a bigger percentage must not displace a High-confidence one.
-        let better = match &best {
-            None => true,
-            Some((best_pct, best_sym, _, best_conf, _)) => {
-                confidence.rank() > best_conf.rank()
-                    || (confidence.rank() == best_conf.rank()
-                        && (pct > *best_pct
-                            || (pct == *best_pct && is_more_canonical(candidate, best_sym))))
-            }
-        };
-        if better {
+        let current = best.as_ref().map(|b| (b.0, b.1, b.3));
+        if beats_best_match(current, pct, candidate, confidence) {
             best = Some((pct, candidate, shared, confidence, reasons));
         }
     }

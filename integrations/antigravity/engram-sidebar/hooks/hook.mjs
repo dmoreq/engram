@@ -1,14 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
-  readSync,
   renameSync,
   rmdirSync,
   statSync,
@@ -18,6 +14,7 @@ import {
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { firstTranscriptTs, readJson, readLedgerRows, runEgSync } from './node_io.mjs';
 import { classifyTool, isCodeLookup, isCodePath, isRepoDiscovery, LEDGER_KEEP_SECS, LEDGER_MAX } from '../shared/ledger.ts';
 import {
   DIRECTIVE_CAPTURE_HINT,
@@ -79,14 +76,6 @@ function pruneStalePending(dir, nowMs) {
   } catch {}
 }
 
-function readJson(path, fallback) {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return fallback;
-  }
-}
-
 function writeJsonAtomic(path, data) {
   const tmp = `${path}.tmp.${process.pid}`;
   writeFileSync(tmp, JSON.stringify(data));
@@ -94,25 +83,7 @@ function writeJsonAtomic(path, data) {
 }
 
 function readLedger(ledgerPath, now) {
-  try {
-    const raw = readFileSync(ledgerPath, 'utf8');
-    const cutoff = now - LEDGER_KEEP_SECS;
-    const rows = [];
-    for (const line of raw.split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const entry = JSON.parse(line);
-        if (entry && typeof entry.t === 'number' && typeof entry.k === 'string' && entry.t > cutoff) {
-          rows.push(entry);
-        }
-      } catch {
-        // Ignore torn trailing line.
-      }
-    }
-    return rows.slice(-LEDGER_MAX);
-  } catch {
-    return [];
-  }
+  return readLedgerRows(ledgerPath, now - LEDGER_KEEP_SECS);
 }
 
 const COMPACT_LOCK_STALE_MS = 10_000;
@@ -191,27 +162,6 @@ function classifyAntigravityTool(toolCall) {
   return { kind, command, targetPath };
 }
 
-function firstTranscriptTs(transcriptPath) {
-  if (typeof transcriptPath !== 'string' || !transcriptPath) return 0;
-  let fd = -1;
-  try {
-    fd = openSync(transcriptPath, 'r');
-    const buf = Buffer.allocUnsafe(512);
-    const read = readSync(fd, buf, 0, buf.length, 0);
-    const firstLine = buf.subarray(0, read).toString('utf8').split('\n')[0];
-    if (!firstLine) return 0;
-    const step = JSON.parse(firstLine);
-    const ts = step?.created_at ? Math.floor(Date.parse(step.created_at) / 1000) : 0;
-    return Number.isFinite(ts) && ts > 0 ? ts : 0;
-  } catch {
-    return 0;
-  } finally {
-    if (fd >= 0) {
-      try { closeSync(fd); } catch {}
-    }
-  }
-}
-
 function resolveStartedAt(prevStartedAt, transcriptPath, now) {
   const candidates = [prevStartedAt, firstTranscriptTs(transcriptPath), now].filter(
     (v) => typeof v === 'number' && v > 0,
@@ -257,41 +207,26 @@ function parseDirectiveLines(stdout) {
 }
 
 function queryDirectives(repo, globalDir) {
-  const candidates = process.env.ENGRAM_BIN
-    ? [process.env.ENGRAM_BIN]
-    : ['eg', join(homedir(), '.cargo/bin/eg'), join(homedir(), '.local/bin/eg')];
   const env = { ...process.env, ENGRAM_GLOBAL_DIR: globalDir };
   const args = ['--root', repo || process.cwd(), '--no-journal', 'mem', 'query', '--kind', 'directive', '--compact', '--limit', '20', '--max-bytes', '1536'];
-  for (const bin of candidates) {
-    const res = spawnSync(bin, args, { timeout: 2500, encoding: 'utf8', env });
-    if (res.error?.code === 'ENOENT') continue;
-    if (res.status !== 0) return [];
-    return parseDirectiveLines(res.stdout);
-  }
-  return [];
+  const stdout = runEgSync(args, 2500, env);
+  return stdout === null ? [] : parseDirectiveLines(stdout);
 }
 
 function queryPromptRecall(repo, globalDir, keywords) {
-  const candidates = process.env.ENGRAM_BIN
-    ? [process.env.ENGRAM_BIN]
-    : ['eg', join(homedir(), '.cargo/bin/eg'), join(homedir(), '.local/bin/eg')];
   const env = { ...process.env, ENGRAM_GLOBAL_DIR: globalDir };
   const args = ['--root', repo || process.cwd(), '--no-journal', 'mem', 'query', '--compact', '--limit', '2', '--max-bytes', '384', '--', keywords];
-  for (const bin of candidates) {
-    const res = spawnSync(bin, args, { timeout: 1500, encoding: 'utf8', env });
-    if (res.error?.code === 'ENOENT') continue;
-    if (res.status !== 0) return [];
-    const items = [];
-    for (const raw of String(res.stdout || '').split('\n')) {
-      if (raw.startsWith('  ')) continue;
-      const line = raw.trim();
-      if (!line.startsWith('key=') || line.includes(' [directive] ')) continue;
-      const key = line.slice(4).split(/\s+/, 1)[0];
-      if (key) items.push({ key, card: line });
-    }
-    return items;
+  const stdout = runEgSync(args, 1500, env);
+  if (stdout === null) return [];
+  const items = [];
+  for (const raw of stdout.split('\n')) {
+    if (raw.startsWith('  ')) continue;
+    const line = raw.trim();
+    if (!line.startsWith('key=') || line.includes(' [directive] ')) continue;
+    const key = line.slice(4).split(/\s+/, 1)[0];
+    if (key) items.push({ key, card: line });
   }
-  return [];
+  return items;
 }
 
 function loadDirectiveCache(prevCache, repo) {

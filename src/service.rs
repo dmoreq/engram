@@ -7,7 +7,6 @@ use std::time::Instant;
 
 use crate::cli::{Cmd, MemAction};
 use crate::error::{EgError, Result};
-use crate::journal::JournalArgs;
 
 /// Which surface is dispatching; journaled as `surface` in `.engram/usage.log`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,77 +84,28 @@ pub fn execute_with_judge(
     let started = Instant::now();
     let resolved_repo = crate::repo::RepoRef::resolve(root_arg).ok();
     let resolved_root = resolved_repo.as_ref().map(|r| r.root().to_path_buf());
-    let outcome = run_with_judge(cmd, resolved_root.as_deref().or(root_arg), surface, judge);
-    // Opt-in lazy build: a missing or schema-skewed index is repaired once
-    // when EG_AUTO_BUILD=1 (doctor is excluded; memory.db skew is never rebuilt).
-    let outcome = match outcome {
-        Err(e)
-            if (e.is_no_index() || e.is_schema_mismatch())
-                && !matches!(cmd, Cmd::Doctor { .. }) =>
-        {
-            let target = resolved_root.as_deref().or(root_arg);
-            repair_and_retry(cmd, target, surface, judge, e.is_no_index()).unwrap_or(Err(e))
-        }
-        other => other,
-    };
-    // Opt-in refresh: an answer that shows a stale index, or a new source file or
-    // symbol the index has not seen, is repaired by one incremental build and one retry.
-    let outcome = match outcome {
-        Ok(arm)
-            if refreshable(cmd) && crate::autobuild::answer_is_stale(&arm.stdout, &arm.stderr) =>
-        {
-            refresh_and_retry(cmd, root_arg, resolved_root.as_deref(), surface, judge)
-                .unwrap_or(Ok(arm))
-        }
-        Err(e) if refreshable(cmd) && crate::autobuild::is_refreshable_miss(&e) => {
-            refresh_and_retry(cmd, root_arg, resolved_root.as_deref(), surface, judge)
-                .unwrap_or(Err(e))
-        }
-        other => other,
-    };
+    let target = resolved_root.as_deref().or(root_arg);
+    let outcome = run_with_judge(cmd, target, surface, judge);
+    let outcome = repair_stage(outcome, cmd, target, surface, judge);
+    let outcome = refresh_stage(
+        outcome,
+        cmd,
+        (root_arg, resolved_root.as_deref()),
+        surface,
+        judge,
+    );
     let latency_us = started.elapsed().as_micros() as u64;
     let (stdout, stderr, exit_code, shown) = match outcome {
         Ok(mut arm) => {
             if journal {
-                if let Some(root) = resolved_root.as_deref() {
-                    if let Some(note) = crate::journal::duplicate_query_note(root) {
-                        if !arm.stderr.is_empty() && !arm.stderr.ends_with('\n') {
-                            arm.stderr.push('\n');
-                        }
-                        arm.stderr.push_str(note);
-                    }
-                }
+                append_duplicate_note(&mut arm, resolved_root.as_deref());
                 crate::journal::set_output_bytes(arm.stdout.len());
                 crate::journal::finalize_repo(resolved_repo.as_ref(), 0, latency_us);
             }
             (arm.stdout, arm.stderr, 0, arm.shown)
         }
         Err(e) => {
-            let mut stdout = String::new();
-            if let EgError::NoResultsCaveated { caveat, .. } = &e {
-                stdout.push_str(caveat);
-                stdout.push('\n');
-            }
-            if let EgError::Ambiguous {
-                candidates, total, ..
-            } = &e
-            {
-                for (path, line, qualname) in candidates {
-                    stdout.push_str(&format!(
-                        "{}:{line} {}\n",
-                        crate::query::sanitize(path),
-                        crate::query::sanitize(qualname)
-                    ));
-                }
-                // Journal the ambiguity on the error path too; otherwise an
-                // exit-2 call is recorded as a plain miss with ambiguous=0.
-                crate::journal::set_outcome("ambiguous");
-                crate::journal::record_result(
-                    crate::journal::OutcomeCounts::of(0, *total),
-                    false,
-                    *total,
-                );
-            }
+            let stdout = error_stdout(&e);
             let stderr = format!("{e}\n");
             if journal {
                 crate::journal::finalize_repo(resolved_repo.as_ref(), e.exit_code(), latency_us);
@@ -169,6 +119,86 @@ pub fn execute_with_judge(
         exit_code,
         shown,
     }
+}
+
+/// Opt-in lazy build: a missing or schema-skewed index is repaired once
+/// when EG_AUTO_BUILD=1 (doctor is excluded; memory.db skew is never rebuilt).
+fn repair_stage(
+    outcome: Result<ArmOut>,
+    cmd: &Cmd,
+    target: Option<&Path>,
+    surface: Surface,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
+) -> Result<ArmOut> {
+    match outcome {
+        Err(e)
+            if (e.is_no_index() || e.is_schema_mismatch())
+                && !matches!(cmd, Cmd::Doctor { .. }) =>
+        {
+            repair_and_retry(cmd, target, surface, judge, e.is_no_index()).unwrap_or(Err(e))
+        }
+        other => other,
+    }
+}
+
+/// Opt-in refresh: an answer that shows a stale index, or a new source file or
+/// symbol the index has not seen, is repaired by one incremental build and one retry.
+/// `roots` is `(root_arg, resolved_root)`.
+fn refresh_stage(
+    outcome: Result<ArmOut>,
+    cmd: &Cmd,
+    roots: (Option<&Path>, Option<&Path>),
+    surface: Surface,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
+) -> Result<ArmOut> {
+    let (root_arg, resolved_root) = roots;
+    match outcome {
+        Ok(arm)
+            if refreshable(cmd) && crate::autobuild::answer_is_stale(&arm.stdout, &arm.stderr) =>
+        {
+            refresh_and_retry(cmd, root_arg, resolved_root, surface, judge).unwrap_or(Ok(arm))
+        }
+        Err(e) if refreshable(cmd) && crate::autobuild::is_refreshable_miss(&e) => {
+            refresh_and_retry(cmd, root_arg, resolved_root, surface, judge).unwrap_or(Err(e))
+        }
+        other => other,
+    }
+}
+
+/// Append the duplicate-query note to the arm's stderr when the journal flags one.
+fn append_duplicate_note(arm: &mut ArmOut, root: Option<&Path>) {
+    let Some(note) = root.and_then(crate::journal::duplicate_query_note) else {
+        return;
+    };
+    if !arm.stderr.is_empty() && !arm.stderr.ends_with('\n') {
+        arm.stderr.push('\n');
+    }
+    arm.stderr.push_str(note);
+}
+
+/// Error-path stdout: the caveat and ambiguous candidates (CUJ4). Journals the
+/// ambiguity so an exit-2 call is not recorded as a plain miss with ambiguous=0.
+fn error_stdout(e: &EgError) -> String {
+    let mut stdout = String::new();
+    if let EgError::NoResultsCaveated { caveat, .. } = e {
+        stdout.push_str(caveat);
+        stdout.push('\n');
+    }
+    if let EgError::Ambiguous {
+        candidates, total, ..
+    } = e
+    {
+        for (path, line, qualname) in candidates {
+            stdout.push_str(&format!(
+                "{}:{line} {}\n",
+                crate::query::sanitize(path),
+                crate::query::sanitize(qualname)
+            ));
+        }
+        crate::journal::set_outcome("ambiguous");
+        crate::journal::record_result(crate::journal::OutcomeCounts::of(0, *total), false, *total);
+    }
+    stdout
 }
 
 /// Arm output: stdout bytes plus any stderr note the arm itself produced
@@ -205,6 +235,7 @@ impl ArmOut {
 
 mod args;
 mod directives;
+mod journal_args;
 mod mem_export;
 mod mem_import;
 mod mem_ops;
@@ -215,6 +246,7 @@ mod run;
 mod session;
 mod tools;
 
+use journal_args::journal_args;
 use mem_export::*;
 use mem_import::*;
 use mem_ops::*;
@@ -255,199 +287,6 @@ pub(crate) fn tool_name(cmd: &Cmd) -> &'static str {
             MemAction::Import { .. } => "mem_import",
         },
     }
-}
-
-fn journal_args(cmd: &Cmd) -> JournalArgs {
-    let mut out = Vec::new();
-    match cmd {
-        Cmd::Build { force, .. } => {
-            out.push(("force", force.to_string()));
-        }
-        Cmd::Callers { name, limit, depth } | Cmd::Callees { name, limit, depth } => {
-            out.push(("name", name.clone()));
-            out.push(("limit", limit.to_string()));
-            out.push(("depth", depth.to_string()));
-        }
-        Cmd::Context {
-            names,
-            limit,
-            body,
-            max_lines,
-            max_bytes,
-        } => {
-            out.push(("name", names.join(",")));
-            out.push(("limit", limit.to_string()));
-            out.push(("body", body.to_string()));
-            out.push(("max_lines", max_lines.to_string()));
-            if let Some(b) = max_bytes {
-                out.push(("max_bytes", b.to_string()));
-            }
-        }
-        Cmd::Imports { file, limit } => {
-            out.push(("file", file.clone()));
-            out.push(("limit", limit.to_string()));
-        }
-        Cmd::Impact {
-            file,
-            diff,
-            staged,
-            base,
-            symbol,
-            depth,
-            edges,
-            co_change,
-            split_tests,
-            limit,
-            ..
-        } => {
-            if let Some(f) = file {
-                out.push(("file", f.clone()));
-            }
-            out.push(("diff", diff.to_string()));
-            out.push(("staged", staged.to_string()));
-            if let Some(b) = base {
-                out.push(("base", b.clone()));
-            }
-            if let Some(sym) = symbol {
-                out.push(("symbol", sym.clone()));
-            }
-            out.push(("depth", depth.to_string()));
-            out.push(("edges", edges.clone()));
-            out.push(("co_change", co_change.to_string()));
-            out.push(("split_tests", split_tests.to_string()));
-            out.push(("limit", limit.to_string()));
-        }
-        Cmd::Unresolved {
-            names,
-            internal,
-            path,
-            limit,
-        } => {
-            out.push(("names", names.to_string()));
-            out.push(("internal", internal.to_string()));
-            if let Some(p) = path {
-                out.push(("path", p.clone()));
-            }
-            out.push(("limit", limit.to_string()));
-        }
-        Cmd::Symbols {
-            file,
-            outline,
-            limit,
-        } => {
-            out.push(("file", file.clone()));
-            out.push(("outline", outline.to_string()));
-            out.push(("limit", limit.to_string()));
-        }
-        Cmd::Reuse {
-            paths,
-            all,
-            limit,
-            min_confidence,
-            explain,
-            show_suppressed,
-            deep,
-        } => {
-            out.push(("paths", paths.join(",")));
-            out.push(("all", all.to_string()));
-            out.push(("limit", limit.to_string()));
-            out.push(("min_confidence", min_confidence.clone()));
-            out.push(("explain", explain.to_string()));
-            out.push(("show_suppressed", show_suppressed.to_string()));
-            out.push(("deep", deep.to_string()));
-        }
-        Cmd::Search {
-            terms,
-            limit,
-            max_bytes,
-        } => {
-            out.push(("terms", terms.clone()));
-            out.push(("limit", limit.to_string()));
-            if let Some(b) = max_bytes {
-                out.push(("max_bytes", b.to_string()));
-            }
-        }
-        Cmd::Stats { path } => out.push(("path", path.clone().unwrap_or_default())),
-        Cmd::Usage { quality, global } => {
-            out.push(("quality", quality.to_string()));
-            out.push(("global", global.to_string()));
-        }
-        Cmd::Doctor { .. } | Cmd::Mcp { .. } | Cmd::Dashboard { .. } => {}
-        Cmd::Session { json, since, .. } => {
-            out.push(("json", json.to_string()));
-            out.push(("since", since.map(|s| s.to_string()).unwrap_or_default()));
-        }
-        Cmd::Mem { action } => match action {
-            MemAction::Write {
-                key,
-                body,
-                kind,
-                global,
-                confirm,
-                ..
-            } => {
-                out.push(("key", key.clone()));
-                out.push(("body_len", body.len().to_string()));
-                out.push(("kind", kind.clone()));
-                out.push(("global", global.to_string()));
-                out.push(("confirm", confirm.to_string()));
-            }
-            MemAction::Query {
-                terms,
-                all,
-                kind,
-                limit,
-                global,
-                local,
-                reference,
-                max_bytes,
-                compact,
-                stale,
-            } => {
-                out.push(("terms", terms.join(" ")));
-                out.push(("all", all.to_string()));
-                if let Some(k) = kind {
-                    out.push(("kind", k.clone()));
-                }
-                out.push(("limit", limit.to_string()));
-                out.push(("global", global.to_string()));
-                out.push(("local", local.to_string()));
-                if let Some(r) = reference {
-                    out.push(("ref", r.clone()));
-                }
-                if let Some(b) = max_bytes {
-                    out.push(("max_bytes", b.to_string()));
-                }
-                if *compact {
-                    out.push(("compact", "true".to_string()));
-                }
-                if *stale {
-                    out.push(("stale", "true".to_string()));
-                }
-            }
-            MemAction::Touch { key, global } | MemAction::Delete { key, global } => {
-                out.push(("key", key.clone()));
-                out.push(("global", global.to_string()));
-            }
-            MemAction::Get { key, global } => {
-                out.push(("key", key.clone()));
-                out.push(("global", global.to_string()));
-            }
-            MemAction::Export { global } => {
-                out.push(("global", global.to_string()));
-            }
-            MemAction::Import {
-                path,
-                force,
-                global,
-            } => {
-                out.push(("path", path.clone()));
-                out.push(("force", force.to_string()));
-                out.push(("global", global.to_string()));
-            }
-        },
-    }
-    out
 }
 
 #[cfg(test)]

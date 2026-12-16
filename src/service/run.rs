@@ -92,14 +92,11 @@ fn run_usage(root_arg: Option<&Path>, quality: bool, global: bool) -> Result<Arm
     }
 }
 
-fn run_query(
-    cmd: &Cmd,
-    root_arg: Option<&Path>,
-    surface: Surface,
-    judge_session: &mut Option<crate::query::reuse::judge::JudgeSession>,
-) -> Result<ArmOut> {
-    let impact_kinds = match cmd {
-        Cmd::Impact { edges, .. } => Some(crate::query::parse_edge_kinds(edges)?),
+/// Reject invalid reuse/impact arguments before the index is opened; returns
+/// the parsed impact edge kinds (`None` for every other command).
+fn precheck_query(cmd: &Cmd) -> Result<Option<Vec<crate::extract::EdgeKind>>> {
+    match cmd {
+        Cmd::Impact { edges, .. } => Ok(Some(crate::query::parse_edge_kinds(edges)?)),
         Cmd::Reuse {
             limit,
             min_confidence,
@@ -115,99 +112,26 @@ fn run_query(
                     "min-confidence must be low|provisional|medium|high".to_string(),
                 ));
             }
-            None
+            Ok(None)
         }
-        _ => None,
-    };
+        _ => Ok(None),
+    }
+}
+
+fn run_query(
+    cmd: &Cmd,
+    root_arg: Option<&Path>,
+    surface: Surface,
+    judge_session: &mut Option<crate::query::reuse::judge::JudgeSession>,
+) -> Result<ArmOut> {
+    let impact_kinds = precheck_query(cmd)?;
     let (root, conn) = open_query_for_surface(root_arg, surface)?;
     let ctx = crate::query::QueryCtx {
         conn: &conn,
         root: &root,
     };
     match cmd {
-        Cmd::Callers { name, limit, depth } => emit(crate::query::callers(
-            &ctx,
-            name,
-            crate::query::GraphQueryOpts {
-                limit: *limit,
-                depth: *depth,
-            },
-        )?),
-        Cmd::Callees { name, limit, depth } => emit(crate::query::callees(
-            &ctx,
-            name,
-            crate::query::GraphQueryOpts {
-                limit: *limit,
-                depth: *depth,
-            },
-        )?),
-        Cmd::Context {
-            names,
-            limit,
-            body,
-            max_lines,
-            max_bytes,
-        } => Ok(ArmOut::from_line_query(crate::query::context_many(
-            &ctx,
-            names,
-            *limit,
-            crate::query::ContextOpts {
-                body: *body,
-                max_lines: *max_lines,
-                max_bytes: *max_bytes,
-            },
-        )?)),
-        Cmd::Imports { file, limit } => emit(crate::query::imports(&ctx, file, *limit)?),
-        Cmd::Impact {
-            file,
-            diff,
-            staged,
-            base,
-            symbol,
-            sites,
-            depth,
-            co_change,
-            split_tests,
-            limit,
-            ..
-        } => {
-            let opts = crate::query::ImpactOpts {
-                sites: *sites,
-                depth: *depth,
-                kinds: impact_kinds.unwrap_or_default(),
-                co_change: *co_change,
-                symbol: symbol.clone(),
-                split_tests: *split_tests,
-            };
-            if *diff {
-                Ok(ArmOut::from_line_query(crate::query::impact_diff(
-                    &ctx,
-                    *staged,
-                    base.as_deref(),
-                    *limit,
-                    opts,
-                )?))
-            } else {
-                if base.is_some() {
-                    return Err(EgError::Usage("--base requires --diff".into()));
-                }
-                if *staged {
-                    return Err(EgError::Usage("--staged requires --diff".into()));
-                }
-                let target = file
-                    .as_deref()
-                    .ok_or_else(|| EgError::Usage("impact requires <file> or --diff".into()))?;
-                if *co_change {
-                    Ok(ArmOut::from_line_query(crate::query::impact_cochange(
-                        &ctx, target, *limit, opts,
-                    )?))
-                } else {
-                    Ok(ArmOut::from_line_query(crate::query::impact_with_memory(
-                        &ctx, target, *limit, opts,
-                    )?))
-                }
-            }
-        }
+        Cmd::Impact { .. } => run_impact(&ctx, cmd, impact_kinds.unwrap_or_default()),
         Cmd::Unresolved {
             names,
             internal,
@@ -221,48 +145,7 @@ fn run_query(
             };
             Ok(ArmOut::from_line_query(out))
         }
-        Cmd::Symbols {
-            file,
-            outline,
-            limit,
-        } => Ok(ArmOut::from_line_query(crate::query::symbols(
-            &ctx,
-            file,
-            *limit,
-            crate::query::SymbolsOpts { outline: *outline },
-        )?)),
-        Cmd::Reuse {
-            paths,
-            all,
-            limit,
-            min_confidence,
-            explain,
-            show_suppressed,
-            deep,
-        } => {
-            let min_conf = if min_confidence.is_empty() {
-                crate::query::reuse::ReuseConfidence::Medium
-            } else {
-                crate::query::reuse::ReuseConfidence::parse(min_confidence).ok_or_else(|| {
-                    EgError::Usage("min-confidence must be low|provisional|medium|high".to_string())
-                })?
-            };
-            Ok(ArmOut::from_line_query(
-                crate::query::run_reuse_with_session(
-                    &ctx,
-                    crate::query::reuse::ReuseRunArgs {
-                        paths: paths.clone(),
-                        all: *all,
-                        limit: *limit,
-                        min_confidence: min_conf,
-                        explain: *explain,
-                        show_suppressed: *show_suppressed,
-                        deep: *deep,
-                    },
-                    judge_session,
-                )?,
-            ))
-        }
+        Cmd::Reuse { .. } => run_reuse(&ctx, cmd, judge_session),
         Cmd::Search {
             terms,
             limit,
@@ -279,6 +162,143 @@ fn run_query(
                 shown: Some(1),
             })
         }
+        _ => run_graph_query(&ctx, cmd),
+    }
+}
+
+/// Graph navigation and symbol-listing commands.
+fn run_graph_query(ctx: &crate::query::QueryCtx, cmd: &Cmd) -> Result<ArmOut> {
+    match cmd {
+        Cmd::Callers { name, limit, depth } => emit(crate::query::callers(
+            ctx,
+            name,
+            crate::query::GraphQueryOpts {
+                limit: *limit,
+                depth: *depth,
+            },
+        )?),
+        Cmd::Callees { name, limit, depth } => emit(crate::query::callees(
+            ctx,
+            name,
+            crate::query::GraphQueryOpts {
+                limit: *limit,
+                depth: *depth,
+            },
+        )?),
+        Cmd::Context {
+            names,
+            limit,
+            body,
+            max_lines,
+            max_bytes,
+        } => Ok(ArmOut::from_line_query(crate::query::context_many(
+            ctx,
+            names,
+            *limit,
+            crate::query::ContextOpts {
+                body: *body,
+                max_lines: *max_lines,
+                max_bytes: *max_bytes,
+            },
+        )?)),
+        Cmd::Imports { file, limit } => emit(crate::query::imports(ctx, file, *limit)?),
+        Cmd::Symbols {
+            file,
+            outline,
+            limit,
+        } => Ok(ArmOut::from_line_query(crate::query::symbols(
+            ctx,
+            file,
+            *limit,
+            crate::query::SymbolsOpts { outline: *outline },
+        )?)),
         _ => unreachable!("run_query called with a non-query command"),
     }
+}
+
+fn run_impact(
+    ctx: &crate::query::QueryCtx,
+    cmd: &Cmd,
+    kinds: Vec<crate::extract::EdgeKind>,
+) -> Result<ArmOut> {
+    let Cmd::Impact {
+        file,
+        diff,
+        staged,
+        base,
+        symbol,
+        sites,
+        depth,
+        co_change,
+        split_tests,
+        limit,
+        ..
+    } = cmd
+    else {
+        unreachable!("run_impact called with a non-impact command");
+    };
+    let opts = crate::query::ImpactOpts {
+        sites: *sites,
+        depth: *depth,
+        kinds,
+        co_change: *co_change,
+        symbol: symbol.clone(),
+        split_tests: *split_tests,
+    };
+    if *diff {
+        let out = crate::query::impact_diff(ctx, *staged, base.as_deref(), *limit, opts)?;
+        return Ok(ArmOut::from_line_query(out));
+    }
+    if base.is_some() {
+        return Err(EgError::Usage("--base requires --diff".into()));
+    }
+    if *staged {
+        return Err(EgError::Usage("--staged requires --diff".into()));
+    }
+    let target = file
+        .as_deref()
+        .ok_or_else(|| EgError::Usage("impact requires <file> or --diff".into()))?;
+    let out = if *co_change {
+        crate::query::impact_cochange(ctx, target, *limit, opts)?
+    } else {
+        crate::query::impact_with_memory(ctx, target, *limit, opts)?
+    };
+    Ok(ArmOut::from_line_query(out))
+}
+
+fn run_reuse(
+    ctx: &crate::query::QueryCtx,
+    cmd: &Cmd,
+    judge_session: &mut Option<crate::query::reuse::judge::JudgeSession>,
+) -> Result<ArmOut> {
+    let Cmd::Reuse {
+        paths,
+        all,
+        limit,
+        min_confidence,
+        explain,
+        show_suppressed,
+        deep,
+    } = cmd
+    else {
+        unreachable!("run_reuse called with a non-reuse command");
+    };
+    let min_conf = if min_confidence.is_empty() {
+        crate::query::reuse::ReuseConfidence::Medium
+    } else {
+        crate::query::reuse::ReuseConfidence::parse(min_confidence).ok_or_else(|| {
+            EgError::Usage("min-confidence must be low|provisional|medium|high".to_string())
+        })?
+    };
+    let args = crate::query::reuse::ReuseRunArgs {
+        paths: paths.clone(),
+        all: *all,
+        limit: *limit,
+        min_confidence: min_conf,
+        explain: *explain,
+        show_suppressed: *show_suppressed,
+        deep: *deep,
+    };
+    let out = crate::query::run_reuse_with_session(ctx, args, judge_session)?;
+    Ok(ArmOut::from_line_query(out))
 }

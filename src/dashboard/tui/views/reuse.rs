@@ -6,7 +6,9 @@ use ratatui::widgets::{Cell, Paragraph, Row};
 use ratatui::Frame;
 
 use super::super::state::AppState;
-use super::{boxed, fmt_ms, fmt_num, render_kpis, render_table, truncate, KpiCard, KpiTone, Theme};
+use super::{
+    boxed, fmt_ms, fmt_num, render_kpis, render_table, truncate, KpiCard, KpiTone, TableSpec, Theme,
+};
 
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let sum = &state.snapshot.reuse.summary;
@@ -182,29 +184,31 @@ fn render_candidates_table(
     render_table(
         frame,
         area,
-        "Duplicate & Anti-Reinvention Candidates",
-        &[
-            "Conf",
-            "Det",
-            "Symbol",
-            "Canonical",
-            "Overlap",
-            "LOC",
-            "Repo",
-            "Surfaced",
-        ],
-        rows,
-        [
-            Constraint::Length(7),
-            Constraint::Length(10),
-            Constraint::Ratio(1, 3),
-            Constraint::Ratio(1, 3),
-            Constraint::Length(7),
-            Constraint::Length(5),
-            Constraint::Length(12),
-            Constraint::Length(8),
-        ],
-        selected,
+        TableSpec {
+            title: "Duplicate & Anti-Reinvention Candidates",
+            headers: &[
+                "Conf",
+                "Det",
+                "Symbol",
+                "Canonical",
+                "Overlap",
+                "LOC",
+                "Repo",
+                "Surfaced",
+            ],
+            rows,
+            widths: [
+                Constraint::Length(7),
+                Constraint::Length(10),
+                Constraint::Ratio(1, 3),
+                Constraint::Ratio(1, 3),
+                Constraint::Length(7),
+                Constraint::Length(5),
+                Constraint::Length(12),
+                Constraint::Length(8),
+            ],
+            selected,
+        },
         theme,
     );
 }
@@ -230,17 +234,19 @@ fn render_prewrite_table(frame: &mut Frame, area: Rect, state: &AppState, theme:
     render_table(
         frame,
         area,
-        "Recent Pre-Write Searches",
-        &["Tool", "Terms", "Repo", "Shown", "ms"],
-        rows,
-        [
-            Constraint::Length(8),
-            Constraint::Min(20),
-            Constraint::Length(14),
-            Constraint::Length(6),
-            Constraint::Length(7),
-        ],
-        None,
+        TableSpec {
+            title: "Recent Pre-Write Searches",
+            headers: &["Tool", "Terms", "Repo", "Shown", "ms"],
+            rows,
+            widths: [
+                Constraint::Length(8),
+                Constraint::Min(20),
+                Constraint::Length(14),
+                Constraint::Length(6),
+                Constraint::Length(7),
+            ],
+            selected: None,
+        },
         theme,
     );
 }

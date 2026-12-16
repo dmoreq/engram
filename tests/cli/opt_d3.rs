@@ -301,21 +301,12 @@ fn upsert_symbol_embeddings_guards_symlink_lock_and_stale_snapshot() {
 #[test]
 fn git_status_source_entries_ignores_hijacked_git_dir_env() {
     let repo = temp_repo("opt-d3-git-dir-hijack");
-    assert!(std::process::Command::new("git")
-        .current_dir(&repo)
-        .args(["init", "-q"])
-        .status()
-        .unwrap()
-        .success());
+    git(&repo, &["init", "-q"]);
     write(&repo, "a.py", "def alpha(x):\n    return x + 1\n");
-    std::process::Command::new("git")
-        .current_dir(&repo)
-        .args(["add", "a.py"])
-        .status()
-        .unwrap();
-    std::process::Command::new("git")
-        .current_dir(&repo)
-        .args([
+    git(&repo, &["add", "a.py"]);
+    git(
+        &repo,
+        &[
             "-c",
             "user.name=t",
             "-c",
@@ -324,9 +315,8 @@ fn git_status_source_entries_ignores_hijacked_git_dir_env() {
             "-q",
             "-m",
             "init",
-        ])
-        .status()
-        .unwrap();
+        ],
+    );
     write(&repo, "b.py", "def orphan_helper(x):\n    return x + 2\n");
     build(&repo);
 

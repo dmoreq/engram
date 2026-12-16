@@ -99,8 +99,8 @@ pub(crate) use scope::normalize_scope;
 pub(crate) use scope::scoped_params;
 pub(crate) use scope::validate_path_scope;
 use scope::*;
-pub(crate) use staleness::file_changed;
 use staleness::*;
+pub(crate) use staleness::{file_changed, file_meta_changed};
 
 mod analysis;
 mod callgraph;

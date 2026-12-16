@@ -132,19 +132,7 @@ pub fn run_tui(root: Option<&Path>, local: bool, refresh_ms: u64, no_color: bool
     let mut dirty = true;
 
     loop {
-        while let Ok(msg) = rx.try_recv() {
-            in_flight = false;
-            match msg {
-                WorkerMsg::Snapshot(snap) => {
-                    state.apply_snapshot(*snap, "updated (live)".to_string());
-                }
-                WorkerMsg::Error(err) => {
-                    state.status_text = "error".to_string();
-                    state.error_banner = Some(err);
-                }
-            }
-            dirty = true;
-        }
+        dirty |= drain_worker_msgs(&rx, &mut state, &mut in_flight);
 
         if let Some(iv) = interval {
             if !in_flight && last_tick.elapsed() >= iv {
@@ -165,30 +153,51 @@ pub fn run_tui(root: Option<&Path>, local: bool, refresh_ms: u64, no_color: bool
         if event::poll(Duration::from_millis(100))
             .map_err(|e| EgError::Internal(format!("terminal poll failed: {e}")))?
         {
-            match event::read()
-                .map_err(|e| EgError::Internal(format!("terminal read failed: {e}")))?
-            {
-                Event::Key(key) => {
-                    match state.handle_key(key) {
-                        KeyAction::Quit => break,
-                        KeyAction::Refresh => {
-                            if !in_flight {
-                                in_flight = true;
-                                last_tick = Instant::now();
-                                spawn_fetch_worker(&ctx, tx.clone());
-                            }
-                        }
-                        KeyAction::None => {}
-                    }
-                    dirty = true;
+            let ev = event::read()
+                .map_err(|e| EgError::Internal(format!("terminal read failed: {e}")))?;
+            let (redraw, action) = handle_terminal_event(&mut state, ev);
+            dirty |= redraw;
+            match action {
+                KeyAction::Quit => break,
+                KeyAction::Refresh if !in_flight => {
+                    in_flight = true;
+                    last_tick = Instant::now();
+                    spawn_fetch_worker(&ctx, tx.clone());
                 }
-                Event::Resize(_, _) => {
-                    dirty = true;
-                }
-                _ => {}
+                KeyAction::Refresh | KeyAction::None => {}
             }
         }
     }
 
     Ok(())
+}
+
+/// Apply every queued worker message; returns true when the view needs a redraw.
+fn drain_worker_msgs(
+    rx: &mpsc::Receiver<WorkerMsg>,
+    state: &mut AppState,
+    in_flight: &mut bool,
+) -> bool {
+    let mut changed = false;
+    while let Ok(msg) = rx.try_recv() {
+        *in_flight = false;
+        changed = true;
+        match msg {
+            WorkerMsg::Snapshot(snap) => state.apply_snapshot(*snap, "updated (live)".to_string()),
+            WorkerMsg::Error(err) => {
+                state.status_text = "error".to_string();
+                state.error_banner = Some(err);
+            }
+        }
+    }
+    changed
+}
+
+/// Map one terminal event to `(needs_redraw, key_action)`.
+fn handle_terminal_event(state: &mut AppState, event: Event) -> (bool, KeyAction) {
+    match event {
+        Event::Key(key) => (true, state.handle_key(key)),
+        Event::Resize(_, _) => (true, KeyAction::None),
+        _ => (false, KeyAction::None),
+    }
 }

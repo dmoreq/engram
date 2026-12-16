@@ -27,7 +27,11 @@ pub(crate) fn is_embeddable_span(start: i64, end: i64) -> bool {
     end.saturating_sub(start).saturating_add(1) >= MIN_EMBED_LINES as i64
 }
 
-pub(crate) fn slice_lines(lines: &[String], start: usize, end: usize) -> Option<String> {
+pub(crate) fn slice_lines<S: std::borrow::Borrow<str>>(
+    lines: &[S],
+    start: usize,
+    end: usize,
+) -> Option<String> {
     let s = start.max(1) - 1;
     let e = end.max(s + 1).min(lines.len());
     (s < lines.len()).then(|| lines[s..e].join("\n"))

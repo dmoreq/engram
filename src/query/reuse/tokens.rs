@@ -95,11 +95,11 @@ pub(super) fn tokenize_name_sig(name: &str, sig: &str) -> (HashSet<String>, Hash
     }
 
     if let Some((params, ret)) = split_signature_parts(sig) {
-        for param in split_top_level_commas(params) {
+        for_each_top_level_param(params, |param| {
             for tok in split_ident(param).split_whitespace() {
                 push_token(tok, true, false);
             }
-        }
+        });
         if !ret.is_empty() {
             for tok in split_ident(ret).split_whitespace() {
                 push_token(tok, true, false);
@@ -139,43 +139,11 @@ fn split_signature_parts(sig: &str) -> Option<(&str, &str)> {
     Some((params, ret))
 }
 
-fn split_top_level_commas(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut paren = 0usize;
-    let mut angle = 0usize;
-    let mut bracket = 0usize;
-    let mut start = 0usize;
-    let bytes = s.as_bytes();
-    for (idx, &b) in bytes.iter().enumerate() {
-        match b {
-            b'(' => paren += 1,
-            b')' => paren = paren.saturating_sub(1),
-            b'<' => angle += 1,
-            b'>' => {
-                if idx > 0 && bytes[idx - 1] != b'=' && bytes[idx - 1] != b'-' {
-                    angle = angle.saturating_sub(1);
-                }
-            }
-            b'[' => bracket += 1,
-            b']' => bracket = bracket.saturating_sub(1),
-            b',' if paren == 0 && angle == 0 && bracket == 0 => {
-                out.push(s[start..idx].trim());
-                start = idx + 1;
-            }
-            _ => {}
-        }
-    }
-    let tail = s[start..].trim();
-    if !tail.is_empty() {
-        out.push(tail);
-    }
-    out
-}
-
-/// Count non-empty top-level comma-separated parameters with zero allocations.
-fn count_top_level_params(s: &str) -> usize {
+/// Visit each non-empty, trimmed top-level comma-separated parameter
+/// (commas nested in `()`, `<>`, or `[]` do not split). Allocation-free.
+fn for_each_top_level_param<'a>(s: &'a str, mut visit: impl FnMut(&'a str)) {
     let (mut paren, mut angle, mut bracket) = (0usize, 0usize, 0usize);
-    let (mut start, mut count) = (0usize, 0usize);
+    let mut start = 0usize;
     let bytes = s.as_bytes();
     for (idx, &b) in bytes.iter().enumerate() {
         match b {
@@ -188,17 +156,25 @@ fn count_top_level_params(s: &str) -> usize {
             b'[' => bracket += 1,
             b']' => bracket = bracket.saturating_sub(1),
             b',' if paren == 0 && angle == 0 && bracket == 0 => {
-                if !s[start..idx].trim().is_empty() {
-                    count += 1;
+                let part = s[start..idx].trim();
+                if !part.is_empty() {
+                    visit(part);
                 }
                 start = idx + 1;
             }
             _ => {}
         }
     }
-    if !s[start..].trim().is_empty() {
-        count += 1;
+    let tail = s[start..].trim();
+    if !tail.is_empty() {
+        visit(tail);
     }
+}
+
+/// Count non-empty top-level comma-separated parameters with zero allocations.
+fn count_top_level_params(s: &str) -> usize {
+    let mut count = 0usize;
+    for_each_top_level_param(s, |_| count += 1);
     count
 }
 

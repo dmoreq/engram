@@ -184,48 +184,40 @@ fn count_stale_refs(mem_conn: &Connection, index_conn: &Connection, root: &Path)
     let canon_root = std::fs::canonicalize(root).ok();
     let (mut broken, mut modified) = (0usize, 0usize);
     for row in &rows {
-        let mut has_modified = false;
-        let mut is_broken = false;
-        let records = refs_map.get(&row.id).map(Vec::as_slice).unwrap_or(&[]);
-        if !records.is_empty() {
-            for rec in records {
-                match db::resolve_ref_v6(
-                    Some(index_conn),
-                    Some(root),
-                    canon_root.as_deref(),
-                    rec,
-                    false,
-                ) {
-                    db::RefStatus::Broken => {
-                        is_broken = true;
-                        break;
-                    }
-                    db::RefStatus::Modified => has_modified = true,
-                    db::RefStatus::Valid | db::RefStatus::Unverified => {}
-                }
-            }
-        } else {
-            for r in row.refs.split_whitespace() {
-                let rec = db::MemoryRefRecord {
+        let stored = refs_map.get(&row.id).map(Vec::as_slice).unwrap_or(&[]);
+        let parsed: Vec<db::MemoryRefRecord>;
+        let records = if stored.is_empty() {
+            parsed = row
+                .refs
+                .split_whitespace()
+                .map(|r| db::MemoryRefRecord {
                     ref_raw: r.to_string(),
                     file_path: String::new(),
                     symbol_name: String::new(),
                     anchor_hash: 0,
-                };
-                match db::resolve_ref_v6(
-                    Some(index_conn),
-                    Some(root),
-                    canon_root.as_deref(),
-                    &rec,
-                    false,
-                ) {
-                    db::RefStatus::Broken => {
-                        is_broken = true;
-                        break;
-                    }
-                    db::RefStatus::Modified => has_modified = true,
-                    db::RefStatus::Valid | db::RefStatus::Unverified => {}
+                })
+                .collect();
+            parsed.as_slice()
+        } else {
+            stored
+        };
+        let mut has_modified = false;
+        let mut is_broken = false;
+        for rec in records {
+            let status = db::resolve_ref_v6(
+                Some(index_conn),
+                Some(root),
+                canon_root.as_deref(),
+                rec,
+                false,
+            );
+            match status {
+                db::RefStatus::Broken => {
+                    is_broken = true;
+                    break;
                 }
+                db::RefStatus::Modified => has_modified = true,
+                db::RefStatus::Valid | db::RefStatus::Unverified => {}
             }
         }
         if is_broken {
@@ -353,32 +345,7 @@ fn row_changed(
     stored_size: i64,
     stored_hash: i64,
 ) -> bool {
-    let safe = !rel.is_empty()
-        && !rel.contains('\\')
-        && !Path::new(rel).is_absolute()
-        && Path::new(rel)
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)));
-    if !safe {
-        return true;
-    }
-    let abs = root.join(rel);
-    let Ok(meta) = std::fs::symlink_metadata(&abs) else {
-        return true;
-    };
-    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() != stored_size as u64 {
-        return true;
-    }
-    let Some(mtime) = db::metadata_mtime(&meta) else {
-        return true;
-    };
-    if mtime != stored_mtime {
-        let Ok(bytes) = crate::walk::read_bounded(&abs) else {
-            return true;
-        };
-        return crate::hash::fnv1a64(&bytes) as i64 != stored_hash;
-    }
-    false
+    crate::query::file_meta_changed(root, rel, (stored_mtime, stored_size, stored_hash))
 }
 
 /// Probe `.engram/build.lock` without acquiring it: `eg doctor` uses this to detect an active build.
