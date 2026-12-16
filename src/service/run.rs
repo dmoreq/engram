@@ -51,29 +51,11 @@ pub(super) fn run_with_judge(
         ),
         Cmd::Mem { action } => match action {
             MemAction::Write { .. } => run_mem_write(action, root_arg, surface),
-            MemAction::Touch { key, global } => run_mem_touch(key, *global, root_arg),
+            MemAction::Touch { key, global } => run_mem_touch(key, *global, root_arg, surface),
             MemAction::Query { .. } => run_mem_query(action, root_arg, surface),
-            MemAction::Get {
-                key,
-                global,
-                include_superseded,
-            } => run_mem_get(key, *global, *include_superseded, root_arg, surface),
+            MemAction::Get { key, global } => run_mem_get(key, *global, root_arg, surface),
             MemAction::Delete { key, global } => run_mem_delete(key, *global, root_arg),
-            MemAction::Gc { global } => run_mem_gc(*global, root_arg),
-            MemAction::Export {
-                limit,
-                global,
-                since,
-                until,
-                scan,
-            } => run_mem_export(
-                *limit,
-                *global,
-                since.as_deref(),
-                until.as_deref(),
-                *scan,
-                root_arg,
-            ),
+            MemAction::Export { global } => run_mem_export(*global, root_arg),
             MemAction::Import {
                 path,
                 force,
@@ -226,7 +208,9 @@ fn run_query(
                         &ctx, target, *limit, opts,
                     )?))
                 } else {
-                    emit(crate::query::impact(&ctx, target, *limit, opts)?)
+                    Ok(ArmOut::from_line_query(crate::query::impact_with_memory(
+                        &ctx, target, *limit, opts,
+                    )?))
                 }
             }
         }
@@ -305,17 +289,4 @@ fn run_query(
         }
         _ => unreachable!("run_query called with a non-query command"),
     }
-}
-
-fn run_mem_gc(global: bool, root_arg: Option<&Path>) -> Result<ArmOut> {
-    let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Mutation)?;
-    let (expired, superseded, durable) = crate::db::memory_gc(&mut conn, crate::db::unix_now())?;
-    crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
-    Ok(ArmOut::plain(
-        format!(
-            "{}\nexpired={expired} removed, superseded={superseded} removed, durable={durable} rows\n",
-            crate::memory::MEMORY_CAVEAT
-        ),
-        String::new(),
-    ))
 }

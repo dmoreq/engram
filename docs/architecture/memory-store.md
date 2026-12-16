@@ -1,28 +1,37 @@
 # Architecture: Memory Store
 
-Project memory persists agent-authored notes — decisions, gotchas, facts, and
-tasks — across index rebuilds and across sessions. Grounded in research from
-Zero-Mem ([arXiv:2607.29377](https://arxiv.org/abs/2607.29377)), Agent Zero Memory
-([arXiv:2608.29606](https://arxiv.org/abs/2608.29606)), and Agent-Native Memory Systems
-([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)), `eg` operationalizes memory
-with **zero LLM tokens**, immutable AST provenance anchors, and sub-millisecond
-SQLite performance.
+Project memory persists agent-authored notes — decisions, gotchas, facts,
+procedures, and contrastive directives — across index rebuilds and across sessions.
+Grounded in research from Zero-Mem ([arXiv:2607.29377](https://arxiv.org/abs/2607.29377)),
+Agent Zero Memory ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606)), and
+Agent-Native Memory Systems ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)),
+`eg` operationalizes memory with **zero LLM tokens**, FNV-1a 64 Citation-Lock
+provenance anchors, and sub-millisecond SQLite performance.
 
 This page describes the storage shape, the retrieval scoring, the reference-currency
-model, and the confinement rules.
+model, directive delivery, and the confinement rules.
 
 ```mermaid
 erDiagram
     memories {
         int id PK
-        string key
+        string key UK
         int rev
         string kind
-        string scope
-        string content_hash
+        int content_hash
         string refs
-        int is_current
+        int created_at
+        int updated_at
+        int anchored_at
     }
+    memory_refs {
+        int memory_id FK
+        string ref_raw
+        string file_path
+        string symbol_name
+        int anchor_hash
+    }
+    memories ||--o{ memory_refs : "anchored by"
     memories ||--|| memories_fts : "indexed by FTS5"
 ```
 
@@ -33,13 +42,14 @@ sequenceDiagram
     participant Idx as index.db
 
     Agent->>Mem: eg mem write k --refs "src/walk.rs#read_bounded"
-    Mem-->>Agent: stored (is_current=1, rev=N)
+    Mem->>Idx: compute FNV-1a 64 anchor_hash
+    Mem-->>Agent: stored (1 row per key, rev=N)
     Agent->>Mem: eg mem query "read bounded"
-    Mem->>Idx: verify AST refs exist & unchanged
-    alt ref missing or modified
-        Idx-->>Mem: stale anchor
+    Mem->>Idx: compare live anchor_hash vs memory_refs
+    alt ref missing or hash changed
+        Idx-->>Mem: broken or modified anchor
         Mem-->>Agent: note + [stale-ref] alert
-    else ref intact
+    else anchor intact
         Idx-->>Mem: anchor valid
         Mem-->>Agent: ranked note
     end
@@ -50,57 +60,53 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> Active: eg mem write
-    Active --> Active: --touch (refresh created_at/TTL)
-    Active --> Superseded: --supersedes key
-    Active --> StaleRef: AST ref changed/missing
-    Superseded --> Pruned: eg mem gc
+    Active --> Active: content changed -> rev + 1 in place
+    Active --> Active: eg mem touch -> refresh anchored_at
+    Active --> StaleRef: AST ref changed or missing
+    Active --> [*]: eg mem delete
 ```
 
 ```mermaid
 flowchart LR
-    Q[eg mem query] --> L[SQLite FTS5 BM25<br/>w=0.50]
-    Q --> R[AST Ref Overlap<br/>w=0.30]
-    Q --> T[Recency Decay<br/>w=0.20]
-    L & R & T --> F[Rank Fusion + Citation Lock Check]
+    Q[eg mem query] --> L["Saturating BM25<br/>w=0.50, |bm25|/(|bm25|+4)"]
+    Q --> R["Ref Coverage<br/>w=0.30"]
+    Q --> T["Recency Decay<br/>w=0.20, 14d half-life"]
+    L & R & T --> F["Fusion + Local Prior (+0.12) + Broken Penalty (-0.15)"]
 ```
 
-Under the formal agent-native memory system framework $\mathcal{M}_{sys} = \langle \mathcal{R}, \mathcal{S}, \mathcal{Q}, \mathcal{U} \rangle$ ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)), `eg` implements representation $\mathcal{R}$ as raw interaction notes, extraction $\mathcal{S}$ through caller-provided schemas, retrieval $\mathcal{Q}$ via FTS5 BM25 + reference/recency ranking, and update $\mathcal{U}$ through content-hashed revision chains and TTL-based GC:
+Under the formal agent-native memory system framework $\mathcal{M}_{sys} = \langle \mathcal{R}, \mathcal{S}, \mathcal{Q}, \mathcal{U} \rangle$ ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)), `eg` implements representation $\mathcal{R}$ as raw interaction notes, extraction $\mathcal{S}$ through caller-provided schemas, retrieval $\mathcal{Q}$ via saturating FTS5 BM25 + reference/recency ranking, and update $\mathcal{U}$ through 1-row-per-key in-place `rev + 1` updates:
 
 | Store | Location | Scope |
 |---|---|---|
-| Local | `.engram/memory.db` | One repository's decisions, gotchas, and procedures |
-| Global | `~/.engram/memory.db` | Cross-project conventions and developer profile |
+| Local | `.engram/memory.db` | One repository's decisions, gotchas, facts, procedures, and directives |
+| Global | `~/.engram/memory.db` | Cross-project conventions, directives, and developer profile |
 
 `$ENGRAM_GLOBAL_DIR` overrides the global location.
 
 Memory is **primary data**, unlike the index. It is never rebuilt from source
-and is never reset by `eg doctor --invalidate`. As proven by Zhou et al. (2026),
-preserving raw human/agent notes avoids the destructive information loss of write-time
-LLM summarization while maintaining Pareto-optimal query latency (< 2ms).
+and is never reset by `eg doctor --invalidate`. Preserving raw human/agent notes
+avoids the destructive information loss of write-time LLM summarization while
+maintaining sub-2ms query latency.
 
-## Schema
+## Schema (v6)
 
-[`schema/memory.sql`](../../schema/memory.sql) defines one `memories` table and one
-`memories_fts` FTS5 table:
+[`schema/memory.sql`](../../schema/memory.sql) defines `memories`, `memory_refs`,
+and the `memories_fts` FTS5 virtual table:
 
-- `key` — caller-chosen stable identity; a rewrite appends a revision.
-- `rev` — 1-based revision, unique per key; the current row is the highest
-  non-superseded revision.
-- `kind` — closed set: `decision`, `gotcha`, `fact`, `task`, `procedure`.
-- `scope` — `durable`, or `session` with a TTL deadline in `expires_at`.
-- `session`, `source`, `created_at`, `anchored_at` — `ENGRAM_SESSION` attribution, writer origin (`cli | mcp | import`), creation epoch, and last verification epoch (`0` = unverified).
-- `body` — prose, capped at 8192 bytes; secrets are rejected at the trust
-  boundary.
-- `tags`, `refs` — bounded token lists (16 items each) used by retrieval.
-- `content_hash` — FNV-1a 64 over kind, body, tags, refs, and scope, so an
-  identical replay is idempotent instead of a new revision.
-- `superseded_by`, `superseded_at` — cross-key and same-key replacement chain (a non-null value marks a superseded revision until GC retention expires).
-- `memories_fts` — `unicode61 remove_diacritics 2` FTS5 over Unicode tokens, so Vietnamese tones fold and `đ` maps to `d`.
+- `memories`: 1 row per `key` (`key TEXT NOT NULL UNIQUE`, `<= 200` chars, no control characters).
+  - `rev` — 1-based revision counter; updating a key with different content increments `rev = old rev + 1` in place under one transaction.
+  - `kind` — closed set: `decision`, `gotcha`, `fact`, `procedure`, `directive`.
+  - `session`, `source`, `created_at`, `updated_at`, `anchored_at` — `ENGRAM_SESSION` attribution, writer origin (`cli | mcp | import`), creation epoch, last content update epoch, and last verification epoch (`0` = unverified).
+  - `body` — prose, capped at 8192 bytes; secrets are rejected at the trust boundary.
+  - `tags`, `refs` — bounded token lists (`<= 16` items each; tags `<= 32` chars, refs `<= 256` chars).
+  - `content_hash` — FNV-1a 64 over `(kind, body, tags, refs)`, so an identical replay is an idempotent no-op instead of a revision bump.
+- `memory_refs`: normalized per-reference provenance rows `(memory_id, ref_raw, file_path, symbol_name, anchor_hash)` with `ON DELETE CASCADE`, indexed on `file_path` and `symbol_name`.
+- `memories_fts` — `unicode61 remove_diacritics 2` FTS5 over `mem_fts_text(key, tags, body)`, so Vietnamese tones fold and `đ` maps to `d`.
 
 `refs` stay out of the FTS text; the reference signal covers them separately.
 
-`PRAGMA user_version` is strictly gated against `MEMORY_SCHEMA_VERSION = 5`:
-only `user_version == 5` opens (after `user_version == 0` initializes
+`PRAGMA user_version` is strictly gated against `MEMORY_SCHEMA_VERSION = 6`:
+only `user_version == 6` opens (after `user_version == 0` initializes
 `schema/memory.sql` on write open). Any other version exits `5` with restore
 or reset guidance (`eg mem export` / remove `.engram/memory.db`).
 
@@ -109,55 +115,57 @@ writes are single-row transactions with no bulk-insert phase to post-index.
 
 ## Retrieval & Ranking
 
-Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. Candidate notes are retrieved via `memories_fts` (and reference-token matching when `--ref` is set) and ranked by fusing min-max normalized features:
+Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. Candidate notes are admitted when `lex_raw.is_some() || ref_cov > 0.0` and scored across local and global stores using saturating cross-store fusion:
 
-| Signal | Weight | Meaning |
+| Signal | Weight / Adjustment | Formula / Meaning |
 |---|---|---|
-| Lexical | 0.50 | Inverted FTS5 BM25 rank over key, tags, and body tokens |
-| Reference | 0.30 | Token overlap between `--ref` and the note's `refs` |
-| Recency | 0.20 | Bounded decay `1 / (1 + age_days)` |
+| Lexical | `0.50` | Saturating FTS5 BM25: `|bm25| / (|bm25| + 4.0)` over `key`, `tags`, and `body` |
+| Reference | `0.30` | Token overlap (`ref_cov`) between `--ref` / query terms and `refs` |
+| Recency | `0.20` | 14-day half-life decay: `1.0 / (1.0 + age_days / 14.0)` |
+| Local prior | `+0.12` | Added to local repository notes so project context outranks global notes at equal relevance |
+| Broken penalty | `-0.15` | Applied to local notes whose `memory_refs` resolve as `[broken-ref]` |
 
-Ties break on score, then `created_at`, `key`, and `rev`, so identical inputs
-produce an identical order. `eg mem query` with no terms lists current notes by
-recency instead of ranking.
+Ties break deterministically on `score`, local-before-global, `updated_at DESC`,
+and `key ASC`. `eg mem query` with no terms (or `--all`) lists notes by
+`updated_at DESC, key ASC`.
 
-Without `--global` the search covers the local store and the global store;
-`--global` restricts it to the global store.
+By default `eg mem query` searches both local and global stores (local keys shadow
+colliding global keys); `--local` restricts to `.engram/memory.db` and
+`--global` restricts to `~/.engram/memory.db`.
 
 ## Reference Currency & Citation Locks
 
-Implementing the **Citation-Lock** and provenance model of [Agent Zero Memory](https://arxiv.org/abs/2608.29606), notes anchor to exact codebase entities through `--refs`. Every anchor represents an immutable provenance triple $\pi(x) = \langle \text{source}, \text{timestamp}, \text{raw evidence pointer} \rangle$.
+Implementing the **Citation-Lock** and provenance model of [Agent Zero Memory](https://arxiv.org/abs/2608.29606), local notes anchor to exact codebase entities through `--refs` in `memory_refs` using an FNV-1a 64 `anchor_hash` computed at write time:
 
-At query time, anchors are dynamically verified against `.engram/index.db`:
+- `file#Symbol` — hashes the symbol's line range `(line_start..=line_end)` in `index.db`.
+- `file:start-end` — hashes the specified line range in the file on disk.
+- `file` — hashes the bounded file contents (or reads `files.content_hash` from `index.db`).
 
-- `[stale-ref]` — the anchor was modified or deleted after note creation.
-- `[modified-ref]` — symbol modified at a later timestamp; re-auditing required.
-- `[broken-ref]` — symbol no longer exists in the AST index.
-- `eg mem touch <key>` refreshes the timestamp without creating a revision once
+At query time, `memory_refs` anchors are verified against `.engram/index.db` and disk:
+
+- `[stale-ref] [broken-ref]` — referenced file or symbol no longer exists.
+- `[stale-ref] [modified-ref]` — live `anchor_hash` differs from stored `anchor_hash`; re-auditing required.
+- `eg mem touch <key>` refreshes `anchored_at` without incrementing `rev` once
   the reader has re-audited the anchor.
 
-## Lifecycle
+## Pillar 0: Contrastive Directives & 3-Channel Push
 
-- **Write** — append a revision, update `memories_fts`, and commit in one
-  transaction. `--touch` refreshes `created_at` (the last assertion date) and
-  re-asserts the invocation's TTL (`expires_at`: explicit `--ttl` wins; a
-  session note without `--ttl` gets the 7-day default) when the content hash
-  matches; `anchored_at` is untouched on this path.
-- **Touch** — `eg mem touch <key>` refreshes `anchored_at` (the last
-  verification date) after the reader re-audits the anchor, without a revision.
-  Dead keys (superseded or expired) are unreachable by `mem touch` and `mem write --touch`;
-  re-writing a dead key appends a revision instead of
-  reporting a duplicate.
-- **Supersede** — `--supersedes <key>` marks the older key's current row and
-  records the replacement without deleting history.
-- **GC** — `eg mem gc` purges expired session notes and superseded revisions
-  older than the 30-day retention window, including `memories_fts` rows.
-- **Query & Budget** — `eg mem query --max-bytes <N>` (clamped `128..=32768`) truncates rendered notes at note boundaries with `[budget capped: N of M notes]`.
-- **Export** — `eg mem export` writes JSONL for the current notes using the
-  expiry-filtered current-row query.
-- **Import** — `eg mem import <path>` restores a JSONL export (or stdin, `-`) in
-  one transaction. Imported rows carry `source=import`. A key whose local
-  content differs is skipped (exits `2` when `imported == 0 && conflicts > 0`; mixed batches exit `0` with a stderr warning) unless `--force` opens a new revision.
+User corrections and lasting preferences are stored with `--kind directive` using
+`DO: ...` / `AVOID: ...` lines and tagged with `always` or domain facets
+(`report`, `design`, `ui`, `code`, `test`, `benchmark`, `schema`, `docs`, `git`).
+Directives are delivered across three channels:
+
+1. **Channel 1 (`mem query`)**: Pinned matching directives (`always` or domain-matched from query terms) are appended under a `768`-byte default budget, preserving `exit 0` on domain-only hits even when FTS/ref search returns 0 notes.
+2. **Channel 2 (MCP session-first delivery)**: The first qualifying MCP call in a session surfaces matching directives inline once.
+3. **Channel 3 (AST Graph -> Memory Surfacing)**: `eg context`, `eg impact`, and `eg impact --diff` query `memory_refs` for targeted files/symbols and append up to `2` valid anchored `gotcha` or `decision` notes (skipping `[broken-ref]` notes) as compact pointers (`eg mem get <key>`).
+
+## Lifecycle & Adaptive Output Budget
+
+- **Write** — insert or update the single row for `key` in `memories`, refresh `memory_refs` and `memories_fts`, and commit in one transaction. Identical `content_hash` is a no-op; changed content increments `rev + 1` in place.
+- **Touch** — `eg mem touch <key>` refreshes `anchored_at` without creating a new revision.
+- **Get / Delete** — `eg mem get <key>` fetches the note and its `rev` count; `eg mem delete <key>` hard-deletes the row and cascades to `memory_refs` and `memories_fts`.
+- **Query & Adaptive `--max-bytes` Overflow** — `eg mem query --max-bytes <N>` (clamped `128..=32768`) renders full notes while they fit in the byte budget; remaining notes that exceed the full-note budget fall back to compact single-line `+ ` overflow cards (or directive cards) before truncating with `[budget capped: N of M notes]`. `--compact` renders all rows as compact single-line cards.
+- **Export / Import** — `eg mem export` writes JSONL to stdout (and the untrusted-data caveat to stderr). `eg mem import <path>` restores a JSONL export (or `-` for stdin) in one transaction with `source=import`; conflicting keys are skipped (exiting `2` when `imported == 0 && conflicts > 0`) unless `--force` increments `rev + 1`.
 
 ## Concurrency and failure classes
 

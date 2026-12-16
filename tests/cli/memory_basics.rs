@@ -52,8 +52,8 @@ fn mem_write_query_get_shapes_and_idempotent_replay() {
         "eg: memory — agent-authored notes, candidates only, never proof of current behavior"
     );
     assert!(
-        lines[1].starts_with("key=resolver-tiers r1 decision durable "),
-        "row header is `key rev kind scope created_at`: {:?}",
+        lines[1].starts_with("key=resolver-tiers r1 decision "),
+        "row header is `key rev kind updated_at`: {:?}",
         lines[1]
     );
     assert_eq!(
@@ -64,7 +64,7 @@ fn mem_write_query_get_shapes_and_idempotent_replay() {
     let (code, stdout, _stderr) = mem_out(&repo, &["get", "resolver-tiers"]);
     assert_eq!(code, 0);
     assert!(
-        stdout.contains("key=resolver-tiers r1 decision durable "),
+        stdout.contains("key=resolver-tiers r1 decision "),
         "{stdout}"
     );
     assert!(stdout.ends_with("revs: 1\n"), "{stdout:?}");
@@ -94,15 +94,15 @@ fn mem_query_cap_showing_line_and_stderr_notice() {
     let (code, stdout, stderr) = mem_out(&repo, &["query", "filler"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
     let lines: Vec<&str> = stdout.lines().collect();
-    // Caveat + 10 rows + `showing 10 of 15`.
+    // Caveat + 5 rows + `showing 5 of 15`.
     assert_eq!(
         lines[0],
         "eg: memory — agent-authored notes, candidates only, never proof of current behavior"
     );
-    assert_eq!(lines.last(), Some(&"showing 10 of 15"), "{stdout:?}");
+    assert_eq!(lines.last(), Some(&"showing 5 of 15"), "{stdout:?}");
     assert_eq!(
         stderr.trim(),
-        "[eg] capped at 10 results (15 total)",
+        "[eg] capped at 5 results (15 total)",
         "{stderr}"
     );
     // --limit raises the cap deterministically.
@@ -117,7 +117,7 @@ fn mem_query_cap_showing_line_and_stderr_notice() {
     // --all lists by recency with the same cap contract.
     let (code, stdout, _stderr) = mem_out(&repo, &["query", "--all"]);
     assert_eq!(code, 0);
-    assert!(stdout.ends_with("showing 10 of 15\n"), "{stdout:?}");
+    assert!(stdout.ends_with("showing 5 of 15\n"), "{stdout:?}");
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn mem_revision_supersession_and_delete() {
     );
     let (code, stdout, _stderr) = mem_out(&repo, &["get", "k"]);
     assert_eq!(code, 0);
-    assert!(stdout.contains("k r2 decision durable "), "{stdout}");
+    assert!(stdout.contains("k r2 decision "), "{stdout}");
     assert!(stdout.contains("  body two"), "{stdout}");
     assert!(stdout.ends_with("revs: 2\n"), "{stdout:?}");
     // Delete removes every revision; the FTS rows go with it (query misses).
@@ -215,28 +215,24 @@ fn mem_revision_supersession_and_delete() {
 /// (exit 2), not a silently empty result: both surfaces parse the taxonomy
 /// at the boundary into `MemKind`/`MemScope`.
 #[test]
-fn mem_query_rejects_unknown_kind_and_scope_exit2() {
+fn mem_query_rejects_unknown_kind_exit2() {
     let repo = temp_repo("mem-query-usage");
-    for flag in ["--kind", "--scope"] {
-        let (code, _stdout, stderr) = eg(&repo)
-            .args(["mem", "query", "x", flag, "mood"])
-            .output()
-            .map(|o| {
-                (
-                    o.status.code().unwrap_or(-1),
-                    String::new(),
-                    String::from_utf8_lossy(&o.stderr).to_string(),
-                )
-            })
-            .unwrap();
-        assert_eq!(code, 2, "flag {flag}: {stderr}");
-        let expected = if flag == "--kind" {
-            "kind must be one of decision|gotcha|fact|task|procedure"
-        } else {
-            "scope must be one of durable|session"
-        };
-        assert!(stderr.contains(expected), "flag {flag}: {stderr}");
-    }
+    let (code, _stdout, stderr) = eg(&repo)
+        .args(["mem", "query", "x", "--kind", "mood"])
+        .output()
+        .map(|o| {
+            (
+                o.status.code().unwrap_or(-1),
+                String::new(),
+                String::from_utf8_lossy(&o.stderr).to_string(),
+            )
+        })
+        .unwrap();
+    assert_eq!(code, 2, "{stderr}");
+    assert!(
+        stderr.contains("kind must be one of decision|gotcha|fact|procedure|directive"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -246,28 +242,8 @@ fn mem_write_usage_rejections_are_exit2() {
     let (code, _stdout, stderr) = mem_write(&repo, "k", "body", "mood");
     assert_eq!(code, 2);
     assert!(
-        stderr.contains("kind must be one of decision|gotcha|fact|task|procedure"),
+        stderr.contains("kind must be one of decision|gotcha|fact|procedure|directive"),
         "{stderr}"
-    );
-    // Phase 2: session scope is now accepted; unknown scope still exits 2.
-    let out = eg(&repo)
-        .args([
-            "mem", "write", "k", "--body", "b", "--kind", "fact", "--scope", "orbit",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("scope must be 'durable' or 'session'"));
-    // TTL without the session lane.
-    let out = eg(&repo)
-        .args([
-            "mem", "write", "k", "--body", "b", "--kind", "fact", "--ttl", "60",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("--ttl is only valid with --scope session"),
     );
     // Body cap.
     let big = "x".repeat(8193);
@@ -303,7 +279,7 @@ fn mem_schema_gates_newer_incomplete_and_corrupt() {
     let (code, _stdout, stderr) = mem_out(&repo, &["query", "--all"]);
     assert_eq!(code, 5);
     assert!(
-        stderr.contains("memory.db schema v99 does not match expected v5"),
+        stderr.contains("memory.db schema v99 does not match expected v6"),
         "{stderr}"
     );
     assert!(
@@ -320,7 +296,7 @@ fn mem_schema_gates_newer_incomplete_and_corrupt() {
     let (code, _stdout, stderr) = mem_out(&repo, &["get", "k"]);
     assert_eq!(code, 5);
     assert!(
-        stderr.contains("memory.db schema v1 does not match expected v5"),
+        stderr.contains("memory.db schema v1 does not match expected v6"),
         "{stderr}"
     );
 

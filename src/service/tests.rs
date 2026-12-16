@@ -84,11 +84,7 @@ fn all_commands() -> Vec<Cmd> {
                 kind: "fact".into(),
                 tags: vec![],
                 refs: vec![],
-                scope: "durable".into(),
-                ttl: None,
-                supersedes: None,
                 global: false,
-                touch: false,
                 confirm: false,
             },
         },
@@ -97,16 +93,12 @@ fn all_commands() -> Vec<Cmd> {
                 terms: vec!["x".into()],
                 all: false,
                 kind: None,
-                scope: None,
-                limit: 10,
-                include_superseded: false,
+                limit: 5,
                 global: false,
                 reference: None,
-                since: None,
-                until: None,
                 local: false,
-                explain: false,
                 max_bytes: None,
+                compact: false,
                 stale: false,
             },
         },
@@ -120,7 +112,6 @@ fn all_commands() -> Vec<Cmd> {
             action: MemAction::Get {
                 key: "k".into(),
                 global: false,
-                include_superseded: false,
             },
         },
         Cmd::Mem {
@@ -130,16 +121,7 @@ fn all_commands() -> Vec<Cmd> {
             },
         },
         Cmd::Mem {
-            action: MemAction::Gc { global: false },
-        },
-        Cmd::Mem {
-            action: MemAction::Export {
-                limit: None,
-                global: false,
-                since: None,
-                until: None,
-                scan: false,
-            },
+            action: MemAction::Export { global: false },
         },
         Cmd::Mem {
             action: MemAction::Import {
@@ -164,7 +146,6 @@ fn tool_specs_cover_every_request_shape() {
                     | Cmd::Unresolved { .. }
                     | Cmd::Mem {
                         action: MemAction::Delete { .. }
-                            | MemAction::Gc { .. }
                             | MemAction::Export { .. }
                             | MemAction::Import { .. }
                     }

@@ -8,7 +8,7 @@ All commands operate as consultative inspection tools: zero runtime network call
 flowchart LR
     Idx[Index: build, stats, doctor] --> Nav[Navigate: search, context, callers, callees, imports, impact, symbols]
     Nav --> Reuse[Anti-Reinvention: reuse --judge]
-    Reuse --> Mem[Memory: mem write/query/get/touch/gc]
+    Reuse --> Mem[Memory: mem write/query/get/touch]
     Nav --> Agent[Agent: mcp, dashboard, usage]
 ```
 
@@ -223,10 +223,10 @@ Judge mode is best-effort. It arbitrates `low`, `provisional`, and `medium` cand
 
 ## Project & Global Memory (`eg mem`)
 
-Zero-token persistent memory store for architectural decisions, gotchas, session handoffs, and developer preferences.
+Zero-token persistent memory store for architectural decisions, gotchas, facts, procedures, and contrastive directives.
 
 ### `eg mem write`
-Persist an agent-authored note under a stable key identity.
+Persist an agent-authored note under a stable key identity. Identical content under the same key is a no-op; changed content updates the note in place (`rev + 1`).
 
 ```bash
 eg mem write <KEY> --body <TEXT> --kind <KIND> [OPTIONS]
@@ -234,50 +234,40 @@ eg mem write <KEY> --body <TEXT> --kind <KIND> [OPTIONS]
 
 | Option / Argument | Default | Description |
 |---|---|---|
-| `<KEY>` | Required | Stable note identifier ($\le 200$ chars, alphanumeric/dashes). |
+| `<KEY>` | Required | Stable note identifier ($\le 200$ chars, no control characters). |
 | `--body <TEXT>` | Required | Note body prose ($\le 8192$ bytes, never verbatim source dumps). |
-| `--kind <KIND>` | Required | Note category: `decision`, `gotcha`, `fact`, `task`, or `procedure`. |
-| `--tags <TOKENS>` | None | Whitespace-separated tags ($\le 16$ tags, $\le 32$ chars each). |
+| `--kind <KIND>` | Required | Note category: `decision`, `gotcha`, `fact`, `procedure`, or `directive`. |
+| `--tags <TOKENS>` | None | Whitespace-separated lowercase tags ($\le 16$ tags, $\le 32$ chars each; e.g. `always` or domain tags for directives). |
 | `--refs <NAMES>` | None | Whitespace-separated AST qualnames or paths ($\le 16$ refs, $\le 256$ chars each). |
-| `--scope <SCOPE>` | `durable` | `durable` (never expires) or `session` (expires after TTL). |
-| `--ttl <SECS>` | `604800` (7 days)| Expiration lifetime in seconds (only valid with `--scope session`). |
-| `--supersedes <KEY>`| None | Mark the specified key as superseded by this note in one atomic transaction. |
-| `--touch` | `false` | Refresh `created_at` (last asserted) and re-assert the invocation's TTL (`expires_at`) on the active revision when the content hash matches; no new revision. |
-| `--confirm` | `false` | Required for `reuse-allow/...` writes over MCP and to override durable ref hygiene checks. |
 | `--global` | `false` | Persist to global store (`~/.engram/memory.db`) instead of repository (`.engram/memory.db`). |
+| `--confirm` | `false` | Required for `reuse-allow/...` writes over MCP and to override ref hygiene checks. |
 
 ---
 
 ### `eg mem query`
-Retrieve and rank memory notes using SQLite FTS5 BM25, reference token overlap, and recency decay. Every row header starts with `key=<bare-key> r<rev> <kind> <scope> <created_at>` so the exact key can be copied verbatim into `mem get`/`mem write`/`mem touch`.
+Retrieve and rank memory notes using saturating SQLite FTS5 BM25, reference token overlap, 14-day recency decay, and store/health adjustments. Every row header starts with `key=<bare-key> r<rev> <kind> <updated_at>` so the exact key can be copied verbatim into `mem get`/`mem write`/`mem touch`.
 
 ```bash
-eg mem query [TERMS] [--all] [--kind <KIND>] [--scope <SCOPE>] [--limit <N>] [--max-bytes <N>] [--include-superseded] [--global|--local] [--ref <REFERENCE>] [--since <TIME>] [--until <TIME>] [--explain] [--stale]
+eg mem query [TERMS] [--all] [--kind <KIND>] [--limit <N>] [--max-bytes <N>] [--compact] [--global|--local] [--ref <REFERENCE>] [--stale]
 ```
 
 | Option | Default | Description |
 |---|---|---|
 | `[TERMS]` | Optional | Search query terms (mutually exclusive with `--all`; empty/whitespace defaults to `--all`). |
-| `--all` | `false` | List all active notes ordered by recency. |
-| `--kind <KIND>` | None | Filter by note kind (`decision`, `gotcha`, `fact`, `task`, `procedure`). |
-| `--scope <SCOPE>` | None | Filter by scope (`durable` or `session`). |
-| `--limit <N>` | `10` | Maximum results displayed (1 to 100). |
-| `--max-bytes <N>` | None | Soft byte budget for rendered results (128 to 32768). |
-| `--include-superseded`| `false` | When combined with `--all`, includes superseded note revisions. |
+| `--all` | `false` | List notes ordered by `updated_at DESC, key ASC`. |
+| `--kind <KIND>` | None | Filter by note kind (`decision`, `gotcha`, `fact`, `procedure`, `directive`). |
+| `--limit <N>` | `5` | Maximum results displayed (1 to 100). |
+| `--max-bytes <N>` | None | Adaptive byte budget for rendered results (128 to 32768); falls back to `+ ` compact overflow cards before truncating. |
+| `--compact` | `false` | Render all notes as compact single-line cards. |
 | `--global` | `false` | Restrict search exclusively to global store (`~/.engram/memory.db`). |
 | `--local` | `false` | Restrict search exclusively to the project store; mutually exclusive with `--global`. |
 | `--ref <REFERENCE>` | None | Filter notes referencing target path or symbol. |
-| `--since <TIME>` | None | Inclusive lower bound on `created_at` (last assertion). |
-| `--until <TIME>` | None | Exclusive upper bound on `created_at`. |
-| `--explain` | `false` | Add one causal `why:` line per shown ranked note; requires terms. |
 | `--stale` | `false` | Only list notes whose code refs are modified or broken (`[stale-ref]`). |
 
-Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. Bounds are UTC and half-open: `[since, until)`. Invalid dates, timezone offsets, fractional seconds, bare integers, and `since > until` are usage errors (exit 2).
-
-- **Layered Precedence**: Default queries seamlessly search **both** local repository notes and global preferences. Local notes shadow colliding global keys. Global notes are marked with `[global]`. `--local` restricts to the project store and never falls back to global.
+- **Layered Precedence**: Default queries seamlessly search **both** local repository notes and global preferences (`+0.12` local prior). Local notes shadow colliding global keys. Global notes are marked with `[global]`. `--local` restricts to the project store and never falls back to global.
 - **Unicode Retrieval**: Notes are indexed in `memories_fts` using `remove_diacritics 2`, so `bo nho` finds `Bộ nhớ` while bare consonant queries such as `nh` do not.
-- **Explain**: `--explain` emits labels such as `lexical match`, `ref src/memory/rank.rs`, and `age 3d`; it never prints bm25 values, normalized scores, weights, or note bodies.
-- **Citation-Lock Verification**: Automatically verifies `--refs` anchors against `.engram/index.db`. Broken targets missing from the index are badged with `[stale-ref] [broken-ref]`, while targets modified after note creation are badged with `[stale-ref] [modified-ref]`. Candidates are also retrieved directly by matching code-anchored reference tokens.
+- **Citation-Lock Verification**: Automatically verifies `memory_refs` anchors (`file#Symbol`, `file:start-end`, `file`) against `.engram/index.db` using FNV-1a 64 hashes. Missing targets are badged with `[stale-ref] [broken-ref]` (`-0.15` ranking penalty), while modified targets are badged with `[stale-ref] [modified-ref]`.
+- **Contrastive Directives**: Queries append matching `directive` notes (`always` or domain-matched from query terms) within a `768`-byte budget, preserving `exit 0` on domain-only hits.
 
 ---
 
@@ -285,12 +275,11 @@ Time bounds accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, or `@<unix-seconds>`. B
 
 | Subcommand | Syntax | Description |
 |---|---|---|
-| `touch` | `eg mem touch <KEY> [--global]` | Refresh `anchored_at` (last verified) on the active revision without creating a new revision. |
-| `get` | `eg mem get <KEY> [--global] [--include-superseded]` | Fetch current revision (or latest superseded/retired revision with `--include-superseded`) and total revision count for an exact key. |
-| `delete` | `eg mem delete <KEY> [--global]` | Hard-delete all revisions and FTS rows for a key. |
-| `export` | `eg mem export [--limit <N>] [--global] [--since <TIME>] [--until <TIME>] [--scan]` | Export active notes as JSONL to stdout. `--scan` reports suspected secrets on stderr without changing stdout or the exit code. |
-| `import` | `eg mem import <PATH> [--force] [--global]` | Restore a JSONL export (use `-` for stdin). Conflicting keys are skipped unless `--force` overwrites; imported rows carry `[imported]`. MCP import targets the project store unless `global: true`. |
-| `gc` | `eg mem gc [--global]` | Purge expired session notes and superseded revisions older than 30 days. |
+| `touch` | `eg mem touch <KEY> [--global]` | Refresh `anchored_at` (last verified) without incrementing `rev`. |
+| `get` | `eg mem get <KEY> [--global]` | Fetch the note and its `rev` count for an exact key. |
+| `delete` | `eg mem delete <KEY> [--global]` | Hard-delete a key, cascading to `memory_refs` and `memories_fts`. |
+| `export` | `eg mem export [--global]` | Export notes as JSONL to stdout (untrusted-data caveat on stderr). |
+| `import` | `eg mem import <PATH> [--force] [--global]` | Restore a JSONL export (use `-` for stdin). Conflicting keys are skipped unless `--force` updates `rev + 1`; imported rows carry `[imported]`. |
 
 ---
 
@@ -386,7 +375,7 @@ eg mcp [--compact]
 ```
 
 - **Default (Core Surface)**: Exposes the 14 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `unresolved`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
-- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_touch`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only (including `co_change` on `impact`); niche optional parameters (for example `base`, `staged`, `since`, `until`, `ttl`, `touch`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_get`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only (including `co_change` on `impact` and `compact`/`max_bytes` on `mem_query`); niche optional parameters (for example `base`, `staged`, `ref`, `kind`, `local`, `stale`, `confirm`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, and `eg mem touch` as fallbacks when needed.
 
 ---
 

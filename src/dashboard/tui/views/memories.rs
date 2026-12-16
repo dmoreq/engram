@@ -11,8 +11,8 @@ use super::{boxed, fmt_num, render_kpis, render_table, truncate, KpiCard, KpiTon
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let mem = &state.snapshot.memories;
     let notes = state.filtered_notes();
-    let durable = notes.iter().filter(|n| n.scope == "durable").count();
-    let session = notes.len().saturating_sub(durable);
+    let count_kind = |k: &str| notes.iter().filter(|n| n.kind == k).count();
+    let directive_count = count_kind("directive");
     let recalled = notes.iter().filter(|n| n.recall_count > 0).count();
     let cold = notes.len().saturating_sub(recalled);
     let recall_pct = if notes.is_empty() {
@@ -20,13 +20,12 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     } else {
         100.0 * recalled as f64 / notes.len() as f64
     };
-    let count_kind = |k: &str| notes.iter().filter(|n| n.kind == k).count();
 
     let cards = [
         KpiCard {
             label: "Notes Shown",
             value: fmt_num(notes.len()),
-            sub: format!("durable {durable} | session {session}"),
+            sub: format!("directives {directive_count}"),
             tone: KpiTone::Normal,
             sub_style: None,
         },
@@ -161,8 +160,8 @@ fn render_notes_table(
                 Row::new([
                     Cell::from(truncate(&n.key, 26)),
                     Cell::from(n.kind.as_str()),
-                    Cell::from(n.scope.as_str()),
-                    Cell::from(format!("{} r{}", truncate(&n.store, 12), n.rev)),
+                    Cell::from(truncate(&n.store, 12)),
+                    Cell::from(format!("r{}", n.rev)),
                     Cell::from(age),
                     Cell::from(fmt_num(n.recall_count)),
                 ])
@@ -175,7 +174,7 @@ fn render_notes_table(
         frame,
         area,
         "Memory Notes",
-        &["Key", "Kind", "Scope", "Store", "Age", "Recalls"],
+        &["Key", "Kind", "Store", "Rev", "Age", "Recalls"],
         rows,
         [
             Constraint::Min(16),

@@ -109,27 +109,6 @@ fn test_mem_touch_and_mem_write_touch() {
         stdout.contains("ok: 'touch-note' rev 1 touched"),
         "{stdout}"
     );
-
-    // eg mem write --touch on duplicate content
-    let out = eg(&repo)
-        .args([
-            "mem",
-            "write",
-            "touch-note",
-            "--body",
-            "persistent body",
-            "--kind",
-            "gotcha",
-            "--touch",
-        ])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("ok: 'touch-note' touched at rev 1"),
-        "{stdout}"
-    );
 }
 
 #[test]
@@ -209,7 +188,7 @@ fn test_broken_ref_vs_modified_ref() {
     assert_eq!(doc.status.code(), Some(0));
     let doc_out = String::from_utf8_lossy(&doc.stdout);
     assert!(
-        doc_out.contains("2 stale refs (1 broken, 1 modified — run eg mem query --stale)"),
+        doc_out.contains("2 stale refs (1 broken, 1 modified)"),
         "{doc_out}"
     );
 
@@ -225,5 +204,5 @@ fn test_broken_ref_vs_modified_ref() {
     assert_eq!(dcode, 0, "{derr}");
     let (code3, _, err3) = mem_out(&repo, &["query", "--stale"]);
     assert_eq!(code3, 1);
-    assert!(err3.contains("no stale memory notes found"), "{err3}");
+    assert!(err3.contains("memory store has no notes"), "{err3}");
 }

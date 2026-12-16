@@ -105,6 +105,7 @@ use staleness::*;
 mod analysis;
 mod callgraph;
 mod impact;
+mod mem_surface;
 pub mod reuse;
 
 pub use analysis::{
@@ -116,7 +117,7 @@ pub use callgraph::{
 /// Re-exported for the service boundary: `--edges` is validated where the
 /// request is built, not at query time.
 pub(crate) use impact::parse_edge_kinds;
-pub use impact::{impact, impact_cochange, impact_diff, ImpactOpts};
+pub use impact::{impact, impact_cochange, impact_diff, impact_with_memory, ImpactOpts};
 pub use reuse::{run_reuse, run_reuse_with_session};
 
 /// One resolved name candidate: (path, line, qualname). Defined in `error`

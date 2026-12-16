@@ -108,10 +108,9 @@ fn collect_store_notes(
     db::check_memory_version(&conn).map_err(|e| err("schema", e.to_string()))?;
     let mut stmt = conn
         .prepare(
-            "SELECT key, rev, kind, scope, body, tags, refs, created_at, anchored_at, expires_at
+            "SELECT key, rev, kind, body, tags, refs, created_at, updated_at, anchored_at
              FROM memories
-             WHERE superseded_by IS NULL AND (expires_at = 0 OR expires_at > ?1)
-             ORDER BY key ASC, rev DESC",
+             ORDER BY updated_at DESC, key ASC",
         )
         .map_err(|e| err("prepare", e.to_string()))?;
 
@@ -120,10 +119,10 @@ fn collect_store_notes(
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned());
     let rows = stmt
-        .query_map([db::unix_now()], |r| {
+        .query_map([], |r| {
             let key: String = r.get(0)?;
-            let tags_raw: String = r.get(5)?;
-            let refs_raw: String = r.get(6)?;
+            let tags_raw: String = r.get(4)?;
+            let refs_raw: String = r.get(5)?;
             Ok(MemoryNoteRow {
                 store: store.name.clone(),
                 repo_path: repo_path.clone(),
@@ -131,13 +130,12 @@ fn collect_store_notes(
                 key,
                 rev: r.get(1)?,
                 kind: r.get(2)?,
-                scope: r.get(3)?,
-                body: r.get(4)?,
+                body: r.get(3)?,
                 tags: tags_raw.split_whitespace().map(str::to_string).collect(),
                 refs: refs_raw.split_whitespace().map(str::to_string).collect(),
-                created_at: r.get(7)?,
+                created_at: r.get(6)?,
+                updated_at: r.get(7)?,
                 anchored_at: r.get(8)?,
-                expires_at: r.get(9)?,
             })
         })
         .map_err(|e| err("query", e.to_string()))?;

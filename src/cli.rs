@@ -240,7 +240,7 @@ pub enum Cmd {
         agent: Option<String>,
     },
     /// Project memory: agent-authored notes persisted in .engram/memory.db
-    /// (write/query/touch/get/delete/export/import/gc). Notes are
+    /// (write/query/touch/get/delete/export/import). Notes are
     /// candidates, never proof.
     Mem {
         #[command(subcommand)]
@@ -248,7 +248,7 @@ pub enum Cmd {
     },
     /// Run the MCP stdio server (newline-delimited JSON-RPC 2.0)
     Mcp {
-        /// Expose only the 10 essential agent tools (build, context, callers, impact, search, symbols, reuse, mem_query, mem_write, mem_touch)
+        /// Expose only the 10 essential agent tools (build, context, callers, impact, search, symbols, reuse, mem_query, mem_write, mem_get)
         #[arg(long)]
         compact: bool,
     },

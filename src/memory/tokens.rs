@@ -108,9 +108,16 @@ pub fn mem_tokens(text: &str) -> Vec<String> {
     out
 }
 
-/// Tokenize one ref (extension stripped first) — the ref-overlap signal.
+/// Tokenize one ref (splitting `#Symbol` and `:start[-end]`, then stripping
+/// extension) — the ref-overlap signal.
 pub(crate) fn mem_ref_tokens(ref_text: &str) -> Vec<String> {
-    mem_tokens(strip_ref_extension(ref_text))
+    if let Some((left, right)) = ref_text.split_once('#') {
+        let mut toks = mem_tokens(strip_ref_extension(left));
+        toks.extend(mem_tokens(right));
+        return toks;
+    }
+    let base = crate::db::split_line_suffix(ref_text);
+    mem_tokens(strip_ref_extension(base))
 }
 
 /// FTS text for one note under the Unicode tokenizer.

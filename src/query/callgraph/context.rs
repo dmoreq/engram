@@ -165,6 +165,15 @@ pub fn context_many(
         )?;
     }
 
+    let target_files: Vec<String> = items.iter().map(|i| i.def.path.clone()).collect();
+    let target_syms: Vec<String> = items.iter().map(|i| i.def.qualname.clone()).collect();
+    crate::query::mem_surface::append_anchored_memories(
+        ctx,
+        &target_files,
+        &target_syms,
+        &mut body_lines,
+    );
+
     if let Some(budget) = clamp_max_bytes(opts.max_bytes) {
         let total_bytes: usize = header_lines
             .iter()

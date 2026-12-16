@@ -10,6 +10,12 @@ description: >-
 
 Prefer `engram` MCP tools over shell CLI when configured. See [docs/usage.md](../../docs/usage.md) for full flag reference.
 
+## Pillar 0: Contrastive Directives & Env Reminders (Durable Memory)
+When the user corrects agent behavior, states a lasting preference, or reminds where workstation auth/env/config lives, persist it immediately via `mem_write` (`eg mem write <key> --kind directive|gotcha --tags ... --body ... [--global]`):
+- **Tags**: `always` for universal rules, or domain tags (`report`, `design`, `ui`, `code`, `test`, `benchmark`, `schema`, `docs`, `git`) for scoped rules.
+- **Body**: Write concise contrastive clauses using `DO: ...` and `AVOID: ...` lines for `directive`, or `source <file>` + var names only for `gotcha` (never write raw secret values).
+- **Scope**: Pass `global: true` (`--global`) for cross-project habits and workstation env/auth locations; omit for repository-specific rules.
+
 ## Pillar 1: Graph Navigation First (Pre-Read)
 Query `eg` before reading whole files or running repo-wide greps; read only pointed `path:line` ranges.
 
@@ -43,10 +49,10 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 - **Post-Edit**: Run `eg reuse <edited_files> [--judge]` (scoped to changed files, not whole repo; requires `eg build --embed` for D5 semantic clones). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle
-- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 [--max-bytes 2048]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation). Cite matching decisions/gotchas. On `--compact` MCP, use CLI `eg mem get <key>` for full note bodies.
-- **`[stale-ref]` Refresh**: Verify `[stale-ref]` (`[modified-ref]` / `[broken-ref]`) against source. If still accurate, run `eg mem touch <key>` (`mem_touch`) to clear `[stale-ref]` without revision churn; if outdated, supersede with `eg mem write <key> ...` (`mem_write`) using the exact `key=` value.
+- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 --max-bytes 2048 [--compact]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation), including before claiming missing auth, env vars, or tool setup. Cite matching decisions/gotchas/directives. `mem_get`, `compact`, and `max_bytes` are all available in `eg mcp --compact`; for `mem_touch` on `--compact` MCP hosts, use CLI `eg mem touch <key>`.
+- **`[stale-ref]` Refresh**: Verify `[stale-ref]` (`[modified-ref]` / `[broken-ref]`) against source. If still accurate, run `eg mem touch <key>` (`mem_touch`) to clear `[stale-ref]` without revision churn; if outdated, update in place with `eg mem write <key> ...` (`mem_write`) using the exact `key=` value.
 - **Memory Key verbatim**: row headers print `key=<bare-key> r<rev> ...`. Copy the exact `key=` value into `mem_write`, `mem_touch`, or `mem_get`; never retype or rephrase it.
-- **Post-Fix**: Capture non-obvious bugs/decisions via `eg mem write <key> --kind gotcha|decision --body <prose> [--refs ...] [--global]`. Bounded JIT self-heal: `<= 1` stale-note repair per turn.
+- **Post-Fix**: Capture non-obvious bugs/decisions/directives via `eg mem write <key> --kind decision|gotcha|fact|procedure|directive --body <prose> [--tags ...] [--refs ...] [--global]`. Bounded JIT self-heal: `<= 1` stale-note repair per turn.
 
 ## Trust Contract & Verify-Once-and-Stop
 - **Candidates, Not Proof**: Resolved rows (`callers`, `callees`, `context`, `imports`, `impact`, `symbols`, `search`) and candidate outputs (`reuse`, `unresolved`, `mem query`, `mem get`) cover only the indexed, resolved subset.

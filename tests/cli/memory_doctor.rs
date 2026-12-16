@@ -181,10 +181,9 @@ fn mem_export_round_trip_restores_the_note_set() {
             .iter()
             .map(|r| {
                 format!(
-                    "{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}",
                     r["key"].as_str().unwrap(),
                     r["kind"].as_str().unwrap(),
-                    r["scope"].as_str().unwrap(),
                     r["body"].as_str().unwrap(),
                     r["tags"].as_str().unwrap(),
                     r["refs"].as_str().unwrap(),
@@ -227,14 +226,6 @@ fn mem_export_round_trip_restores_the_note_set() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(original, fingerprint(&restored), "restore is content-exact");
-    // --limit takes the N most recent, deterministically.
-    let (code, stdout3, _stderr) = mem_out(&repo, &["export", "--limit", "1"]);
-    assert_eq!(code, 0);
-    let limited: Vec<serde_json::Value> = stdout3
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    assert_eq!(limited.len(), 1);
     // Empty store: exit 1, nothing on stdout.
     let bare = temp_repo("mem-export-empty");
     let _ = mem_write(&bare, "temp", "note", "fact");
@@ -242,7 +233,10 @@ fn mem_export_round_trip_restores_the_note_set() {
     let (code, stdout4, stderr) = mem_out(&bare, &["export"]);
     assert_eq!(code, 1);
     assert!(stdout4.is_empty(), "{stdout4:?}");
-    assert!(stderr.contains("no current notes to export"), "{stderr}");
+    assert!(
+        stderr.contains("memory store has no notes to export"),
+        "{stderr}"
+    );
 }
 
 #[test]

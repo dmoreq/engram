@@ -9,14 +9,13 @@ pub(super) fn note<'a>(key: &'a str, body: &'a str, kind: &'a str) -> MemNoteInp
         kind,
         tags: "",
         refs: "",
-        scope: "durable",
+        ref_records: &[],
         session: "",
         body,
         source: "cli",
-        expires_at: 0,
         created_at: None,
-        supersedes: None,
-        touch: false,
+        updated_at: None,
+        initial_rev: None,
     }
 }
 
@@ -31,19 +30,7 @@ fn memories_fts_is_pure_function_of_memories() {
     memory_write(&mut conn, &note("k2", "other note", "gotcha"), now).unwrap(); // duplicate no-op
     memory_delete(&mut conn, "k2").unwrap();
 
-    // Rebuild the derived FTS from the authoritative table and compare.
-    let current = memory_current_rows(
-        &conn,
-        &MemFilter {
-            kind: None,
-            scope: None,
-            now,
-            include_superseded: false,
-            window: crate::memory::TimeWindow::default(),
-        },
-        None,
-    )
-    .unwrap();
+    let current = memory_current_rows(&conn, &MemFilter { kind: None, now }, None).unwrap();
     let mut fts: Vec<(i64, String)> = {
         let mut stmt = conn
             .prepare("SELECT rowid, text FROM memories_fts ORDER BY rowid")
@@ -72,21 +59,15 @@ fn memories_fts_is_pure_function_of_memories() {
     remove_tree(&root);
 }
 
-/// The predicate-matrix fixture: one store holding a durable note, an
-/// expired note, a future-expiry note, and a superseded revision pair.
-fn current_rows_fixture() -> (PathBuf, Connection, i64, Vec<MemRow>) {
+#[test]
+fn memory_current_rows_matches_is_current_predicate() {
     let root = temp_root("mem-current-predicate");
     let mut conn = open_memory_store(&root).unwrap();
     let now = unix_now();
     memory_write(&mut conn, &note("d1", "durable body", "fact"), now).unwrap();
-    let mut expired = note("d2", "stale body", "fact");
-    expired.expires_at = now - 10;
-    memory_write(&mut conn, &expired, now).unwrap();
-    let mut expiring_soon = note("d3", "later body", "gotcha");
-    expiring_soon.expires_at = now + 3600;
-    memory_write(&mut conn, &expiring_soon, now).unwrap();
-    memory_write(&mut conn, &note("d4", "old rev", "decision"), now).unwrap();
-    memory_write(&mut conn, &note("d4", "new rev", "decision"), now).unwrap();
+    memory_write(&mut conn, &note("d2", "gotcha body", "gotcha"), now).unwrap();
+    memory_write(&mut conn, &note("d3", "old rev", "decision"), now).unwrap();
+    memory_write(&mut conn, &note("d3", "new rev", "decision"), now).unwrap();
 
     let all_rows: Vec<MemRow> = {
         let mut stmt = conn
@@ -97,60 +78,67 @@ fn current_rows_fixture() -> (PathBuf, Connection, i64, Vec<MemRow>) {
             .collect::<std::result::Result<Vec<_>, _>>()
             .unwrap()
     };
-    (root, conn, now, all_rows)
+    assert_eq!(all_rows.len(), 3);
+    for kind in [
+        None,
+        Some(crate::memory::MemKind::Fact),
+        Some(crate::memory::MemKind::Decision),
+    ] {
+        let filter = MemFilter { kind, now };
+        let mut expected: Vec<i64> = all_rows
+            .iter()
+            .filter(|row| memory_row_is_current(row, &filter))
+            .map(|row| row.id)
+            .collect();
+        expected.sort();
+        let mut got: Vec<i64> = memory_current_rows(&conn, &filter, None)
+            .unwrap()
+            .iter()
+            .map(|row| row.id)
+            .collect();
+        got.sort();
+        assert_eq!(got, expected, "kind={kind:?}");
+    }
+    drop(conn);
+    remove_tree(&root);
 }
 
 #[test]
-fn memory_current_rows_matches_is_current_predicate() {
-    // The `--all` SQL filter and the ranked resolver's Rust predicate must
-    // stay row-by-row equal across every filter combination, or the two
-    // query modes drift on expiry/supersession semantics.
-    let (root, conn, now, all_rows) = current_rows_fixture();
-    // The fixture must actually contain the superseded and expired rows
-    // the filter combinations below exist to distinguish.
-    assert!(all_rows.iter().any(|r| r.superseded_by.is_some()));
-    assert!(all_rows
-        .iter()
-        .any(|r| r.expires_at != 0 && r.expires_at <= now));
-    for include_superseded in [false, true] {
-        for kind in [
-            None,
-            Some(crate::memory::MemKind::Fact),
-            Some(crate::memory::MemKind::Decision),
-        ] {
-            // Session plays the old "project" role: a scope with no rows in
-            // this fixture, so the all-empty column still gets exercised.
-            for scope in [
-                None,
-                Some(crate::memory::MemScope::Durable),
-                Some(crate::memory::MemScope::Session),
-            ] {
-                let filter = MemFilter {
-                    kind,
-                    scope,
-                    now,
-                    include_superseded,
-                    window: crate::memory::TimeWindow::default(),
-                };
-                let mut expected: Vec<i64> = all_rows
-                    .iter()
-                    .filter(|row| memory_row_is_current(row, &filter))
-                    .map(|row| row.id)
-                    .collect();
-                expected.sort();
-                let mut got: Vec<i64> = memory_current_rows(&conn, &filter, None)
-                    .unwrap()
-                    .iter()
-                    .map(|row| row.id)
-                    .collect();
-                got.sort();
-                assert_eq!(
-                    got, expected,
-                    "kind={kind:?} scope={scope:?} include_superseded={include_superseded}"
-                );
-            }
-        }
-    }
+fn touch_and_overlap_queries_work_on_v6_schema() {
+    let root = temp_root("mem-v6-touch-overlap");
+    let mut conn = open_memory_store(&root).unwrap();
+    let rec = MemoryRefRecord {
+        ref_raw: "src/lib.rs".into(),
+        file_path: "src/lib.rs".into(),
+        symbol_name: String::new(),
+        anchor_hash: 42,
+    };
+    let mut n1 = note("k1", "first", "directive");
+    n1.tags = "rust always";
+    n1.refs = "src/lib.rs";
+    n1.ref_records = std::slice::from_ref(&rec);
+    memory_write(&mut conn, &n1, 100).unwrap();
+
+    let mut n2 = note("k2", "second", "directive");
+    n2.tags = "rust";
+    n2.refs = "src/lib.rs";
+    n2.ref_records = std::slice::from_ref(&rec);
+    memory_write(&mut conn, &n2, 200).unwrap();
+
+    let rev = memory_touch_with_refs(&mut conn, "k1", 500, |_| vec![rec.clone()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(rev, 1);
+    let (row, _) = memory_get(&conn, "k1").unwrap().unwrap();
+    assert_eq!(row.updated_at, 100);
+    assert_eq!(row.anchored_at, 500);
+
+    let (count, keys) = overlapping_ref_keys(&conn, "k1", "src/lib.rs", 5).unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(keys, vec!["k2"]);
+
+    let dir_keys = overlapping_directive_keys(&conn, "k1", "rust", 5).unwrap();
+    assert_eq!(dir_keys, vec!["k2"]);
     drop(conn);
     remove_tree(&root);
 }

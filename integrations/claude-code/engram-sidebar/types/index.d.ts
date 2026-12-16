@@ -22,6 +22,10 @@ declare module 'claude-code' {
       bandHidden: Shaped<boolean>
       // The `eg` binary that last ran; empty until one resolves.
       egPath: Shaped<string>
+      // Cached compact directive lines for prompt.compose injection.
+      directives: Shaped<string>
+      // Unix seconds when the post-reuse mem_write hint was last emitted (0 until emitted).
+      lastWriteHint: Shaped<number>
     }
   }
 }

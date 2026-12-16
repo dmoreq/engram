@@ -32,6 +32,9 @@ pub(crate) fn suspected_secret(text: &str) -> Option<&'static str> {
     if has_database_url(text) {
         return Some("database-url");
     }
+    if let Some(label) = has_provider_token(text) {
+        return Some(label);
+    }
     None
 }
 
@@ -247,6 +250,45 @@ fn has_database_url(text: &str) -> bool {
     false
 }
 
+type TokenSpec = (
+    &'static [&'static str],
+    fn(char) -> bool,
+    usize,
+    &'static str,
+);
+
+fn is_alnum(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+}
+
+fn is_alnum_us(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn is_alnum_dash_us(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
+}
+
+fn has_provider_token(text: &str) -> Option<&'static str> {
+    let specs: &[TokenSpec] = &[
+        (&["KGAT_"], is_alnum_us, 20, "kaggle-token"),
+        (&["hf_"], is_alnum, 20, "huggingface-token"),
+        (&["glpat-"], is_alnum_dash_us, 18, "gitlab-token"),
+        (&["AIza"], is_alnum_dash_us, 30, "google-api-key"),
+        (
+            &["sk_live_", "sk_test_", "rk_live_"],
+            is_alnum,
+            16,
+            "stripe-key",
+        ),
+        (&["npm_"], is_alnum, 24, "npm-token"),
+        (&["pypi-"], is_alnum_dash_us, 24, "pypi-token"),
+    ];
+    specs.iter().find_map(|(prefixes, allowed, min, label)| {
+        has_prefixed_run(text, prefixes, allowed, *min).then_some(*label)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -421,5 +463,28 @@ mod tests {
             suspected_secret("postgres://host/db then user:pass@later"),
             None
         );
+    }
+
+    #[test]
+    fn provider_tokens_and_env_var_names_behave_accurately() {
+        for (p, tail, label) in [
+            ("KGAT_", "a".repeat(24), "kaggle-token"),
+            ("hf_", "a".repeat(24), "huggingface-token"),
+            ("glpat-", "a".repeat(20), "gitlab-token"),
+            ("AIza", "a".repeat(35), "google-api-key"),
+            ("sk_live_", "a".repeat(24), "stripe-key"),
+            ("npm_", "a".repeat(30), "npm-token"),
+            ("pypi-", "a".repeat(30), "pypi-token"),
+        ] {
+            assert_eq!(suspected_secret(&format!("{p}{tail}")), Some(label));
+        }
+        for safe in [
+            "source ~/.zshrc.secrets for KAGGLE_API_TOKEN",
+            "GEMINI_API_KEY and STRIPE_SECRET_KEY live in 1password",
+            "KGAT_short",
+            "hf_hub",
+        ] {
+            assert_eq!(suspected_secret(safe), None, "{safe}");
+        }
     }
 }

@@ -9,6 +9,7 @@ mod common;
 mod impact_diff;
 mod impact_symbol;
 mod memory;
+mod memory_directives_session;
 mod memory_healing;
 mod memory_touch;
 mod memory_window;

@@ -45,29 +45,7 @@ fn test_mcp_mem_touch_and_mem_write_touch() {
     assert_eq!(touch_call["result"]["isError"], false);
     assert!(result_text(&touch_call).contains("ok: 'mcp-test-touch' rev 1 touched"));
 
-    // 3. Touch via mem_write with touch: true
-    let write_touch_call = rpc(
-        &mut srv,
-        3,
-        "tools/call",
-        json!({
-            "name": "mem_write",
-            "arguments": {
-                "key": "mcp-test-touch",
-                "body": "note body for mcp touch test",
-                "kind": "gotcha",
-                "refs": "utils.py",
-                "touch": true
-            }
-        }),
-    );
-    let text = result_text(&write_touch_call);
-    assert!(
-        text.contains("ok: 'mcp-test-touch' touched at rev 1"),
-        "actual: {text}"
-    );
-
-    // 4. Query with ref filter
+    // 3. Query with ref filter
     let query_ref_call = rpc(
         &mut srv,
         4,

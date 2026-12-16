@@ -3,8 +3,8 @@
 
 use super::*;
 
-/// Compiled memory schema version; gates `.engram/memory.db` (strict v5).
-pub const MEMORY_SCHEMA_VERSION: i32 = 5;
+/// Compiled memory schema version; gates `.engram/memory.db` (strict v6).
+pub const MEMORY_SCHEMA_VERSION: i32 = 6;
 const MEMORY_BUSY_TIMEOUT_MS: u64 = 5000;
 const MEMORY_RESTORE_HINT: &str =
     "restore from an eg mem export backup or remove .engram/memory.db";
@@ -73,7 +73,7 @@ fn memory_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
             conn.execute_batch("PRAGMA journal_mode = WAL;")
                 .map_err(map_memory_err)?;
         }
-        conn.execute_batch("PRAGMA synchronous = NORMAL;")
+        conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
             .map_err(map_memory_err)?;
     }
     Ok(())
@@ -196,11 +196,6 @@ pub fn open_memory_store(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Store)
 }
 
-#[cfg(test)]
-pub fn open_global_memory_store() -> Result<Connection> {
-    open_memory(StoreLocation::Global, StoreMode::Store)
-}
-
 fn memory_store_path(root: &Path) -> Result<(PathBuf, PathBuf)> {
     let store_root = memory_store_root(root);
     reject_symlink(&eg_dir(&store_root), ".engram directory")?;
@@ -312,14 +307,13 @@ mod tests {
                     kind: "fact",
                     tags: "concurrency",
                     refs: "",
-                    scope: "durable",
+                    ref_records: &[],
                     session: "",
                     body: "initial seeded body for concurrent read write test",
                     source: "cli",
-                    expires_at: 0,
                     created_at: None,
-                    supersedes: None,
-                    touch: false,
+                    updated_at: None,
+                    initial_rev: None,
                 },
                 now,
             )
@@ -340,14 +334,13 @@ mod tests {
                         kind: "fact",
                         tags: "concurrency",
                         refs: "",
-                        scope: "durable",
+                        ref_records: &[],
                         session: "",
                         body: &body,
                         source: "cli",
-                        expires_at: 0,
                         created_at: None,
-                        supersedes: None,
-                        touch: false,
+                        updated_at: None,
+                        initial_rev: None,
                     },
                     unix_now(),
                 )
@@ -357,11 +350,9 @@ mod tests {
 
         let root_r = root.clone();
         let reader = std::thread::spawn(move || {
-            let win = crate::memory::TimeWindow::default();
             for _ in 0..60 {
                 let conn = open_memory(StoreLocation::Local(&root_r), StoreMode::Query).unwrap();
-                let hits =
-                    memory_fts_candidates(&conn, "concurrent", &win, unix_now(), 20).unwrap();
+                let hits = memory_fts_candidates(&conn, "concurrent", None, 20).unwrap();
                 assert!(!hits.is_empty());
             }
         });

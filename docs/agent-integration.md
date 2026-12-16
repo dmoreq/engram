@@ -145,7 +145,7 @@ Add to `antigravity.json` in your project or global configuration directory:
 
 ### Default Core Surface (14 Tools) & Compact Surface (`--compact`, 10 Tools)
 
-By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call; if `rootUri` was omitted, `eg mcp` falls back to `roots/list` or infers the root from `file`/`path`/`paths[]`/`refs`; a root taken from `--root`, the launch directory, `rootUri`, or `roots/list` is final, while an inferred root is re-inferred on each call that names a path, so one server shared by several projects follows each call). Pass `--compact` to expose only the 10 essential agent tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`):
+By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call; if `rootUri` was omitted, `eg mcp` falls back to `roots/list` or infers the root from `file`/`path`/`paths[]`/`refs`; a root taken from `--root`, the launch directory, `rootUri`, or `roots/list` is final, while an inferred root is re-inferred on each call that names a path, so one server shared by several projects follows each call). Pass `--compact` to expose only the 10 essential agent tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_get`):
 
 | Tool Name | Parameters | Responsibility |
 |---|---|---|
@@ -158,12 +158,12 @@ By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinv
 | `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
 | `search` | `terms`, `limit?`, `max_bytes?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
 | `reuse` | `paths?`, `limit?`, `min_confidence?`, `explain?`, `show_suppressed?`, `judge?` | Anti-reinvention scan, allowlist visibility, and optional judge |
-| `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `scope?`, `ttl?`, `supersedes?`, `touch?`, `global?`, `confirm?` | Persist architectural decisions and gotchas; durable `--refs` enforce write-time path hygiene unless `confirm=true`; `touch=true` re-asserts the invocation's TTL (`expires_at`) instead of the verify anchor; `confirm=true` is required for `reuse-allow/` over MCP |
-| `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `max_bytes?`, `stale?` | Zero-token layered memory search; Unicode-aware with `--max-bytes` budget and `--stale` ref filter |
+| `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `global?`, `confirm?` | Persist architectural decisions, gotchas, facts, procedures, and contrastive directives (`kind`: `decision\|gotcha\|fact\|procedure\|directive`); `--refs` enforce write-time path hygiene unless `confirm=true`; `confirm=true` is required for `reuse-allow/` over MCP |
+| `mem_query` | `terms?`, `all?`, `kind?`, `limit?`, `global?`, `ref?`, `local?`, `max_bytes?`, `compact?`, `stale?` | Zero-token layered memory search; Unicode-aware with adaptive `--max-bytes` budget, `--compact` cards, and `--stale` ref filter |
 | `mem_touch` | `key`, `global?` | Refresh `anchored_at` (last verified) without revision churn |
-| `mem_get` | `key`, `global?`, `include_superseded?` | Show current note (or latest superseded revision with `include_superseded=true`) for one exact key plus revision count |
+| `mem_get` | `key`, `global?` | Show note and `rev` count for one exact key |
 
-*Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem gc`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+*Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, `mem_get`, `compact`, and `max_bytes` are built in; use CLI `eg callees`, `eg imports`, and `eg mem touch` as fallbacks when needed.
 
 Compact schemas advertise the core call knobs only (about 35% smaller payload, including `co_change` on `impact`). Optional niche parameters remain accepted if a host already passes them. Memory row headers print `key=<bare-key>`; copy that value verbatim into `mem_write`, `mem_touch`, and `mem_get`.
 

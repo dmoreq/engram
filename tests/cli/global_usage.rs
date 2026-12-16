@@ -188,8 +188,18 @@ fn mem_stale_ref_flagged_when_anchor_modified_or_missing() {
         "must not be stale initially: {stdout}"
     );
 
-    // Now sleep 1.1s and modify app.py, re-index so files.mtime > created_at
+    // Touching mtime alone without changing content keeps the ref Valid.
     std::thread::sleep(std::time::Duration::from_millis(1100));
+    write(&repo, "app.py", "def run():\n    return 42\n");
+    build(&repo);
+    let (code, stdout, stderr) = mem_out(&repo, &["query", "architecture"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(
+        !stdout.contains("[stale-ref]"),
+        "touching mtime alone must keep ref valid: {stdout}"
+    );
+
+    // Modifying content changes hash -> [stale-ref] [modified-ref]
     write(&repo, "app.py", "def run():\n    return 43\n");
     build(&repo);
 
@@ -198,8 +208,8 @@ fn mem_stale_ref_flagged_when_anchor_modified_or_missing() {
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("app-note"));
     assert!(
-        stdout.contains("[stale-ref]"),
-        "must flag [stale-ref] after file modification: {stdout}"
+        stdout.contains("[stale-ref]") && stdout.contains("[modified-ref]"),
+        "must flag [stale-ref] [modified-ref] after content modification: {stdout}"
     );
 
     // Stale check in mem get
