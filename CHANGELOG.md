@@ -18,6 +18,9 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 ## [Unreleased]
 
 ### Changed
+- `EG_AUTO_BUILD=1` now also atomically rebuilds a schema-skewed `.engram/index.db` (`exit 5`) via `force = true` and retries once; `.engram/memory.db` schema skew stays strict `exit 5`.
+- `eg mcp --compact` now advertises `co_change` on the `impact` tool; `skills/engram-first/SKILL.md` and `scripts/install.sh` align `opencode`, `antigravity`, and `claude-code` steering, `[stale-ref]` refresh, and empty/stale fallback rules.
+- `eg build` emits a clear warning when cached `symbol_embeddings` are dropped due to a judge `model_stamp` update and prompts `eg build --embed`.
 - Sidebar redesign: on the desktop every card is an Svg on a fixed 400 px grid with the design's exact light and dark colour tables (a `prefers-color-scheme` media query inside each Svg): a paper-style header (logo mark, italic serif wordmark, a `Live \u00B7 OK` status pill, a refresh button; no project or branch), three tabs (Overview, Evidence, Tools with its row count) that keep their selection across polls, mono eyebrows, a bento grid, and one accent, one warning and one error colour. Tabs, window buttons, tool rows, `retry` and `Hide` are Buttons that hold an Svg, which needs Claude Code 2.1.347 or newer. The violet and teal pillar hues are gone: Graph, Reuse and Memory are the accent at 100%, 60% and 30%. The Evidence tab leads with two headline tiles (tokens per call, latency p50); Activity moved to the Tools tab. The footer no longer names the project. Long windows label activity with the date. Error and empty states are restyled (`> waiting for first call_`, a `retry` link). Inter, Geist Mono and Instrument Serif are used where installed, with system fallbacks. The terminal keeps Box and Text cards.
 ### Added
 - `eg session --json` reports `recent[]`, the newest calls in scope, for live feeds.

@@ -232,7 +232,7 @@ Reach for these commands when primary navigation does not answer the question:
 | **`showing N of M`** | Output was truncated at limit | Pass `--limit <N>` (up to 10000) or narrow with `--path`. |
 | **Changed-Result Warning** | Displayed files changed since build | Run `eg build` to update the index, then repeat query. |
 | **`[ambiguous]` tag** | Unresolved dynamic or overloaded call | Inspect source to confirm exact runtime call target. |
-| **`[stale-ref]` tag** | Referenced AST anchor was modified | Audit the note body against updated source code. |
+| **`[stale-ref]` tag** | Referenced AST anchor was modified or removed | Verify note body against source; run `eg mem touch <key>` if still valid, or `eg mem write <key>` to supersede. |
 
 ---
 

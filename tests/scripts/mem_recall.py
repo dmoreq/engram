@@ -55,7 +55,7 @@ def parse_query_keys(stdout: str) -> list[str]:
     for raw in stdout.splitlines():
         if raw.startswith("  ") or not raw or raw.startswith((CAVEAT_PREFIX, SHOWING_PREFIX)):
             continue
-        keys.append(raw.split(" ")[0])
+        keys.append(raw.split(" ")[0].removeprefix("key="))
     return keys
 
 

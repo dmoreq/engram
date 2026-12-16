@@ -37,7 +37,7 @@ Optional variables adjust runtime behaviour without flags. They apply to the CLI
 
 | Variable | Default | Description |
 |---|---|---|
-| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db`, or one incremental build when an answer is stale or misses a new file or symbol, then retries the query once. Unset, `0`, or any other value keeps exit `1`. |
+| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db` (exit `1`), a schema-skewed `.engram/index.db` (exit `5`, atomic replace; `memory.db` skew stays exit `5`), or a stale/missed file or symbol, then retries the query once. Unset, `0`, or any other value keeps the original exit code. |
 | `EG_JUDGE_BIN` | `~/.cargo/bin/eg-judge` | Path to the local `eg-judge` binary for `--judge` and `eg build --embed`. |
 | `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `eg-judge` registry `index.json`. |
 | `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
@@ -58,6 +58,7 @@ eg build [--force] [--embed] [--max-parse-error-rate <FRACTION>]
 | Option | Default | Description |
 |---|---|---|
 | `--force` | `false` | Re-extract all files from scratch (bypasses fast-path cache and parse abort). |
+| `--embed` | `false` | Compute and store `symbol_embeddings` (`f16`) via `eg-judge` for D5 semantic clone recall and hybrid search. Default `eg build` carries forward matching embeddings and warns if a judge `model_stamp` update drops cached vectors. |
 | `--max-parse-error-rate` | `0.05` | Maximum allowable fraction of files with parse errors (0.0 to 1.0) before aborting. |
 
 - **Exit Codes**: `0` on success; `4` if build lock is held; `7` if parse error threshold is exceeded.
@@ -385,7 +386,7 @@ eg mcp [--compact]
 ```
 
 - **Default (Core Surface)**: Exposes the 14 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `unresolved`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
-- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_touch`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only; niche optional parameters (for example `base`, `staged`, `co_change`, `since`, `until`, `ttl`, `touch`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_touch`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only (including `co_change` on `impact`); niche optional parameters (for example `base`, `staged`, `since`, `until`, `ttl`, `touch`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
 ---
 

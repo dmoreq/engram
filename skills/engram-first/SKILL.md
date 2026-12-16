@@ -21,7 +21,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 | Traceback / stack frame | `eg context <path:line...> --body --max-lines 60` | Batch every traceback frame in one call; returns def, signature, bounded body, callers/callees. |
 | Symbol context | `eg context <name...> [--body] [--max-lines N] [--max-bytes N]` | Definition, signature, optional bounded body, callers/callees, and guarding notes (batch up to 20 symbols). |
 | Symbol blast radius | `eg impact <file> --symbol <name> --split-tests` | Callers of one symbol, split into `production:` and `tests:` rows. |
-| File blast radius / diff | `eg impact <file> [--co-change]` / `eg impact --diff [--staged \| --base <ref>] [--co-change]` | Caller files; `--diff` classifies modified/added symbols and lists affected tests; `--co-change` appends git co-change pairs. |
+| File blast radius / diff | `eg impact <file> [--co-change]` / `eg impact --diff [--staged \| --base <ref>] [--co-change]` | Caller files; `--diff` classifies modified/added symbols and lists affected tests; `--co-change` (`co_change: true` in `mcp --compact`) appends git co-change pairs. |
 | File imports | `eg imports <file>` | Outbound resolved imports (CLI fallback on `--compact` MCP). |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
 
@@ -43,13 +43,14 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 - **Post-Edit**: Run `eg reuse <edited_files> [--judge]` (scoped to changed files, not whole repo; requires `eg build --embed` for D5 semantic clones). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle
-- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 [--max-bytes 2048]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation). Cite matching decisions/gotchas; verify `[stale-ref]` against source then run `eg mem touch <key>`. On `--compact` MCP, use CLI `eg mem get <key>` for full note bodies.
+- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 [--max-bytes 2048]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation). Cite matching decisions/gotchas. On `--compact` MCP, use CLI `eg mem get <key>` for full note bodies.
+- **`[stale-ref]` Refresh**: Verify `[stale-ref]` (`[modified-ref]` / `[broken-ref]`) against source. If still accurate, run `eg mem touch <key>` (`mem_touch`) to clear `[stale-ref]` without revision churn; if outdated, supersede with `eg mem write <key> ...` (`mem_write`) using the exact `key=` value.
 - **Memory Key verbatim**: row headers print `key=<bare-key> r<rev> ...`. Copy the exact `key=` value into `mem_write`, `mem_touch`, or `mem_get`; never retype or rephrase it.
 - **Post-Fix**: Capture non-obvious bugs/decisions via `eg mem write <key> --kind gotcha|decision --body <prose> [--refs ...] [--global]`. Bounded JIT self-heal: `<= 1` stale-note repair per turn.
 
 ## Trust Contract & Verify-Once-and-Stop
 - **Candidates, Not Proof**: Resolved rows (`callers`, `callees`, `context`, `imports`, `impact`, `symbols`, `search`) and candidate outputs (`reuse`, `unresolved`, `mem query`, `mem get`) cover only the indexed, resolved subset.
-- **When to Verify Source**: Verify against source or grep when output is candidate-only, capped (`showing N of M`), stale, ambiguous (exit 2: re-query with full qualname), empty, conflicting with source, or requires behavioral/safety/edit evidence.
+- **Empty / Stale Fallback**: On `not indexed` or stale warnings (when `EG_AUTO_BUILD=1` is off or auto-build fails/hits the file cap), run `eg build` once and retry. If `eg` still returns empty (dynamic dispatch, untyped attributes, external libraries, non-code/generated files), fall back to `rg`/`fd` and bounded reads and state the reason concisely.
+- **When to Verify Source**: Verify against source or grep when output is candidate-only, capped (`showing N of M`), ambiguous (exit 2: re-query with full qualname), conflicting with source, or requires behavioral/safety/edit evidence.
 - **Staleness**: Rebuild immediately (`eg build`) after edits or when warned of changed files.
-- **When Not to Use**: Dynamic dispatch, untyped attributes, external libraries, or cross-repo code.
 - **Verify-Once-and-Stop**: Do not repeat identical `eg` lookups or re-verify already-checked source lines. Once acceptance criteria and verification pass, stop immediately.
