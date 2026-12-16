@@ -229,12 +229,6 @@ fn truncate(raw: &str, max_chars: usize) -> String {
     collapsed.chars().take(max_chars).collect()
 }
 
-fn named_child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
-    let mut cursor = node.walk();
-    let found = node.named_children(&mut cursor).find(|n| n.kind() == kind);
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::{animation_names, import_source};

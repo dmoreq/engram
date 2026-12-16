@@ -344,12 +344,6 @@ fn merge_embedded(fx: &mut FileExtraction, mut sub: FileExtraction, offset: usiz
     }
 }
 
-fn named_child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
-    let mut cursor = node.walk();
-    let found = node.named_children(&mut cursor).find(|n| n.kind() == kind);
-    found
-}
-
 fn attributes(tag: Node<'_>, src: &[u8]) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut cursor = tag.walk();

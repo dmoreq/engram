@@ -34,10 +34,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from precision_recall import wilson
+from precision_recall import run_eg, wilson
 
 CAVEAT_PREFIX = "eg: memory"
 SHOWING_PREFIX = "showing "
@@ -46,14 +47,7 @@ IGNORE_PREFIXES = (CAVEAT_PREFIX, SHOWING_PREFIX, "+ ", "[budget capped:", "dire
 
 def _run_eg(eg: str, root: Path, args: list[str]) -> subprocess.CompletedProcess:
     env = {**os.environ, "ENGRAM_GLOBAL_DIR": str(root / ".global")}
-    return subprocess.run(
-        [eg, "--root", str(root), "--no-journal", *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=120,
-        env=env,
-    )
+    return run_eg(eg, root, args, env=env)
 
 
 def fixture_digest(fixture: dict) -> str:
@@ -140,28 +134,32 @@ def negative_control(
     return k_neg, n_neg, recall_neg, lo_neg, hi_neg, recall_neg < threshold
 
 
-def build_report(
-    fixture: dict,
-    fixture_path: str,
-    fixture_sha256: str,
-    limit: int,
-    threshold: float,
-    seed: int,
-    scored: tuple[int, int, float, float, float],
-    neg: tuple[int, int, float, float, float, bool],
-    expects: list[list[str]],
-    hits: list[bool],
-    retrievals: list[list[str]],
-    gate_pass: bool,
-    json_path: str | None,
-) -> tuple[dict, str]:
+@dataclass
+class ReportInput:
+    fixture: dict
+    fixture_path: str
+    fixture_sha256: str
+    limit: int
+    threshold: float
+    seed: int
+    scored: tuple[int, int, float, float, float]
+    neg: tuple[int, int, float, float, float, bool]
+    expects: list[list[str]]
+    hits: list[bool]
+    retrievals: list[list[str]]
+    gate_pass: bool
+    json_path: str | None
+
+
+def build_report(r: ReportInput) -> tuple[dict, str]:
     """Assemble the evidence report, print the summary, and write the JSON."""
-    k, n, recall, lo, hi = scored
-    k_neg, n_neg, recall_neg, lo_neg, hi_neg, below_threshold = neg
-    gate = "PASS" if gate_pass else "FAIL"
+    fixture, limit, threshold, seed = r.fixture, r.limit, r.threshold, r.seed
+    k, n, recall, lo, hi = r.scored
+    k_neg, n_neg, recall_neg, lo_neg, hi_neg, below_threshold = r.neg
+    gate = "PASS" if r.gate_pass else "FAIL"
     report = {
-        "fixture": fixture_path,
-        "fixture_sha256": fixture_sha256,
+        "fixture": r.fixture_path,
+        "fixture_sha256": r.fixture_sha256,
         "limit": limit,
         "threshold": threshold,
         "seed": seed,
@@ -176,7 +174,7 @@ def build_report(
         },
         "per_query": [
             {"terms": q["terms"], "expect": e, "hit": h, "got": g[: limit]}
-            for q, e, h, g in zip(fixture["queries"], expects, hits, retrievals)
+            for q, e, h, g in zip(fixture["queries"], r.expects, r.hits, r.retrievals)
         ],
         "gate": gate,
     }
@@ -190,11 +188,11 @@ def build_report(
         f"(must stay below {threshold:.2f})"
     )
     print(f"gate: {gate}")
-    if json_path:
-        out = Path(json_path)
+    if r.json_path:
+        out = Path(r.json_path)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        print(f"evidence written: {json_path}")
+        print(f"evidence written: {r.json_path}")
     return report, gate
 
 
@@ -235,10 +233,10 @@ def main() -> int:
     recall, lo, hi = wilson(k, n)
     neg = negative_control(expects, retrievals, seed, threshold)
     gate_pass = recall >= threshold and neg[5]
-    _report, _gate = build_report(
+    build_report(ReportInput(
         fixture, args.fixture, actual_digest, limit, threshold, seed,
         (k, n, recall, lo, hi), neg, expects, hits, retrievals, gate_pass, args.json,
-    )
+    ))
     return 0 if gate_pass else 1
 
 

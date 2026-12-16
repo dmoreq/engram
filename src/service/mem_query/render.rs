@@ -110,7 +110,16 @@ fn render_adaptive_items(
     shown: usize,
     max_bytes: Option<usize>,
 ) -> (usize, bool) {
-    let Some(budget) = max_bytes else {
+    let fits = max_bytes.is_none_or(|budget| {
+        let mut full_len = stdout.len() + items.iter().map(|(f, _)| f.len() + 1).sum::<usize>();
+        if total > shown {
+            if let Some(cap) = crate::query::cap_line(shown, total, "") {
+                full_len += cap.len() + 1;
+            }
+        }
+        full_len <= budget
+    });
+    if fits {
         for (full, _) in items {
             stdout.push_str(full);
             stdout.push('\n');
@@ -119,26 +128,12 @@ fn render_adaptive_items(
             stdout.push_str(&crate::query::cap_line(shown, total, "").unwrap_or_default());
             stdout.push('\n');
         }
+        return (shown, false);
+    }
+    // `fits` is always true without a budget, so a budget exists below.
+    let Some(budget) = max_bytes else {
         return (shown, false);
     };
-
-    let mut full_len = stdout.len() + items.iter().map(|(f, _)| f.len() + 1).sum::<usize>();
-    if total > shown {
-        if let Some(cap) = crate::query::cap_line(shown, total, "") {
-            full_len += cap.len() + 1;
-        }
-    }
-    if full_len <= budget {
-        for (full, _) in items {
-            stdout.push_str(full);
-            stdout.push('\n');
-        }
-        if total > shown {
-            stdout.push_str(&crate::query::cap_line(shown, total, "").unwrap_or_default());
-            stdout.push('\n');
-        }
-        return (shown, false);
-    }
 
     let mut used = stdout.len();
     let mut full_kept = 0usize;

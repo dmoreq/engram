@@ -6,12 +6,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 fn git_init(repo: &Path) {
-    let out = Command::new("git")
-        .arg("init")
-        .arg("-q")
-        .arg(repo)
-        .output()
-        .unwrap();
+    let mut cmd = Command::new("git");
+    for key in std::env::vars().map(|(k, _)| k).collect::<Vec<_>>() {
+        if key.starts_with("GIT_") {
+            cmd.env_remove(key);
+        }
+    }
+    let out = cmd.arg("init").arg("-q").arg(repo).output().unwrap();
     assert!(out.status.success());
 }
 

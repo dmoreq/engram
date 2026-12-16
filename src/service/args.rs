@@ -174,102 +174,12 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
                 Cmd::Callees { name, limit, depth }
             })
         }
-        "context" => {
-            let single = a.s_opt_spec(tool, "name")?;
-            let batch = a.str_array("names")?;
-            if single.is_some() && !batch.is_empty() {
-                return Err(EgError::Usage(
-                    "context: pass either 'name' or 'names', not both".to_string(),
-                ));
-            }
-            let names = if !batch.is_empty() {
-                if batch.len() > crate::query::MAX_CONTEXT_BATCH {
-                    return Err(EgError::Usage(format!(
-                        "context accepts at most {} symbols per call",
-                        crate::query::MAX_CONTEXT_BATCH
-                    )));
-                }
-                if batch.iter().any(|s| s.trim().is_empty()) {
-                    return Err(EgError::Usage(
-                        "context: 'names' elements must be non-empty".to_string(),
-                    ));
-                }
-                batch
-            } else if let Some(n) = single {
-                if n.trim().is_empty() {
-                    return Err(EgError::Usage(
-                        "argument 'name' must be non-empty".to_string(),
-                    ));
-                }
-                vec![n]
-            } else {
-                return Err(EgError::Usage(
-                    "context requires 'name' or non-empty 'names'".to_string(),
-                ));
-            };
-            Ok(Cmd::Context {
-                names,
-                limit: a.n_spec(tool, "limit", crate::query::DEFAULT_CONTEXT_LIMIT)?,
-                body: a.b_spec(tool, "body")?,
-                max_lines: a.n_spec(tool, "max_lines", crate::query::DEFAULT_BODY_MAX_LINES)?,
-                max_bytes: a.n_opt_spec(tool, "max_bytes")?,
-            })
-        }
+        "context" => from_context(tool, a),
         "imports" => Ok(Cmd::Imports {
             file: a.req("file")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
         }),
-        "impact" => {
-            let file = a.s_opt_spec(tool, "file")?;
-            let diff = a.b_spec(tool, "diff")?;
-            let staged = a.b_spec(tool, "staged")?;
-            let base = a.s_opt_spec(tool, "base")?;
-            let symbol = a.s_opt_spec(tool, "symbol")?;
-            if diff && file.is_some() {
-                return Err(EgError::Usage("cannot pass both file and diff".to_string()));
-            }
-            if diff && symbol.is_some() {
-                return Err(EgError::Usage(
-                    "cannot pass both symbol and diff".to_string(),
-                ));
-            }
-            if !diff && file.is_none() {
-                return Err(EgError::Usage(
-                    "impact requires file or diff=true".to_string(),
-                ));
-            }
-            if symbol.is_some() && file.is_none() {
-                return Err(EgError::Usage("symbol requires file".to_string()));
-            }
-            if staged && !diff {
-                return Err(EgError::Usage("staged requires diff=true".to_string()));
-            }
-            if base.is_some() && !diff {
-                return Err(EgError::Usage("base requires diff=true".to_string()));
-            }
-            if base.is_some() && staged {
-                return Err(EgError::Usage(
-                    "cannot pass both staged and base".to_string(),
-                ));
-            }
-            let edges_raw = a
-                .s_opt_spec(tool, "edges")?
-                .unwrap_or_else(|| crate::query::DEFAULT_IMPACT_EDGES.to_string());
-            let _ = crate::query::parse_edge_kinds(&edges_raw)?;
-            Ok(Cmd::Impact {
-                file,
-                diff,
-                staged,
-                base,
-                symbol,
-                sites: a.b_spec(tool, "sites")?,
-                depth: a.n_spec(tool, "depth", crate::query::DEFAULT_DEPTH)?,
-                edges: edges_raw,
-                co_change: a.b_spec(tool, "co_change")?,
-                split_tests: a.b_spec(tool, "split_tests")?,
-                limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
-            })
-        }
+        "impact" => from_impact(tool, a),
         "unresolved" => Ok(Cmd::Unresolved {
             names: a.b_spec(tool, "names")?,
             internal: a.b_spec(tool, "internal")?,
@@ -281,26 +191,7 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
             outline: a.b_spec(tool, "outline")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
         }),
-        "reuse" => {
-            if a.0
-                .get("limit")
-                .and_then(|v| v.as_u64())
-                .is_some_and(|n| n > 100)
-            {
-                return Err(EgError::Usage("limit must be 0..=100".to_string()));
-            }
-            Ok(Cmd::Reuse {
-                paths: a.str_array("paths")?,
-                all: a.b_spec(tool, "all")?,
-                limit: a.n_spec(tool, "limit", crate::query::DEFAULT_REUSE_LIMIT)?,
-                min_confidence: a
-                    .s_opt_spec(tool, "min_confidence")?
-                    .unwrap_or_else(|| "medium".to_string()),
-                explain: a.b_spec(tool, "explain")?,
-                show_suppressed: a.b_spec(tool, "show_suppressed")?,
-                deep: a.b_spec(tool, "deep")?,
-            })
-        }
+        "reuse" => from_reuse(tool, a),
         "search" => Ok(Cmd::Search {
             terms: a.req("terms")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
@@ -308,6 +199,137 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
         }),
         _ => Err(unknown_tool(tool)),
     }
+}
+
+/// Resolve the `name` / `names` pair of `context` into one non-empty batch.
+fn context_names(tool: &str, a: &ArgReader<'_>) -> Result<Vec<String>> {
+    let single = a.s_opt_spec(tool, "name")?;
+    let batch = a.str_array("names")?;
+    if single.is_some() && !batch.is_empty() {
+        return Err(EgError::Usage(
+            "context: pass either 'name' or 'names', not both".to_string(),
+        ));
+    }
+    if !batch.is_empty() {
+        if batch.len() > crate::query::MAX_CONTEXT_BATCH {
+            return Err(EgError::Usage(format!(
+                "context accepts at most {} symbols per call",
+                crate::query::MAX_CONTEXT_BATCH
+            )));
+        }
+        if batch.iter().any(|s| s.trim().is_empty()) {
+            return Err(EgError::Usage(
+                "context: 'names' elements must be non-empty".to_string(),
+            ));
+        }
+        return Ok(batch);
+    }
+    let Some(n) = single else {
+        return Err(EgError::Usage(
+            "context requires 'name' or non-empty 'names'".to_string(),
+        ));
+    };
+    if n.trim().is_empty() {
+        return Err(EgError::Usage(
+            "argument 'name' must be non-empty".to_string(),
+        ));
+    }
+    Ok(vec![n])
+}
+
+fn from_context(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
+    Ok(crate::cli::Cmd::Context {
+        names: context_names(tool, a)?,
+        limit: a.n_spec(tool, "limit", crate::query::DEFAULT_CONTEXT_LIMIT)?,
+        body: a.b_spec(tool, "body")?,
+        max_lines: a.n_spec(tool, "max_lines", crate::query::DEFAULT_BODY_MAX_LINES)?,
+        max_bytes: a.n_opt_spec(tool, "max_bytes")?,
+    })
+}
+
+/// Reject contradictory `impact` selectors (file / symbol / diff / staged / base).
+fn check_impact_selectors(
+    file: &Option<String>,
+    symbol: &Option<String>,
+    base: &Option<String>,
+    modes: (bool, bool),
+) -> Result<()> {
+    let (diff, staged) = modes;
+    if diff && file.is_some() {
+        return Err(EgError::Usage("cannot pass both file and diff".to_string()));
+    }
+    if diff && symbol.is_some() {
+        return Err(EgError::Usage(
+            "cannot pass both symbol and diff".to_string(),
+        ));
+    }
+    if !diff && file.is_none() {
+        return Err(EgError::Usage(
+            "impact requires file or diff=true".to_string(),
+        ));
+    }
+    if symbol.is_some() && file.is_none() {
+        return Err(EgError::Usage("symbol requires file".to_string()));
+    }
+    if staged && !diff {
+        return Err(EgError::Usage("staged requires diff=true".to_string()));
+    }
+    if base.is_some() && !diff {
+        return Err(EgError::Usage("base requires diff=true".to_string()));
+    }
+    if base.is_some() && staged {
+        return Err(EgError::Usage(
+            "cannot pass both staged and base".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn from_impact(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
+    let file = a.s_opt_spec(tool, "file")?;
+    let diff = a.b_spec(tool, "diff")?;
+    let staged = a.b_spec(tool, "staged")?;
+    let base = a.s_opt_spec(tool, "base")?;
+    let symbol = a.s_opt_spec(tool, "symbol")?;
+    check_impact_selectors(&file, &symbol, &base, (diff, staged))?;
+    let edges_raw = a
+        .s_opt_spec(tool, "edges")?
+        .unwrap_or_else(|| crate::query::DEFAULT_IMPACT_EDGES.to_string());
+    let _ = crate::query::parse_edge_kinds(&edges_raw)?;
+    Ok(crate::cli::Cmd::Impact {
+        file,
+        diff,
+        staged,
+        base,
+        symbol,
+        sites: a.b_spec(tool, "sites")?,
+        depth: a.n_spec(tool, "depth", crate::query::DEFAULT_DEPTH)?,
+        edges: edges_raw,
+        co_change: a.b_spec(tool, "co_change")?,
+        split_tests: a.b_spec(tool, "split_tests")?,
+        limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
+    })
+}
+
+fn from_reuse(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
+    if a.0
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .is_some_and(|n| n > 100)
+    {
+        return Err(EgError::Usage("limit must be 0..=100".to_string()));
+    }
+    Ok(crate::cli::Cmd::Reuse {
+        paths: a.str_array("paths")?,
+        all: a.b_spec(tool, "all")?,
+        limit: a.n_spec(tool, "limit", crate::query::DEFAULT_REUSE_LIMIT)?,
+        min_confidence: a
+            .s_opt_spec(tool, "min_confidence")?
+            .unwrap_or_else(|| "medium".to_string()),
+        explain: a.b_spec(tool, "explain")?,
+        show_suppressed: a.b_spec(tool, "show_suppressed")?,
+        deep: a.b_spec(tool, "deep")?,
+    })
 }
 
 fn suggest_param(key: &str, params: &[ParamSpec]) -> Option<&'static str> {

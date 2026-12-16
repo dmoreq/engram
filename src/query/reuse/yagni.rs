@@ -157,25 +157,28 @@ pub(crate) fn parse_git_diff_added_lines(
         if !out.status.success() {
             continue;
         }
-        let text = String::from_utf8_lossy(&out.stdout);
-        let mut current_file: Option<String> = None;
-        for line in text.lines() {
-            if let Some(rest) = line.strip_prefix("+++ b/") {
-                current_file = Some(rest.to_string());
-            } else if let Some(hunk) = line.strip_prefix("@@ ") {
-                if let Some(ref file) = current_file {
-                    if let Some((start, count)) = parse_hunk_plus(hunk) {
-                        if count > 0 {
-                            map.entry(file.clone())
-                                .or_default()
-                                .push((start, start + count - 1));
-                        }
-                    }
-                }
-            }
-        }
+        collect_added_ranges(&String::from_utf8_lossy(&out.stdout), &mut map);
     }
     map
+}
+
+/// Accumulate the `+start,count` hunk ranges of a `-U0` diff per `+++ b/` file.
+fn collect_added_ranges(text: &str, map: &mut HashMap<String, Vec<(i64, i64)>>) {
+    let mut current_file: Option<&str> = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("+++ b/") {
+            current_file = Some(rest);
+            continue;
+        }
+        let (Some(file), Some(hunk)) = (current_file, line.strip_prefix("@@ ")) else {
+            continue;
+        };
+        if let Some((start, count)) = parse_hunk_plus(hunk).filter(|&(_, count)| count > 0) {
+            map.entry(file.to_string())
+                .or_default()
+                .push((start, start + count - 1));
+        }
+    }
 }
 
 fn parse_hunk_plus(hunk: &str) -> Option<(i64, i64)> {

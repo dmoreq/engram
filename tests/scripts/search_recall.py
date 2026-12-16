@@ -17,20 +17,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-
-def wilson(p: float, n: int, z: float = 1.959963985) -> tuple[float, float]:
-    if n == 0:
-        return (0.0, 0.0)
-    denom = 1 + z * z / n
-    center = p + z * z / (2 * n)
-    spread = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return ((center - spread) / denom, (center + spread) / denom)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from precision_recall import wilson
 
 
 def count_matches(expected: list[str], stdout: str) -> int:
@@ -85,7 +78,7 @@ def main() -> int:
 
     mean = sum(g / n for _, g, n in per_query) / len(per_query)
     pooled = hits_total / expects_total
-    lo, hi = wilson(pooled, expects_total)
+    _, lo, hi = wilson(hits_total, expects_total)
     print(f"\nmean per-query recall: {mean:.3f}")
     print(f"pooled symbol recall: {hits_total}/{expects_total} = {pooled:.3f} "
           f"(Wilson 95% [{lo:.3f}, {hi:.3f}])")

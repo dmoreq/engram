@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { nearestUnusedIndex } from '../../hooks/node_io.mjs';
 
 const TIMELINE_BUCKETS = 24;
 const PRICE_PER_TOKEN = 0.000003;
@@ -69,19 +70,7 @@ function matchEntriesToConv(entries, convEgCalls) {
   const used = new Set();
   const matched = [];
   for (const call of convEgCalls) {
-    let bestIdx = -1;
-    let bestDiff = 20;
-    for (let i = 0; i < entries.length; i++) {
-      if (used.has(i)) continue;
-      const e = entries[i];
-      if (e.tool !== call.tool) continue;
-      const diff = Math.abs(e.ts - call.t);
-      if (diff <= bestDiff) {
-        bestDiff = diff;
-        bestIdx = i;
-        if (diff <= 1) break;
-      }
-    }
+    const bestIdx = nearestUnusedIndex(entries, used, call.t, (e) => e.ts, (e) => e.tool === call.tool);
     if (bestIdx >= 0) {
       used.add(bestIdx);
       matched.push(entries[bestIdx]);

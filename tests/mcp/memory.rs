@@ -281,7 +281,13 @@ fn linked_worktree_shares_main_repo_memory_db_read_and_write() {
         vec!["commit", "-m", "init"],
         vec!["worktree", "add", "-b", "wt-branch", wt.to_str().unwrap()],
     ] {
-        let ok = std::process::Command::new("git")
+        let mut cmd = std::process::Command::new("git");
+        for key in std::env::vars().map(|(k, _)| k).collect::<Vec<_>>() {
+            if key.starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        let ok = cmd
             .current_dir(&repo)
             .args(&args)
             .status()
@@ -330,7 +336,13 @@ fn linked_worktree_shares_main_repo_memory_db_read_and_write() {
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.contains("wt-gotcha"), "main query: {out}");
 
-    let _ = std::process::Command::new("git")
+    let mut rm_cmd = std::process::Command::new("git");
+    for key in std::env::vars().map(|(k, _)| k).collect::<Vec<_>>() {
+        if key.starts_with("GIT_") {
+            rm_cmd.env_remove(key);
+        }
+    }
+    let _ = rm_cmd
         .current_dir(&repo)
         .args(["worktree", "remove", "--force", wt.to_str().unwrap()])
         .status();

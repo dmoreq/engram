@@ -7,7 +7,7 @@ use ratatui::Frame;
 
 use super::super::charts::{ascii_bar, fmt_compact, render_outcome_funnel};
 use super::super::state::AppState;
-use super::{fmt_ms, fmt_num, fmt_pct, render_table, truncate, Theme};
+use super::{fmt_ms, fmt_num, fmt_pct, render_table, truncate, TableSpec, Theme};
 
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let rows = Layout::default()
@@ -75,23 +75,25 @@ fn render_tools_matrix(frame: &mut Frame, area: Rect, state: &AppState, theme: &
     render_table(
         frame,
         area,
-        "Tool Efficiency Matrix",
-        &[
-            "Tool", "Calls", "Share", "Err", "Miss%", "Stale%", "p50", "p95", "Saved",
-        ],
-        rows,
-        [
-            Constraint::Min(12),
-            Constraint::Length(6),
-            Constraint::Length(8),
-            Constraint::Length(4),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(7),
-        ],
-        selected,
+        TableSpec {
+            title: "Tool Efficiency Matrix",
+            headers: &[
+                "Tool", "Calls", "Share", "Err", "Miss%", "Stale%", "p50", "p95", "Saved",
+            ],
+            rows,
+            widths: [
+                Constraint::Min(12),
+                Constraint::Length(6),
+                Constraint::Length(8),
+                Constraint::Length(4),
+                Constraint::Length(6),
+                Constraint::Length(6),
+                Constraint::Length(6),
+                Constraint::Length(6),
+                Constraint::Length(7),
+            ],
+            selected,
+        },
         theme,
     );
 }
@@ -120,17 +122,19 @@ fn render_agents(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
     render_table(
         frame,
         area,
-        "Agent Scorecards",
-        &["Agent", "Calls", "Rel%", "Miss%", "Saved"],
-        rows,
-        [
-            Constraint::Min(10),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(7),
-        ],
-        None,
+        TableSpec {
+            title: "Agent Scorecards",
+            headers: &["Agent", "Calls", "Rel%", "Miss%", "Saved"],
+            rows,
+            widths: [
+                Constraint::Min(10),
+                Constraint::Length(6),
+                Constraint::Length(6),
+                Constraint::Length(6),
+                Constraint::Length(7),
+            ],
+            selected: None,
+        },
         theme,
     );
 }
@@ -166,17 +170,19 @@ fn render_recent(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
     render_table(
         frame,
         area,
-        "Recent Graph Queries",
-        &["Tool", "Repo", "Shown", "ms", "Status"],
-        rows,
-        [
-            Constraint::Length(10),
-            Constraint::Min(10),
-            Constraint::Length(6),
-            Constraint::Length(6),
-            Constraint::Length(8),
-        ],
-        None,
+        TableSpec {
+            title: "Recent Graph Queries",
+            headers: &["Tool", "Repo", "Shown", "ms", "Status"],
+            rows,
+            widths: [
+                Constraint::Length(10),
+                Constraint::Min(10),
+                Constraint::Length(6),
+                Constraint::Length(6),
+                Constraint::Length(8),
+            ],
+            selected: None,
+        },
         theme,
     );
 }

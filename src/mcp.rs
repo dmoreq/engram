@@ -23,7 +23,7 @@ use format::*;
 
 mod handshake;
 
-use handshake::{handle_initialize, infer_active_root, request_client_roots, root_from_path};
+use handshake::{handle_initialize, journal_arg_error, parse_override_root, resolve_state_root};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -323,93 +323,72 @@ fn handle_tools_call(
     let arguments = match params.get("arguments") {
         None | Some(Value::Null) => json!({}),
         Some(v) if v.is_object() => v.clone(),
-        Some(_) => {
-            return write_error(out, id, -32602, "arguments must be an object");
-        }
+        Some(_) => return write_error(out, id, -32602, "arguments must be an object"),
     };
     // Protocol-level invalid params (R7 L4): a missing required string must
     // be -32602, not a downstream "symbol '' not in index" tool result that
     // masks client bugs. Still journal the usage error so parity and error
     // telemetry stay accurate.
     if let Some(reason) = missing_required_arg(&tool_name, &arguments) {
-        let opt_root = arguments
-            .get("root")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| {
-                let p = Path::new(s);
-                root_from_path(p).unwrap_or_else(|| p.to_path_buf())
-            })
-            .or_else(|| state.root.clone());
-        if let Some(r) = opt_root.as_deref() {
-            crate::journal::begin("mcp", &tool_name, &Vec::new());
-            crate::journal::set_outcome("error");
-            crate::journal::finalize(Some(r), 2, 0);
-        } else {
-            crate::journal::record_global_error("mcp", &tool_name, 2);
-        }
+        journal_arg_error(&tool_name, &arguments, state.root.as_deref());
         return write_error(out, id, -32602, &reason);
     }
-    let override_root = match arguments.get("root") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) if !s.trim().is_empty() => {
-            let p = Path::new(s);
-            Some(root_from_path(p).unwrap_or_else(|| p.to_path_buf()))
-        }
-        Some(Value::String(_)) => {
-            return write_error(out, id, -32602, "root must be a non-empty string");
-        }
-        Some(_) => {
-            return write_error(out, id, -32602, "root must be a string");
-        }
+    let override_root = match parse_override_root(&arguments) {
+        Ok(r) => r,
+        Err(msg) => return write_error(out, id, -32602, msg),
     };
-    let active_root = if let Some(ref r) = override_root {
-        r.as_path()
-    } else {
-        if state.root.is_none() && state.client_supports_roots && !state.roots_queried {
-            request_client_roots(&mut state.root, &mut state.roots_queried, reader, out)?;
-            state.root_explicit |= state.root.is_some();
-        }
-        infer_active_root(&mut state.root, state.root_explicit, &arguments);
-        let Some(active_root) = state.root.as_deref() else {
-            crate::journal::record_global_error("mcp", &tool_name, 2);
-            return write_result(
-                out,
-                id,
-                json!({
-                    "content": [{"type": "text", "text": "eg: usage: no git root ancestor found — initialize MCP with rootUri, pass root, or run inside a git repository\n"}],
-                    "isError": true
-                }),
-            );
-        };
-        active_root
+    let active_root = match override_root {
+        Some(r) => r,
+        None => match resolve_state_root(state, &arguments, reader, out)? {
+            Some(r) => r,
+            None => return write_result(out, id, no_root_result(&tool_name)),
+        },
     };
+    let (text, is_error) = run_and_format(state, &active_root, &tool_name, &arguments);
+    write_result(
+        out,
+        id,
+        json!({"content": [{"type": "text", "text": text}], "isError": is_error}),
+    )
+}
+
+/// Tool result for a call with no resolvable repository root; journals the error.
+fn no_root_result(tool_name: &str) -> Value {
+    crate::journal::record_global_error("mcp", tool_name, 2);
+    json!({
+        "content": [{"type": "text", "text": "eg: usage: no git root ancestor found — initialize MCP with rootUri, pass root, or run inside a git repository\n"}],
+        "isError": true
+    })
+}
+
+/// Run the tool, schedule background embedding, and render the footer text.
+fn run_and_format(
+    state: &mut McpState,
+    active_root: &Path,
+    tool_name: &str,
+    arguments: &Value,
+) -> (String, bool) {
     let (text, is_error, latency_ms, shown, notify) =
-        run_tool_journaled(active_root, &tool_name, &arguments, &state.bg_embed);
+        run_tool_journaled(active_root, tool_name, arguments, &state.bg_embed);
     if !is_error && notify {
         state.bg_embed.notify(active_root);
     }
     let session_dirs = crate::service::mcp_first_call_directives(
         &mut state.directives_sent,
         active_root,
-        &tool_name,
-        &arguments,
+        tool_name,
+        arguments,
         is_error,
     );
     let text = format_mcp_output(
-        &tool_name,
+        tool_name,
         text,
         is_error,
         shown,
         latency_ms,
         (!session_dirs.is_empty()).then_some(session_dirs.as_str()),
     );
-    write_result(
-        out,
-        id,
-        json!({"content": [{"type": "text", "text": text}], "isError": is_error}),
-    )
+    (text, is_error)
 }
 
 /// Panic boundary + journal tail of one `tools/call`: one tool must not kill

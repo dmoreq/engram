@@ -4,7 +4,7 @@
 use super::*;
 use revision::{
     current_revision, insert_new_memory, replace_memory_refs, stored_content_matches,
-    update_existing_memory,
+    update_existing_memory, Revision,
 };
 use rusqlite::OptionalExtension;
 
@@ -112,7 +112,19 @@ pub fn memory_write(
     note: &MemNoteInput<'_>,
     now: i64,
 ) -> Result<MemWriteOutcome> {
-    write_revision_once(conn, note, now)
+    let (hash, fts_unicode) = note_digest(note);
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(map_memory_err)?;
+    let current = current_revision(&tx, note.key)?;
+    let outcome = match &current {
+        Some(row) if row.content_hash == hash && stored_content_matches(&tx, row.id, note)? => {
+            MemWriteOutcome::Duplicate { rev: row.rev }
+        }
+        _ => apply_note_revision(&tx, current.as_ref(), note, now, hash, &fts_unicode)?,
+    };
+    tx.commit().map_err(map_memory_err)?;
+    Ok(outcome)
 }
 
 /// Aggregate outcome of one import batch.
@@ -147,10 +159,8 @@ pub fn memory_write_batch(
                 stats.conflicts += 1;
                 continue;
             }
-            update_existing_memory(&tx, row, note, now, hash, &fts_unicode)?;
-        } else {
-            insert_new_memory(&tx, note, now, hash, &fts_unicode)?;
         }
+        apply_note_revision(&tx, current.as_ref(), note, now, hash, &fts_unicode)?;
         stats.imported += 1;
     }
     tx.commit().map_err(map_memory_err)?;
@@ -163,34 +173,28 @@ fn note_digest(note: &MemNoteInput<'_>) -> (i64, String) {
     (hash, fts)
 }
 
-fn write_revision_once(
-    conn: &mut Connection,
+/// Update the current revision in place, or insert revision 1 when the key is new.
+fn apply_note_revision(
+    tx: &rusqlite::Transaction<'_>,
+    current: Option<&Revision>,
     note: &MemNoteInput<'_>,
     now: i64,
+    hash: i64,
+    fts_unicode: &str,
 ) -> Result<MemWriteOutcome> {
-    let (hash, fts_unicode) = note_digest(note);
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(map_memory_err)?;
-    let current = current_revision(&tx, note.key)?;
-    if let Some(row) = &current {
-        if row.content_hash == hash && stored_content_matches(&tx, row.id, note)? {
-            tx.commit().map_err(map_memory_err)?;
-            return Ok(MemWriteOutcome::Duplicate { rev: row.rev });
-        }
-        let new_rev = update_existing_memory(&tx, row, note, now, hash, &fts_unicode)?;
-        tx.commit().map_err(map_memory_err)?;
-        return Ok(MemWriteOutcome::Written {
-            rev: new_rev,
+    match current {
+        Some(row) => Ok(MemWriteOutcome::Written {
+            rev: update_existing_memory(tx, row, note, now, hash, fts_unicode)?,
             superseded_rev: Some(row.rev),
-        });
+        }),
+        None => {
+            insert_new_memory(tx, note, now, hash, fts_unicode)?;
+            Ok(MemWriteOutcome::Written {
+                rev: 1,
+                superseded_rev: None,
+            })
+        }
     }
-    insert_new_memory(&tx, note, now, hash, &fts_unicode)?;
-    tx.commit().map_err(map_memory_err)?;
-    Ok(MemWriteOutcome::Written {
-        rev: 1,
-        superseded_rev: None,
-    })
 }
 
 /// Refresh `anchored_at = now` and re-compute `memory_refs` anchor hashes

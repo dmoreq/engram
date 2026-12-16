@@ -125,107 +125,114 @@ pub(super) fn mem_row_tag(row: &crate::db::MemRow, is_global: bool, status: RefS
     store_tags(is_global, status, &row.source)
 }
 
-fn render_mem_rows(
-    rows: Vec<(crate::db::MemRow, bool)>,
+type RefsMap = std::collections::HashMap<i64, Vec<crate::db::MemoryRefRecord>>;
+
+/// Ref records of the local-store rows in `rows` (global rows carry none).
+fn local_refs_map<'a>(
+    local_conn: Option<&rusqlite::Connection>,
+    rows: impl Iterator<Item = &'a (crate::db::MemRow, bool)>,
+) -> Result<RefsMap> {
+    let ids: Vec<i64> = rows
+        .filter(|(r, is_g)| !*is_g && !r.refs.is_empty())
+        .map(|(r, _)| r.id)
+        .collect();
+    match (local_conn, ids.is_empty()) {
+        (Some(lc), false) => crate::db::memory_refs_for_ids(lc, &ids),
+        _ => Ok(RefsMap::new()),
+    }
+}
+
+/// `--stale`: keep only local rows whose refs are broken or modified.
+fn retain_stale_rows(
+    rows: &mut Vec<(crate::db::MemRow, bool)>,
+    local_conn: Option<&rusqlite::Connection>,
+    args: &MemQueryArgs<'_>,
+    canon_root: Option<&Path>,
+) -> Result<RefsMap> {
+    let refs_map = local_refs_map(local_conn, rows.iter())?;
+    rows.retain(|(row, is_global)| {
+        if *is_global {
+            return false;
+        }
+        let recs = refs_map.get(&row.id).map(Vec::as_slice).unwrap_or(&[]);
+        let statuses =
+            collect_ref_statuses(args.index_conn, args.root, canon_root, row, recs, false);
+        matches!(
+            aggregate_ref_status(&statuses),
+            RefStatus::Broken | RefStatus::Modified
+        )
+    });
+    Ok(refs_map)
+}
+
+/// No row matched: when pinned directives match the query domain, answer with
+/// the caveat plus those directives instead of an empty-result error.
+fn directives_only_answer(
     local_conn: Option<&rusqlite::Connection>,
     global_conn: Option<&rusqlite::Connection>,
     args: &MemQueryArgs<'_>,
-    empty_error: impl FnOnce() -> EgError,
-) -> Result<ArmOut> {
-    let canon_root = args.root.and_then(|r| std::fs::canonicalize(r).ok());
-    let mut rows = rows;
-    let mut preloaded_refs: Option<
-        std::collections::HashMap<i64, Vec<crate::db::MemoryRefRecord>>,
-    > = None;
-    if args.stale && !rows.is_empty() {
-        let local_ids: Vec<i64> = rows
-            .iter()
-            .filter(|(r, is_g)| !*is_g && !r.refs.is_empty())
-            .map(|(r, _)| r.id)
-            .collect();
-        let refs_map = match (local_conn, local_ids.is_empty()) {
-            (Some(lc), false) => crate::db::memory_refs_for_ids(lc, &local_ids)?,
-            _ => std::collections::HashMap::new(),
-        };
-        rows.retain(|(row, is_global)| {
-            if *is_global {
-                return false;
-            }
-            let recs = refs_map.get(&row.id).map(Vec::as_slice).unwrap_or(&[]);
-            let statuses = collect_ref_statuses(
-                args.index_conn,
-                args.root,
-                canon_root.as_deref(),
-                row,
-                recs,
-                false,
-            );
-            matches!(
-                aggregate_ref_status(&statuses),
-                RefStatus::Broken | RefStatus::Modified
-            )
-        });
-        preloaded_refs = Some(refs_map);
+    query_text: &str,
+) -> Option<ArmOut> {
+    let dir_budget =
+        args.max_bytes
+            .map_or(crate::service::directives::DEFAULT_DIRECTIVE_BUDGET, |b| {
+                b.saturating_sub(crate::memory::MEMORY_CAVEAT.len() + 2)
+                    .min(crate::service::directives::DEFAULT_DIRECTIVE_BUDGET)
+            });
+    let (directives_block, domain_matched_count) =
+        crate::service::directives::collect_pinned_directives(
+            local_conn,
+            global_conn,
+            query_text,
+            "",
+            &std::collections::HashSet::new(),
+            dir_budget,
+            "  ",
+        );
+    if domain_matched_count < 1 {
+        return None;
     }
-
-    let directives_active = !args.stale && args.reference.is_none() && args.filter.kind.is_none();
-    let query_text = args.terms.join(" ");
-
-    if rows.is_empty() {
-        if !args.all && directives_active {
-            let dir_budget =
-                args.max_bytes
-                    .map_or(crate::service::directives::DEFAULT_DIRECTIVE_BUDGET, |b| {
-                        b.saturating_sub(crate::memory::MEMORY_CAVEAT.len() + 2)
-                            .min(crate::service::directives::DEFAULT_DIRECTIVE_BUDGET)
-                    });
-            let (directives_block, domain_matched_count) =
-                crate::service::directives::collect_pinned_directives(
-                    local_conn,
-                    global_conn,
-                    &query_text,
-                    "",
-                    &std::collections::HashSet::new(),
-                    dir_budget,
-                    "  ",
-                );
-            if domain_matched_count >= 1 {
-                let mut stdout = format!("{}\n", crate::memory::MEMORY_CAVEAT);
-                if !directives_block.is_empty()
-                    && args
-                        .max_bytes
-                        .is_none_or(|b| stdout.len() + directives_block.len() < b)
-                {
-                    stdout.push_str(&directives_block);
-                    stdout.push('\n');
-                }
-                crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
-                return Ok(ArmOut::plain(stdout, String::new()));
-            }
-        }
-        return Err(empty_error());
+    let mut stdout = format!("{}\n", crate::memory::MEMORY_CAVEAT);
+    if !directives_block.is_empty()
+        && args
+            .max_bytes
+            .is_none_or(|b| stdout.len() + directives_block.len() < b)
+    {
+        stdout.push_str(&directives_block);
+        stdout.push('\n');
     }
+    crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
+    Some(ArmOut::plain(stdout, String::new()))
+}
 
-    let total = rows.len();
-    let shown = total.min(args.limit);
-    let refs_map = match preloaded_refs {
-        Some(map) => map,
-        None => {
-            let local_ids: Vec<i64> = rows
-                .iter()
-                .take(shown)
-                .filter(|(r, is_g)| !*is_g && !r.refs.is_empty())
-                .map(|(r, _)| r.id)
-                .collect();
-            match (local_conn, local_ids.is_empty()) {
-                (Some(lc), false) => crate::db::memory_refs_for_ids(lc, &local_ids)?,
-                _ => std::collections::HashMap::new(),
-            }
-        }
-    };
-    let items: Vec<(String, String)> = rows
+/// Pinned directives not already among the shown rows.
+fn shown_directives(
+    local_conn: Option<&rusqlite::Connection>,
+    global_conn: Option<&rusqlite::Connection>,
+    query_text: &str,
+    exclude_keys: &std::collections::HashSet<String>,
+) -> String {
+    crate::service::directives::collect_pinned_directives(
+        local_conn,
+        global_conn,
+        query_text,
+        "",
+        exclude_keys,
+        crate::service::directives::DEFAULT_DIRECTIVE_BUDGET,
+        "  ",
+    )
+    .0
+}
+
+/// Render each shown row as its `(full, compact)` text pair with ref-status tags.
+fn render_items(
+    shown_rows: &[(crate::db::MemRow, bool)],
+    args: &MemQueryArgs<'_>,
+    canon_root: Option<&Path>,
+    refs_map: &RefsMap,
+) -> Vec<(String, String)> {
+    shown_rows
         .iter()
-        .take(shown)
         .map(|(row, is_global)| {
             let (ic, r, cr, recs) = if *is_global {
                 (None, None, None, &[][..])
@@ -233,7 +240,7 @@ fn render_mem_rows(
                 (
                     args.index_conn,
                     args.root,
-                    canon_root.as_deref(),
+                    canon_root,
                     refs_map.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
                 )
             };
@@ -243,23 +250,50 @@ fn render_mem_rows(
             let summary = crate::memory::render_row_compact(row, false);
             (full, summary)
         })
-        .collect();
-    let directives_block = if directives_active {
-        let exclude_keys: std::collections::HashSet<String> = rows
-            .iter()
-            .take(shown)
-            .map(|(r, _)| r.key.clone())
-            .collect();
-        crate::service::directives::collect_pinned_directives(
+        .collect()
+}
+
+fn render_mem_rows(
+    rows: Vec<(crate::db::MemRow, bool)>,
+    local_conn: Option<&rusqlite::Connection>,
+    global_conn: Option<&rusqlite::Connection>,
+    args: &MemQueryArgs<'_>,
+    empty_error: impl FnOnce() -> EgError,
+) -> Result<ArmOut> {
+    let canon_root = args.root.and_then(|r| std::fs::canonicalize(r).ok());
+    let mut rows = rows;
+    let mut preloaded_refs: Option<RefsMap> = None;
+    if args.stale && !rows.is_empty() {
+        preloaded_refs = Some(retain_stale_rows(
+            &mut rows,
             local_conn,
-            global_conn,
-            &query_text,
-            "",
-            &exclude_keys,
-            crate::service::directives::DEFAULT_DIRECTIVE_BUDGET,
-            "  ",
-        )
-        .0
+            args,
+            canon_root.as_deref(),
+        )?);
+    }
+
+    let directives_active = !args.stale && args.reference.is_none() && args.filter.kind.is_none();
+    let query_text = args.terms.join(" ");
+
+    if rows.is_empty() {
+        if !args.all && directives_active {
+            if let Some(arm) = directives_only_answer(local_conn, global_conn, args, &query_text) {
+                return Ok(arm);
+            }
+        }
+        return Err(empty_error());
+    }
+
+    let total = rows.len();
+    let shown = total.min(args.limit);
+    let refs_map = match preloaded_refs {
+        Some(map) => map,
+        None => local_refs_map(local_conn, rows.iter().take(shown))?,
+    };
+    let items = render_items(&rows[..shown], args, canon_root.as_deref(), &refs_map);
+    let directives_block = if directives_active {
+        let keys = rows[..shown].iter().map(|(r, _)| r.key.clone()).collect();
+        shown_directives(local_conn, global_conn, &query_text, &keys)
     } else {
         String::new()
     };

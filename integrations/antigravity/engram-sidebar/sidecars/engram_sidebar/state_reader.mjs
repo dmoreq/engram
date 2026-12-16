@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
+import { nearestUnusedIndex, readFirstTranscriptTs, readJson, readLedgerRows } from '../../hooks/node_io.mjs';
 import { classifyTool, isCodeLookup, isCodePath, isPureEgShell, isRepoDiscovery, LEDGER_KEEP_SECS, LEDGER_MAX } from '../../shared/ledger.ts';
 
 const DIAG_EG = new Set(['session', 'usage', 'stats', 'doctor', 'dashboard', 'other']);
@@ -119,35 +120,6 @@ export function resolveConversationDir(convId, appDataDirs = findAppDataDirs()) 
   return null;
 }
 
-function readJsonSafe(path) {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-function readHookLedger(path, cutoffSec) {
-  try {
-    const raw = readFileSync(path, 'utf8');
-    const out = [];
-    for (const line of raw.split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const row = JSON.parse(line);
-        if (row && typeof row.t === 'number' && typeof row.k === 'string' && row.t > cutoffSec) {
-          out.push(row);
-        }
-      } catch {
-        // Ignore torn trailing line.
-      }
-    }
-    return out.slice(-LEDGER_MAX);
-  } catch {
-    return [];
-  }
-}
-
 const transcriptCache = new Map();
 
 export function clearStateCache() {
@@ -241,20 +213,6 @@ function parseTranscriptStepList(lines, state) {
   }
 }
 
-function readFirstTranscriptTs(fd) {
-  try {
-    const buf = Buffer.allocUnsafe(512);
-    const read = readSync(fd, buf, 0, buf.length, 0);
-    const firstLine = buf.subarray(0, read).toString('utf8').split('\n')[0];
-    if (!firstLine) return 0;
-    const step = JSON.parse(firstLine);
-    const ts = step?.created_at ? Math.floor(Date.parse(step.created_at) / 1000) : 0;
-    return Number.isFinite(ts) && ts > 0 ? ts : 0;
-  } catch {
-    return 0;
-  }
-}
-
 export function readTranscriptInfo(transcriptPath) {
   let fd = -1;
   try {
@@ -333,19 +291,7 @@ export function mergeLedgers(hookEntries, transcriptEntries) {
 
   const used = new Set();
   const merged = hookEntries.map((he) => {
-    let bestIdx = -1;
-    let bestDiff = 20;
-    for (let i = 0; i < transcriptEntries.length; i++) {
-      if (used.has(i)) continue;
-      const te = transcriptEntries[i];
-      if (te.k !== he.k) continue;
-      const diff = Math.abs(te.t - he.t);
-      if (diff <= bestDiff) {
-        bestDiff = diff;
-        bestIdx = i;
-        if (diff <= 1) break;
-      }
-    }
+    const bestIdx = nearestUnusedIndex(transcriptEntries, used, he.t, (te) => te.t, (te) => te.k === he.k);
     if (bestIdx >= 0) {
       used.add(bestIdx);
       const te = transcriptEntries[bestIdx];
@@ -384,8 +330,8 @@ export function readConversationState(convId, appDataDirs = findAppDataDirs()) {
   const transcriptPath =
     fullTranscriptPath && existsSync(fullTranscriptPath) ? fullTranscriptPath : compactTranscriptPath;
 
-  const meta = metaPath ? readJsonSafe(metaPath) : null;
-  const hookEntries = ledgerPath ? readHookLedger(ledgerPath, cutoff) : [];
+  const meta = metaPath ? readJson(metaPath, null) : null;
+  const hookEntries = ledgerPath ? readLedgerRows(ledgerPath, cutoff) : [];
   const transcript = transcriptPath
     ? readTranscriptInfo(transcriptPath)
     : { entries: [], firstTs: 0, inferredRepo: '', truncated: false };

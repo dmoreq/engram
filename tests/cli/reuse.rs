@@ -328,36 +328,16 @@ fn reuse_journals_surfaced_candidate_ids() {
 #[test]
 fn reuse_diff_scoped_default_and_clean_tree_tip() {
     let repo = temp_repo("reuse-diff-scope");
-    std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(&repo)
-        .status()
-        .unwrap();
-    std::process::Command::new("git")
-        .args(["config", "user.email", "t@example.com"])
-        .current_dir(&repo)
-        .status()
-        .unwrap();
-    std::process::Command::new("git")
-        .args(["config", "user.name", "t"])
-        .current_dir(&repo)
-        .status()
-        .unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "t"]);
     write(
         &repo,
         "a.py",
         "def compute_total(items):\n    total = 0\n    for item in items:\n        total += item\n    return total\n",
     );
-    std::process::Command::new("git")
-        .args(["add", "a.py"])
-        .current_dir(&repo)
-        .status()
-        .unwrap();
-    std::process::Command::new("git")
-        .args(["commit", "-q", "-m", "init"])
-        .current_dir(&repo)
-        .status()
-        .unwrap();
+    git(&repo, &["add", "a.py"]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
     build(&repo);
 
     let clean = eg(&repo).args(["reuse"]).output().unwrap();

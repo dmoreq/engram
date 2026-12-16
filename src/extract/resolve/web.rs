@@ -112,9 +112,7 @@ pub(super) fn resolve_web_refs(t: &mut Tables) {
     let mut seen: HashSet<(usize, Option<usize>, String, usize)> = HashSet::new();
     for fctx in &t.file_ctx {
         for reference in &fctx.web_refs {
-            let Some(src_idx) = source_symbol_idx(t, fctx, &reference.src_qualname) else {
-                continue;
-            };
+            let src_idx = symbol_in_file(t, fctx, &reference.src_qualname);
             let mut dsts: Vec<usize> = index
                 .targets(reference.origin, reference.kind, &reference.target)
                 .into_iter()
@@ -160,18 +158,4 @@ fn web_symbol_module(qualname: &str) -> &str {
             .map(|(m, _)| m)
             .unwrap_or(qualname),
     }
-}
-
-/// Find the symbol a web reference originates from (scoped to its own file so
-/// two files sharing a qualname stay distinct).
-fn source_symbol_idx(t: &Tables, fctx: &FileCtx, qualname: &str) -> Option<usize> {
-    let file_idx = t.symbols[fctx.module_sym_idx].file_idx;
-    t.by_qualname
-        .get(qualname)
-        .and_then(|idxs| {
-            idxs.iter()
-                .copied()
-                .find(|&idx| t.symbols[idx].file_idx == file_idx)
-        })
-        .or(Some(fctx.module_sym_idx))
 }

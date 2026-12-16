@@ -7,6 +7,14 @@ use super::*;
 /// pair doubles as the `seen` cycle-guard key, so the two values travel as one.
 pub(super) type Binding<'a> = (&'a str, &'a str);
 
+/// Fixed inputs of one binding resolution: the symbol tables, the display
+/// name reported on ambiguity, and whether a module may satisfy the lookup.
+struct BindCtx<'a, 'd> {
+    t: &'a Tables,
+    display: &'d str,
+    allow_module: bool,
+}
+
 /// Follow `from m import n` bindings transitively through re-export chains
 /// (module m has no def of n but itself imports it from elsewhere), cycle-safe.
 pub(super) fn follow_binding<'a>(
@@ -16,7 +24,12 @@ pub(super) fn follow_binding<'a>(
     seen: &mut HashSet<Binding<'a>>,
     display: &str,
 ) -> Option<Outcome> {
-    follow_binding_inner(t, binding, depth, seen, display, true)
+    let cx = BindCtx {
+        t,
+        display,
+        allow_module: true,
+    };
+    follow_binding_inner(&cx, binding, depth, seen)
 }
 
 pub(super) fn follow_callable_binding<'a>(
@@ -26,17 +39,21 @@ pub(super) fn follow_callable_binding<'a>(
     seen: &mut HashSet<Binding<'a>>,
     display: &str,
 ) -> Option<Outcome> {
-    follow_binding_inner(t, binding, depth, seen, display, false)
+    let cx = BindCtx {
+        t,
+        display,
+        allow_module: false,
+    };
+    follow_binding_inner(&cx, binding, depth, seen)
 }
 
 fn follow_binding_inner<'a>(
-    t: &'a Tables,
+    cx: &BindCtx<'a, '_>,
     binding: Binding<'a>,
     depth: usize,
     seen: &mut HashSet<Binding<'a>>,
-    display: &str,
-    allow_module: bool,
 ) -> Option<Outcome> {
+    let (t, display, allow_module) = (cx.t, cx.display, cx.allow_module);
     let (module, name) = binding;
     if !seen.insert((module, name)) {
         return None;
@@ -60,7 +77,7 @@ fn follow_binding_inner<'a>(
             return bare_candidates(t, Some(cands.as_slice()), display, allow_module);
         }
         if let Some(stars) = t.carried_stars.get(module) {
-            return star_follow(t, stars, name, depth, seen, display, allow_module);
+            return star_follow(cx, stars, name, depth, seen);
         }
         return None;
     };
@@ -73,46 +90,28 @@ fn follow_binding_inner<'a>(
         name: n2,
     }) = nearest_alias_scoped(fctx, &fctx.module, name).map(|(_, target)| target)
     {
-        return follow_binding_inner(t, (m2, n2), depth + 1, seen, display, allow_module);
+        return follow_binding_inner(cx, (m2, n2), depth + 1, seen);
     }
     // Star-import re-export fallback (`from .sub import *` / `export * from './sub'`).
-    let mut star_hits: Vec<usize> = Vec::new();
-    for (star_mod, line) in &fctx.bindings.stars {
+    let stars = fctx.bindings.stars.iter().filter_map(|(star_mod, line)| {
         let star_scope = fctx.bindings.star_scope(star_mod, *line);
-        if (!star_scope.is_empty() && star_scope != fctx.module) || star_mod == &fctx.module {
-            continue;
-        }
-        if let Some(out) =
-            follow_binding_inner(t, (star_mod, name), depth + 1, seen, display, allow_module)
-        {
-            match out {
-                Outcome::Extracted(idx) if !star_hits.contains(&idx) => star_hits.push(idx),
-                Outcome::Extracted(_) | Outcome::Dropped | Outcome::Unresolved => {}
-                Outcome::Ambiguous(_) => return Some(out),
-            }
-        }
-    }
-    match star_hits.len() {
-        0 => None,
-        1 => Some(Outcome::Extracted(star_hits[0])),
-        _ => Some(Outcome::Ambiguous(display.to_string())),
-    }
+        let skipped =
+            (!star_scope.is_empty() && star_scope != fctx.module) || star_mod == &fctx.module;
+        (!skipped).then_some(star_mod)
+    });
+    star_follow(cx, stars, name, depth, seen)
 }
 
 fn star_follow<'a>(
-    t: &'a Tables,
-    stars: &'a [String],
+    cx: &BindCtx<'a, '_>,
+    stars: impl IntoIterator<Item = &'a String>,
     name: &'a str,
     depth: usize,
     seen: &mut HashSet<Binding<'a>>,
-    display: &str,
-    allow_module: bool,
 ) -> Option<Outcome> {
     let mut hits: Vec<usize> = Vec::new();
     for star_mod in stars {
-        if let Some(out) =
-            follow_binding_inner(t, (star_mod, name), depth + 1, seen, display, allow_module)
-        {
+        if let Some(out) = follow_binding_inner(cx, (star_mod, name), depth + 1, seen) {
             match out {
                 Outcome::Extracted(idx) if !hits.contains(&idx) => hits.push(idx),
                 Outcome::Extracted(_) | Outcome::Dropped | Outcome::Unresolved => {}
@@ -123,7 +122,7 @@ fn star_follow<'a>(
     match hits.len() {
         0 => None,
         1 => Some(Outcome::Extracted(hits[0])),
-        _ => Some(Outcome::Ambiguous(display.to_string())),
+        _ => Some(Outcome::Ambiguous(cx.display.to_string())),
     }
 }
 

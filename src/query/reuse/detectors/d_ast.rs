@@ -5,9 +5,8 @@ use std::collections::HashSet;
 
 use super::super::ast_veto::is_behavioral_mutant_cached;
 use super::super::corpus::SymbolData;
-use super::super::guards::{cross_language, is_more_canonical, spans_overlap};
 use super::super::{ReuseCandidate, ReuseConfidence};
-use super::{make_candidate, Corpus, DetectorId};
+use super::{beats_best_match, eligible_pair, make_candidate, Corpus, DetectorId};
 
 const MIN_AST_NODES_MED: u32 = 12;
 const MIN_AST_NODES_HIGH: u32 = 18;
@@ -60,7 +59,7 @@ pub(in super::super) fn find_best_d_ast(
         let Some(candidate) = corpus.symbols.get(&cid) else {
             continue;
         };
-        if !eligible_d_ast_candidate(target, candidate, corpus) {
+        if !eligible_pair(target, candidate, corpus) {
             continue;
         }
         let Some((pct, conf, shared)) = eval_pair(target, candidate) else {
@@ -70,7 +69,8 @@ pub(in super::super) fn find_best_d_ast(
             corpus.guard();
             continue;
         }
-        if better_d_ast(&best, pct, candidate, conf) {
+        let current = best.as_ref().map(|b| (b.0, b.1, b.2));
+        if beats_best_match(current, pct, candidate, conf) {
             best = Some((pct, candidate, conf, shared));
         }
     }
@@ -85,46 +85,6 @@ pub(in super::super) fn find_best_d_ast(
             (conf, Vec::new()),
         )
     })
-}
-
-fn eligible_d_ast_candidate(
-    target: &SymbolData,
-    candidate: &SymbolData,
-    corpus: &Corpus<'_>,
-) -> bool {
-    let same_overlap = candidate.file_id == target.file_id
-        && spans_overlap(
-            candidate.line_start,
-            candidate.line_end,
-            target.line_start,
-            target.line_end,
-        );
-    if candidate.id == target.id
-        || same_overlap
-        || cross_language(target, candidate)
-        || (!corpus.scoped() && !is_more_canonical(candidate, target))
-    {
-        corpus.guard();
-        return false;
-    }
-    true
-}
-
-fn better_d_ast(
-    best: &Option<(u64, &SymbolData, ReuseConfidence, Vec<String>)>,
-    pct: u64,
-    candidate: &SymbolData,
-    conf: ReuseConfidence,
-) -> bool {
-    match best {
-        None => true,
-        Some((best_pct, best_sym, best_conf, _)) => {
-            conf.rank() > best_conf.rank()
-                || (conf.rank() == best_conf.rank()
-                    && (pct > *best_pct
-                        || (pct == *best_pct && is_more_canonical(candidate, best_sym))))
-        }
-    }
 }
 
 fn eval_pair(

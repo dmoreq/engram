@@ -6,7 +6,9 @@ use ratatui::widgets::{Cell, Paragraph, Row, Wrap};
 use ratatui::Frame;
 
 use super::super::state::AppState;
-use super::{boxed, fmt_num, render_kpis, render_table, truncate, KpiCard, KpiTone, Theme};
+use super::{
+    boxed, fmt_num, render_kpis, render_table, truncate, KpiCard, KpiTone, TableSpec, Theme,
+};
 
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let mem = &state.snapshot.memories;
@@ -173,18 +175,20 @@ fn render_notes_table(
     render_table(
         frame,
         area,
-        "Memory Notes",
-        &["Key", "Kind", "Store", "Rev", "Age", "Recalls"],
-        rows,
-        [
-            Constraint::Min(16),
-            Constraint::Length(10),
-            Constraint::Length(8),
-            Constraint::Length(14),
-            Constraint::Length(6),
-            Constraint::Length(8),
-        ],
-        selected,
+        TableSpec {
+            title: "Memory Notes",
+            headers: &["Key", "Kind", "Store", "Rev", "Age", "Recalls"],
+            rows,
+            widths: [
+                Constraint::Min(16),
+                Constraint::Length(10),
+                Constraint::Length(8),
+                Constraint::Length(14),
+                Constraint::Length(6),
+                Constraint::Length(8),
+            ],
+            selected,
+        },
         theme,
     );
 }
