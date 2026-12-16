@@ -69,13 +69,10 @@ call instead of answering exit `1` until a human runs `eg build`.
 
 | Variable | Default | Behaviour |
 |---|---|---|
-| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db`, or one incremental build when an answer is stale or misses a new file or symbol, then retries the query once. Unset, `0`, or any other value keeps the exit `1` answer. |
-| `EG_AUTO_BUILD_MAX_FILES` | `50000` | Upper bound on indexed files for a lazy build. A larger tree skips the build and keeps the original exit `1` answer. |
+| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db` (exit `1`), a schema-skewed `.engram/index.db` (exit `5`, atomic replace), or a stale/missed file or symbol, then retries the query once. Unset, `0`, or any other value keeps the original exit code. |
+| `EG_AUTO_BUILD_MAX_FILES` | `50000` | Upper bound on indexed files for a lazy build. A larger tree skips the build and keeps the original exit `1` / `5` answer. |
 
-Schema skew (exit `5`), corruption (exit `3`), and a busy build lock (exit `4`)
-never rebuild. A failed build is swallowed, so the caller still sees the
-original exit `1`. The build uses the normal build path: writes stay inside
-`.engram/`, with no daemon, watcher, or network access.
+`.engram/memory.db` schema skew (exit `5`), corruption (exit `3`), and a busy build lock (exit `4`) never rebuild. A failed build is swallowed, so the caller still sees the original exit `1` or `5`. The build uses the normal build path: writes stay inside `.engram/`, with no daemon, watcher, or network access.
 
 A manual registration adds the variable itself:
 
@@ -168,7 +165,7 @@ By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinv
 
 *Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem gc`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
 
-Compact schemas advertise the core call knobs only (about 35% smaller payload). Optional niche parameters remain accepted if a host already passes them. Memory row headers print `key=<bare-key>`; copy that value verbatim into `mem_write`, `mem_touch`, and `mem_get`.
+Compact schemas advertise the core call knobs only (about 35% smaller payload, including `co_change` on `impact`). Optional niche parameters remain accepted if a host already passes them. Memory row headers print `key=<bare-key>`; copy that value verbatim into `mem_write`, `mem_touch`, and `mem_get`.
 
 ---
 

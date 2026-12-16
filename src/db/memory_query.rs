@@ -129,6 +129,13 @@ pub fn memory_current_rows_with_refs(
 /// FTS candidates from one index: (rowid, bm25 rank) best-first, capped.
 /// Current-row, expiry, and time predicates run before `LIMIT`, so stale rows
 /// cannot consume the candidate cap. Smaller rank is the better match.
+///
+/// Tiered fallback when exact AND returns empty:
+/// 1) exact `match_query` (implicit AND),
+/// 2) prefix AND (`"tok"*` for tokens >= 3 chars),
+/// 3) prefix OR with minimum token overlap (>= 2 for 3+ tokens, >= 1 with
+///    len >= 4 for 2 tokens) to recover multi-term misses without hurting
+///    negative-control precision.
 pub fn memory_fts_candidates(
     conn: &Connection,
     match_query: &str,
@@ -139,6 +146,41 @@ pub fn memory_fts_candidates(
     if match_query.is_empty() {
         return Ok(Vec::new());
     }
+    let hits = memory_fts_raw(conn, match_query, window, now, cap)?;
+    if !hits.is_empty() {
+        return Ok(hits);
+    }
+    let toks: Vec<&str> = match_query.split_whitespace().collect();
+    if toks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prefix_terms: Vec<String> = toks
+        .iter()
+        .map(|t| {
+            let clean = t.replace('"', "");
+            if clean.chars().count() >= 3 {
+                format!("\"{clean}\"*")
+            } else {
+                format!("\"{clean}\"")
+            }
+        })
+        .collect();
+    let prefix_and = prefix_terms.join(" ");
+    let hits = memory_fts_raw(conn, &prefix_and, window, now, cap)?;
+    if !hits.is_empty() || toks.len() < 2 {
+        return Ok(hits);
+    }
+    let prefix_or = prefix_terms.join(" OR ");
+    memory_fts_or_with_overlap(conn, &prefix_or, &toks, window, now, cap)
+}
+
+fn memory_fts_raw(
+    conn: &Connection,
+    match_query: &str,
+    window: &crate::memory::TimeWindow,
+    now: i64,
+    cap: usize,
+) -> Result<Vec<(i64, f64)>> {
     let win_exp = window_expiry_clause("m", 2, 3, 4);
     let sql = format!(
         "SELECT memories_fts.rowid, bm25(memories_fts) FROM memories_fts
@@ -163,6 +205,84 @@ pub fn memory_fts_candidates(
         .map_err(map_memory_err)?;
     rows.collect::<std::result::Result<Vec<_>, _>>()
         .map_err(map_memory_err)
+}
+
+fn memory_fts_or_with_overlap(
+    conn: &Connection,
+    match_query: &str,
+    toks: &[&str],
+    window: &crate::memory::TimeWindow,
+    now: i64,
+    cap: usize,
+) -> Result<Vec<(i64, f64)>> {
+    let min_overlap = if toks.len() == 2 {
+        1
+    } else {
+        (toks.len() / 2).max(2)
+    };
+    let fetch_cap = (cap.saturating_mul(4)).clamp(cap, 500);
+    let win_exp = window_expiry_clause("m", 2, 3, 4);
+    let sql = format!(
+        "SELECT memories_fts.rowid, bm25(memories_fts), m.key, m.tags, m.body
+         FROM memories_fts
+         JOIN memories m ON m.id = memories_fts.rowid
+         WHERE memories_fts MATCH ?1
+           AND m.superseded_by IS NULL
+           AND {win_exp}
+         ORDER BY rank, memories_fts.rowid LIMIT ?5"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(map_memory_err)?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params![
+                match_query,
+                now,
+                window.since.unwrap_or(-1),
+                window.until.unwrap_or(-1),
+                fetch_cap as i64,
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, f64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .map_err(map_memory_err)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, bm25, key, tags, body) = row.map_err(map_memory_err)?;
+        if !row_meets_overlap(toks, min_overlap, &key, &tags, &body) {
+            continue;
+        }
+        out.push((id, bm25));
+        if out.len() >= cap {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+fn row_meets_overlap(toks: &[&str], min_overlap: usize, key: &str, tags: &str, body: &str) -> bool {
+    let mut note_toks: std::collections::HashSet<String> =
+        crate::memory::mem_tokens(key).into_iter().collect();
+    note_toks.extend(crate::memory::mem_tokens(tags));
+    note_toks.extend(crate::memory::mem_tokens(body));
+    let mut overlap = 0usize;
+    let mut specific_hit = false;
+    for &qt in toks {
+        let matched = note_toks.contains(qt)
+            || (qt.chars().count() >= 3 && note_toks.iter().any(|nt| nt.starts_with(qt)));
+        if !matched {
+            continue;
+        }
+        overlap += 1;
+        specific_hit |= qt.chars().count() >= 4;
+    }
+    overlap >= min_overlap && (toks.len() != 2 || specific_hit)
 }
 
 pub fn memory_rows_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<MemRow>> {

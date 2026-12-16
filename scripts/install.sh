@@ -353,7 +353,7 @@ try:
             f.write(
                 "# engram (eg) Best Practices\n\n"
                 "Prefer MCP `engram` tools over shell CLI calls (pass `root` with the repo path if the host did not initialize `rootUri` or `roots/list`):\n"
-                "- **Pre-Task**: `mem_query` with `terms`, `ref`, or `stale: true` (`limit: 5`, `max_bytes: 2048`); `mem_touch` verified `[modified-ref]` notes.\n"
+                "- **Pre-Task**: `mem_query` with `terms`, `ref`, or `stale: true` (`limit: 5`, `max_bytes: 2048`); verify `[stale-ref]` notes against source then `mem_touch` (if valid) or `mem_write` (to supersede).\n"
                 "- **Navigation**: `context` (`name` or batch `names[]`, `body: true`, `max_lines: 80`, `max_bytes`), `callers`, and `callees` take exact symbol names; `symbols` and `imports` take repo-relative paths; `search` (`max_bytes`) handles keywords.\n"
                 "- **Post-Edit**: `reuse` scoped to edited `paths` with `judge: true`; `impact` with `diff: true` (`base` for branch diff, `co_change: true`) to select affected tests; run `build` when stale.\n"
             )
@@ -459,6 +459,7 @@ if os.path.exists(oc_dir):
             return True
         return False
     update_json(oc_json, _upd_oc)
+    deploy_skill(os.path.join(oc_dir, "skills", "engram-first"))
     inject_rule(os.path.join(oc_dir, "AGENTS.md"))
     print("  ├─ OpenCode: configured")
 
@@ -511,6 +512,7 @@ for mode_label, mcp_args, expected_count in [("default", ["mcp"], 14), ("compact
 
 for label, path, key_path, expected_args in [
     ("Antigravity", gemini_cfg, ("mcpServers", "engram"), ["mcp"]),
+    ("Antigravity IDE", anti_mcp, ("mcpServers", "engram"), ["mcp"]),
     ("Zcode", os.path.expanduser("~/.zcode/cli/config.json"), ("mcp", "servers", "engram"), ["mcp", "--compact"]),
     ("Claude Code", claude_json, ("mcpServers", "engram"), ["mcp", "--compact"]),
     ("Zed", zed_cfg, ("context_servers", "engram"), ["mcp", "--compact"]),

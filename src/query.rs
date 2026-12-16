@@ -107,7 +107,9 @@ mod callgraph;
 mod impact;
 pub mod reuse;
 
-pub use analysis::{search, symbols, unresolved, unresolved_names, SymbolsOpts};
+pub use analysis::{
+    search, search_with_session, symbols, unresolved, unresolved_names, SymbolsOpts,
+};
 pub use callgraph::{
     callees, callers, context, context_many, imports, ContextOpts, GraphQueryOpts,
 };

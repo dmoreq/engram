@@ -24,6 +24,7 @@ mod memory_enhancements;
 mod memory_exchange;
 mod memory_global;
 mod memory_parity;
+mod memory_retrieval_and_hybrid;
 mod memory_session;
 mod p8_impact;
 mod packaging;

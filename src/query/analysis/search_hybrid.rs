@@ -42,6 +42,7 @@ pub(super) fn hybrid_fuse(
     terms: &str,
     fts_ptrs: &[Pointer],
     limit: usize,
+    judge_session: &mut Option<super::super::reuse::judge::JudgeSession>,
 ) -> Option<Vec<Pointer>> {
     let has_emb: bool = conn
         .query_row(
@@ -53,8 +54,7 @@ pub(super) fn hybrid_fuse(
     if !has_emb {
         return None;
     }
-    let mut sess = None;
-    let judge = ensure_session(&mut sess).ok()?;
+    let judge = ensure_session(judge_session).ok()?;
 
     let langs = installed_embed_langs(conn);
     if langs.is_empty() {

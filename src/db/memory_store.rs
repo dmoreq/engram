@@ -56,7 +56,14 @@ fn memory_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
     conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;")
         .map_err(map_memory_err)?;
     if !read_only {
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap_or_default();
+        if !mode.eq_ignore_ascii_case("wal") {
+            conn.execute_batch("PRAGMA journal_mode = WAL;")
+                .map_err(map_memory_err)?;
+        }
+        conn.execute_batch("PRAGMA synchronous = NORMAL;")
             .map_err(map_memory_err)?;
     }
     Ok(())
@@ -275,4 +282,81 @@ fn open_memory_query_path(
 /// (no-memory), corrupt -> exit 3, skew -> exit 5 — the shared gate chain.
 pub fn open_memory_query(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Query)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_mode_concurrent_with_writer_does_not_lock() {
+        let root = temp_root("mem-concurrent-rw");
+        {
+            let mut conn = open_memory_store(&root).unwrap();
+            let now = unix_now();
+            memory_write(
+                &mut conn,
+                &MemNoteInput {
+                    key: "seed-note",
+                    kind: "fact",
+                    tags: "concurrency",
+                    refs: "",
+                    scope: "durable",
+                    session: "",
+                    body: "initial seeded body for concurrent read write test",
+                    source: "cli",
+                    expires_at: 0,
+                    created_at: None,
+                    supersedes: None,
+                    touch: false,
+                },
+                now,
+            )
+            .unwrap();
+        }
+
+        let root_w = root.clone();
+        let writer = std::thread::spawn(move || {
+            for i in 0..40 {
+                let mut conn =
+                    open_memory(StoreLocation::Local(&root_w), StoreMode::Store).unwrap();
+                let key = format!("w-{i}");
+                let body = format!("concurrent write payload number {i}");
+                memory_write(
+                    &mut conn,
+                    &MemNoteInput {
+                        key: &key,
+                        kind: "fact",
+                        tags: "concurrency",
+                        refs: "",
+                        scope: "durable",
+                        session: "",
+                        body: &body,
+                        source: "cli",
+                        expires_at: 0,
+                        created_at: None,
+                        supersedes: None,
+                        touch: false,
+                    },
+                    unix_now(),
+                )
+                .unwrap();
+            }
+        });
+
+        let root_r = root.clone();
+        let reader = std::thread::spawn(move || {
+            let win = crate::memory::TimeWindow::default();
+            for _ in 0..60 {
+                let conn = open_memory(StoreLocation::Local(&root_r), StoreMode::Query).unwrap();
+                let hits =
+                    memory_fts_candidates(&conn, "concurrent", &win, unix_now(), 20).unwrap();
+                assert!(!hits.is_empty());
+            }
+        });
+
+        writer.join().unwrap();
+        reader.join().unwrap();
+        super::test_support::remove_tree(&root);
+    }
 }
