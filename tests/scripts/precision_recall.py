@@ -24,7 +24,9 @@ import sys
 from pathlib import Path
 
 
-def run_eg(eg: str, root: Path, args: list[str]) -> subprocess.CompletedProcess:
+def run_eg(
+    eg: str, root: Path, args: list[str], env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     """Run eg with journaling off; shared by the measurement scripts."""
     return subprocess.run(
         [eg, "--root", str(root), "--no-journal", *args],
@@ -32,6 +34,7 @@ def run_eg(eg: str, root: Path, args: list[str]) -> subprocess.CompletedProcess:
         text=True,
         encoding="utf-8",
         timeout=120,
+        env=env,
     )
 
 ROW_RE = re.compile(

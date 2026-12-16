@@ -64,7 +64,10 @@ fn judge_batch_reviews_two_pairs_and_routes_by_registry() {
     );
     let bin = install_stub(&repo, &script);
 
-    let baseline = eg(&repo).args(["reuse"]).output().unwrap();
+    let baseline = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let baseline_out = String::from_utf8_lossy(&baseline.stdout);
     assert!(
         baseline_out.contains("2 duplication candidate(s) found"),
@@ -74,7 +77,7 @@ fn judge_batch_reviews_two_pairs_and_routes_by_registry() {
     let out = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "--judge"])
+        .args(["reuse", "--all", "--min-confidence", "low", "--deep"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
@@ -121,7 +124,7 @@ fn judge_noop_note_when_nothing_is_judgeable() {
     let out = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "--judge"])
+        .args(["reuse", "--all", "--min-confidence", "low", "--deep"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
@@ -224,7 +227,7 @@ fn judge_verdicts_are_cached_by_content_hash() {
         eg(&repo)
             .env("EG_JUDGE_BIN", &bin)
             .env("EG_ENGRAM_MODELS", repo.join("models"))
-            .args(["reuse", "--judge"])
+            .args(["reuse", "--all", "--min-confidence", "low", "--deep"])
             .output()
             .unwrap()
     };
@@ -306,7 +309,14 @@ fn judge_routes_python_rust_and_skips_unsupported_ts() {
     let out = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "--judge", "--explain"])
+        .args([
+            "reuse",
+            "--all",
+            "--min-confidence",
+            "low",
+            "--deep",
+            "--explain",
+        ])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
@@ -353,7 +363,7 @@ fn judge_cache_invalidates_when_index_json_threshold_changes() {
         eg(&repo)
             .env("EG_JUDGE_BIN", &bin)
             .env("EG_ENGRAM_MODELS", repo.join("models"))
-            .args(["reuse", "--judge"])
+            .args(["reuse", "--all", "--min-confidence", "low", "--deep"])
             .output()
             .unwrap()
     };

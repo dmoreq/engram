@@ -302,6 +302,7 @@ fn tier2_carried_index_preserves_return_types_fields_and_reexports() {
                 qualname: "base".into(),
                 module: "base".into(),
                 return_type: String::new(),
+                ..Default::default()
             },
             CarriedSymbol {
                 row_id: 2,
@@ -310,6 +311,7 @@ fn tier2_carried_index_preserves_return_types_fields_and_reexports() {
                 qualname: "base.Ranker".into(),
                 module: "base".into(),
                 return_type: String::new(),
+                ..Default::default()
             },
             CarriedSymbol {
                 row_id: 3,
@@ -318,6 +320,7 @@ fn tier2_carried_index_preserves_return_types_fields_and_reexports() {
                 qualname: "base.Ranker.rank".into(),
                 module: "base".into(),
                 return_type: String::new(),
+                ..Default::default()
             },
             CarriedSymbol {
                 row_id: 4,
@@ -326,6 +329,7 @@ fn tier2_carried_index_preserves_return_types_fields_and_reexports() {
                 qualname: "base.make_ranker".into(),
                 module: "base".into(),
                 return_type: "base.Ranker".into(),
+                ..Default::default()
             },
             CarriedSymbol {
                 row_id: 5,
@@ -334,6 +338,7 @@ fn tier2_carried_index_preserves_return_types_fields_and_reexports() {
                 qualname: "base.CarriedBase".into(),
                 module: "base".into(),
                 return_type: String::new(),
+                ..Default::default()
             },
             CarriedSymbol {
                 row_id: 6,
@@ -342,6 +347,7 @@ fn tier2_carried_index_preserves_return_types_fields_and_reexports() {
                 qualname: "base.CarriedBase.prop".into(),
                 module: "base".into(),
                 return_type: "base.Ranker".into(),
+                ..Default::default()
             },
             CarriedSymbol {
                 row_id: 7,
@@ -350,6 +356,7 @@ fn tier2_carried_index_preserves_return_types_fields_and_reexports() {
                 qualname: "pkg".into(),
                 module: "pkg".into(),
                 return_type: String::new(),
+                ..Default::default()
             },
         ],
         inherits: vec![],

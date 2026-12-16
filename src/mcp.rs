@@ -9,10 +9,13 @@ use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+mod bg_embed;
+use bg_embed::BgEmbedWorker;
+
 use serde_json::{json, Value};
 
 use crate::service::{
-    from_tool_args, ParamKind, ParamSpec, Surface, ToolSpec, MAX_STR_ARRAY_ITEMS, TOOL_SPECS,
+    from_tool_args, ParamKind, ParamSpec, ToolSpec, MAX_STR_ARRAY_ITEMS, TOOL_SPECS,
 };
 
 mod format;
@@ -20,7 +23,7 @@ use format::*;
 
 mod handshake;
 
-use handshake::{handle_initialize, infer_active_root, request_client_roots, root_from_path};
+use handshake::{handle_initialize, journal_arg_error, parse_override_root, resolve_state_root};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -97,20 +100,31 @@ fn tools(compact: bool) -> Value {
 
 struct McpState {
     root: Option<PathBuf>,
+    /// True once the root came from `--root`, the launch directory, the
+    /// handshake, or `roots/list`; false while it is only inferred per call.
+    root_explicit: bool,
     client_supports_roots: bool,
     roots_queried: bool,
-    judge: Option<crate::query::reuse::judge::JudgeSession>,
+    bg_embed: BgEmbedWorker,
+    directives_sent: std::collections::HashSet<PathBuf>,
 }
 
 /// Serve until stdin closes. All protocol output goes to stdout; the only
 /// stdout bytes ever written are complete JSON-RPC messages. One loop owns
 /// the protocol state; tool dispatch is the only extraction boundary.
 pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate::error::Result<()> {
+    let launch_root = crate::walk::discover_root(root_arg).ok();
+    let bg_embed = BgEmbedWorker::new();
+    if let Some(ref root) = launch_root {
+        bg_embed.notify(root);
+    }
     let mut state = McpState {
-        root: crate::walk::discover_root(root_arg).ok(),
+        root_explicit: launch_root.is_some(),
+        root: launch_root,
         client_supports_roots: false,
         roots_queried: false,
-        judge: None,
+        bg_embed,
+        directives_sent: std::collections::HashSet::new(),
     };
     if no_journal {
         // Amendment 6 opt-out must hold on the MCP surface too (R6d A7).
@@ -252,9 +266,7 @@ fn handle_message(
     reader: &mut impl BufRead,
     out: &mut impl Write,
 ) -> std::io::Result<()> {
-    if let Some(j) = state.judge.as_mut() {
-        j.reap_if_idle(std::time::Duration::from_secs(300));
-    }
+    state.bg_embed.reap_idle_judge();
     let Some((id, method)) = validate_envelope(&msg, out)? else {
         return Ok(());
     };
@@ -262,6 +274,10 @@ fn handle_message(
         "initialize" => {
             state.client_supports_roots =
                 handle_initialize(msg.get("params"), &mut state.root, id, out)?;
+            state.root_explicit |= state.root.is_some();
+            if let Some(ref root) = state.root {
+                state.bg_embed.notify(root);
+            }
         }
         "initialized" | "notifications/initialized" => {}
         "ping" => {
@@ -307,57 +323,72 @@ fn handle_tools_call(
     let arguments = match params.get("arguments") {
         None | Some(Value::Null) => json!({}),
         Some(v) if v.is_object() => v.clone(),
-        Some(_) => {
-            return write_error(out, id, -32602, "arguments must be an object");
-        }
+        Some(_) => return write_error(out, id, -32602, "arguments must be an object"),
     };
     // Protocol-level invalid params (R7 L4): a missing required string must
     // be -32602, not a downstream "symbol '' not in index" tool result that
-    // masks client bugs.
+    // masks client bugs. Still journal the usage error so parity and error
+    // telemetry stay accurate.
     if let Some(reason) = missing_required_arg(&tool_name, &arguments) {
+        journal_arg_error(&tool_name, &arguments, state.root.as_deref());
         return write_error(out, id, -32602, &reason);
     }
-    let override_root = match arguments.get("root") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) if !s.trim().is_empty() => {
-            let p = Path::new(s);
-            Some(root_from_path(p).unwrap_or_else(|| p.to_path_buf()))
-        }
-        Some(Value::String(_)) => {
-            return write_error(out, id, -32602, "root must be a non-empty string");
-        }
-        Some(_) => {
-            return write_error(out, id, -32602, "root must be a string");
-        }
+    let override_root = match parse_override_root(&arguments) {
+        Ok(r) => r,
+        Err(msg) => return write_error(out, id, -32602, msg),
     };
-    let active_root = if let Some(ref r) = override_root {
-        r.as_path()
-    } else {
-        if state.root.is_none() && state.client_supports_roots && !state.roots_queried {
-            request_client_roots(&mut state.root, &mut state.roots_queried, reader, out)?;
-        }
-        infer_active_root(&mut state.root, &arguments);
-        let Some(active_root) = state.root.as_deref() else {
-            crate::journal::record_global_error("mcp", &tool_name, 2);
-            return write_result(
-                out,
-                id,
-                json!({
-                    "content": [{"type": "text", "text": "eg: usage: no git root ancestor found — initialize MCP with rootUri, pass root, or run inside a git repository\n"}],
-                    "isError": true
-                }),
-            );
-        };
-        active_root
+    let active_root = match override_root {
+        Some(r) => r,
+        None => match resolve_state_root(state, &arguments, reader, out)? {
+            Some(r) => r,
+            None => return write_result(out, id, no_root_result(&tool_name)),
+        },
     };
-    let (text, is_error, latency_ms, shown) =
-        run_tool_journaled(active_root, &tool_name, &arguments, &mut state.judge);
-    let text = format_mcp_output(&tool_name, text, is_error, shown, latency_ms);
+    let (text, is_error) = run_and_format(state, &active_root, &tool_name, &arguments);
     write_result(
         out,
         id,
         json!({"content": [{"type": "text", "text": text}], "isError": is_error}),
     )
+}
+
+/// Tool result for a call with no resolvable repository root; journals the error.
+fn no_root_result(tool_name: &str) -> Value {
+    crate::journal::record_global_error("mcp", tool_name, 2);
+    json!({
+        "content": [{"type": "text", "text": "eg: usage: no git root ancestor found — initialize MCP with rootUri, pass root, or run inside a git repository\n"}],
+        "isError": true
+    })
+}
+
+/// Run the tool, schedule background embedding, and render the footer text.
+fn run_and_format(
+    state: &mut McpState,
+    active_root: &Path,
+    tool_name: &str,
+    arguments: &Value,
+) -> (String, bool) {
+    let (text, is_error, latency_ms, shown, notify) =
+        run_tool_journaled(active_root, tool_name, arguments, &state.bg_embed);
+    if !is_error && notify {
+        state.bg_embed.notify(active_root);
+    }
+    let session_dirs = crate::service::mcp_first_call_directives(
+        &mut state.directives_sent,
+        active_root,
+        tool_name,
+        arguments,
+        is_error,
+    );
+    let text = format_mcp_output(
+        tool_name,
+        text,
+        is_error,
+        shown,
+        latency_ms,
+        (!session_dirs.is_empty()).then_some(session_dirs.as_str()),
+    );
+    (text, is_error)
 }
 
 /// Panic boundary + journal tail of one `tools/call`: one tool must not kill
@@ -369,22 +400,23 @@ fn run_tool_journaled(
     root: &Path,
     tool_name: &str,
     arguments: &Value,
-    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
-) -> (String, bool, f64, Option<usize>) {
+    bg_embed: &BgEmbedWorker,
+) -> (String, bool, f64, Option<usize>, bool) {
     let started = Instant::now();
     // Panic isolation (R6d A7): one tool must not kill the server.
-    let (text, is_error, exit_code, shown) =
+    let (text, is_error, exit_code, shown, notify) =
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            call_tool(root, tool_name, arguments, false, judge)
+            call_tool(root, tool_name, arguments, false, bg_embed)
         })) {
             Ok(v) => v,
             Err(_) => {
-                *judge = None;
+                bg_embed.reset_judge();
                 (
                     "eg: internal: tool panicked — server still running\n".to_string(),
                     true,
                     6,
                     None,
+                    false,
                 )
             }
         };
@@ -393,70 +425,45 @@ fn run_tool_journaled(
     // Finalize covers the panic path (the pending journal line is still
     // armed); non-panic paths were finalized in the service.
     crate::journal::finalize(Some(root), exit_code, latency_us);
-    (text, is_error, latency_ms, shown)
+    (text, is_error, latency_ms, shown, notify)
 }
 
-/// Required-argument check rendered from the shared specs (protocol-level
-/// validation mirrors inputSchema `required`).
-fn missing_required_arg(tool: &str, args: &Value) -> Option<String> {
-    let spec = TOOL_SPECS.iter().find(|t| t.name == tool)?;
-    for param in spec.params {
-        if !param.required {
-            continue;
-        }
-        let absent = match &param.kind {
-            ParamKind::StrArray => args
-                .get(param.name)
-                .and_then(|v| v.as_array())
-                .map(|a| a.is_empty())
-                .unwrap_or(true),
-            ParamKind::Str => args
-                .get(param.name)
-                .and_then(|v| v.as_str())
-                .map(|v| v.trim().is_empty())
-                .unwrap_or(true),
-            _ => args.get(param.name).is_none(),
-        };
-        if absent {
-            return Some(format!(
-                "missing required argument '{}' for tool '{tool}'",
-                param.name
-            ));
-        }
-    }
-    None
-}
-
-/// Render one tool result: (text, is_error, exit_code, shown items). Success
-/// text is the CLI's stdout; error text is the CLI's stdout (caveat/candidates)
-/// followed by its stderr diagnostic — Amendment 8's error contract.
+/// Render one tool result: (text, is_error, exit_code, shown items, notify_bg_embed).
 fn call_tool(
     root: &Path,
     tool: &str,
     args: &Value,
     no_journal: bool,
-    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
-) -> (String, bool, i32, Option<usize>) {
+    bg_embed: &BgEmbedWorker,
+) -> (String, bool, i32, Option<usize>, bool) {
+    let is_deep_reuse =
+        tool == "reuse" && args.get("deep").and_then(|v| v.as_bool()).unwrap_or(false);
     let outcome = from_tool_args(tool, args).map(|cmd| {
-        let exec =
-            crate::service::execute_with_judge(&cmd, Some(root), Surface::Mcp, !no_journal, judge);
-        (exec.stdout, exec.stderr, exec.exit_code, exec.shown)
+        let notify = BgEmbedWorker::should_notify_cmd(&cmd);
+        let exec = bg_embed.execute_tool(&cmd, root, no_journal, is_deep_reuse);
+        (exec.stdout, exec.stderr, exec.exit_code, exec.shown, notify)
     });
     match outcome {
-        Ok((mut stdout, stderr, 0, shown)) => {
+        Ok((mut stdout, stderr, 0, shown, notify)) => {
             if !stderr.is_empty() {
                 if !stdout.is_empty() && !stdout.ends_with('\n') {
                     stdout.push('\n');
                 }
                 stdout.push_str(&stderr);
             }
-            (stdout, false, 0, shown)
+            (stdout, false, 0, shown, notify)
         }
-        Ok((stdout, stderr, code, _shown)) => {
+        Ok((stdout, stderr, code, _shown, _)) => {
             let mut text = stdout;
             text.push_str(&stderr);
-            (text, true, code, None)
+            (text, true, code, None, false)
         }
-        Err(e) => (format!("{e}\n"), true, e.exit_code(), None),
+        Err(e) => {
+            if !no_journal {
+                crate::journal::begin("mcp", tool, &Vec::new());
+                crate::journal::set_outcome("error");
+            }
+            (format!("{e}\n"), true, e.exit_code(), None, false)
+        }
     }
 }

@@ -88,16 +88,19 @@ eg reuse --explain
 
 Every candidate prints `confidence=low|provisional|medium|high`. A target or canonical file changed since the build downgrades the candidate and adds a freshness warning; an unindexed new file in an empty scope prints `freshness unknown (new-file)`. Use `--limit` (0–100; 0 = count-only) and the summary counters to see how many candidates were omitted or filtered by `--min-confidence`.
 
-For an intentional exception, write a local memory note keyed `reuse-allow/<target>-><canonical>` and add `--refs` for the source files. High-confidence pairs cannot be suppressed; `--show-suppressed` keeps the candidate visible and reports the count. `--judge` is optional and degrades to static output when `eg-judge` or its model is unavailable.
+For an intentional exception, write a local memory note keyed `reuse-allow/<target>-><canonical>` and add `--refs` for the source files. High-confidence pairs cannot be suppressed; `--show-suppressed` keeps the candidate visible and reports the count. `--deep` is optional and degrades to static output when `eg-judge` or its model is unavailable.
 
-With `--judge`, `low`/`provisional`/`medium` candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence, and `--explain` appends `judge_sim=<score>`. Both CLI and MCP use `eg-judge serve` (up to 100 pairs) routed per language via `~/.engram/judge/models/index.json` (`$EG_ENGRAM_MODELS`). When `eg build --embed` has stored `symbol_embeddings`, `--judge` also runs **D5** semantic clone recall for Python and Rust functions. Unsupported languages are skipped explicitly, and `judge` totals flow into `eg usage --quality` and the dashboard's Reuse tab.
+With `--deep`, Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-*`, `High` `D1`) are preserved while ambiguous `D2`/`D3`/`Medium`/`Low` `D1` candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence, and `--explain` appends `judge_sim=<score>`. Both CLI and MCP use `eg-judge serve` (up to 100 pairs) routed per language via `~/.engram/judge/models/index.json` (`$EG_ENGRAM_MODELS`). `--deep` also lazily populates `symbol_embeddings` and runs **D5** semantic clone recall for supported registry languages. Unsupported languages are skipped explicitly, and `judge` totals flow into `eg usage --quality` and the dashboard's Reuse tab.
 
-`eg reuse` executes four structural detectors (plus opt-in D5 semantic recall) across files and within the same file:
+`eg reuse` executes Layer 1 structural, AST, and diff-scoped YAGNI detectors (plus opt-in `--deep` D5 semantic recall) across files and within the same file:
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Flags functions that invoke virtually identical sets of subroutines (symmetric containment with size ratio guard).
 - **D2: Interface Token Overlap ($\ge 60\%$)**: Surfaces functions with overlapping parameter names, types, and return signatures.
 - **D3: Raw Client Bypass**: Detects callers invoking raw primitives directly when a high-level wrapper exists.
 - **D4: 1-Caller Wrappers**: Highlights trivial single-caller forwarders that inflate codebase complexity.
-- **D5: Semantic Clone (`--judge` + `build --embed`)**: Flags semantically equivalent Python/Rust functions via `f16` embedding cosine prefilter and `eg-judge` verification.
+- **D_AST: Structural AST Clones**: Detects structural and zero-callee clones using MinHash Jaccard and winnowed k-gram matching over normalized AST tokens.
+- **D5: Semantic Clone (`--deep`)**: Flags semantically equivalent functions via on-demand `f16` embedding cosine prefilter and `eg-judge` verification.
+- **YAGNI-ORPHAN**: Flags newly added production helpers in the git diff with zero callers.
+- **YAGNI-SINGLE-IMPL**: Flags newly added traits or interfaces in the git diff with $\le 1$ implementation.
 
 ---
 
@@ -115,41 +118,24 @@ eg mem write resolver-confidence-tiers --kind decision \
 ```
 
 #### 2. Code-Anchored References & Stale Alerts
-Grounded in the citation-lock principles of [Agent Zero Memory](https://arxiv.org/abs/2608.29606), the `--refs` flag anchors the note to specific AST symbols or file paths as an immutable provenance pointer. If a subsequent commit alters or moves the referenced symbol, `eg mem query` automatically flags the note with a `[stale-ref]` alert, preventing stale architectural assumptions.
+Grounded in the citation-lock principles of [Agent Zero Memory](https://arxiv.org/abs/2608.29606), the `--refs` flag anchors the note in `memory_refs` using an FNV-1a 64 `anchor_hash` (`file#Symbol`, `file:start-end`, or `file`). If a subsequent commit alters or removes the referenced target, `eg mem query` automatically flags the note with `[stale-ref]`, preventing stale architectural assumptions.
 
-#### 2b. Time-Bounded Recall, Explanations, and Scope
-Bound a handoff or regression window with half-open UTC bounds. Dates accept `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`; `@<unix-seconds>` is available for scripts:
-
-```bash
-eg mem query --all --since 2026-11-11 --until 2026-11-12
-eg mem export --since @1794441600 > handoff.jsonl
-```
-
-Add `--explain` to a ranked query to see why each note matched. Labels are causal and bounded: `lexical match`, `ref src/memory/rank.rs`, and `age 3d`; scores and note bodies are never printed:
-
-```bash
-eg mem query resolver --explain
-```
-
-Use `--local` when only repository notes matter; it never falls back to the global store. Unicode retrieval matches `bo nho` to `Bộ nhớ` through the derived Unicode index:
+#### 2b. Scope, Unicode Retrieval, and Compact Output
+Use `--local` when only repository notes matter; it never falls back to the global store. Use `--compact` for single-line cards, or `--max-bytes` for adaptive overflow into compact cards. Unicode retrieval matches `bo nho` to `Bộ nhớ` through the derived Unicode index:
 
 ```bash
 eg mem query deploy --local
-eg mem query "bo nho"
+eg mem query "bo nho" --compact
 ```
 
-`eg mem export --scan` reports suspected secrets on stderr and still exits 0; stdout stays valid JSONL for restore.
-
-#### 3. Record Multi-Agent Task Handoffs
-When wrapping up a session or passing tasks between agents, write a scoped task note:
+#### 3. Record Contrastive Directives & Procedure Notes
+When the user corrects agent behavior or states a lasting preference, persist a `directive` note with `DO:` / `AVOID:` lines and `always` or domain tags (`report`, `design`, `ui`, `code`, `test`, `benchmark`, `schema`, `docs`, `git`). For workflow runbooks or handoff steps, use `--kind procedure`:
 
 ```bash
-eg mem write handoff-doc-standardization --kind task --scope session --ttl 86400 \
+eg mem write handoff-doc-standardization --kind procedure \
   --body "Standardized README.md and getting-started.md. Next agent must review cli-reference.md." \
   --refs docs/cli-reference.md
 ```
-
-Session notes carry a time-to-live (`--ttl`, default 7 days) and automatically expire, keeping durable memory clean.
 
 #### 4. Resume Context in Next Session
 At the start of a new session, query existing project knowledge:
@@ -218,8 +204,8 @@ Reach for these commands when primary navigation does not answer the question:
 | Unresolved edges | `eg unresolved [--names] [--internal] [--path <dir>]` — per-file counts or `[internal]` / external call sites |
 | Repository totals | `eg stats [--path <dir>]` — build-time summary of files, symbols, edges, and parse errors |
 | Telemetry & quality | `eg usage [--global] [--quality]` — query counts, latency percentiles, `Cache-Weighted Equivalent` token savings, and reuse stats |
-| Memory maintenance | `eg mem get <key> [--global] [--include-superseded]`, `eg mem touch <key> [--global]`, `eg mem delete <key> [--global]` |
-| Memory lifecycle & backup | `eg mem gc [--global]` (purge expired session notes and >30d superseded revisions), `eg mem export [--global] [--since ...] [--until ...] [--scan]`, `eg mem import <path\|-> [--force] [--global]` |
+| Memory maintenance | `eg mem get <key> [--global]`, `eg mem touch <key> [--global]`, `eg mem delete <key> [--global]` |
+| Memory backup | `eg mem export [--global]`, `eg mem import <path\|-> [--force] [--global]` |
 
 ---
 
@@ -232,7 +218,7 @@ Reach for these commands when primary navigation does not answer the question:
 | **`showing N of M`** | Output was truncated at limit | Pass `--limit <N>` (up to 10000) or narrow with `--path`. |
 | **Changed-Result Warning** | Displayed files changed since build | Run `eg build` to update the index, then repeat query. |
 | **`[ambiguous]` tag** | Unresolved dynamic or overloaded call | Inspect source to confirm exact runtime call target. |
-| **`[stale-ref]` tag** | Referenced AST anchor was modified | Audit the note body against updated source code. |
+| **`[stale-ref]` tag** | Referenced AST anchor was modified or removed | Verify note body against source; run `eg mem touch <key>` if still valid, or `eg mem write <key>` to update in place. |
 
 ---
 
@@ -266,6 +252,6 @@ eg --no-journal callers run_build
 export ENGRAM_NO_JOURNAL=1
 ```
 
-Memory stores use `MEMORY_SCHEMA_VERSION = 5` with `anchored_at` tracking; `eg mem touch` refreshes that anchor and preserves the note's creation date. Telemetry logs are strictly local and automatically rotate at 5 MiB. Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global` and the dashboard, totals included. There is no unattributed bucket.
+Memory stores use `MEMORY_SCHEMA_VERSION = 6` with `updated_at` / `anchored_at` tracking; `eg mem touch` refreshes `anchored_at` and preserves the note's creation date. Telemetry logs are strictly local and automatically rotate at 5 MiB. Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global` and the dashboard, totals included. There is no unattributed bucket.
 
 The dashboard reports one row per repository: calls recorded in a linked git worktree fold into the main repository's row (resolved from the worktree's `.git` pointer file), folded into the main repository's row with a "N worktrees" badge, and `from <main-repo>` provenance in the Recent Queries feed. The global dashboard additionally treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts: they never reach the repository tables, and `eg dashboard` start drops their lines from the global journal.

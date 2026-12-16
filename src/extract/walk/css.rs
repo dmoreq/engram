@@ -45,6 +45,7 @@ fn emit_selectors(rule: Node<'_>, src: &[u8], fx: &mut FileExtraction, seen: &mu
                 doc_summary: String::new(),
                 is_test: fx.is_test_file,
                 return_type: String::new(),
+                ..Default::default()
             });
         }
     }
@@ -106,6 +107,7 @@ fn emit_keyframes(node: Node<'_>, src: &[u8], fx: &mut FileExtraction, seen: &mu
             doc_summary: String::new(),
             is_test: fx.is_test_file,
             return_type: String::new(),
+            ..Default::default()
         });
     }
 }
@@ -136,6 +138,7 @@ fn emit_declaration(
                 doc_summary: String::new(),
                 is_test: fx.is_test_file,
                 return_type: String::new(),
+                ..Default::default()
             });
         }
     }
@@ -224,12 +227,6 @@ fn animation_names(raw: &str) -> Vec<String> {
 fn truncate(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(max_chars).collect()
-}
-
-fn named_child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
-    let mut cursor = node.walk();
-    let found = node.named_children(&mut cursor).find(|n| n.kind() == kind);
-    found
 }
 
 #[cfg(test)]

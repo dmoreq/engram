@@ -13,5 +13,6 @@ mod python_edge;
 mod python_src_layout;
 mod resolver_accuracy;
 mod rust;
+mod rust_chains;
 mod typescript;
 mod web;

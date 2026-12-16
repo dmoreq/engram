@@ -221,7 +221,10 @@ fn reuse_detects_intra_file_duplication() {
     );
     build(&repo);
 
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(

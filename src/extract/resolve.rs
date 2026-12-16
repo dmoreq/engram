@@ -88,6 +88,8 @@ struct Tables {
     class_fields: HashMap<String, HashMap<String, String>>,
     /// function/method qualname -> resolved return class qualname
     return_types: HashMap<String, String>,
+    /// Rust cross-file `impl` scope qualname -> canonical struct/enum qualname
+    impl_targets: HashMap<String, String>,
     /// Carried module re-exports: `module_qn -> (exported_name -> sym_idxs)`
     carried_reexports: HashMap<String, HashMap<String, Vec<usize>>>,
     /// Carried star re-exports: `module_qn -> [star_module]`
@@ -151,6 +153,7 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
         class_bases: HashMap::new(),
         class_fields: HashMap::new(),
         return_types: HashMap::new(),
+        impl_targets: HashMap::new(),
         carried_reexports: HashMap::new(),
         carried_stars: HashMap::new(),
         module_paths: HashSet::new(),
@@ -160,6 +163,8 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
     merge_fresh(&mut t, &mut files);
     merge_carried(&mut t, carried);
     prune_external_rust_imports(&mut t);
+    resolve_rust_impl_targets(&mut t);
+    rewrite_rust_self_return_types(&mut t);
     normalize_python_src_layout_imports(&mut t);
     let mut unresolved_calls = seed_unresolved_inherits(&t);
     emit_inherit_phase(EmitCtx {
@@ -376,6 +381,10 @@ fn merge_carried(t: &mut Tables, carried: CarriedIndex) {
             signature: String::new(),
             doc_summary: String::new(),
             return_type: c.return_type,
+            ast_minhash: c.ast_minhash,
+            stmt_hashes: c.stmt_hashes,
+            ast_nodes: c.ast_nodes,
+            ast_flags: c.ast_flags,
 
             ..Default::default()
         };
@@ -459,6 +468,7 @@ mod bindings;
 mod calls;
 mod emit;
 mod imports;
+mod rust;
 mod web;
 
 use attr::*;
@@ -466,3 +476,4 @@ use bindings::*;
 use calls::*;
 use emit::*;
 use imports::*;
+use rust::*;

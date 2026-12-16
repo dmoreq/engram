@@ -1,7 +1,7 @@
 //! Corpus loading and target selection: symbol rows, callee folding (resolved
 //! and unresolved), and the deterministic target filter.
 
-use super::guards::{cross_language, language_family, LangFamily};
+use super::guards::{cross_language, language_family_for, LangFamily};
 use super::tokens::tokenize_name_sig;
 use super::*;
 use std::collections::HashMap;
@@ -28,6 +28,12 @@ pub(super) struct SymbolData {
     /// family whose names survived the stoplist.
     pub(super) d1_callee_ids: HashSet<i64>,
     pub(super) inbound_callers: i64,
+    pub(super) prod_callers: i64,
+    pub(super) test_callers: i64,
+    pub(super) ast_minhash: Vec<u8>,
+    pub(super) stmt_hashes: Vec<u8>,
+    pub(super) ast_nodes: u32,
+    pub(super) ast_flags: u32,
     pub(super) type_tokens: HashSet<String>,
     /// Tokens from the symbol's own name, separate from its signature. Two
     /// functions that only share a parameter shape must not read as twins.
@@ -39,7 +45,8 @@ pub(super) fn load_symbols(conn: &Connection) -> Result<HashMap<i64, SymbolData>
     // already reads: the previous per-row `CALLER_COUNT_SQL` subquery repeated
     // 5,000 correlated counts on large corpora.
     let mut stmt = conn.prepare(
-        "SELECT s.id, s.name, s.qualname, s.file_id, f.path, s.line_start, s.line_end, s.signature
+        "SELECT s.id, s.name, s.qualname, s.file_id, f.path, s.line_start, s.line_end, s.signature,
+                s.ast_minhash, s.stmt_hashes, s.ast_nodes, s.ast_flags
          FROM symbols s
          JOIN files f ON f.id = s.file_id
          WHERE s.is_test = 0 AND s.kind IN ('function', 'method')",
@@ -49,7 +56,11 @@ pub(super) fn load_symbols(conn: &Connection) -> Result<HashMap<i64, SymbolData>
     let rows = stmt.query_map([], |r| {
         let name: String = r.get(1)?;
         let file_path: String = r.get(4)?;
-        let lang_family = language_family(&file_path);
+        let ast_minhash: Vec<u8> = r.get(8)?;
+        let stmt_hashes: Vec<u8> = r.get(9)?;
+        let ast_nodes: u32 = r.get::<_, i64>(10)?.max(0) as u32;
+        let ast_flags: u32 = r.get::<_, i64>(11)?.max(0) as u32;
+        let lang_family = language_family_for(&file_path, ast_flags);
         let signature: String = r.get(7)?;
         let (type_tokens, name_tokens) = tokenize_name_sig(&name, &signature);
         Ok(SymbolData {
@@ -67,6 +78,12 @@ pub(super) fn load_symbols(conn: &Connection) -> Result<HashMap<i64, SymbolData>
             callee_ids: HashSet::new(),
             d1_callee_ids: HashSet::new(),
             inbound_callers: 0,
+            prod_callers: 0,
+            test_callers: 0,
+            ast_minhash,
+            stmt_hashes,
+            ast_nodes,
+            ast_flags,
             type_tokens,
             name_tokens,
         })
@@ -98,9 +115,9 @@ pub(super) fn precompute_d1_callee_ids(symbols: &mut HashMap<i64, SymbolData>) {
                 .iter()
                 .copied()
                 .filter(|id| {
-                    symbols.get(id).is_some_and(|callee| {
-                        !cross_language(sym, callee) && sym.resolved_callees.contains(&callee.name)
-                    })
+                    symbols
+                        .get(id)
+                        .is_some_and(|callee| !cross_language(sym, callee))
                 })
                 .collect();
             (sym.id, ids)
@@ -127,27 +144,34 @@ fn load_resolved_callees(
     conn: &Connection,
     symbols: &mut HashMap<i64, SymbolData>,
 ) -> Result<HashMap<i64, i64>> {
-    let mut edge_stmt =
-        conn.prepare("SELECT e.src_id, e.dst_id, e.dst_name FROM edges e WHERE e.kind = 'calls'")?;
+    let mut edge_stmt = conn.prepare(
+        "SELECT e.src_id, e.dst_id, e.dst_name, COALESCE(src.is_test, 0)
+         FROM edges e
+         LEFT JOIN symbols src ON src.id = e.src_id
+         WHERE e.kind = 'calls'",
+    )?;
     let rows = edge_stmt.query_map([], |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, Option<i64>>(1)?,
             r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
         ))
     })?;
 
-    let mut caller_sets: HashMap<i64, HashSet<i64>> = HashMap::new();
+    let mut prod_caller_sets: HashMap<i64, HashSet<i64>> = HashMap::new();
+    let mut test_caller_sets: HashMap<i64, HashSet<i64>> = HashMap::new();
     let mut all_caller_sets: HashMap<i64, HashSet<i64>> = HashMap::new();
     for row in rows {
-        let (src_id, dst_id, dst_name) = row?;
+        let (src_id, dst_id, dst_name, src_is_test) = row?;
         if let Some(did) = dst_id {
             all_caller_sets.entry(did).or_default().insert(src_id);
-            // Distinct production callers only: exclude self-edges and any
-            // source outside the corpus (tests). The final count is set after
-            // the edge scan so duplicate call sites cannot inflate it.
-            if did != src_id && symbols.contains_key(&src_id) {
-                caller_sets.entry(did).or_default().insert(src_id);
+            if did != src_id {
+                if src_is_test == 0 {
+                    prod_caller_sets.entry(did).or_default().insert(src_id);
+                } else {
+                    test_caller_sets.entry(did).or_default().insert(src_id);
+                }
             }
         }
         let resolved = dst_id.filter(|id| symbols.contains_key(id));
@@ -168,9 +192,16 @@ fn load_resolved_callees(
             }
         }
     }
-    for (did, callers) in caller_sets {
+    for (did, callers) in prod_caller_sets {
         if let Some(dst) = symbols.get_mut(&did) {
-            dst.inbound_callers = callers.len() as i64;
+            let count = callers.len() as i64;
+            dst.prod_callers = count;
+            dst.inbound_callers = count;
+        }
+    }
+    for (did, callers) in test_caller_sets {
+        if let Some(dst) = symbols.get_mut(&did) {
+            dst.test_callers = callers.len() as i64;
         }
     }
     Ok(all_caller_sets

@@ -31,7 +31,7 @@ stateDiagram-v2
     Fresh --> Stale: source file edited
     Stale --> Rebuilding: eg build / EG_AUTO_BUILD
     Rebuilding --> Fresh: atomic rename swap
-    Fresh --> CorruptOrSkew: PRAGMA user_version != 16
+    Fresh --> CorruptOrSkew: PRAGMA user_version != 18
     CorruptOrSkew --> Fresh: eg build (clean replace)
 ```
 
@@ -45,7 +45,7 @@ sequenceDiagram
     participant DB as .engram/index.db
 
     CLI->>Lock: acquire exclusive flock
-    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=16)
+    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=18)
     CLI->>Tmp: create secondary indexes + fsync
     CLI->>DB: atomic rename swap
     CLI->>Lock: release flock
@@ -145,27 +145,34 @@ repository, writes a fresh `.engram/index.db.new`, calls `fsync`, and atomically
 swaps it into `.engram/index.db`. `--force` skips the no-op check and rebuilds
 unconditionally.
 
-### Opt-in lazy build
+### Opt-in lazy build and refresh
 
-A query never creates an index on its own unless the host opts in. With
-`EG_AUTO_BUILD=1` (or `true`), a query that fails because `.engram/index.db` is
-missing runs one synchronous build and retries the query once. This removes the
-first-run blocker for MCP hosts, where a new repository would otherwise answer
-exit `1` until a human ran `eg build`.
+A query never creates or rewrites an index on its own unless the host opts in.
+With `EG_AUTO_BUILD=1` (or `true`), a query that fails because `.engram/index.db`
+is missing or schema-skewed (exit `5`) runs one synchronous build and retries the
+query once. For schema skew, `rebuild_if_skewed` runs with `force = true` to
+atomically replace the disposable `.engram/index.db`; `.engram/memory.db` schema
+skew remains strict exit `5` and is never auto-rebuilt. The same gate also
+repairs a stale index: when an answer reports result files changed since the
+build, or names a source file or symbol the index has not seen, one incremental
+build runs and the query is retried once. This removes the first-run and
+upgrade blockers for MCP hosts, where a repository would otherwise answer exit
+`1` or exit `5` until a human ran `eg build`.
 
 | Aspect | Behaviour |
 |---|---|
-| Trigger | A command fails with the missing-index error (exit `1`). Nothing else starts a build. |
-| Gate | `EG_AUTO_BUILD` accepts exactly `1` or `true`; unset, `0`, or any other value keeps the default exit `1`. |
-| Size cap | `EG_AUTO_BUILD_MAX_FILES` (default `50000`) bounds the indexed file count. Above the cap the build is skipped and the original exit `1` answer stands. |
+| Trigger | A command fails with missing-index (exit `1`) or `.engram/index.db` schema-skew (exit `5`); an answer carries the `changed since build` header; or a lookup misses with `path '<file>' not indexed` (supported source extension) or `symbol '<name>' not in index`. Nothing else starts a build. |
+| Gate | `EG_AUTO_BUILD` accepts `1` or `true`; `0` (or any other explicit value) keeps exit `1` / `5`; unset defaults to enabled when an agent launcher marker is present and off in human shells. |
+| Size cap | `EG_AUTO_BUILD_MAX_FILES` (default `50000`) bounds the indexed file count. Above the cap the build is skipped and the original exit `1` / `5` answer stands. |
 | Parse gate | The build uses the CLI default `0.05` parse-error rate, so an auto-build publishes nothing a manual `eg build` would reject. |
+| Refresh | An existing index is refreshed by the incremental build (no-op fast path when nothing changed); schema-skewed `.engram/index.db` is replaced with `force = true`. `eg build` and `eg doctor` never trigger it; corruption (exit `3`) and `.engram/memory.db` skew (exit `5`) stay errors. |
 | Retry | One retry, inside the same invocation. Both the CLI and MCP share it, and the invocation is journaled once. |
-| Failure policy | Every build failure is swallowed: the caller sees the original exit `1` answer, never a build diagnostic. |
+| Failure policy | Every build failure is swallowed: the caller sees the original exit `1` or `5` answer, never a build diagnostic. |
 
-Schema skew (exit `5`) and corruption (exit `3`) never trigger a rebuild. A
-present-but-skewed index stays exit `5`; the operator decides when to recreate
-it. A busy build lock (exit `4`) is swallowed like any other build failure, so
-the query keeps its exit `1` answer and the next call retries the build.
+Corruption (exit `3`) and `.engram/memory.db` schema skew (exit `5`) never
+trigger a rebuild. A busy build lock (exit `4`) is swallowed like any other
+build failure, so the query keeps its original error and the next call retries
+the build.
 `eg doctor` is excluded from the gate: a diagnostic reports, it never mutates the
 repository. The cap bounds parsing, not enumeration: the file walk runs once to
 count, then `crate::build` walks again. The build itself uses the normal `crate::build`
@@ -182,7 +189,7 @@ sequenceDiagram
 
     Caller->>Gate: invoke query
     Gate->>Gate: check .engram/index.db
-    alt index missing & EG_AUTO_BUILD=on
+    alt index missing, stale, or lookup misses & EG_AUTO_BUILD=on
         Gate->>Lock: acquire flock
         Gate->>Build: run bounded build (EG_AUTO_BUILD_MAX_FILES)
         Build-->>Gate: index.db ready
@@ -214,7 +221,7 @@ sequenceDiagram
 | `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with `--diff [--staged]` test/caller separation and optional `--co-change` git history augmentation |
 | `imports`, `symbols`, `unresolved` | `src/query/analysis/` | Direct table scans with deterministic ordering (`symbols` emits `[NL]` line counts) |
 | `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, and caller-count ranking |
-| `reuse` | `src/query/reuse/` | Four static duplicate detectors (D1–D4) plus opt-in `--judge` arbitration and D5 semantic clone recall |
+| `reuse` | `src/query/reuse/` | Layer 1 deterministic detectors (D1–D4, D_AST, diff-scoped YAGNI) plus opt-in `--deep` arbitration and D5 semantic clone recall |
 | `stats`, `doctor` | `src/insights.rs`, `src/doctor.rs` | Meta counters and integrity/staleness probes |
 
 Every ordering ends with deterministic tie-breakers (`qualname`, `file_path`,
@@ -230,7 +237,7 @@ Grounded in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*) an
 | D2 | Interface & signature overlap | $\ge 60\%$ Jaccard overlap on parameter names, types, and return tokens |
 | D3 | Raw client / abstraction bypass | Callers invoke uncurated driver/raw primitives instead of established wrappers |
 | D4 | Guarded pass-through wrapper | Single-caller forwarder adding trivial checks over a canonical function |
-| D5 | Semantic clone (`--judge` + `eg build --embed`) | `f16` cosine prefilter over `symbol_embeddings` (schema v16, carried forward on default `eg build`) verified via `eg-judge serve` |
+| D5 | Semantic clone (`--deep`) | `f16` cosine prefilter over lazily populated `symbol_embeddings` (schema v18, carried forward on `eg build` when `body_hash` matches) verified via `eg-judge serve` |
 
 For corpora larger than 1,000 symbols, `analyze_corpus` builds an in-memory **Inverted Posting Index** (`by_callee`, `by_token_pair`, `by_raw_client`), reducing pairwise detection from $O(N \times M)$ to a sparse posting lookup while preserving 100% byte parity with the linear scan.
 

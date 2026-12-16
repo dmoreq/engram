@@ -79,8 +79,12 @@ impl Registry {
             if !is_regular_file(&dir.join("model.safetensors")) {
                 continue;
             }
-            let threshold = spec.threshold.unwrap_or(0.5).clamp(0.0, 1.0);
-            let max_len = spec.max_len.unwrap_or(512).clamp(8, 8192);
+            let (default_thresh, default_max_len) = match name.as_str() {
+                "typescript" => (0.65, 1024),
+                _ => (0.5, 512),
+            };
+            let threshold = spec.threshold.unwrap_or(default_thresh).clamp(0.0, 1.0);
+            let max_len = spec.max_len.unwrap_or(default_max_len).clamp(8, 8192);
             let checkpoint = spec.checkpoint.unwrap_or_else(|| spec.dir.clone());
             let weights_stamp = file_stamp(&dir.join("model.safetensors"));
             let lazy_stamp = file_stamp(&dir.join("lazy.json"));
@@ -143,7 +147,8 @@ pub(crate) fn language_name(lang: LangFamily) -> Option<&'static str> {
     match lang {
         LangFamily::Python => Some("python"),
         LangFamily::Rust => Some("rust"),
-        LangFamily::TsJs | LangFamily::Other(_) => None,
+        LangFamily::TsJs => Some("typescript"),
+        LangFamily::Other(_) => None,
     }
 }
 

@@ -7,7 +7,10 @@ fn reuse_empty_reports_zero_candidates() {
     let repo = temp_repo("reuse-empty");
     write(&repo, "a.py", "def unique_one():\n    return 1\n");
     build(&repo);
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(
@@ -30,7 +33,10 @@ fn reuse_detects_candidate_duplicates() {
         "def parse_token(token: str):\n    return token.strip()\n",
     );
     build(&repo);
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(
@@ -124,7 +130,10 @@ fn reuse_scoped_path_filters_targets_and_no_duplicate_pairs() {
     build(&repo);
 
     // Unscoped: exactly 1 candidate found (not duplicated as A->B and B->A)
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(
@@ -133,7 +142,10 @@ fn reuse_scoped_path_filters_targets_and_no_duplicate_pairs() {
     );
 
     // Scoped to duplicate file b.py: reports candidate
-    let out_b = eg(&repo).args(["reuse", "b.py"]).output().unwrap();
+    let out_b = eg(&repo)
+        .args(["reuse", "b.py", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout_b = String::from_utf8_lossy(&out_b.stdout);
     assert_eq!(out_b.status.code(), Some(0), "{stdout_b}");
     assert!(
@@ -144,7 +156,10 @@ fn reuse_scoped_path_filters_targets_and_no_duplicate_pairs() {
     // Scoped to the canonical file a.py: the named target still reports the
     // duplicate it has, pointing at b.py. Scoping decides which symbols are
     // targets, not which direction of the pair may be shown.
-    let out_a = eg(&repo).args(["reuse", "a.py"]).output().unwrap();
+    let out_a = eg(&repo)
+        .args(["reuse", "a.py", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout_a = String::from_utf8_lossy(&out_a.stdout);
     assert_eq!(out_a.status.code(), Some(0), "{stdout_a}");
     assert!(
@@ -160,7 +175,10 @@ fn reuse_scoped_path_filters_targets_and_no_duplicate_pairs() {
         "def render_url(base: str) -> str:\n    return base.upper()\n",
     );
     build(&repo);
-    let out_c = eg(&repo).args(["reuse", "c.py"]).output().unwrap();
+    let out_c = eg(&repo)
+        .args(["reuse", "c.py", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout_c = String::from_utf8_lossy(&out_c.stdout);
     assert!(
         stdout_c.contains("eg: reuse — 0 duplication candidate(s) found"),
@@ -188,7 +206,10 @@ fn reuse_d1_callee_footprint_requires_resolved_callees() {
     );
     build(&repo);
 
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(
@@ -230,7 +251,10 @@ fn reuse_d3_raw_client_bypass_detects_matching_canonical_wrapper() {
     );
     build(&repo);
 
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(
@@ -265,7 +289,10 @@ fn reuse_journals_surfaced_candidate_ids() {
         "def parse_token(token: str):\n    return token.strip()\n",
     );
     build(&repo);
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(0));
 
     // The invocation line carries the surfaced identities so the dashboard can
@@ -296,4 +323,81 @@ fn reuse_journals_surfaced_candidate_ids() {
     for key in ["guarded_out", "below_threshold", "omitted", "capped"] {
         assert!(reuse[key].as_u64().is_some(), "missing {key}: {last}");
     }
+}
+
+#[test]
+fn reuse_diff_scoped_default_and_clean_tree_tip() {
+    let repo = temp_repo("reuse-diff-scope");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "t"]);
+    write(
+        &repo,
+        "a.py",
+        "def compute_total(items):\n    total = 0\n    for item in items:\n        total += item\n    return total\n",
+    );
+    git(&repo, &["add", "a.py"]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    build(&repo);
+
+    let clean = eg(&repo).args(["reuse"]).output().unwrap();
+    assert_eq!(clean.status.code(), Some(0));
+    let clean_err = String::from_utf8_lossy(&clean.stderr);
+    assert!(clean_err.contains("pass --all"), "{clean_err}");
+
+    write(
+        &repo,
+        "b.py",
+        "def sum_values(records):\n    acc = 0\n    for rec in records:\n        acc += rec\n    return acc\n",
+    );
+    build(&repo);
+    let dirty = eg(&repo).args(["reuse"]).output().unwrap();
+    assert_eq!(dirty.status.code(), Some(0));
+    let dirty_out = String::from_utf8_lossy(&dirty.stdout);
+    assert!(dirty_out.contains("sum_values"), "{dirty_out}");
+}
+
+#[test]
+fn scan_sanitizes_echoed_input() {
+    let repo = temp_repo("reuse-sanitize");
+    write(&repo, "a.py", "def unique_one():\n    return 1\n");
+    build(&repo);
+    let out = eg(&repo).args(["reuse", "missing\n.py"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains(r"missing\n.py"), "{stderr}");
+    assert!(!stderr.contains("missing\n.py"), "{stderr}");
+}
+
+#[test]
+fn reuse_min_confidence_filters_low() {
+    let repo = temp_repo("reuse-min-confidence-low");
+    let mut source = String::new();
+    for i in 0..7 {
+        source.push_str(&format!("def h{i}():\n    return {i}\n"));
+    }
+    source.push_str("def big():\n    return h0() + h1() + h2() + h3() + h4() + h5() + h6()\n");
+    write(&repo, "a.py", &source);
+    write(
+        &repo,
+        "b.py",
+        "from a import h0, h1, h2\ndef small():\n    return h0() + h1() + h2()\n",
+    );
+    build(&repo);
+    let all = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
+    let all_stdout = String::from_utf8_lossy(&all.stdout);
+    assert!(all_stdout.contains("confidence=low"), "{all_stdout}");
+
+    let filtered = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "provisional"])
+        .output()
+        .unwrap();
+    let filtered_stdout = String::from_utf8_lossy(&filtered.stdout);
+    assert!(
+        filtered_stdout.contains("below threshold"),
+        "expected filtered summary: {filtered_stdout}"
+    );
 }

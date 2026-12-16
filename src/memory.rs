@@ -1,29 +1,17 @@
 //! Project memory: pure presentation and scoring over rows `db.rs` returns.
-//! No write primitives, no connection opening — everything here is a pure
-//! function of its inputs, so CLI and MCP render byte-identical output by
-//! construction (companion design: docs/architecture/memory-store.md;
-//! resolver constants follow its Decision D4-A).
 
 use crate::error::{EgError, Result};
 
-// ---------------------------------------------------------------------------
-// Tuning constants (one module, compile-in only — no config surface).
-// ---------------------------------------------------------------------------
-
-/// Honesty caveat, stdout first line of every mem command except `mem export`
-/// (whose stdout must stay pure JSONL; the caveat goes to stderr there).
+/// Honesty caveat, stdout first line of every mem command except `mem export`.
 pub const MEMORY_CAVEAT: &str =
     "eg: memory — agent-authored notes, candidates only, never proof of current behavior";
 
-/// Single source of the `mem write` secret-rejection usage text: key, body,
-/// and tags/refs validation all emit this exact message so the bytes cannot
-/// drift between the three validators (same discipline as CORRUPT_INDEX_MSG).
 const SUSPECTED_SECRET_MSG: &str = "mem write: content contains suspected secret token";
 
 /// Hard cap on resolver candidate rows pulled from the FTS match list.
 pub const CANDIDATE_CAP: usize = 256;
-/// `mem query` result cap: default 10, clamp 1..=100.
-pub const DEFAULT_MEM_LIMIT: usize = 10;
+/// `mem query` result cap: default 5, clamp 1..=100.
+pub const DEFAULT_MEM_LIMIT: usize = 5;
 pub const MAX_MEM_LIMIT: usize = 100;
 /// `mem query --max-bytes` bounds (clamped at service boundary).
 pub const MIN_MEM_MAX_BYTES: usize = 128;
@@ -60,33 +48,25 @@ pub const MAX_TAGS: usize = 16;
 pub const MAX_TAG_BYTES: usize = 32;
 pub const MAX_REFS: usize = 16;
 pub const MAX_REF_BYTES: usize = 256;
-/// Import input cap: one Markdown/JSONL file larger than this is rejected
-/// (exit 2) before parsing, so a hostile export cannot exhaust memory.
 pub const MAX_IMPORT_FILE_BYTES: usize = 16 * 1024 * 1024;
-/// Import note cap: a single import may carry at most this many notes.
 pub const MAX_IMPORT_NOTES: usize = 5000;
-/// Closed `kind` taxonomy (OQ3 keeps the design default until the owner says
-/// otherwise); anything else is a usage error (exit 2). Stored rows spell the
-/// kind through `as_str()` at the bind boundary and validation parses the raw
-/// flag into a variant, so a misspelled kind is a compile error instead of a
-/// silent wrong row (same discipline as `EdgeKind`).
+
+/// Closed `kind` taxonomy; anything else is a usage error (exit 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemKind {
     Decision,
     Gotcha,
     Fact,
-    Task,
     Procedure,
+    Directive,
 }
 
-/// The taxonomy as a list, kept under the `MEM_KINDS` name as the single
-/// source the usage-error render and the parser both derive from.
 pub const MEM_KINDS: [MemKind; 5] = [
     MemKind::Decision,
     MemKind::Gotcha,
     MemKind::Fact,
-    MemKind::Task,
     MemKind::Procedure,
+    MemKind::Directive,
 ];
 
 impl MemKind {
@@ -95,44 +75,17 @@ impl MemKind {
             MemKind::Decision => "decision",
             MemKind::Gotcha => "gotcha",
             MemKind::Fact => "fact",
-            MemKind::Task => "task",
             MemKind::Procedure => "procedure",
+            MemKind::Directive => "directive",
         }
     }
 
-    /// Parse one raw `--kind` flag value at the trust boundary.
     pub fn parse(raw: &str) -> Option<MemKind> {
         MEM_KINDS.iter().copied().find(|k| k.as_str() == raw)
     }
 }
 
-/// Closed scope taxonomy: `durable` never expires, `session` expires at
-/// `now + ttl`. Parsed at the trust boundary like [`MemKind`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemScope {
-    Durable,
-    Session,
-}
-
-impl MemScope {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            MemScope::Durable => "durable",
-            MemScope::Session => "session",
-        }
-    }
-
-    /// Parse one raw `--scope` flag value at the trust boundary.
-    pub fn parse(raw: &str) -> Option<MemScope> {
-        [MemScope::Durable, MemScope::Session]
-            .into_iter()
-            .find(|s| s.as_str() == raw)
-    }
-}
-
-/// Parse an optional `--kind` filter at the trust boundary: a misspelling is
-/// a usage error naming the allowed set (the read-path counterpart of the
-/// `mem write` validation text, prefixed with the issuing command).
+/// Parse an optional `--kind` filter at the trust boundary.
 pub fn parse_kind_filter(command: &str, raw: Option<&str>) -> Result<Option<MemKind>> {
     raw.map(|k| {
         MemKind::parse(k).ok_or_else(|| {
@@ -145,60 +98,28 @@ pub fn parse_kind_filter(command: &str, raw: Option<&str>) -> Result<Option<MemK
     .transpose()
 }
 
-/// Parse an optional `--scope` filter at the trust boundary; see
-/// [`parse_kind_filter`] for the error contract.
-pub fn parse_scope_filter(command: &str, raw: Option<&str>) -> Result<Option<MemScope>> {
-    raw.map(|s| {
-        MemScope::parse(s).ok_or_else(|| {
-            EgError::Usage(format!(
-                "{command}: scope must be one of durable|session (got '{s}')"
-            ))
-        })
-    })
-    .transpose()
-}
-/// OQ2 (owner, 2026-11-05): a session note without an explicit `--ttl` lives
-/// for 7 days. Explicit `--ttl` always wins.
-pub const DEFAULT_SESSION_TTL_SECS: i64 = 604_800;
-/// Upper bound for an explicit `--ttl` (10 years). Keeps the `u64 -> i64`
-/// conversion and `now + ttl` free of overflow and keeps a session note inside
-/// a range the storage clock can honor.
-pub const MAX_SESSION_TTL_SECS: u64 = 10 * 365 * 86_400;
-/// gc retention clock for superseded revisions (Phase 2): revs superseded
-/// more than this many days ago are purged, clocked by `superseded_at`.
-pub const RETENTION_DAYS: i64 = 30;
-
-// ---------------------------------------------------------------------------
-// Unicode FTS tokenizer contract for `memories_fts`, secret detector,
-// and time grammar.
-// ---------------------------------------------------------------------------
-
+pub mod directive;
 pub mod hygiene;
-pub mod secret;
-pub mod time;
-pub use time::{parse_time_bound, validate_window, TimeWindow};
 mod note;
 mod rank;
+pub mod secret;
 mod tokens;
 
 pub(crate) use note::*;
 pub(crate) use rank::*;
 pub(crate) use tokens::*;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Default `mem write` input (tags/refs/ttl unset); tests override the
-    /// differing fields with struct-update syntax.
-    fn note<'a>(key: &'a str, kind: &'a str, body: &'a str, scope: &'a str) -> NoteInput<'a> {
+    fn note<'a>(key: &'a str, kind: &'a str, body: &'a str) -> NoteInput<'a> {
         NoteInput {
             key,
             kind,
             tags: None,
             refs: None,
-            scope,
             body,
-            ttl: None,
         }
     }
 
@@ -223,7 +144,11 @@ mod tests {
         assert_eq!(mem_ref_tokens("src/foo.rs"), vec!["src", "foo"]);
         assert_eq!(mem_ref_tokens("src.foo/bar.rs"), vec!["src", "foo", "bar"]);
         assert_eq!(mem_ref_tokens("a::b::c"), vec!["a", "b", "c"]);
-        // A long trailing chunk is not an extension — kept whole.
+        assert_eq!(
+            mem_ref_tokens("src/foo.rs#myFunc"),
+            vec!["src", "foo", "my", "func"]
+        );
+        assert_eq!(mem_ref_tokens("src/foo.rs:10-20"), vec!["src", "foo"]);
         assert_eq!(
             mem_ref_tokens("module.nameverylongtoken"),
             vec!["module", "nameverylongtoken"]
@@ -231,71 +156,64 @@ mod tests {
     }
 
     #[test]
-    fn fusion_is_deterministic_and_all_equal_maps_to_one() {
-        let mk = |id: i64, lex: f64, r#ref: f64, age: f64, created: i64| Candidate {
+    fn fusion_is_deterministic_and_sorts_by_score_then_updated_then_key() {
+        let mk = |id: i64, lex: f64, ref_cov: f64, age: f64, updated: i64| Candidate {
             row: crate::db::MemRow {
                 id,
                 key: format!("k{id}"),
                 rev: 1,
                 kind: "fact".into(),
-                scope: "durable".into(),
                 session: String::new(),
                 body: "b".into(),
                 tags: String::new(),
                 refs: String::new(),
                 source: "cli".into(),
-                created_at: created,
-                anchored_at: 0,
-                expires_at: 0,
-                superseded_by: None,
+                created_at: updated,
+                updated_at: updated,
+                anchored_at: updated,
             },
             lex_raw: Some(lex),
-            ref_raw: r#ref,
+            ref_cov,
             age_days: age,
             score: 0.0,
             is_global: false,
-            from_fts: false,
+            is_broken: false,
         };
-        // All-equal lex and ref -> both 1.0; recency alone separates.
         let fused = fuse(vec![mk(1, 2.0, 0.5, 0.0, 100), mk(2, 2.0, 0.5, 10.0, 100)]);
         assert!(fused[0].score > fused[1].score);
-        // Inverted bm25: smaller raw rank wins.
-        let fused = fuse(vec![mk(1, 1.0, 0.0, 0.0, 100), mk(2, 5.0, 0.0, 0.0, 100)]);
-        assert!(fused[0].row.id == 1, "smaller bm25 must rank first");
-        // Deterministic order for equal scores: created_at desc, key asc.
+        let fused = fuse(vec![mk(1, 5.0, 0.0, 0.0, 100), mk(2, 1.0, 0.0, 0.0, 100)]);
+        assert_eq!(fused[0].row.id, 1);
         let fused = fuse(vec![mk(2, 1.0, 0.0, 0.0, 100), mk(1, 1.0, 0.0, 0.0, 100)]);
         assert_eq!(fused[0].row.key, "k1");
     }
 
     #[test]
     fn content_hash_ignores_tag_order_and_whitespace() {
-        // Dedup hashes the NORMALIZED note (writes always normalize first),
-        // so tag order and whitespace runs are not part of the identity.
         let a = normalize_note(NoteInput {
             tags: Some("a b"),
             refs: Some("src/main.rs"),
-            ..note("k", "fact", "body", "durable")
+            ..note("k", "fact", "body")
         })
         .unwrap();
         let b = normalize_note(NoteInput {
             tags: Some("b   a"),
             refs: Some("src/main.rs"),
-            ..note("k", "fact", "body", "durable")
+            ..note("k", "fact", "body")
         })
         .unwrap();
         assert_eq!(
-            mem_content_hash(a.kind.as_str(), &a.body, &a.tags, &a.refs, a.scope.as_str()),
-            mem_content_hash(b.kind.as_str(), &b.body, &b.tags, &b.refs, b.scope.as_str())
+            mem_content_hash(a.kind.as_str(), &a.body, &a.tags, &a.refs),
+            mem_content_hash(b.kind.as_str(), &b.body, &b.tags, &b.refs)
         );
         let c = normalize_note(NoteInput {
             tags: Some("a b"),
             refs: Some("src/main.rs"),
-            ..note("k", "fact", "body ", "durable")
+            ..note("k", "fact", "body ")
         })
         .unwrap();
         assert_ne!(
-            mem_content_hash(a.kind.as_str(), &a.body, &a.tags, &a.refs, a.scope.as_str()),
-            mem_content_hash(c.kind.as_str(), &c.body, &c.tags, &c.refs, c.scope.as_str()),
+            mem_content_hash(a.kind.as_str(), &a.body, &a.tags, &a.refs),
+            mem_content_hash(c.kind.as_str(), &c.body, &c.tags, &c.refs),
             "body bytes are part of the identity"
         );
     }

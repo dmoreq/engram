@@ -16,11 +16,12 @@ pub(crate) fn reuse_hints_for_paths(
     }
     let Ok(opts) = ReuseOpts::from_run_args(ReuseRunArgs {
         paths: paths.to_vec(),
+        all: false,
         limit,
         min_confidence: ReuseConfidence::Low,
         explain: false,
         show_suppressed: false,
-        judge: false,
+        deep: false,
     }) else {
         return Vec::new();
     };
@@ -102,7 +103,7 @@ pub(super) fn finalize(
         capped,
         shown,
         total: report.counts.total,
-        truncated: omitted > 0,
+        truncated: omitted > 0 || report.counts.truncated,
     };
     record_journal(&report, &emitted);
 
@@ -112,10 +113,10 @@ pub(super) fn finalize(
             "eg: tip: scope scans to edited files ('eg reuse <file>') for focused verdicts\n",
         );
     }
-    if !opts.judge && emitted.iter().any(|(c, _)| judge::is_judgeable(c)) && judge::is_available() {
+    if !opts.deep && emitted.iter().any(|(c, _)| judge::is_judgeable(c)) && judge::is_available() {
         report
             .stderr
-            .push_str("eg: tip: rerun with --judge to arbitrate gray-band candidates locally\n");
+            .push_str("eg: tip: rerun with --deep to arbitrate gray-band candidates locally\n");
     }
     let mut query = crate::query::LineQuery::new(out, report.stderr, shown);
     query.truncated = report.counts.truncated;

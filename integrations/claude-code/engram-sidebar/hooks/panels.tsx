@@ -1,0 +1,85 @@
+import type { TabId } from './session-view'
+import type { Base, PaneProps } from './pane-types'
+import type { SvgFn } from './ui'
+import { column } from './panel-kit'
+import { overviewBlocks, attention, footer } from './panel-overview'
+import { evidenceBlocks } from './panel-evidence'
+import { activity, toolRow, toolsFoot, toolsHead } from './panel-tools'
+import { errorSvg, headerSvg, retrySvg, tabParts, waitingSvg, windowParts } from './panel-chrome'
+import { bandSvg } from './panel-band'
+import type { Slot } from './session-view'
+import type { ViewModel } from './session-view'
+
+// Desktop panes: every card is an Svg drawn on the design's pixel grid; the
+// pressable parts (header refresh, tabs, window buttons, tool rows, retry,
+// Hide) are plain Buttons that hold an Svg, so a press works anywhere on them.
+// No state and no motion. A host without Svg uses pane.tsx's Box and Text.
+
+type Els = Base['els']
+const rowOf = (Box: Els['Box'], key: string, ...kids: unknown[]) => <Box key={key} flexDirection="row" gap={0}>{kids}</Box>
+const colOf = (Box: Els['Box'], ...kids: unknown[]) => <Box flexDirection="column" gap={0}>{kids}</Box>
+
+function chrome(p: Base, Svg: SvgFn, vm: ViewModel | null, updated: string, tabs: boolean) {
+  const { Box, Button } = p.els
+  const win = windowParts(updated, p.active)
+  return [
+    <Button plain key="refresh" label="Refresh" onPress={p.onRefresh}><Svg source={headerSvg(vm?.status ?? null)} alt="engram" /></Button>,
+    tabs && vm !== null && rowOf(Box, 'tabs', ...tabParts(vm, p.tab).map(t => (
+      <Button plain key={`tab-${t.id}`} label={t.id === 'tools' && vm.tools.length > 0 ? `${t.label} ${vm.tools.length}` : t.label} onPress={() => p.onTab(t.id as TabId)}>
+        <Svg source={t.svg} alt={t.label} />
+      </Button>
+    ))),
+    (tabs ? p.tab === 'overview' : true) && rowOf(Box, 'windows',
+      <Svg key="updated" source={win.leftSvg} alt={updated} />,
+      ...win.pills.map(w => (
+        <Button plain key={`w-${w.id}`} label={w.label} onPress={() => p.onWindow(w.id)}><Svg source={w.svg} alt={w.label} /></Button>
+      ))),
+  ]
+}
+
+function toolsBody(p: PaneProps, Svg: SvgFn) {
+  const { Button } = p.els
+  return [
+    <Svg key="activity" source={activity(p.vm)} alt="Activity" />,
+    p.vm.tools.length > 0 && <Svg key="tools-head" source={toolsHead()} alt="Tools" />,
+    ...p.vm.tools.map((t, i) => (
+      <Button plain key={`tb-${t.name}`} label={t.name} onPress={() => p.onTool(t.name)}>
+        <Svg source={toolRow(t, i + 1, p.selected === t.name)} alt={t.name} />
+      </Button>
+    )),
+    p.vm.tools.length > 0 && <Svg key="tools-foot" source={toolsFoot()} alt="" />,
+  ]
+}
+
+function body(p: PaneProps, Svg: SvgFn) {
+  if (p.tab === 'evidence') return [<Svg key="evidence" source={column(evidenceBlocks(p.vm), 'Evidence')} alt="Evidence" />]
+  if (p.tab === 'tools') return toolsBody(p, Svg)
+  return [<Svg key="overview" source={column(overviewBlocks(p.vm, p.error), 'Overview')} alt="Overview" />]
+}
+
+export function svgReadyPane(p: PaneProps, Svg: SvgFn) {
+  const { Box } = p.els
+  if (p.vm.kind !== 'ready') {
+    const waiting = p.vm.kind === 'waiting'
+    return colOf(Box, ...chrome(p, Svg, p.vm, '', false),
+      <Svg key="state" source={waitingSvg(waiting)} alt={waiting ? 'Waiting for the first call' : 'No calls in this repo yet'} />,
+      <Svg key="rest" source={column([attention(p.vm), footer(p.vm.footer, p.error)], 'engram')} alt="engram" />)
+  }
+  return colOf(Box, ...chrome(p, Svg, p.vm, p.vm.updated, true), ...body(p, Svg))
+}
+
+/** Before any document exists: eg missing, too old, or the first poll. */
+export function svgErrorPane(p: Base, Svg: SvgFn) {
+  const { Box, Button } = p.els
+  const failed = p.error !== ''
+  return colOf(Box, ...chrome(p, Svg, null, '', false),
+    <Svg key="error" source={errorSvg(p.error, failed)} alt={failed ? 'Cannot read engram' : 'Waiting for the first poll'} />,
+    failed && <Button plain key="retry" label="retry" onPress={p.onRefresh}><Svg source={retrySvg()} alt="retry" /></Button>)
+}
+
+/** Capsule band: the bar and its Hide Button as one row. */
+export function svgBand(els: Els, Svg: SvgFn, o: { slots: Slot[]; onHide: () => Promise<void> }) {
+  const { Box, Button } = els
+  const band = bandSvg(o.slots)
+  return rowOf(Box, 'band', <Svg key="slots" source={band.left} alt="engram" />, <Button plain key="hide" label="Hide" onPress={o.onHide}><Svg source={band.right} alt="Hide" /></Button>)
+}

@@ -231,13 +231,7 @@ pub fn search(
     let QueryCtx { conn, .. } = *ctx;
     let limit = clamp_limit(limit)?;
     let (_, expr, terms_cap) = search_expr(conn, terms)?;
-    let (mut fts_ptrs, mut total) = search_fts_page(conn, &expr, limit)?;
-    if total == 0 {
-        if let Some(fused) = super::search_hybrid::hybrid_fuse(conn, terms, &fts_ptrs, limit) {
-            total = fused.len();
-            fts_ptrs = fused;
-        }
-    }
+    let (fts_ptrs, total) = search_fts_page(conn, &expr, limit)?;
     // Exact-identity tier: match the user's original spelling instead of the
     // lowercased token stream — CamelCase and snake_case names only equal
     // `s.name`/`s.qualname` in their original form, whatever the token count.

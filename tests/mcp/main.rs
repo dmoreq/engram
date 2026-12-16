@@ -4,14 +4,17 @@
 //! tool call must journal with surface "mcp".
 
 mod autobuild;
+mod bg_embed;
 mod build_telemetry;
 mod common;
 mod impact_diff;
 mod impact_symbol;
 mod memory;
+mod memory_directives_session;
 mod memory_healing;
 mod memory_touch;
 mod memory_window;
 mod parity;
 mod protocol;
 mod reuse_phase;
+mod root_inference;

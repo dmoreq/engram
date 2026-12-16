@@ -10,12 +10,19 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 mod agent;
+mod dedup;
 mod entry;
 mod render;
 mod tokens;
 
+pub(crate) use dedup::duplicate_query_note;
+use dedup::{index_snapshot_tag, is_index_query_tool};
+
+pub(crate) use agent::canonical_agent;
 use agent::env_tag;
-pub use agent::{detect_agent, session_tag, set_agent_context, set_mcp_session};
+pub use agent::{
+    detect_agent, has_agent_env_marker, session_tag, set_agent_context, set_mcp_session,
+};
 pub(crate) use entry::{read_usage_log, record_result, repo_is_ephemeral, UsageEntry};
 pub use entry::{
     set_candidate_ids, set_freshness, set_judge_counts, set_judged, set_mode, set_outcome,
@@ -31,7 +38,7 @@ pub fn usage_log_path(root: &Path) -> PathBuf {
     crate::db::eg_dir(root).join("usage.log")
 }
 
-/// `reuse --judge` verdict cache. A judge call is a child process with a
+/// `reuse --deep` verdict cache. A judge call is a child process with a
 /// model round-trip, so the same text pair must never be judged twice.
 pub(crate) fn judge_cache_path(root: &Path) -> PathBuf {
     crate::db::eg_dir(root).join("judge-cache.jsonl")
@@ -106,6 +113,8 @@ pub(super) struct Pending {
     pub(super) truncated: bool,
     pub(super) reuse_counts: Option<ReuseJournalCounts>,
     pub(super) freshness: Option<ReuseFreshness>,
+    pub(super) output_bytes: Option<usize>,
+    pub(super) resolved_candidates: usize,
 }
 
 #[derive(Serialize)]
@@ -118,6 +127,8 @@ struct PendingRecord<'a> {
     truncated: bool,
     reuse: Option<ReuseJournalCounts>,
     freshness: Option<ReuseFreshness>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_bytes: Option<usize>,
     outcome: &'static str,
     result_count: usize,
     shown: usize,
@@ -135,6 +146,14 @@ struct PendingRecord<'a> {
     worktree: bool,
     judged: bool,
     judge: Option<JudgeJournalCounts>,
+    #[serde(skip_serializing_if = "is_zero_usize")]
+    resolved_candidates: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index_snapshot: Option<&'a str>,
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
 }
 
 thread_local! {
@@ -190,8 +209,52 @@ pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
             truncated: false,
             reuse_counts: None,
             freshness: None,
+            output_bytes: None,
+            resolved_candidates: 0,
         });
     });
+}
+
+/// Record resolved reuse candidate count on the pending journal entry.
+pub fn set_resolved_candidates(count: usize) {
+    with_pending(|p| p.resolved_candidates = count);
+}
+
+/// Return recent surfaced `(symbol, canonical)` reuse pairs from the repo's
+/// local `usage.log`.
+pub fn recent_surfaced_reuse_pairs(root: &Path) -> Vec<(String, String)> {
+    let entries = entry::read_usage_log_tail(&usage_log_path(root), 256 * 1024, 200);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for e in &entries {
+        if e.tool != "reuse" {
+            continue;
+        }
+        let Some(list) = e
+            .args
+            .as_ref()
+            .and_then(|a| a.get("candidates"))
+            .and_then(serde_json::Value::as_str)
+        else {
+            continue;
+        };
+        for pair in list.split('\n').filter(|p| !p.is_empty()) {
+            if let Some((sym, canon)) = pair.split_once("->") {
+                if seen.insert((sym.to_string(), canon.to_string())) {
+                    out.push((sym.to_string(), canon.to_string()));
+                }
+            }
+        }
+        if out.len() >= 100 {
+            break;
+        }
+    }
+    out
+}
+
+/// Record rendered stdout byte length on the pending journal entry.
+pub fn set_output_bytes(bytes: usize) {
+    with_pending(|p| p.output_bytes = Some(bytes));
 }
 
 pub fn finalize(root: Option<&Path>, exit_code: i32, latency_us: u64) {
@@ -218,6 +281,9 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
         return;
     };
     let root = repo.map(crate::repo::RepoRef::root);
+    let snap = (is_index_query_tool(&pending.tool) || pending.tool == "build")
+        .then(|| root.and_then(index_snapshot_tag))
+        .flatten();
     let record = PendingRecord {
         ts: crate::db::unix_now(),
         surface: pending.surface,
@@ -227,6 +293,7 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
         truncated: pending.truncated,
         reuse: pending.reuse_counts,
         freshness: pending.freshness,
+        output_bytes: pending.output_bytes,
         outcome: pending
             .outcome
             .unwrap_or_else(|| derive_outcome(exit_code, pending.result_count)),
@@ -246,6 +313,8 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
         worktree: repo.is_some_and(crate::repo::RepoRef::is_worktree),
         judged: pending.judged,
         judge: pending.judge,
+        resolved_candidates: pending.resolved_candidates,
+        index_snapshot: snap.as_deref(),
     };
     let Ok(mut line_str) = serde_json::to_string(&record) else {
         return;

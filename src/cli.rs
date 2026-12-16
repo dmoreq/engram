@@ -35,9 +35,6 @@ pub enum Cmd {
         /// Abort when this fraction of files fails to parse (default 5%)
         #[arg(long, default_value_t = crate::query::DEFAULT_MAX_PARSE_ERROR_RATE)]
         max_parse_error_rate: f64,
-        /// Compute and store semantic embeddings for Python/Rust functions (for D5 clone detection)
-        #[arg(long)]
-        embed: bool,
     },
     /// Who calls this symbol
     Callers {
@@ -160,13 +157,16 @@ pub enum Cmd {
         /// Target file paths or symbol names to inspect for reuse candidates
         #[arg(required = false)]
         paths: Vec<String>,
+        /// Scan the entire repository instead of scoping to git diff
+        #[arg(long)]
+        all: bool,
         /// Maximum candidates shown (default 10, range 0..=100)
         #[arg(long, default_value_t = crate::query::DEFAULT_REUSE_LIMIT)]
         limit: usize,
         /// Minimum confidence to show: low, provisional, medium, or high
         #[arg(
             long,
-            default_value = "low",
+            default_value = "medium",
             value_parser = ["low", "provisional", "medium", "high"]
         )]
         min_confidence: String,
@@ -176,9 +176,9 @@ pub enum Cmd {
         /// Include allowlisted candidates and report the suppressed count
         #[arg(long)]
         show_suppressed: bool,
-        /// Ask a local eg-judge binary to arbitrate gray-zone candidates
+        /// Run Layer 2 semantic clone detection and gray-zone arbitration via local eg-judge
         #[arg(long)]
-        judge: bool,
+        deep: bool,
     },
     /// Symbol-level search: bm25-ranked FTS5 over identifier tokens with interface cards
     Search {
@@ -216,8 +216,31 @@ pub enum Cmd {
         #[arg(long)]
         global: bool,
     },
+    /// Export session-scoped telemetry (calls, reliability, latency, tokens
+    /// saved) from the usage journal for host sidebars and status lines
+    Session {
+        /// Emit the machine-readable `engram.session/1` JSON document
+        #[arg(long)]
+        json: bool,
+
+        /// Only journal lines at or after this Unix timestamp (seconds)
+        #[arg(long)]
+        since: Option<i64>,
+
+        /// Also report the preceding window of equal length (needs --since)
+        #[arg(long, requires = "since")]
+        compare: bool,
+
+        /// Only journal lines tagged with this session id
+        #[arg(long)]
+        session: Option<String>,
+
+        /// Only journal lines from this agent (for example `claude-code`)
+        #[arg(long)]
+        agent: Option<String>,
+    },
     /// Project memory: agent-authored notes persisted in .engram/memory.db
-    /// (write/query/touch/get/delete/export/import/gc). Notes are
+    /// (write/query/touch/get/delete/export/import). Notes are
     /// candidates, never proof.
     Mem {
         #[command(subcommand)]
@@ -225,7 +248,7 @@ pub enum Cmd {
     },
     /// Run the MCP stdio server (newline-delimited JSON-RPC 2.0)
     Mcp {
-        /// Expose only the 10 essential agent tools (build, context, callers, impact, search, symbols, reuse, mem_query, mem_write, mem_touch)
+        /// Expose only the 10 essential agent tools (build, context, callers, impact, search, symbols, reuse, mem_query, mem_write, mem_get)
         #[arg(long)]
         compact: bool,
     },

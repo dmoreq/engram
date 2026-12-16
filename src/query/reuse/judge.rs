@@ -1,4 +1,4 @@
-//! Phase 5 hardened judge: `eg reuse --judge` asks a local `eg-judge` binary
+//! Layer 2 semantic judge: `eg reuse --deep` asks a local `eg-judge` binary
 //! for verdicts via a bounded `eg-judge serve` NDJSON session.
 
 use std::collections::{HashMap, HashSet};
@@ -8,6 +8,7 @@ use super::*;
 
 pub mod client;
 pub mod f16;
+pub(crate) mod lazy_embed;
 pub(crate) mod registry;
 pub(crate) mod verdict;
 pub(crate) mod veto;
@@ -26,7 +27,11 @@ pub(crate) fn is_embeddable_span(start: i64, end: i64) -> bool {
     end.saturating_sub(start).saturating_add(1) >= MIN_EMBED_LINES as i64
 }
 
-pub(crate) fn slice_lines(lines: &[String], start: usize, end: usize) -> Option<String> {
+pub(crate) fn slice_lines<S: std::borrow::Borrow<str>>(
+    lines: &[S],
+    start: usize,
+    end: usize,
+) -> Option<String> {
     let s = start.max(1) - 1;
     let e = end.max(s + 1).min(lines.len());
     (s < lines.len()).then(|| lines[s..e].join("\n"))
@@ -95,6 +100,15 @@ pub(crate) fn judge_pair_cached(
     }
 }
 
+#[derive(Default)]
+struct JudgeSummary {
+    reviewed: usize,
+    rejected: usize,
+    promoted: usize,
+    failed: usize,
+    loc: usize,
+}
+
 pub(super) fn apply(
     ctx: &QueryCtx<'_>,
     scope: &target::ResolvedScope,
@@ -103,106 +117,174 @@ pub(super) fn apply(
     allowed: &HashSet<(String, String)>,
     session: &mut Option<JudgeSession>,
     freshness: &mut freshness::FreshnessReport,
-) -> Result<Option<String>> {
-    if !opts.judge {
-        return Ok(None);
+) -> Result<(Option<String>, bool)> {
+    if !opts.deep {
+        return Ok((None, false));
     }
     let sess = match ensure_session(session) {
         Ok(sess) => sess,
-        Err(note) => return Ok(Some(format!("eg: judge unavailable: {note}"))),
+        Err(note) => return Ok((Some(format!("eg: judge unavailable: {note}")), false)),
     };
     let (indices, pairs, skipped_lang) = collect_judge_pairs(ctx, pool, allowed, sess.registry());
     let mut cache = crate::journal::load_judge_cache(ctx.root);
     let mut newly_cached = Vec::new();
-    let mut reviewed = 0usize;
-    let mut rejected = 0usize;
-    let mut promoted = 0usize;
-    let mut failed = 0usize;
-    let mut loc = 0usize;
+    let mut summary = arbitrate_pairs(sess, pool, &indices, &pairs, &mut cache, &mut newly_cached);
 
-    if !pairs.is_empty() {
-        let mut lines: Vec<Option<String>> = Vec::with_capacity(pairs.len());
-        for (lang, left, right) in &pairs {
-            let before = newly_cached.len();
-            let (raw, is_err) =
-                judge_pair_cached(sess, &cache, &mut newly_cached, lang, left, right);
-            if newly_cached.len() > before {
-                if let Some((k, v)) = newly_cached.last() {
-                    cache.insert(k.clone(), v.clone());
-                }
-            }
-            if is_err && raw.is_none() {
-                reviewed += 1;
-                failed += 1;
-            }
-            lines.push(raw);
-        }
-        let outcome = apply_verdicts(pool, &indices, &lines);
-        reviewed += outcome.reviewed;
-        rejected += outcome.rejected;
-        promoted += outcome.promoted;
-        failed += outcome.failed;
-        loc += outcome
-            .reject_indices
-            .iter()
-            .filter_map(|&i| pool.get(i))
-            .map(|c| (c.line_end - c.line).max(0) as usize)
-            .sum::<usize>();
-        let mut index = 0usize;
-        pool.retain(|_| {
-            let keep = !outcome.reject_indices.contains(&index);
-            index += 1;
-            keep
-        });
-    }
-
+    lazy_embed::populate_missing_embeddings(ctx, sess);
     let d5_stats = detectors::d5::detect(ctx, scope, pool, sess, &cache, &mut newly_cached);
     crate::journal::store_judge_cache(ctx.root, &newly_cached);
-    reviewed += d5_stats.verified;
-    failed += d5_stats.failed;
+    summary.reviewed += d5_stats.verified;
+    summary.failed += d5_stats.failed;
+    let d5_truncated = d5_stats.truncated.is_some();
+    let d5_cap_note = d5_stats
+        .truncated
+        .map(|(shown, total)| format!("d5 capped at {shown} of {total} targets"));
 
     if pairs.is_empty() && d5_stats.candidates.is_empty() && d5_stats.verified == 0 {
         set_judge_journal(false, 0, 0, 0, 0);
-        return Ok(Some(if skipped_lang > 0 {
-            format!(
-                "eg: judge: 0 judgeable candidates ({skipped_lang} skipped unsupported-language)"
-            )
-        } else {
-            "eg: judge: 0 judgeable candidates".to_string()
-        }));
-    }
-
-    let mut d5_pool = d5_stats.candidates;
-    if !d5_pool.is_empty() {
-        if opts.check_freshness {
-            let d5_fresh = freshness::evaluate(ctx, scope, &mut d5_pool)?;
-            freshness.merge(d5_fresh);
-        }
-        promoted += d5_pool
-            .iter()
-            .filter(|c| c.confidence.rank() >= ReuseConfidence::Medium.rank())
-            .count();
-        pool.extend(d5_pool);
-    }
-
-    let successes = reviewed.saturating_sub(failed);
-    set_judge_journal(successes > 0, reviewed, rejected, failed, loc);
-    if successes == 0 {
-        return Ok(Some(
-            "eg: judge unavailable: arbitration failed; static result kept".to_string(),
+        return Ok((
+            Some(format_empty_judge_note(
+                skipped_lang,
+                d5_cap_note.as_deref(),
+            )),
+            d5_truncated,
         ));
     }
-    let mut note = format!("eg: judge: reviewed {reviewed}, rejected {rejected}");
-    if promoted > 0 {
-        note.push_str(&format!(", promoted {promoted}"));
+    merge_d5_candidates(
+        ctx,
+        scope,
+        pool,
+        opts.check_freshness,
+        d5_stats.candidates,
+        freshness,
+        &mut summary,
+    )?;
+    Ok((
+        Some(format_judge_summary(
+            &summary,
+            skipped_lang,
+            d5_cap_note.as_deref(),
+        )),
+        d5_truncated,
+    ))
+}
+
+fn arbitrate_pairs(
+    sess: &mut JudgeSession,
+    pool: &mut Vec<ReuseCandidate>,
+    indices: &[usize],
+    pairs: &[(String, String, String)],
+    cache: &mut HashMap<String, String>,
+    newly_cached: &mut Vec<(String, String)>,
+) -> JudgeSummary {
+    let mut summary = JudgeSummary::default();
+    if pairs.is_empty() {
+        return summary;
+    }
+    let mut lines: Vec<Option<String>> = Vec::with_capacity(pairs.len());
+    for (lang, left, right) in pairs {
+        let before = newly_cached.len();
+        let (raw, is_err) = judge_pair_cached(sess, cache, newly_cached, lang, left, right);
+        if newly_cached.len() > before {
+            if let Some((k, v)) = newly_cached.last() {
+                cache.insert(k.clone(), v.clone());
+            }
+        }
+        if is_err && raw.is_none() {
+            summary.reviewed += 1;
+            summary.failed += 1;
+        }
+        lines.push(raw);
+    }
+    let outcome = apply_verdicts(pool, indices, &lines);
+    summary.reviewed += outcome.reviewed;
+    summary.rejected += outcome.rejected;
+    summary.promoted += outcome.promoted;
+    summary.failed += outcome.failed;
+    summary.loc += outcome
+        .reject_indices
+        .iter()
+        .filter_map(|&i| pool.get(i))
+        .map(|c| (c.line_end - c.line).max(0) as usize)
+        .sum::<usize>();
+    let mut index = 0usize;
+    pool.retain(|_| {
+        let keep = !outcome.reject_indices.contains(&index);
+        index += 1;
+        keep
+    });
+    summary
+}
+
+fn merge_d5_candidates(
+    ctx: &QueryCtx<'_>,
+    scope: &target::ResolvedScope,
+    pool: &mut Vec<ReuseCandidate>,
+    check_freshness: bool,
+    mut d5_pool: Vec<ReuseCandidate>,
+    freshness: &mut freshness::FreshnessReport,
+    summary: &mut JudgeSummary,
+) -> Result<()> {
+    if d5_pool.is_empty() {
+        return Ok(());
+    }
+    if check_freshness {
+        let d5_fresh = freshness::evaluate(ctx, scope, &mut d5_pool)?;
+        freshness.merge(d5_fresh);
+    }
+    summary.promoted += d5_pool
+        .iter()
+        .filter(|c| c.confidence.rank() >= ReuseConfidence::Medium.rank())
+        .count();
+    pool.extend(d5_pool);
+    Ok(())
+}
+
+fn format_empty_judge_note(skipped_lang: usize, cap_note: Option<&str>) -> String {
+    let mut msg = if skipped_lang > 0 {
+        format!("eg: judge: 0 judgeable candidates ({skipped_lang} skipped unsupported-language)")
+    } else {
+        "eg: judge: 0 judgeable candidates".to_string()
+    };
+    if let Some(cap) = cap_note {
+        msg.push_str(&format!(" ({cap})"));
+    }
+    msg
+}
+
+fn format_judge_summary(
+    summary: &JudgeSummary,
+    skipped_lang: usize,
+    cap_note: Option<&str>,
+) -> String {
+    let successes = summary.reviewed.saturating_sub(summary.failed);
+    set_judge_journal(
+        successes > 0,
+        summary.reviewed,
+        summary.rejected,
+        summary.failed,
+        summary.loc,
+    );
+    if successes == 0 {
+        return "eg: judge unavailable: arbitration failed; static result kept".to_string();
+    }
+    let mut note = format!(
+        "eg: judge: reviewed {}, rejected {}",
+        summary.reviewed, summary.rejected
+    );
+    if summary.promoted > 0 {
+        note.push_str(&format!(", promoted {}", summary.promoted));
     }
     if skipped_lang > 0 {
         note.push_str(&format!(", skipped {skipped_lang} unsupported-language"));
     }
-    if failed > 0 {
-        note.push_str(&format!(", {failed} failed"));
+    if summary.failed > 0 {
+        note.push_str(&format!(", {} failed", summary.failed));
     }
-    Ok(Some(note))
+    if let Some(cap) = cap_note {
+        note.push_str(&format!(", {cap}"));
+    }
+    note
 }
 
 fn set_judge_journal(judged: bool, rev: usize, rej: usize, fail: usize, loc: usize) {
@@ -240,8 +322,8 @@ fn collect_judge_pairs(
             skipped_lang += 1;
             continue;
         };
-        if let Some((cr, left, right)) = canon_root.as_deref().and_then(|cr| {
-            let l = source(
+        if let Some((left, right)) = canon_root.as_deref().and_then(|cr| {
+            let l = slice_safe_body(
                 ctx.root,
                 cr,
                 &mut file_cache,
@@ -249,7 +331,7 @@ fn collect_judge_pairs(
                 candidate.line,
                 candidate.line_end,
             )?;
-            let r = source(
+            let r = slice_safe_body(
                 ctx.root,
                 cr,
                 &mut file_cache,
@@ -257,9 +339,8 @@ fn collect_judge_pairs(
                 candidate.canonical_line,
                 candidate.canonical_line_end,
             )?;
-            Some((cr, l, r))
+            Some((l, r))
         }) {
-            let _ = cr;
             indices.push(index);
             pairs.push((lang, left, right));
         }
@@ -267,15 +348,23 @@ fn collect_judge_pairs(
     (indices, pairs, skipped_lang)
 }
 
-pub(super) fn is_available() -> bool {
+pub(crate) fn is_available() -> bool {
     find_bin().is_some() && Registry::discover().is_ok()
 }
 
 pub(super) fn is_judgeable(candidate: &ReuseCandidate) -> bool {
-    matches!(
-        candidate.confidence,
-        ReuseConfidence::Low | ReuseConfidence::Provisional | ReuseConfidence::Medium
-    )
+    match candidate.detector {
+        DetectorId::D2 | DetectorId::D3 => true,
+        DetectorId::D1 => matches!(
+            candidate.confidence,
+            ReuseConfidence::Low | ReuseConfidence::Provisional | ReuseConfidence::Medium
+        ),
+        DetectorId::D4
+        | DetectorId::D5
+        | DetectorId::DAst
+        | DetectorId::YagniOrphan
+        | DetectorId::YagniSingleImpl => false,
+    }
 }
 
 pub(crate) fn find_bin() -> Option<PathBuf> {
@@ -345,17 +434,6 @@ pub(crate) fn pair_key(registry: &Registry, language: &str, left: &str, right: &
     format!("{:016x}", crate::hash::fnv1a64(&buf))
 }
 
-fn source(
-    root: &Path,
-    canon_root: &Path,
-    file_cache: &mut HashMap<String, Option<Vec<String>>>,
-    file: &str,
-    start: i64,
-    end: i64,
-) -> Option<String> {
-    slice_safe_body(root, canon_root, file_cache, file, start, end)
-}
-
 pub(crate) fn read_safe_lines(root: &Path, canon_root: &Path, file: &str) -> Option<Vec<String>> {
     if !crate::query::staleness::safe_index_path(file) {
         return None;
@@ -375,66 +453,4 @@ pub(crate) fn read_safe_lines(root: &Path, canon_root: &Path, file: &str) -> Opt
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::test_support::{make_dir_all, remove_tree, temp_root, write_file};
-
-    #[test]
-    fn find_bin_falls_back_to_cargo_bin_when_not_on_path() {
-        let root = temp_root("judge-find-bin");
-        let empty_path = root.join("empty-path");
-        make_dir_all(&empty_path).unwrap();
-        let cargo_bin = root.join(".cargo/bin/eg-judge");
-        make_dir_all(cargo_bin.parent().unwrap()).unwrap();
-        write_file(&cargo_bin, b"#!/bin/sh\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&cargo_bin).unwrap().permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&cargo_bin, perms).unwrap();
-        }
-
-        let found = find_bin_with(None, Some(empty_path.as_os_str()), Some(root.as_os_str()));
-        assert_eq!(found.as_deref(), Some(cargo_bin.as_path()));
-        let found_empty_env = find_bin_with(Some(""), None, Some(root.as_os_str()));
-        assert_eq!(found_empty_env.as_deref(), Some(cargo_bin.as_path()));
-
-        remove_tree(&root);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn session_stdout_over_16kib_does_not_deadlock() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = temp_root("judge-child-16k");
-        let script = root.join("eg-judge");
-        let pad = "a".repeat(20 * 1024);
-        let body = format!(
-            "#!/bin/sh\nwhile IFS= read -r _; do\n  printf '{{\"decision\":\"duplicate\",\"similarity\":0.9,\"pad\":\"{pad}\"}}\\n'\ndone\n"
-        );
-        write_file(&script, body.as_bytes()).unwrap();
-        let mut perms = std::fs::metadata(&script).unwrap().permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms).unwrap();
-
-        let models = root.join("models");
-        let py_dir = models.join("python-6l");
-        make_dir_all(&py_dir).unwrap();
-        write_file(py_dir.join("model.safetensors"), b"{}").unwrap();
-        write_file(
-            models.join("index.json"),
-            br#"{"schema":1,"default":"python","languages":{"python":{"dir":"python-6l","threshold":0.52}}}"#,
-        )
-        .unwrap();
-
-        let mut session = JudgeSession::new(script, Registry::load(&models).unwrap());
-        let SendOutcome::Ok(line) =
-            session.similarity_outcome("python", "def a(): pass", "def b(): pass")
-        else {
-            panic!("must not deadlock on >16 KiB stdout line");
-        };
-        assert!(line.len() > 20 * 1024);
-        remove_tree(&root);
-    }
-}
+mod tests;

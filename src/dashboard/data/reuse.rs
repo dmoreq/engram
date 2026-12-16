@@ -75,19 +75,33 @@ fn scan_repos(repos: &[ValidRepo]) -> ((Vec<ReuseCandidateRow>, usize), Vec<Data
         let Ok(conn) = crate::db::try_open_index(&repo.root) else {
             continue;
         };
-        let (candidates, total, _) =
-            match crate::query::reuse::analyze_corpus(&conn, None, None, SAMPLE_CAP) {
-                Ok(res) => res,
-                Err(e) => {
-                    errors.push(DataError {
-                        source: repo.label.clone(),
-                        stage: "scan".to_string(),
-                        message: e.to_string(),
-                    });
-                    continue;
-                }
-            };
-        total_candidates += total;
+        let ctx = crate::query::QueryCtx {
+            conn: &conn,
+            root: &repo.root,
+        };
+        let allowed = crate::query::reuse::load_allowlist(&ctx);
+        let (mut candidates, _, _) = match crate::query::reuse::analyze_corpus(
+            &repo.root,
+            &conn,
+            None,
+            None,
+            crate::query::MAX_LIMIT,
+        ) {
+            Ok(res) => res,
+            Err(e) => {
+                errors.push(DataError {
+                    source: repo.label.clone(),
+                    stage: "scan".to_string(),
+                    message: e.to_string(),
+                });
+                continue;
+            }
+        };
+        if !allowed.is_empty() {
+            candidates.retain(|c| !crate::query::reuse::is_allowlisted(&allowed, c));
+        }
+        total_candidates += candidates.len();
+        candidates.truncate(SAMPLE_CAP);
         for c in &candidates {
             all_candidates.push(format_candidate(&repo.label, &repo.root, &conn, c));
         }
@@ -208,7 +222,7 @@ fn collect_journal_signals(
         if tool == "search" || tool == "reuse" {
             prewrite_count += 1;
             if prewrite_searches.len() < 15 {
-                let terms = e
+                let raw_terms = e
                     .args
                     .as_ref()
                     .and_then(|a| {
@@ -218,7 +232,18 @@ fn collect_journal_signals(
                     })
                     .and_then(Value::as_str)
                     .unwrap_or("")
-                    .to_string();
+                    .trim();
+                let terms = if raw_terms.is_empty() && tool == "reuse" {
+                    let all_flag = e
+                        .args
+                        .as_ref()
+                        .and_then(|a| a.get("all"))
+                        .and_then(|v| v.as_bool().or_else(|| v.as_str().map(|s| s == "true")))
+                        .unwrap_or(false);
+                    if all_flag { "[all]" } else { "[diff]" }.to_string()
+                } else {
+                    raw_terms.to_string()
+                };
                 prewrite_searches.push(PrewriteSearchRow {
                     repo: e.repo.clone(),
                     repo_name: e

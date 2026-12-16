@@ -1,0 +1,6 @@
+{
+  "name": "engram-sidebar",
+  "version": "0.1.0",
+  "description": "Session pane showing how much engram helped: calls, reliability, latency, estimated tokens saved.",
+  "types": "./types/index.d.ts"
+}

@@ -94,7 +94,7 @@ chmod 700 "$HOME/.engram" "$HOME/.engram/judge" 2>/dev/null || true
 if [[ -x "$HOME/.cargo/bin/eg-judge" ]]; then
   log_ok "Detected eg-judge at $HOME/.cargo/bin/eg-judge"
   if [[ ! -f "$HOME/.engram/judge/models/index.json" ]]; then
-    log_warn "No registry at ~/.engram/judge/models/index.json — eg reuse --judge degrades to static output."
+    log_warn "No registry at ~/.engram/judge/models/index.json — eg reuse --deep degrades to static output."
   fi
   for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
     if [[ -f "$rc" && ! -L "$rc" ]] && ! grep -q 'EG_ENGRAM_MODELS' "$rc"; then
@@ -102,7 +102,7 @@ if [[ -x "$HOME/.cargo/bin/eg-judge" ]]; then
     fi
   done
 else
-  log_warn "eg-judge not installed at ~/.cargo/bin/eg-judge — eg reuse --judge stays disabled."
+  log_warn "eg-judge not installed at ~/.cargo/bin/eg-judge — eg reuse --deep stays disabled."
 fi
 
 log_ok "Verified CLI: $("$HOME/.cargo/bin/eg" --version 2>/dev/null || echo 'eg unknown')"
@@ -130,7 +130,8 @@ def _safe_abs_env(name, default_path):
     return raw
 
 eg_bin = os.path.expanduser("~/.cargo/bin/eg")
-skill_source = os.path.join(os.getcwd(), "skills", "engram-first", "SKILL.md")
+repo_root = os.getcwd()
+skill_source = os.path.join(repo_root, "skills", "engram-first", "SKILL.md")
 
 judge_bin = _safe_abs_env("EG_JUDGE_BIN", os.path.expanduser("~/.cargo/bin/eg-judge"))
 judge_models = _safe_abs_env("EG_ENGRAM_MODELS", os.path.expanduser("~/.engram/judge/models"))
@@ -157,10 +158,11 @@ RULE_TEXT = (
     "  When locating callers, callees, the impact of a change, a symbol's surroundings, "
     "a file's imports, or searching existing helpers, query `eg` (prefer MCP `engram` tools when configured, else CLI `eg`) "
     "first before reading entire source files or running broad greps. Pass `root` (repo path) on MCP calls if the host did not initialize `rootUri` or `roots/list`. "
-    "Use `context` (`body: true`, `max_lines: 80`) or `path:line` slices instead of full-file reads. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` when needed.\n"
-    "  - **Pre-Task**: Call `mem_query` (`{\"terms\": \"...\", \"limit\": 5}`, `{\"ref\": \"...\"}`, or `{\"all\": true, \"limit\": 10, \"max_bytes\": 2048}`; CLI: `eg mem query \"<terms>\" --limit 5 --max-bytes 2048`) first; cite matching decisions/gotchas, and verify + `mem_touch` (`{\"key\": \"...\"}`; CLI: `eg mem touch <key>`) any `[stale-ref]` note before relying on it.\n"
-    "  - **Pre-Write / Post-Edit**: Call `search` (`{\"terms\": \"...\"}`; CLI: `eg search '<terms>'`) before authoring helpers; after edits, call `reuse` (`{\"paths\": [\"<edited_files>\"], \"judge\": true}`; CLI: `eg reuse <edited_files> --judge`), record `reuse-allow/<target>-><canonical>` via `mem_write` (`confirm: true`) for intentional exceptions, and run `impact` (`{\"diff\": true, \"co_change\": true}`; CLI: `eg impact --diff --co-change`) to select affected tests and verify once before stopping.\n"
-    "  - **Staleness & Post-Fix**: Call `build` (`{}`; CLI: `eg build`) immediately when a query warns about stale files; call `mem_write` (`{\"key\": \"...\", \"kind\": \"gotcha\", \"refs\": \"<code_path>\", \"body\": \"...\"}`; CLI: `eg mem write <key> --kind gotcha --refs \"<code_path>\" --body ...`) before the task ends; reuse the same key to supersede.\n"
+    "Use `context` (`body: true`, `max_lines: 80`) or `path:line` slices instead of full-file reads. On `--compact` MCP hosts, `mem_get`, `compact`, and `max_bytes` are built in; use CLI `eg callees`, `eg imports`, and `eg mem touch <key>` when needed.\n"
+    "  - **Pillar 0 (Directives)**: When the user corrects behavior or states a lasting preference, persist it via `mem_write` (`kind: \"directive\"`, `global: true` or local, `tags` = `always` or `report`/`design`/`ui`/`code`/`test`/`benchmark`/`schema`/`docs`/`git`, `body` with `DO: ...` and `AVOID: ...` lines).\n"
+    "  - **Pre-Task**: Call `mem_query` (`{\"terms\": \"...\", \"limit\": 5, \"max_bytes\": 2048, \"compact\": true}`, `{\"ref\": \"...\"}`, or `{\"all\": true, \"limit\": 10, \"max_bytes\": 2048}`; CLI: `eg mem query \"<terms>\" --limit 5 --max-bytes 2048`) first; cite matching decisions/gotchas/directives, and verify + `eg mem touch <key>` (`mem_touch` on full MCP) any `[stale-ref]` note before relying on it.\n"
+    "  - **Pre-Write / Post-Edit**: Call `search` (`{\"terms\": \"...\"}`; CLI: `eg search '<terms>'`) before authoring helpers; after edits, call `reuse` (`{\"paths\": [\"<edited_files>\"], \"deep\": true}`; CLI: `eg reuse <edited_files> --deep`), record `reuse-allow/<target>-><canonical>` via `mem_write` (`confirm: true`) for intentional exceptions, and run `impact` (`{\"diff\": true, \"co_change\": true}`; CLI: `eg impact --diff --co-change`) to select affected tests and verify once before stopping.\n"
+    "  - **Staleness & Post-Fix**: Call `build` (`{}`; CLI: `eg build`) immediately when a query warns about stale files; call `mem_write` (`{\"key\": \"...\", \"kind\": \"gotcha\", \"refs\": \"<code_path>\", \"body\": \"...\"}` where `kind` is `decision|gotcha|fact|procedure|directive`; CLI: `eg mem write <key> --kind gotcha --refs \"<code_path>\" --body ...`) before the task ends; reuse the same key to update.\n"
 )
 
 def strip_jsonc(text):
@@ -324,6 +326,13 @@ compact_mcp = mcp_entry({"command": eg_bin, "args": ["mcp", "--compact"]})
 
 gemini_cfg = os.path.expanduser("~/.gemini/config/mcp_config.json")
 upsert_json_mcp(gemini_cfg, ("mcpServers",), default_mcp)
+anti_plugins_dir = os.path.expanduser("~/.gemini/config/plugins")
+anti_sidebar_src = os.path.join(repo_root, "integrations", "antigravity", "engram-sidebar")
+if os.path.exists(os.path.dirname(gemini_cfg)) and os.path.isdir(anti_sidebar_src):
+    os.makedirs(anti_plugins_dir, exist_ok=True)
+    anti_sidebar_dst = os.path.join(anti_plugins_dir, "engram-sidebar")
+    if not os.path.lexists(anti_sidebar_dst):
+        os.symlink(anti_sidebar_src, anti_sidebar_dst)
 anti_mcp = os.path.expanduser("~/.gemini/antigravity/mcp_config.json")
 if os.path.exists(os.path.dirname(anti_mcp)):
     upsert_json_mcp(anti_mcp, ("mcpServers",), default_mcp)
@@ -353,9 +362,9 @@ try:
             f.write(
                 "# engram (eg) Best Practices\n\n"
                 "Prefer MCP `engram` tools over shell CLI calls (pass `root` with the repo path if the host did not initialize `rootUri` or `roots/list`):\n"
-                "- **Pre-Task**: `mem_query` with `terms`, `ref`, or `stale: true` (`limit: 5`, `max_bytes: 2048`); `mem_touch` verified `[modified-ref]` notes.\n"
+                "- **Pre-Task**: `mem_query` with `terms`, `ref`, or `stale: true` (`limit: 5`, `max_bytes: 2048`, `compact: true`); verify `[stale-ref]` notes against source then `eg mem touch <key>` (`mem_touch` on full MCP) if valid or `mem_write` to update. Persist user corrections/preferences with `kind: \"directive\"` (`DO:` / `AVOID:` lines).\n"
                 "- **Navigation**: `context` (`name` or batch `names[]`, `body: true`, `max_lines: 80`, `max_bytes`), `callers`, and `callees` take exact symbol names; `symbols` and `imports` take repo-relative paths; `search` (`max_bytes`) handles keywords.\n"
-                "- **Post-Edit**: `reuse` scoped to edited `paths` with `judge: true`; `impact` with `diff: true` (`base` for branch diff, `co_change: true`) to select affected tests; run `build` when stale.\n"
+                "- **Post-Edit**: `reuse` scoped to edited `paths` with `deep: true`; `impact` with `diff: true` (`base` for branch diff, `co_change: true`) to select affected tests; run `build` when stale.\n"
             )
         anti_cfg_json = os.path.expanduser("~/.gemini/config/config.json")
         if os.path.exists(anti_cfg_json):
@@ -459,6 +468,7 @@ if os.path.exists(oc_dir):
             return True
         return False
     update_json(oc_json, _upd_oc)
+    deploy_skill(os.path.join(oc_dir, "skills", "engram-first"))
     inject_rule(os.path.join(oc_dir, "AGENTS.md"))
     print("  ├─ OpenCode: configured")
 
@@ -511,6 +521,7 @@ for mode_label, mcp_args, expected_count in [("default", ["mcp"], 14), ("compact
 
 for label, path, key_path, expected_args in [
     ("Antigravity", gemini_cfg, ("mcpServers", "engram"), ["mcp"]),
+    ("Antigravity IDE", anti_mcp, ("mcpServers", "engram"), ["mcp"]),
     ("Zcode", os.path.expanduser("~/.zcode/cli/config.json"), ("mcp", "servers", "engram"), ["mcp", "--compact"]),
     ("Claude Code", claude_json, ("mcpServers", "engram"), ["mcp", "--compact"]),
     ("Zed", zed_cfg, ("context_servers", "engram"), ["mcp", "--compact"]),

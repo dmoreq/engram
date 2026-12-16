@@ -269,19 +269,25 @@ pub fn render_kpis(frame: &mut Frame, area: Rect, cards: &[KpiCard<'_>], theme: 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn render_table<'a, I>(
-    frame: &mut Frame,
-    area: Rect,
-    title: &'a str,
-    headers: &[&'a str],
-    rows: Vec<Row<'a>>,
-    widths: I,
-    selected: Option<usize>,
-    theme: &Theme,
-) where
+pub struct TableSpec<'a, I> {
+    pub title: &'a str,
+    pub headers: &'a [&'a str],
+    pub rows: Vec<Row<'a>>,
+    pub widths: I,
+    pub selected: Option<usize>,
+}
+
+pub fn render_table<'a, I>(frame: &mut Frame, area: Rect, spec: TableSpec<'a, I>, theme: &Theme)
+where
     I: IntoIterator<Item = Constraint>,
 {
+    let TableSpec {
+        title,
+        headers,
+        rows,
+        widths,
+        selected,
+    } = spec;
     let header = Row::new(headers.iter().copied()).style(theme.muted());
     let table = Table::new(rows, widths)
         .header(header)

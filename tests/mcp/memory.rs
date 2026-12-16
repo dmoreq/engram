@@ -154,43 +154,9 @@ fn mem_all_tools_exposes_full_family_with_parity() {
     );
     assert_eq!(result_text(&get), cli_get, "mem_get byte parity");
 
-    // Phase 2 lifecycle over MCP: session scope + ttl + cross-key supersedes.
-    let session = rpc(
-        &mut srv,
-        6,
-        "tools/call",
-        json!({"name": "mem_write", "arguments": {
-            "key": "mcp-session-note", "body": "transient mcp scratch", "kind": "fact",
-            "scope": "session", "ttl": 3600
-        }}),
-    );
-    assert_eq!(
-        session["result"]["isError"],
-        false,
-        "{}",
-        result_text(&session)
-    );
-    let supersedes = rpc(
-        &mut srv,
-        7,
-        "tools/call",
-        json!({"name": "mem_write", "arguments": {
-            "key": "mcp-replacement", "body": "replaces the export note", "kind": "fact",
-            "supersedes": "export-me"
-        }}),
-    );
-    assert_eq!(
-        supersedes["result"]["isError"],
-        false,
-        "{}",
-        result_text(&supersedes)
-    );
     let (code, cli_all, _stderr) = cli_mem(&repo, &["query", "--all"]);
     assert_eq!(code, 0);
-    assert!(
-        cli_all.contains("mcp-session-note") && !cli_all.contains("export-me"),
-        "{cli_all}"
-    );
+    assert!(cli_all.contains("export-me"), "{cli_all}");
     let all = rpc(
         &mut srv,
         8,
@@ -198,37 +164,6 @@ fn mem_all_tools_exposes_full_family_with_parity() {
         json!({"name": "mem_query", "arguments": {"all": true}}),
     );
     assert_eq!(result_text(&all), cli_all, "mem_query --all byte parity");
-    let with_superseded = rpc(
-        &mut srv,
-        9,
-        "tools/call",
-        json!({"name": "mem_query", "arguments": {"all": true, "include_superseded": true}}),
-    );
-    let (code, cli_sup, _stderr) = cli_mem(&repo, &["query", "--all", "--include-superseded"]);
-    assert_eq!(code, 0);
-    assert!(
-        result_text(&with_superseded).contains("[superseded]"),
-        "{}",
-        result_text(&with_superseded)
-    );
-    assert_eq!(
-        result_text(&with_superseded),
-        cli_sup,
-        "include-superseded byte parity"
-    );
-
-    // mem_gc parity: expire the session note via the store, then compare.
-    {
-        let conn = rusqlite::Connection::open(repo.join(".engram/memory.db")).unwrap();
-        conn.execute(
-            "UPDATE memories SET expires_at = 1 WHERE key = 'mcp-session-note'",
-            [],
-        )
-        .unwrap();
-    }
-    let (code, cli_gc_after, _stderr) = cli_mem(&repo, &["gc"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert!(cli_gc_after.contains("expired=1 removed"), "{cli_gc_after}");
 
     // Error path: unknown key reaches the caller with the CLI's stderr text.
     let (code, _stdout, cli_err) = cli_mem(&repo, &["get", "missing"]);
@@ -296,7 +231,7 @@ fn global_memory_mcp_protocol_parity() {
     );
     assert_eq!(query_res["result"]["isError"], false, "{query_res}");
     let text = result_text(&query_res);
-    assert!(text.contains("user_pref r1 decision durable "));
+    assert!(text.contains("user_pref r1 decision "));
     assert!(text.contains(" [global]"), "{text}");
     assert!(text.contains("Language: Vietnamese"), "{text}");
 
@@ -315,9 +250,208 @@ fn global_memory_mcp_protocol_parity() {
     );
     assert_eq!(get_res["result"]["isError"], false, "{get_res}");
     let text = result_text(&get_res);
-    assert!(text.contains("user_pref r1 decision durable "));
+    assert!(text.contains("user_pref r1 decision "));
     assert!(text.contains(" [global]"), "{text}");
     assert!(text.contains("revs: 1"), "{text}");
+
+    let _ = fs::remove_dir_all(&repo);
+    let _ = fs::remove_dir_all(&global_dir);
+}
+
+#[test]
+fn linked_worktree_shares_main_repo_memory_db_read_and_write() {
+    let repo = mem_fixture("wt-main");
+    let wt = std::env::temp_dir().join(format!(
+        "engram-wt-child-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::remove_dir_all(&wt);
+
+    // Commit one file so `git worktree add` can check out a linked branch.
+    fs::write(repo.join("README.md"), "init\n").unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec!["config", "user.email", "test@example.com"],
+        vec!["config", "user.name", "Test"],
+        vec!["add", "README.md"],
+        vec!["commit", "-m", "init"],
+        vec!["worktree", "add", "-b", "wt-branch", wt.to_str().unwrap()],
+    ] {
+        let mut cmd = std::process::Command::new("git");
+        for key in std::env::vars().map(|(k, _)| k).collect::<Vec<_>>() {
+            if key.starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        let ok = cmd
+            .current_dir(&repo)
+            .args(&args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?} failed");
+    }
+
+    // 1. Write note in main repo -> readable from linked worktree.
+    let (code, out, err) = cli_mem(
+        &repo,
+        &[
+            "write",
+            "main-decision",
+            "--body",
+            "shared across linked worktrees",
+            "--kind",
+            "decision",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+
+    let (code, out, err) = cli_mem(&wt, &["query", "shared across"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("main-decision"), "worktree query: {out}");
+
+    // 2. Write note from linked worktree -> lands in main repo and is visible there.
+    let (code, out, err) = cli_mem(
+        &wt,
+        &[
+            "write",
+            "wt-gotcha",
+            "--body",
+            "worktree learning persists",
+            "--kind",
+            "gotcha",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        !wt.join(".engram/memory.db").exists(),
+        "linked worktree must write to main .engram/memory.db, not its own"
+    );
+
+    let (code, out, err) = cli_mem(&repo, &["query", "worktree learning"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("wt-gotcha"), "main query: {out}");
+
+    let mut rm_cmd = std::process::Command::new("git");
+    for key in std::env::vars().map(|(k, _)| k).collect::<Vec<_>>() {
+        if key.starts_with("GIT_") {
+            rm_cmd.env_remove(key);
+        }
+    }
+    let _ = rm_cmd
+        .current_dir(&repo)
+        .args(["worktree", "remove", "--force", wt.to_str().unwrap()])
+        .status();
+    let _ = fs::remove_dir_all(&wt);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn mcp_v6_directive_first_call_and_write_hints_parity() {
+    let repo = mem_fixture("mcp-v6-directives");
+    let global_dir = mem_fixture("mcp-v6-directives-global");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/lib.rs"), "pub fn alpha() {}\n").unwrap();
+    let mut srv = spawn_with_global(&repo, &global_dir);
+    init_and_list_tools(&mut srv);
+
+    // Seed global + local shadow directive (`always`).
+    let g_dir = rpc(
+        &mut srv,
+        10,
+        "tools/call",
+        json!({"name": "mem_write", "arguments": {
+            "key": "style-always", "kind": "directive", "tags": "always",
+            "body": "DO: global rule\nAVOID: global bad", "global": true
+        }}),
+    );
+    assert_eq!(g_dir["result"]["isError"], false, "{g_dir}");
+
+    // mem_write does NOT emit session directives and does NOT consume directives_sent.
+    let g_txt = result_text(&g_dir);
+    assert!(!g_txt.contains("key=style-always [directive]"), "{g_txt}");
+
+    // Local shadow + missing AVOID: hint + tag overlap hint.
+    let l_dir = rpc(
+        &mut srv,
+        11,
+        "tools/call",
+        json!({"name": "mem_write", "arguments": {
+            "key": "style-always", "kind": "directive", "tags": "always",
+            "refs": "src/lib.rs", "body": "DO: local rule"
+        }}),
+    );
+    assert_eq!(l_dir["result"]["isError"], false, "{l_dir}");
+    let l_txt = result_text(&l_dir);
+    assert!(
+        l_txt.contains("hint: directive has no 'AVOID:' line"),
+        "{l_txt}"
+    );
+
+    // Second directive sharing `always` tag + `src/lib.rs` ref emits both overlap hints.
+    let l_dir2 = rpc(
+        &mut srv,
+        12,
+        "tools/call",
+        json!({"name": "mem_write", "arguments": {
+            "key": "style-second", "kind": "directive", "tags": "always",
+            "refs": "src/lib.rs", "body": "DO: second\nAVOID: bloat"
+        }}),
+    );
+    let l2_txt = result_text(&l_dir2);
+    assert!(
+        l2_txt.contains("hint: existing directive(s) share tag 'always' (style-always)"),
+        "{l2_txt}"
+    );
+    assert!(
+        l2_txt.contains("hint: 1 other note(s) anchor 'src/lib.rs' (style-always)"),
+        "{l2_txt}"
+    );
+
+    // Build index, then first `symbols` call receives session directive once (local shadows global).
+    let b = rpc(
+        &mut srv,
+        13,
+        "tools/call",
+        json!({"name": "build", "arguments": {}}),
+    );
+    assert_eq!(b["result"]["isError"], false, "{b}");
+    let b_txt = result_text(&b);
+    assert!(b_txt.contains("key=style-always [directive]"), "{b_txt}");
+    assert!(b_txt.contains("local rule"), "{b_txt}");
+    assert!(!b_txt.contains("global rule"), "{b_txt}");
+
+    // Second call (`symbols`) in same session does NOT re-emit session directives.
+    let sym = rpc(
+        &mut srv,
+        14,
+        "tools/call",
+        json!({"name": "symbols", "arguments": {"file": "src/lib.rs"}}),
+    );
+    assert_eq!(sym["result"]["isError"], false, "{sym}");
+    assert!(
+        !result_text(&sym).contains("key=style-always [directive]"),
+        "{}",
+        result_text(&sym)
+    );
+
+    // mem_query compact parity.
+    let (code, cli_compact, err) = cli_mem(
+        &repo,
+        &["query", "--all", "--compact", "--max-bytes", "320"],
+    );
+    assert_eq!(code, 0, "{err}");
+    let mcp_compact = rpc(
+        &mut srv,
+        15,
+        "tools/call",
+        json!({"name": "mem_query", "arguments": {"all": true, "compact": true, "max_bytes": 320}}),
+    );
+    assert_eq!(result_text(&mcp_compact), cli_compact, "compact parity");
 
     let _ = fs::remove_dir_all(&repo);
     let _ = fs::remove_dir_all(&global_dir);

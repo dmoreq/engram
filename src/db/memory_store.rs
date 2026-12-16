@@ -3,14 +3,24 @@
 
 use super::*;
 
-/// Compiled memory schema version; gates `.engram/memory.db` (strict v5).
-pub const MEMORY_SCHEMA_VERSION: i32 = 5;
+/// Compiled memory schema version; gates `.engram/memory.db` (strict v6).
+pub const MEMORY_SCHEMA_VERSION: i32 = 6;
 const MEMORY_BUSY_TIMEOUT_MS: u64 = 5000;
 const MEMORY_RESTORE_HINT: &str =
     "restore from an eg mem export backup or remove .engram/memory.db";
 
+/// Resolve which repository root owns `.engram/memory.db`: a linked git
+/// worktree shares the main repository's memory store unless the worktree
+/// already carries an isolated `.engram/memory.db` of its own.
+pub fn memory_store_root(root: &Path) -> PathBuf {
+    if eg_dir(root).join("memory.db").exists() {
+        return root.to_path_buf();
+    }
+    crate::repo::worktree_main_root(root).unwrap_or_else(|| root.to_path_buf())
+}
+
 pub fn memory_db_path(root: &Path) -> PathBuf {
-    eg_dir(root).join("memory.db")
+    eg_dir(&memory_store_root(root)).join("memory.db")
 }
 
 /// Map a rusqlite failure to the memory error contract: corruption -> exit 3,
@@ -56,7 +66,14 @@ fn memory_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
     conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;")
         .map_err(map_memory_err)?;
     if !read_only {
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap_or_default();
+        if !mode.eq_ignore_ascii_case("wal") {
+            conn.execute_batch("PRAGMA journal_mode = WAL;")
+                .map_err(map_memory_err)?;
+        }
+        conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
             .map_err(map_memory_err)?;
     }
     Ok(())
@@ -140,19 +157,19 @@ pub fn open_memory(loc: StoreLocation<'_>, mode: StoreMode) -> Result<Connection
     match loc {
         StoreLocation::Local(root) => match mode {
             StoreMode::Query => {
-                let path = memory_store_path(root)?;
-                open_memory_query_path(&path, || no_memory_error(root))
+                let (store_root, path) = memory_store_path(root)?;
+                open_memory_query_path(&path, || no_memory_error(&store_root))
             }
             StoreMode::Mutation => {
-                let path = memory_store_path(root)?;
-                open_memory_conn_path(&path, false, || no_memory_error(root))
+                let (store_root, path) = memory_store_path(root)?;
+                open_memory_conn_path(&path, false, || no_memory_error(&store_root))
             }
             StoreMode::Store => {
-                let path = memory_store_path(root)?;
+                let (store_root, path) = memory_store_path(root)?;
                 if !path.exists() {
-                    ensure_eg_gitignore(root)?;
+                    ensure_eg_gitignore(&store_root)?;
                 }
-                open_memory_conn_path(&path, true, || no_memory_error(root))
+                open_memory_conn_path(&path, true, || no_memory_error(&store_root))
             }
         },
         StoreLocation::Global => match mode {
@@ -179,21 +196,17 @@ pub fn open_memory_store(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Store)
 }
 
-#[cfg(test)]
-pub fn open_global_memory_store() -> Result<Connection> {
-    open_memory(StoreLocation::Global, StoreMode::Store)
-}
-
-fn memory_store_path(root: &Path) -> Result<PathBuf> {
-    reject_symlink(&eg_dir(root), ".engram directory")?;
-    let path = memory_db_path(root);
+fn memory_store_path(root: &Path) -> Result<(PathBuf, PathBuf)> {
+    let store_root = memory_store_root(root);
+    reject_symlink(&eg_dir(&store_root), ".engram directory")?;
+    let path = eg_dir(&store_root).join("memory.db");
     reject_symlink(&path, "memory.db")?;
     // Only an existing store can carry planted notes, and the provenance probe
     // costs a `git` spawn: an absent store is created fresh by the write path.
     if path.exists() {
-        crate::db::reject_tracked_eg_dir(root)?;
+        crate::db::reject_tracked_eg_dir(&store_root)?;
     }
-    Ok(path)
+    Ok((store_root, path))
 }
 
 pub fn no_memory_error(root: &Path) -> EgError {
@@ -275,4 +288,77 @@ fn open_memory_query_path(
 /// (no-memory), corrupt -> exit 3, skew -> exit 5 — the shared gate chain.
 pub fn open_memory_query(root: &Path) -> Result<Connection> {
     open_memory(StoreLocation::Local(root), StoreMode::Query)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_mode_concurrent_with_writer_does_not_lock() {
+        let root = temp_root("mem-concurrent-rw");
+        {
+            let mut conn = open_memory_store(&root).unwrap();
+            let now = unix_now();
+            memory_write(
+                &mut conn,
+                &MemNoteInput {
+                    key: "seed-note",
+                    kind: "fact",
+                    tags: "concurrency",
+                    refs: "",
+                    ref_records: &[],
+                    session: "",
+                    body: "initial seeded body for concurrent read write test",
+                    source: "cli",
+                    created_at: None,
+                    updated_at: None,
+                    initial_rev: None,
+                },
+                now,
+            )
+            .unwrap();
+        }
+
+        let root_w = root.clone();
+        let writer = std::thread::spawn(move || {
+            for i in 0..40 {
+                let mut conn =
+                    open_memory(StoreLocation::Local(&root_w), StoreMode::Store).unwrap();
+                let key = format!("w-{i}");
+                let body = format!("concurrent write payload number {i}");
+                memory_write(
+                    &mut conn,
+                    &MemNoteInput {
+                        key: &key,
+                        kind: "fact",
+                        tags: "concurrency",
+                        refs: "",
+                        ref_records: &[],
+                        session: "",
+                        body: &body,
+                        source: "cli",
+                        created_at: None,
+                        updated_at: None,
+                        initial_rev: None,
+                    },
+                    unix_now(),
+                )
+                .unwrap();
+            }
+        });
+
+        let root_r = root.clone();
+        let reader = std::thread::spawn(move || {
+            for _ in 0..60 {
+                let conn = open_memory(StoreLocation::Local(&root_r), StoreMode::Query).unwrap();
+                let hits = memory_fts_candidates(&conn, "concurrent", None, 20).unwrap();
+                assert!(!hits.is_empty());
+            }
+        });
+
+        writer.join().unwrap();
+        reader.join().unwrap();
+        super::test_support::remove_tree(&root);
+    }
 }

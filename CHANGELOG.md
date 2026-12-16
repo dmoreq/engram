@@ -15,6 +15,47 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Read [evaluation](docs/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
+## [Unreleased]
+
+## [1.5.0] - 2026-12-17
+
+Minor release: breaking CLI, MCP, and memory-store contracts. `eg build --embed`,
+`eg reuse --judge`, and hybrid `eg search` are removed; semantic recall moves to
+`eg reuse --deep`. The code index (`SCHEMA_VERSION = 18`) and `memory.db`
+(`MEMORY_SCHEMA_VERSION = 6`) do not migrate in place: a mismatch exits `5`, so run
+`eg build` once and restore notes from an `eg mem export` backup.
+
+### Changed
+- **Memory Store v6 (`MEMORY_SCHEMA_VERSION = 6`)**: Replaced append-only revision rows and TTL scopes with a 1-row-per-key `memories` schema (`rev + 1` in-place updates, `updated_at`), normalized `memory_refs` with FNV-1a 64 `anchor_hash` Citation-Lock (`file#Symbol`, `file:start-end`, `file`), saturating cross-store ranking (`|bm25| / (|bm25| + 4)`, 14-day recency, `+0.12` local prior, `-0.15` local `[broken-ref]` penalty), and adaptive `--max-bytes` overflow into `+ ` compact cards.
+- **Compact MCP Surface (`eg mcp --compact`)**: Replaced `mem_touch` with `mem_get` in the 10-tool compact schema and exposed `compact` and `max_bytes` on `mem_query`; `skills/engram-first/SKILL.md`, `scripts/install.sh`, and docs now route `mem_touch` via CLI `eg mem touch <key>` on `--compact` MCP hosts.
+- **`mem_write.confirm` on `--compact`**: the compact schema now advertises `confirm`, so hosts that use it can write the `reuse-allow/` notes that `skills/engram-first/SKILL.md` and `scripts/install.sh` already instruct agents to confirm.
+- **Unified `eg reuse` funnel**: diff-scoped `YAGNI-ORPHAN` and `YAGNI-SINGLE-IMPL` now run whether `paths` are omitted or scoped to edited files, and feed the same freshness, allowlist, and `--min-confidence` gates as the other detectors. `reuse-allow/<symbol>` (no `->`) suppresses a single-symbol YAGNI finding. With `EG_AUTO_BUILD=1`, a new unindexed source file (via `eg reuse` or `eg reuse <file>`) triggers one incremental build and a retry.
+- **MCP background embed (`bg_embed`)**: the in-process worker pauses for `build` as well as `reuse --deep`, retries `LockBusy` and `StaleSnapshot` passes a bounded number of times, skips passes whose `BUILT_AT` and registry stamp are unchanged, ignores memory and session tools, and recovers from a poisoned judge mutex. `open_for_query` waits up to 500 ms on a busy index, and `upsert_symbol_embeddings` hardens its connection and evicts the MCP connection cache.
+- **`resolved_candidates` telemetry**: `eg usage`, the dashboard Reuse tab, and `eg doctor` now read what `eg build` records. A `YAGNI-*` finding counts as resolved when an external caller or `inherits` edge appears, the dashboard skips allowlisted pairs, and `eg doctor` counts embeddings against the active model stamp (`stale=N` when outdated).
+- `EG_AUTO_BUILD=1` now also atomically rebuilds a schema-skewed `.engram/index.db` (`exit 5`) via `force = true` and retries once; `.engram/memory.db` schema skew stays strict `exit 5`.
+- `eg mcp --compact` now advertises `co_change` on the `impact` tool; `skills/engram-first/SKILL.md` and `scripts/install.sh` align `opencode`, `antigravity`, and `claude-code` steering, `[stale-ref]` refresh, and empty/stale fallback rules.
+- **Layer 1 AST Short-Circuit + Layer 2 `--deep` Cascade (`SCHEMA_VERSION = 18`)**: Added structural AST MinHash (`ast_minhash`) and winnowed 6-statement body hashes (`stmt_hashes`) for pure-Rust `D_AST` clone detection with `ast_veto`, diff-scoped `YAGNI-ORPHAN` / `YAGNI-SINGLE-IMPL` checks, and `--all` repo-wide toggle (`min_confidence` defaults to `medium`). Replaced `eg build --embed` and `eg reuse --judge` with `eg reuse --deep` (lazy persistent `symbol_embeddings` fill + `D5` Type-4 recall + gray-zone arbitration while bypassing judge rejection on `D4`, `D_AST`, `YAGNI-*`, and `High` `D1`), and removed `search_hybrid` in favor of pure FTS5 `AND -> OR`.
+- Sidebar redesign: on the desktop every card is an Svg on a fixed 400 px grid with the design's exact light and dark colour tables (a `prefers-color-scheme` media query inside each Svg): a paper-style header (logo mark, italic serif wordmark, a `Live \u00B7 OK` status pill, a refresh button; no project or branch), three tabs (Overview, Evidence, Tools with its row count) that keep their selection across polls, mono eyebrows, a bento grid, and one accent, one warning and one error colour. Tabs, window buttons, tool rows, `retry` and `Hide` are Buttons that hold an Svg, which needs Claude Code 2.1.347 or newer. The violet and teal pillar hues are gone: Graph, Reuse and Memory are the accent at 100%, 60% and 30%. The Evidence tab leads with two headline tiles (tokens per call, latency p50); Activity moved to the Tools tab. The footer no longer names the project. Long windows label activity with the date. Error and empty states are restyled (`> waiting for first call_`, a `retry` link). Inter, Geist Mono and Instrument Serif are used where installed, with system fallbacks. The terminal keeps Box and Text cards.
+### Added
+- **Pillar 0 Contrastive Directives & 3-Channel Push**: Added `directive` to the closed `--kind` set (`decision|gotcha|fact|procedure|directive`) for `DO:` / `AVOID:` preference rules, delivered via `mem query` pinned directives, MCP session-first delivery, and `context` / `impact` / `impact --diff` AST-anchored memory surfacing (up to 2 valid `gotcha` / `decision` notes).
+- **`eg mem query --compact`**: Single-line card rendering for memory search results.
+- `eg session --json` reports `recent[]`, the newest calls in scope, for live feeds.
+- Sidebar: an Evidence card of host-measured figures (tokens per call by path, second-look rate, latency against shell search, reminder conversion, missed lookups), and a `read` ledger kind.
+- Sidebar: a Live card (newest engram calls with latency, items, and saved tokens, interleaved with the host's discovery and edits), a capsule band above the prompt (adoption, saved, last call, index state), and an immediate refresh after each engram or discovery call.
+- `EG_AUTO_BUILD=1` now also refreshes a stale index: an answer that reports changed files, or a lookup that misses a new source file (`path '<file>' not indexed`) or a new symbol, runs one incremental build and retries once. `eg build` and `eg doctor` never trigger it.
+- `eg session --json` reports `items` per tool (items returned by successful calls).
+- Sidebar: honest adoption (shell and native discovery against engram calls), a Loop card (memory first, search before edit, reuse after edit), pillar tiles, a system-prompt routing section, and a rate-limited reminder after discovery commands.
+- `eg session [--json] [--since] [--agent] [--session]`: session-scoped, read-only telemetry export (`engram.session/1`) that reuses the dashboard analytics, for host sidebars.
+- `eg session --compare`, plus `timeline`, `funnel`, `anomalies`, and per-tool latency fields in the `engram.session/1` document (additive).
+- `eg mcp` re-infers an inferred repository root on every call that names a path, so one server shared by several projects no longer pins the first project's root. Roots from `--root`, the launch directory, `rootUri`, or `roots/list` stay final.
+- `eg session --json` reports `elsewhere` (the same agent's calls journaled under other repositories) and `outdated_servers` (calls written by an older `eg`).
+- Claude desktop's MCP client name `local-agent-mode-<server>` now canonicalizes to the `claude-code` agent slug, and `eg session --agent` compares canonical slugs so older journal lines match.
+- `integrations/`: shared sidebar view model and a Claude Code session pane, installable through the repository's `.claude-plugin/marketplace.json`.
+
+### Removed
+- `eg build --embed`, `eg reuse --judge`, and hybrid `eg search` (replaced by pure FTS5 search and `eg reuse --deep`).
+- Removed unused memory v5 flags and subcommands: `--scope`, `--ttl`, `--supersedes`, `mem write --touch`, `--include-superseded`, `--since`, `--until`, `--explain`, `mem export --limit`/`--scan`, `mem gc`, and `kind=task`.
+
 ## [1.4.1] - 2026-12-16
 
 Patch release: hybrid symbol search, multi-site behavioral veto, widened D5

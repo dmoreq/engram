@@ -14,38 +14,38 @@ pub(super) fn load(ctx: &QueryCtx<'_>) -> HashSet<(String, String)> {
     let Ok(conn) = crate::db::open_memory_query(ctx.root) else {
         return HashSet::new();
     };
-    let now = crate::db::unix_now();
     let Ok(mut stmt) = conn.prepare(
-        "SELECT key, refs, created_at, anchored_at FROM memories
-         WHERE superseded_by IS NULL
-           AND key >= 'reuse-allow/' AND key < 'reuse-allow0'
-           AND (expires_at = 0 OR expires_at > ?1)",
+        "SELECT key, refs, created_at, updated_at, anchored_at FROM memories
+         WHERE key >= 'reuse-allow/' AND key < 'reuse-allow0'",
     ) else {
         return HashSet::new();
     };
-    let Ok(rows) = stmt.query_map([now], |row| {
+    let Ok(rows) = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, i64>(2)?,
             row.get::<_, i64>(3)?,
+            row.get::<_, i64>(4)?,
         ))
     }) else {
         return HashSet::new();
     };
     let mut pairs = HashSet::new();
     for row in rows {
-        let Ok((key, refs_str, created_at, anchored_at)) = row else {
+        let Ok((key, refs_str, created_at, updated_at, anchored_at)) = row else {
             continue;
         };
         let Some(pair) = key.strip_prefix("reuse-allow/") else {
             continue;
         };
-        let Some((target, canonical)) = pair.split_once("->") else {
-            continue;
+        let (target, canonical) = match pair.split_once("->") {
+            Some((t, c)) => (t, c),
+            None if !pair.is_empty() => (pair, pair),
+            None => continue,
         };
         let refs: Vec<&str> = refs_str.split_whitespace().collect();
-        let anchor = anchored_at.max(created_at);
+        let anchor = anchored_at.max(updated_at).max(created_at);
         if !refs.is_empty() && !refs.iter().all(|r| ref_is_fresh(ctx, r, anchor)) {
             continue;
         }

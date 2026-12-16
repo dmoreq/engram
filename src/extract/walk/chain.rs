@@ -133,20 +133,30 @@ pub fn split_ident(ident: &str) -> String {
     out
 }
 
+const MAX_CHAIN_DEPTH: usize = 32;
+
 /// Dotted identifier chain for identifier/attribute nodes: `a.b.c` -> [a, b, c].
 /// Unwraps `type` wrapper nodes (annotations). Rust path keywords (`crate`,
 /// `self`, `super`) join the chain as plain segments.
 pub(super) fn dotted_chain(node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
-    dotted_chain_inner(node, src, false)
+    dotted_chain_inner(node, src, false, 0)
 }
 
 /// Dotted identifier chain for type-annotation positions: enables simple
 /// dotted string forward references (`"PlaceRanker"`, `"pkg.PlaceRanker"`).
 pub(super) fn type_dotted_chain(node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
-    dotted_chain_inner(node, src, true)
+    dotted_chain_inner(node, src, true, 0)
 }
 
-fn dotted_chain_inner(node: Node<'_>, src: &[u8], allow_str: bool) -> Option<Vec<String>> {
+fn dotted_chain_inner(
+    node: Node<'_>,
+    src: &[u8],
+    allow_str: bool,
+    depth: usize,
+) -> Option<Vec<String>> {
+    if depth >= MAX_CHAIN_DEPTH {
+        return None;
+    }
     match node.kind() {
         // Leaf kinds. Rust receiver and field access: `self.foo()` / `x.foo()`;
         // `self` is its own node kind in the Rust grammar, and
@@ -155,15 +165,17 @@ fn dotted_chain_inner(node: Node<'_>, src: &[u8], allow_str: bool) -> Option<Vec
         | "field_identifier" => Some(vec![text(node, src)]),
         // Python `a.b` (field `attribute`), TS `a.b` (field `property`), and
         // Rust `a.b` (fields `value`/`field`) share the same chain rule.
-        "attribute" | "member_expression" | "field_expression" => member_chain(node, src),
+        "attribute" | "member_expression" | "field_expression" => {
+            member_chain(node, src, allow_str, depth + 1)
+        }
         // Rust scoped type paths in impl/trait positions: crate::Shape,
         // std::fmt::Display, and TS nested_type_identifier (ns.Base).
         "scoped_type_identifier" | "scoped_identifier" | "nested_type_identifier" => {
             scoped_chain(node, src)
         }
         // Annotation wrappers unwrap to the inner type's chain.
-        "type" | "type_annotation" => unwrapped_chain(node, src),
-        "generic_type" => generic_chain(node, src, allow_str),
+        "type" | "type_annotation" => unwrapped_chain(node, src, depth + 1),
+        "generic_type" => generic_chain(node, src, allow_str, depth + 1),
         "subscript" => subscript_chain(node, src, allow_str),
         "union_type" | "binary_operator" => union_pipe_chain(node, src, allow_str),
         "string" if allow_str => forward_ref_chain(node, src),
@@ -171,13 +183,18 @@ fn dotted_chain_inner(node: Node<'_>, src: &[u8], allow_str: bool) -> Option<Vec
         // `super().m()` / `super(C, self).m()` (Amendment 18). Non-uppercase
         // factory calls are left unresolved to avoid manufacturing class edges.
         "call" => call_chain(node, src),
+        // Rust chained call receiver: `Command::new("x").arg(a)` / `self.foo().bar()`.
+        // Guarded by `tree_sitter_rust` because JS/TS also use `"call_expression"`.
+        "call_expression" if node.language().name() == Some("rust") => node
+            .child_by_field_name("function")
+            .and_then(|func| dotted_chain_inner(func, src, false, depth + 1)),
         _ => None,
     }
 }
 
 /// The member-access arm: one chain from the receiver plus the attribute
 /// text. The two field names differ per grammar.
-fn member_chain(node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
+fn member_chain(node: Node<'_>, src: &[u8], allow_str: bool, depth: usize) -> Option<Vec<String>> {
     let (obj_field, attr_field) = match node.kind() {
         "field_expression" => ("value", "field"),
         "attribute" => ("object", "attribute"),
@@ -185,7 +202,7 @@ fn member_chain(node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
     };
     let obj = node.child_by_field_name(obj_field)?;
     let attr = node.child_by_field_name(attr_field)?;
-    let mut chain = dotted_chain(obj, src)?;
+    let mut chain = dotted_chain_inner(obj, src, allow_str, depth)?;
     chain.push(text(attr, src));
     Some(chain)
 }
@@ -193,12 +210,12 @@ fn member_chain(node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
 /// The annotation-wrapper arms: descend to the inner type. `type_annotation`
 /// names its child with the `type` field; a plain `type` node has no such
 /// field, so both fall back to the first named child.
-fn unwrapped_chain(node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
+fn unwrapped_chain(node: Node<'_>, src: &[u8], depth: usize) -> Option<Vec<String>> {
     let inner = match node.child_by_field_name("type") {
         Some(ty) => Some(ty),
         None => node.named_child(0),
     };
-    inner.and_then(|ch| dotted_chain_inner(ch, src, true))
+    inner.and_then(|ch| dotted_chain_inner(ch, src, true, depth))
 }
 
 /// The constructor-call arm: only `super`-led or uppercase-last receivers
@@ -216,23 +233,52 @@ fn call_chain(node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
 }
 
 /// Unwrap Python `Optional[T]`, `Annotated[T, ...]`, `ClassVar[T]`, `Final[T]`,
-/// single-type `Union[T, None]`, or `GenericClass[T]`. Falls back to Rust/TS
-/// `generic_base` for `type_identifier` generics.
-fn generic_chain(node: Node<'_>, src: &[u8], allow_str: bool) -> Option<Vec<String>> {
-    if let (Some(base), Some(tp)) = (node.named_child(0), node.named_child(1)) {
-        if matches!(base.kind(), "identifier" | "attribute") && tp.kind() == "type_parameter" {
-            let base_chain = dotted_chain_inner(base, src, false)?;
-            let mut cursor = tp.walk();
-            let args: Vec<_> = tp.named_children(&mut cursor).collect();
-            return unwrap_python_generic(base_chain, &args, src, allow_str);
+/// single-type `Union[T, None]`, Rust `Option<T>` / `Result<T, E>` / `Box<T>` /
+/// `Arc<T>` (in type-annotation positions), or `GenericClass[T]`. Falls back
+/// to Rust/TS `generic_base` for `type_identifier` generics.
+fn generic_chain(node: Node<'_>, src: &[u8], allow_str: bool, depth: usize) -> Option<Vec<String>> {
+    let (Some(base), Some(tp)) = (node.named_child(0), node.named_child(1)) else {
+        return generic_base(node, src);
+    };
+    if matches!(base.kind(), "identifier" | "attribute") && tp.kind() == "type_parameter" {
+        let base_chain = dotted_chain_inner(base, src, false, depth)?;
+        let mut cursor = tp.walk();
+        let args: Vec<_> = tp.named_children(&mut cursor).collect();
+        return unwrap_python_generic(base_chain, &args, src, allow_str, depth);
+    }
+    if allow_str && tp.kind() == "type_arguments" {
+        if let Some(chain) = rust_type_arg_chain(base, tp, src, allow_str, depth) {
+            return Some(chain);
         }
     }
     generic_base(node, src)
 }
 
+fn rust_type_arg_chain(
+    base: Node<'_>,
+    tp: Node<'_>,
+    src: &[u8],
+    allow_str: bool,
+    depth: usize,
+) -> Option<Vec<String>> {
+    let base_chain = dotted_chain_inner(base, src, false, depth)?;
+    let mut cursor = tp.walk();
+    let args: Vec<_> = tp.named_children(&mut cursor).collect();
+    let inner = unwrap_rust_generic(&base_chain, &args)?;
+    dotted_chain_inner(unwrap_ref_type(inner), src, allow_str, depth)
+}
+
+fn unwrap_rust_generic<'a>(base_chain: &[String], args: &[Node<'a>]) -> Option<Node<'a>> {
+    match base_chain.last().map(String::as_str) {
+        Some("Option" | "Box" | "Arc") if args.len() == 1 => Some(args[0]),
+        Some("Result") if matches!(args.len(), 1 | 2) => Some(args[0]),
+        _ => None,
+    }
+}
+
 fn subscript_chain(node: Node<'_>, src: &[u8], allow_str: bool) -> Option<Vec<String>> {
     let value = node.child_by_field_name("value")?;
-    let base_chain = dotted_chain_inner(value, src, false)?;
+    let base_chain = dotted_chain_inner(value, src, false, 0)?;
     let mut cursor = node.walk();
     let mut args: Vec<Node<'_>> = node
         .children_by_field_name("subscript", &mut cursor)
@@ -241,7 +287,7 @@ fn subscript_chain(node: Node<'_>, src: &[u8], allow_str: bool) -> Option<Vec<St
         let mut inner_cursor = args[0].walk();
         args = args[0].named_children(&mut inner_cursor).collect();
     }
-    unwrap_python_generic(base_chain, &args, src, allow_str)
+    unwrap_python_generic(base_chain, &args, src, allow_str, 0)
 }
 
 fn unwrap_python_generic(
@@ -249,11 +295,12 @@ fn unwrap_python_generic(
     args: &[Node<'_>],
     src: &[u8],
     allow_str: bool,
+    depth: usize,
 ) -> Option<Vec<String>> {
     match base_chain.last().map(String::as_str) {
         Some("Optional" | "ClassVar" | "Final" | "Annotated") => args
             .first()
-            .and_then(|&arg| dotted_chain_inner(arg, src, allow_str)),
+            .and_then(|&arg| dotted_chain_inner(arg, src, allow_str, depth)),
         Some("Union") => {
             let non_none: Vec<_> = args
                 .iter()
@@ -261,7 +308,7 @@ fn unwrap_python_generic(
                 .filter(|&a| !is_none_type_node(a, src))
                 .collect();
             if non_none.len() == 1 {
-                dotted_chain_inner(non_none[0], src, allow_str)
+                dotted_chain_inner(non_none[0], src, allow_str, depth)
             } else {
                 None
             }
@@ -287,7 +334,7 @@ fn union_pipe_chain(node: Node<'_>, src: &[u8], allow_str: bool) -> Option<Vec<S
         .filter(|&p| !is_none_type_node(p, src))
         .collect();
     if non_none.len() == 1 {
-        dotted_chain_inner(non_none[0], src, allow_str)
+        dotted_chain_inner(non_none[0], src, allow_str, 0)
     } else {
         None
     }

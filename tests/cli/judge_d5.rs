@@ -1,4 +1,4 @@
-//! D5 semantic clone detection, build `--embed`, and doctor judge checks.
+//! D5 semantic clone detection, lazy embedding via `--deep`, and doctor judge checks.
 
 use super::common::*;
 use super::judge_batch::install_stub;
@@ -10,21 +10,21 @@ fn build_embed_carries_forward_and_d5_detects_type4_clone() {
     write(
         &repo,
         "alpha.py",
-        "def compute_total(items):\n    total = 0\n    for item in items:\n        total += item\n    return total\n\ndef caller_one(items):\n    return compute_total(items)\n",
+        "def collect_names(rows):\n    out = []\n    for row in rows:\n        name = row.name\n        out.append(name)\n    return out\n\ndef caller_one(rows):\n    return collect_names(rows)\n",
     );
     write(
         &repo,
         "beta.py",
-        "def sum_values(records):\n    acc = 0\n    for rec in records:\n        acc += rec\n    return acc\n",
+        "def names_of(records):\n    def name_of(record):\n        return record.name\n\n    collected = [name_of(record) for record in records]\n    return collected\n",
     );
 
     let script = "#!/bin/sh\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *\"text_a\"*) printf '%s\\n' '{\"decision\":\"duplicate\",\"similarity\":0.92}' ;;\n    *) printf '%s\\n' '{\"dim\":4,\"embedding\":[0.5,0.5,0.5,0.5]}' ;;\n  esac\ndone\n";
     let bin = install_stub(&repo, script);
 
     let b1 = eg(&repo)
-        .env("EG_JUDGE_BIN", &bin)
+        .env("EG_JUDGE_BIN", repo.join("missing-bin"))
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["build", "--embed"])
+        .args(["build"])
         .output()
         .unwrap();
     assert_eq!(
@@ -33,6 +33,21 @@ fn build_embed_carries_forward_and_d5_detects_type4_clone() {
         "{}",
         String::from_utf8_lossy(&b1.stderr)
     );
+
+    let out = eg(&repo)
+        .env("EG_JUDGE_BIN", &bin)
+        .env("EG_ENGRAM_MODELS", repo.join("models"))
+        .args(["reuse", "beta.py", "--deep", "--explain"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("semantically similar to existing"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("detector=D5"), "{stdout}");
+    assert!(stdout.contains("judge_sim=0.920"), "{stdout}");
 
     write(&repo, "notes.py", "def tiny():\n    return 1\n");
     let b2 = eg(&repo)
@@ -51,21 +66,6 @@ fn build_embed_carries_forward_and_d5_detects_type4_clone() {
         .unwrap();
     let doc_out = String::from_utf8_lossy(&doc.stdout);
     assert!(doc_out.contains("embedded=2/"), "{doc_out}");
-
-    let out = eg(&repo)
-        .env("EG_JUDGE_BIN", &bin)
-        .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "beta.py", "--judge", "--explain"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(0));
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("semantically similar to existing"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("detector=D5"), "{stdout}");
-    assert!(stdout.contains("judge_sim=0.920"), "{stdout}");
 }
 
 #[cfg(unix)]
@@ -75,12 +75,12 @@ fn d5_respects_allowlist_and_show_suppressed() {
     write(
         &repo,
         "alpha.py",
-        "def compute_total(items):\n    total = 0\n    for item in items:\n        total += item\n    return total\n\ndef caller_one(items):\n    return compute_total(items)\n",
+        "def collect_names(rows):\n    out = []\n    for row in rows:\n        name = row.name\n        out.append(name)\n    return out\n\ndef caller_one(rows):\n    return collect_names(rows)\n",
     );
     write(
         &repo,
         "beta.py",
-        "def sum_values(records):\n    acc = 0\n    for rec in records:\n        acc += rec\n    return acc\n",
+        "def names_of(records):\n    def name_of(record):\n        return record.name\n\n    collected = [name_of(record) for record in records]\n    return collected\n",
     );
     let script = "#!/bin/sh\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *\"text_a\"*) printf '%s\\n' '{\"decision\":\"duplicate\",\"similarity\":0.92}' ;;\n    *) printf '%s\\n' '{\"dim\":4,\"embedding\":[0.5,0.5,0.5,0.5]}' ;;\n  esac\ndone\n";
     let bin = install_stub(&repo, script);
@@ -89,7 +89,7 @@ fn d5_respects_allowlist_and_show_suppressed() {
         eg(&repo)
             .env("EG_JUDGE_BIN", &bin)
             .env("EG_ENGRAM_MODELS", repo.join("models"))
-            .args(["build", "--embed"])
+            .args(["build"])
             .output()
             .unwrap()
             .status
@@ -101,7 +101,7 @@ fn d5_respects_allowlist_and_show_suppressed() {
             .args([
                 "mem",
                 "write",
-                "reuse-allow/beta.sum_values->alpha.compute_total",
+                "reuse-allow/beta.names_of->alpha.collect_names",
                 "--body",
                 "intentional",
                 "--kind",
@@ -118,7 +118,7 @@ fn d5_respects_allowlist_and_show_suppressed() {
     let suppressed = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "beta.py", "--judge"])
+        .args(["reuse", "beta.py", "--deep"])
         .output()
         .unwrap();
     let sup_out = String::from_utf8_lossy(&suppressed.stdout);
@@ -128,7 +128,7 @@ fn d5_respects_allowlist_and_show_suppressed() {
     let shown = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "beta.py", "--judge", "--show-suppressed"])
+        .args(["reuse", "beta.py", "--deep", "--show-suppressed"])
         .output()
         .unwrap();
     let shown_out = String::from_utf8_lossy(&shown.stdout);
@@ -145,25 +145,24 @@ fn d5_error_response_not_cached_and_build_embed_missing_judge_warns() {
     write(
         &repo,
         "alpha.py",
-        "def compute_total(items):\n    total = 0\n    for item in items:\n        total += item\n    return total\n\ndef caller_one(items):\n    return compute_total(items)\n",
+        "def collect_names(rows):\n    out = []\n    for row in rows:\n        name = row.name\n        out.append(name)\n    return out\n\ndef caller_one(rows):\n    return collect_names(rows)\n",
     );
     write(
         &repo,
         "beta.py",
-        "def sum_values(records):\n    acc = 0\n    for rec in records:\n        acc += rec\n    return acc\n",
+        "def names_of(records):\n    def name_of(record):\n        return record.name\n\n    collected = [name_of(record) for record in records]\n    return collected\n",
     );
+    let miss_build = eg(&repo).args(["build"]).output().unwrap();
+    assert_eq!(miss_build.status.code(), Some(0));
     let miss = eg(&repo)
         .env("EG_JUDGE_BIN", repo.join("missing-bin"))
         .env("EG_ENGRAM_MODELS", repo.join("missing-models"))
-        .args(["build", "--embed"])
+        .args(["reuse", "beta.py", "--deep"])
         .output()
         .unwrap();
     assert_eq!(miss.status.code(), Some(0));
     let miss_err = String::from_utf8_lossy(&miss.stderr);
-    assert!(
-        miss_err.contains("build --embed: judge unavailable"),
-        "{miss_err}"
-    );
+    assert!(miss_err.contains("judge unavailable"), "{miss_err}");
 
     let script = "#!/bin/sh\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *\"text_a\"*) printf '%s\\n' '{\"decision\":\"error\",\"error\":\"boom\"}' ;;\n    *) printf '%s\\n' '{\"dim\":4,\"embedding\":[0.5,0.5,0.5,0.5]}' ;;\n  esac\ndone\n";
     let bin = install_stub(&repo, script);
@@ -171,7 +170,7 @@ fn d5_error_response_not_cached_and_build_embed_missing_judge_warns() {
         eg(&repo)
             .env("EG_JUDGE_BIN", &bin)
             .env("EG_ENGRAM_MODELS", repo.join("models"))
-            .args(["build", "--embed"])
+            .args(["build"])
             .output()
             .unwrap()
             .status
@@ -181,7 +180,7 @@ fn d5_error_response_not_cached_and_build_embed_missing_judge_warns() {
     let out = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "beta.py", "--judge"])
+        .args(["reuse", "beta.py", "--deep"])
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
@@ -219,12 +218,12 @@ fn d5_scoped_scan_reports_clone_that_sorts_after_the_target() {
     write(
         &repo,
         "a_new.py",
-        "def compute_total(items):\n    total = 0\n    for item in items:\n        total += item\n    return total\n",
+        "def collect_names(rows):\n    out = []\n    for row in rows:\n        name = row.name\n        out.append(name)\n    return out\n",
     );
     write(
         &repo,
         "z_utils.py",
-        "def sum_values(records):\n    acc = 0\n    for rec in records:\n        acc += rec\n    return acc\n",
+        "def names_of(records):\n    def name_of(record):\n        return record.name\n\n    collected = [name_of(record) for record in records]\n    return collected\n",
     );
     let script = "#!/bin/sh\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *\"text_a\"*) printf '%s\\n' '{\"decision\":\"duplicate\",\"similarity\":0.92}' ;;\n    *) printf '%s\\n' '{\"dim\":4,\"embedding\":[0.5,0.5,0.5,0.5]}' ;;\n  esac\ndone\n";
     let bin = install_stub(&repo, script);
@@ -232,7 +231,7 @@ fn d5_scoped_scan_reports_clone_that_sorts_after_the_target() {
         eg(&repo)
             .env("EG_JUDGE_BIN", &bin)
             .env("EG_ENGRAM_MODELS", repo.join("models"))
-            .args(["build", "--embed"])
+            .args(["build"])
             .output()
             .unwrap()
             .status
@@ -243,15 +242,13 @@ fn d5_scoped_scan_reports_clone_that_sorts_after_the_target() {
     let scoped = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "a_new.py", "--judge"])
+        .args(["reuse", "a_new.py", "--deep"])
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&scoped.stdout);
     assert!(out.contains("1 duplication candidate(s)"), "{out}");
     assert!(
-        out.contains(
-            "a_new.compute_total' is semantically similar to existing 'z_utils.sum_values'"
-        ),
+        out.contains("a_new.collect_names' is semantically similar to existing 'z_utils.names_of'"),
         "{out}"
     );
 
@@ -259,7 +256,7 @@ fn d5_scoped_scan_reports_clone_that_sorts_after_the_target() {
     let repo_wide = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "--judge"])
+        .args(["reuse", "--all", "--deep"])
         .output()
         .unwrap();
     let wide = String::from_utf8_lossy(&repo_wide.stdout);
@@ -288,7 +285,7 @@ fn d5_scoped_scan_ignores_unrelated_file() {
         eg(&repo)
             .env("EG_JUDGE_BIN", &bin)
             .env("EG_ENGRAM_MODELS", repo.join("models"))
-            .args(["build", "--embed"])
+            .args(["build"])
             .output()
             .unwrap()
             .status
@@ -298,7 +295,7 @@ fn d5_scoped_scan_ignores_unrelated_file() {
     let scoped = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "a_new.py", "--judge"])
+        .args(["reuse", "a_new.py", "--deep"])
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&scoped.stdout);
@@ -327,7 +324,7 @@ fn d5_near_miss_operator_mutant_is_vetoed() {
         eg(&repo)
             .env("EG_JUDGE_BIN", &bin)
             .env("EG_ENGRAM_MODELS", repo.join("models"))
-            .args(["build", "--embed"])
+            .args(["build"])
             .output()
             .unwrap()
             .status
@@ -337,7 +334,7 @@ fn d5_near_miss_operator_mutant_is_vetoed() {
     let out = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "a_probe.py", "--judge"])
+        .args(["reuse", "a_probe.py", "--deep"])
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -367,7 +364,7 @@ fn d5_type4_semantic_clone_survives_veto() {
         eg(&repo)
             .env("EG_JUDGE_BIN", &bin)
             .env("EG_ENGRAM_MODELS", repo.join("models"))
-            .args(["build", "--embed"])
+            .args(["build"])
             .output()
             .unwrap()
             .status
@@ -377,7 +374,7 @@ fn d5_type4_semantic_clone_survives_veto() {
     let out = eg(&repo)
         .env("EG_JUDGE_BIN", &bin)
         .env("EG_ENGRAM_MODELS", repo.join("models"))
-        .args(["reuse", "a_probe.py", "--judge"])
+        .args(["reuse", "a_probe.py", "--deep"])
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);

@@ -1,4 +1,4 @@
-//! Note normalization and validation: key/body/tags/refs/ttl bounds,
+//! Note normalization and validation: key/body/tags/refs bounds,
 //! secret screening, and the content hash.
 
 use super::secret::contains_suspected_secret;
@@ -6,39 +6,24 @@ use super::*;
 
 /// Normalized note input after validation: tags lowercased, whitespace-collapsed;
 /// refs whitespace-collapsed (case preserved — qualnames are case-sensitive).
-/// `kind` and `scope` are the parsed taxonomy variants; storage renders their
-/// spelling through `as_str()` at the bind boundary. `ttl_secs` is the relative
-/// lifetime: 0 for durable notes (never expires), the explicit `--ttl` or the
-/// 7-day OQ2 default for session notes. The write path stamps the absolute
-/// `expires_at = now + ttl_secs` (pure module: no clock).
 #[derive(Debug)]
 pub struct NormalizedNote {
     pub key: String,
     pub kind: MemKind,
     pub tags: String,
     pub refs: String,
-    pub scope: MemScope,
     pub body: String,
-    pub ttl_secs: i64,
 }
 
-/// Raw `mem write` input before normalization: one bundle both surfaces
-/// build (CLI flags and MCP arguments), so a new field is one struct change
-/// instead of a longer parameter list. Field semantics match the flags:
-/// `tags`/`refs` are optional raw sets, `ttl` is the explicit `--ttl`.
+/// Raw `mem write` input before normalization.
 pub struct NoteInput<'a> {
     pub key: &'a str,
     pub kind: &'a str,
     pub tags: Option<&'a str>,
     pub refs: Option<&'a str>,
-    pub scope: &'a str,
     pub body: &'a str,
-    pub ttl: Option<u64>,
 }
 
-/// Validate and normalize a `mem write` input. Scope rules (Phase 2):
-/// `durable` never expires and rejects `--ttl`; `session` expires at
-/// `now + ttl`, defaulting to the 7-day OQ2 constant without one.
 fn normalize_body_and_meta(body: &str, raw_tags: &str, raw_refs: &str) -> Result<(String, String)> {
     validate_body(body)?;
     if contains_suspected_secret(raw_tags) || contains_suspected_secret(raw_refs) {
@@ -55,23 +40,18 @@ pub fn normalize_note(input: NoteInput<'_>) -> Result<NormalizedNote> {
         kind,
         tags,
         refs,
-        scope,
         body,
-        ttl,
     } = input;
     let key = validate_key(key)?;
     let kind =
         parse_kind_filter("mem write", Some(kind))?.expect("Some(kind) yields Some(MemKind)");
     let (tags, refs) = normalize_body_and_meta(body, tags.unwrap_or(""), refs.unwrap_or(""))?;
-    let (scope, ttl_secs) = normalize_ttl(scope, ttl)?;
     Ok(NormalizedNote {
         key: key.to_string(),
         kind,
         tags,
         refs,
-        scope,
         body: body.to_string(),
-        ttl_secs,
     })
 }
 
@@ -164,40 +144,6 @@ fn normalize_refs(raw: &str) -> Result<String> {
     normalize_token_set(raw, MAX_REFS, MAX_REF_BYTES, "refs", false, true)
 }
 
-/// Validate the raw scope flag and resolve the relative lifetime together:
-/// `durable` never expires and rejects `--ttl`; `session` expires at
-/// `now + ttl`, defaulting to the 7-day OQ2 constant without one. Returns the
-/// parsed variant so the note carries the enum, not the string.
-fn normalize_ttl(scope: &str, ttl: Option<u64>) -> Result<(MemScope, i64)> {
-    let scope = MemScope::parse(scope).ok_or_else(|| {
-        EgError::Usage(format!(
-            "mem write: scope must be '{}' or '{}' (got '{scope}')",
-            MemScope::Durable.as_str(),
-            MemScope::Session.as_str()
-        ))
-    })?;
-    let ttl_secs = match scope {
-        MemScope::Durable => {
-            if ttl.is_some() {
-                return Err(EgError::Usage(
-                    "mem write: --ttl is only valid with --scope session".to_string(),
-                ));
-            }
-            0
-        }
-        MemScope::Session => match ttl {
-            None => DEFAULT_SESSION_TTL_SECS,
-            Some(t) if t == 0 || t > MAX_SESSION_TTL_SECS => {
-                return Err(EgError::Usage(format!(
-                    "mem write: --ttl must be in 1..={MAX_SESSION_TTL_SECS} seconds"
-                )));
-            }
-            Some(t) => t as i64,
-        },
-    };
-    Ok((scope, ttl_secs))
-}
-
 /// Accept both the Markdown array form and the JSONL whitespace-string form.
 fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
     match value {
@@ -211,29 +157,21 @@ fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
     }
 }
 
-/// A validated imported note, with the expiry already resolved to an absolute
-/// unix deadline (never a relative TTL, so replay cannot drift the clock).
+/// A validated imported note.
 #[derive(Debug)]
 pub struct NormalizedImport {
     pub key: String,
     pub kind: MemKind,
     pub tags: String,
     pub refs: String,
-    pub scope: MemScope,
     pub body: String,
-    pub expires_at: i64,
-    /// Authorship date preserved from the export when present.
     pub created_at: Option<i64>,
-    /// The deadline is already past: the caller skips this note and counts it.
-    pub expired: bool,
+    pub updated_at: Option<i64>,
+    pub rev: i64,
 }
 
 /// Parse, validate, and normalize one exported JSONL object into a [`NormalizedImport`].
-pub fn parse_import_json(
-    value: &serde_json::Value,
-    line_no: usize,
-    now: i64,
-) -> Result<NormalizedImport> {
+pub fn parse_import_json(value: &serde_json::Value, line_no: usize) -> Result<NormalizedImport> {
     if let Some(fmt_val) = value.get("format") {
         let format = fmt_val.as_str().ok_or_else(|| {
             EgError::Usage("mem import: 'format' must be a string (expected engram-note/1)".into())
@@ -254,76 +192,43 @@ pub fn parse_import_json(
         .and_then(|v| v.as_str())
         .unwrap_or_default();
     let kind_raw = value.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-    let kind = MemKind::parse(kind_raw).ok_or_else(|| {
+    let kind_mapped = if kind_raw == "task" { "fact" } else { kind_raw };
+    let kind = MemKind::parse(kind_mapped).ok_or_else(|| {
         EgError::Usage(format!(
             "mem import: kind must be one of {} (got '{kind_raw}')",
             MEM_KINDS.map(MemKind::as_str).join("|")
         ))
     })?;
-    let scope_raw = value
-        .get("scope")
-        .and_then(|v| v.as_str())
-        .unwrap_or("durable");
-    let scope = MemScope::parse(scope_raw).ok_or_else(|| {
-        EgError::Usage(format!(
-            "mem import: scope must be 'durable' or 'session' (got '{scope_raw}')"
-        ))
-    })?;
-    let raw_expires = value
-        .get("expires_at")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0);
+    let rev = value.get("rev").and_then(|v| v.as_i64()).unwrap_or(1);
     let created_at = value
         .get("created_at")
         .and_then(|v| v.as_i64())
         .filter(|ts| *ts > 0);
+    let updated_at = value
+        .get("updated_at")
+        .and_then(|v| v.as_i64())
+        .filter(|ts| *ts > 0)
+        .or(created_at);
     let key = validate_key(key_raw)?.to_string();
     let raw_tags = string_list(value.get("tags")).join(" ");
     let raw_refs = string_list(value.get("refs")).join(" ");
     let (tags, refs) = normalize_body_and_meta(&body, &raw_tags, &raw_refs)?;
-    let expires_at = resolve_import_expiry(scope, raw_expires, now)?;
     Ok(NormalizedImport {
         key,
         kind,
         tags,
         refs,
-        scope,
         body,
-        expires_at,
         created_at,
-        expired: expires_at != 0 && expires_at <= now,
+        updated_at,
+        rev,
     })
 }
 
-/// Resolve the absolute import deadline. `durable` never expires; `session`
-/// keeps the exported deadline, defaulting to the 7-day OQ2 constant when the
-/// export carries 0, and clamping to the 10-year ceiling.
-fn resolve_import_expiry(scope: MemScope, expires_at: i64, now: i64) -> Result<i64> {
-    match scope {
-        MemScope::Durable => Ok(0),
-        MemScope::Session => {
-            if expires_at < 0 {
-                return Err(EgError::Usage(
-                    "mem import: session expires_at must not be negative".into(),
-                ));
-            }
-            if expires_at == 0 {
-                Ok(now + DEFAULT_SESSION_TTL_SECS)
-            } else {
-                Ok(expires_at.min(now + MAX_SESSION_TTL_SECS as i64))
-            }
-        }
-    }
-}
-
-/// Content hash over the normalized (kind, body, tags, refs, scope) tuple with
-/// a unit separator so field boundaries cannot collide. Dedup works on the
-/// normalized form: two writes differing only in tag order or whitespace are
-/// the same content.
-pub fn mem_content_hash(kind: &str, body: &str, tags: &str, refs: &str, scope: &str) -> u64 {
-    crate::hash::fnv1a64(
-        format!("{kind}\u{1f}{body}\u{1f}{tags}\u{1f}{refs}\u{1f}{scope}").as_bytes(),
-    )
+/// Content hash over the normalized `(kind, body, tags, refs)` tuple with a
+/// unit separator so field boundaries cannot collide.
+pub fn mem_content_hash(kind: &str, body: &str, tags: &str, refs: &str) -> u64 {
+    crate::hash::fnv1a64(format!("{kind}\u{1f}{body}\u{1f}{tags}\u{1f}{refs}").as_bytes())
 }
 
 #[cfg(test)]
@@ -339,8 +244,3 @@ mod tests {
         assert_eq!(normalize_refs("./").unwrap(), "");
     }
 }
-
-// ---------------------------------------------------------------------------
-// Resolver fusion (D4-A): bounded signals, min-max normalization, fixed
-// weights, deterministic tie-breaks.
-// ---------------------------------------------------------------------------

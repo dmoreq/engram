@@ -20,6 +20,7 @@ fn main() {
             cli.cmd,
             cli::Cmd::Doctor { .. }
                 | cli::Cmd::Usage { .. }
+                | cli::Cmd::Session { .. }
                 | cli::Cmd::Mcp { .. }
                 | cli::Cmd::Dashboard { .. }
         );

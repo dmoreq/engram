@@ -1,82 +1,49 @@
-//! Ranked-memory model: candidate scoring features, min-max fusion, and
-//! row rendering for mem query output.
+//! Ranked-memory model: saturating BM25 scoring, ref coverage, recency,
+//! store prior, health adjustment, and deterministic rendering.
 
-/// Fusion weights for the three ranked-candidate features (lexical token
-/// overlap, ref-token overlap, bounded recency decay). Tuning constants of
-/// `fuse` alone, private to this module.
-const W_LEX: f64 = 0.5;
-const W_REF: f64 = 0.3;
-const W_REC: f64 = 0.2;
+const W_LEX: f64 = 0.50;
+const W_REF: f64 = 0.30;
+const W_REC: f64 = 0.20;
+const LOCAL_PRIOR: f64 = 0.12;
+const BROKEN_PENALTY: f64 = -0.15;
 
-/// One candidate row with its raw signals. `lex_raw` is the FTS5 bm25 rank
-/// (`Some(bm25)` for FTS hits, smaller is better; `None` for ref-only hits,
-/// which receive `lex = 0.0`); `ref_raw` is the token-overlap fraction in
-/// `[0,1]`; `age_days` feeds the bounded recency decay.
+/// One candidate row with its raw signals.
 pub struct Candidate {
     pub row: crate::db::MemRow,
     pub lex_raw: Option<f64>,
-    pub ref_raw: f64,
+    pub ref_cov: f64,
     pub age_days: f64,
-    /// Fused score, filled by [`fuse`].
     pub score: f64,
     pub is_global: bool,
-    /// True when the FTS index produced this candidate (the only direct
-    /// evidence that the query lexically matched the note).
-    pub from_fts: bool,
+    pub is_broken: bool,
 }
 
-fn bounds<I: Iterator<Item = f64>>(iter: I) -> (f64, f64) {
-    iter.fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), v| {
-        (min.min(v), max.max(v))
-    })
-}
-
-fn norm(v: f64, (min, max): (f64, f64), invert: bool) -> f64 {
-    if !min.is_finite() || !max.is_finite() || (max - min).abs() < f64::EPSILON {
-        1.0
-    } else {
-        let n = (v - min) / (max - min);
-        if invert {
-            1.0 - n
-        } else {
-            n
-        }
-    }
-}
-
-/// Normalize `lex_raw` within one store before merging local & global
-/// candidates, so corpus-dependent FTS5 `bm25` scales are comparable across
-/// stores. Maps `Some(raw)` to `1.0 - norm(raw, bounds, true)` in `[0.0, 1.0]`
-/// (smaller = better, preserving `fuse`'s inverted-bm25 convention).
-pub fn normalize_lex_per_store(candidates: &mut [Candidate]) {
-    let lex_b = bounds(candidates.iter().filter_map(|c| c.lex_raw));
-    for c in candidates {
-        if let Some(raw) = c.lex_raw {
-            c.lex_raw = Some(1.0 - norm(raw, lex_b, true));
-        }
-    }
-}
-
-/// Fuse the candidates: invert bm25 (smaller is better; `None` -> `0.0`),
-/// min-max both bounded signals, apply the recency decay, weight, then sort by
-/// (score desc, created_at desc, key asc, rev desc). Deterministic: same
-/// rows + same query + same binary -> same order.
+/// Filter to admitted candidates (`lex_raw.is_some() || ref_cov > 0.0`),
+/// score with saturating BM25 + ref coverage + recency + store prior +
+/// health adjustment, and sort deterministically.
 pub fn fuse(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
-    let lex_b = bounds(candidates.iter().filter_map(|c| c.lex_raw));
-    let ref_b = bounds(candidates.iter().map(|c| c.ref_raw));
+    candidates.retain(|c| c.lex_raw.is_some() || c.ref_cov > 0.0);
     for c in &mut candidates {
-        let rec = 1.0 / (1.0 + c.age_days);
-        let lex = c.lex_raw.map_or(0.0, |raw| norm(raw, lex_b, true));
-        let reference = norm(c.ref_raw, ref_b, false);
-        c.score = W_LEX * lex + W_REF * reference + W_REC * rec;
+        let lex = c.lex_raw.map_or(0.0, |bm25| {
+            let a = bm25.abs();
+            a / (a + 4.0)
+        });
+        let rec = 1.0 / (1.0 + c.age_days / 14.0);
+        let store_prior = if !c.is_global { LOCAL_PRIOR } else { 0.0 };
+        let health_adj = if !c.is_global && c.is_broken {
+            BROKEN_PENALTY
+        } else {
+            0.0
+        };
+        c.score = W_LEX * lex + W_REF * c.ref_cov + W_REC * rec + store_prior + health_adj;
     }
     candidates.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then(b.row.created_at.cmp(&a.row.created_at))
+            .then((!b.is_global).cmp(&(!a.is_global)))
+            .then(b.row.updated_at.cmp(&a.row.updated_at))
             .then(a.row.key.cmp(&b.row.key))
-            .then(b.row.rev.cmp(&a.row.rev))
     });
     candidates
 }
@@ -85,17 +52,14 @@ pub fn fuse(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
 // Rendering (shared bytes for CLI and MCP).
 // ---------------------------------------------------------------------------
 
-/// One note row header line: `key=<key> r<rev> <kind> <scope> <created_at>`.
-/// The `key=` prefix lets agents copy the exact bare key verbatim.
-fn render_row_header(row: &crate::db::MemRow) -> String {
+/// One note row header line: `key=<key> r<rev> <kind> <updated_at>`.
+pub fn render_row_header(row: &crate::db::MemRow) -> String {
     format!(
-        "key={} r{} {} {} {}",
-        row.key, row.rev, row.kind, row.scope, row.created_at
+        "key={} r{} {} {}",
+        row.key, row.rev, row.kind, row.updated_at
     )
 }
 
-/// Render a row with a trailing header tag (the `--include-superseded`
-/// listing marks replaced revisions with ` [superseded]`).
 pub fn render_row_tagged(row: &crate::db::MemRow, tag: &str) -> String {
     let mut out = render_row_header(row);
     out.push_str(tag);
@@ -105,49 +69,85 @@ pub fn render_row_tagged(row: &crate::db::MemRow, tag: &str) -> String {
     out
 }
 
+pub fn render_row_compact(row: &crate::db::MemRow, overflow_prefix: bool) -> String {
+    let prefix = if overflow_prefix { "+ " } else { "" };
+    if row.kind == "directive" {
+        return format!(
+            "{prefix}{}",
+            crate::memory::directive::render_directive_card(row)
+        );
+    }
+    let refs_lbl = if row.refs.is_empty() { "-" } else { &row.refs };
+    let first_raw = row
+        .body
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let first_line: String = if first_raw.chars().count() > 100 {
+        let mut s: String = first_raw.chars().take(97).collect();
+        s.push_str("...");
+        s
+    } else {
+        first_raw.to_string()
+    };
+    format!(
+        "{prefix}key={} [{}] ({}B) refs={}: {}",
+        row.key,
+        row.kind,
+        row.body.len(),
+        refs_lbl,
+        first_line
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn mk_cand(id: i64, lex_raw: Option<f64>) -> Candidate {
+    fn mk_cand(id: i64, lex_raw: Option<f64>, ref_cov: f64, is_global: bool) -> Candidate {
         Candidate {
             row: crate::db::MemRow {
                 id,
                 key: format!("k{id}"),
                 rev: 1,
                 kind: "fact".into(),
-                scope: "durable".into(),
                 session: String::new(),
                 body: "b".into(),
                 tags: String::new(),
                 refs: String::new(),
                 source: "cli".into(),
                 created_at: 100,
-                anchored_at: 0,
-                expires_at: 0,
-                superseded_by: None,
+                updated_at: 100,
+                anchored_at: 100,
             },
             lex_raw,
-            ref_raw: 0.0,
+            ref_cov,
             age_days: 0.0,
             score: 0.0,
-            is_global: false,
-            from_fts: lex_raw.is_some(),
+            is_global,
+            is_broken: false,
         }
     }
 
     #[test]
-    fn none_lex_raw_gets_zero_without_distorting_bm25_bounds() {
+    fn admission_filter_drops_unmatched_and_saturates_bm25() {
         let fused = fuse(vec![
-            mk_cand(1, Some(-5.0)),
-            mk_cand(2, Some(-1.0)),
-            mk_cand(3, None),
+            mk_cand(1, Some(-5.0), 0.0, false),
+            mk_cand(2, Some(-1.0), 0.0, false),
+            mk_cand(3, None, 0.0, false),
         ]);
-        let by_id: std::collections::HashMap<i64, f64> =
-            fused.iter().map(|c| (c.row.id, c.score)).collect();
-        // Candidate 1 is best FTS (lex=1.0), candidate 2 is worst FTS (lex=0.0).
-        assert!(by_id[&1] > by_id[&2]);
-        // Candidate 3 (None lex_raw -> lex=0.0) must not compress FTS range.
-        assert!((by_id[&1] - by_id[&2] - W_LEX).abs() < 1e-9);
+        assert_eq!(fused.len(), 2);
+        assert_eq!(fused[0].row.id, 1);
+        assert_eq!(fused[1].row.id, 2);
+    }
+
+    #[test]
+    fn local_prior_beats_equal_global_candidate() {
+        let fused = fuse(vec![
+            mk_cand(1, Some(-2.0), 0.5, true),
+            mk_cand(2, Some(-2.0), 0.5, false),
+        ]);
+        assert_eq!(fused[0].row.id, 2);
     }
 }
