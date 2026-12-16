@@ -1,0 +1,10 @@
+{
+  "name": "engram-local",
+  "owner": { "name": "Quy Doan" },
+  "plugins": [
+    {
+      "name": "engram-sidebar",
+      "source": "./integrations/claude-code/engram-sidebar"
+    }
+  ]
+}

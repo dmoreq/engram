@@ -12,19 +12,16 @@ pub(super) fn write_index(
     source_rev: &str,
     co_rows: &[cochange::CoChangeRow],
     carried_embeddings: &[crate::db::CarriedEmbedding],
-    session: &mut Option<crate::query::reuse::judge::JudgeSession>,
-) -> Result<(MetaTotals, f64, Option<String>)> {
+) -> Result<(MetaTotals, f64)> {
     let t0 = Instant::now();
     let pre_paths: Vec<String> = rows.iter().map(|r| r.rel.clone()).collect();
     let pre_sym_ids: Vec<i64> = (1..=resolution.symbols.len() as i64).collect();
-    let (embed_rows, embed_warning) = embed::plan_embeddings(
+    let embed_rows = embed::carry_forward_embeddings(
         &prep.root,
         &resolution.symbols,
         &pre_paths,
         &pre_sym_ids,
         carried_embeddings,
-        prep.opts.embed,
-        session,
     );
     let conn = crate::db::create_fresh(&prep.root)?;
     conn.execute_batch("BEGIN")?;
@@ -34,13 +31,14 @@ pub(super) fn write_index(
     insert_co_change_rows(&conn, co_rows)?;
     crate::db::populate_symbols_fts(&conn)?;
     crate::db::create_secondary_indexes(&conn)?;
+    plan::record_resolved_reuse_outcomes(&prep.root, &conn);
     let totals = write_meta_counts(&conn, source_rev)?;
     write_meta_universe(&conn)?;
     conn.execute_batch("COMMIT")?;
     conn.close()
         .map_err(|(_, e)| crate::error::EgError::from(e))?;
     crate::db::publish_new_index(&prep.root)?;
-    Ok((totals, t0.elapsed().as_secs_f64(), embed_warning))
+    Ok((totals, t0.elapsed().as_secs_f64()))
 }
 
 fn write_rows(

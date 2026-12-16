@@ -9,17 +9,33 @@ pub(super) fn format_mcp_output(
     is_error: bool,
     shown: Option<usize>,
     latency_ms: f64,
+    session_directives: Option<&str>,
 ) -> String {
+    let dirs = session_directives.filter(|d| !d.is_empty());
     // Project memory notes (mem_*) and telemetry (usage) are not
     // code-indexing / navigation queries; they maintain clean report format
     // without appending navigation KPI footers.
     if tool.starts_with("mem_") {
-        return text;
+        return match dirs {
+            Some(d) => {
+                let mut out = text.trim_end().to_string();
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(d);
+                out.push('\n');
+                out
+            }
+            None => text,
+        };
     }
 
     let empty = text.trim().is_empty();
     if empty {
-        return format_footer(0, latency_ms, None);
+        return match dirs {
+            Some(d) => format!("{d}\n{}", format_footer(0, latency_ms, None)),
+            None => format_footer(0, latency_ms, None),
+        };
     }
 
     // The displayed-item count comes structurally from the service arm (the
@@ -28,6 +44,10 @@ pub(super) fn format_mcp_output(
     let (shown, saved) = price_footer(tool, is_error, shown, &text);
 
     let mut out = text.trim_end().to_string();
+    if let Some(d) = dirs {
+        out.push('\n');
+        out.push_str(d);
+    }
     out.push_str("\n───\n");
     out.push_str(&format_footer(shown, latency_ms, saved));
     out
@@ -119,4 +139,40 @@ pub(super) fn write_error(
         "error": {"code": code, "message": message},
     });
     writeln!(out, "{msg}")
+}
+
+/// Required-argument check rendered from the shared specs (protocol-level
+/// validation mirrors inputSchema `required`).
+pub(super) fn missing_required_arg(tool: &str, args: &Value) -> Option<String> {
+    let spec = crate::service::TOOL_SPECS.iter().find(|t| t.name == tool)?;
+    for param in spec.params {
+        if !param.required {
+            continue;
+        }
+        let absent = match &param.kind {
+            crate::service::ParamKind::StrArray => args
+                .get(param.name)
+                .and_then(|v| v.as_array())
+                .map(|a| a.is_empty())
+                .unwrap_or(true),
+            crate::service::ParamKind::Str => args
+                .get(param.name)
+                .and_then(|v| v.as_str())
+                .map(|v| v.trim().is_empty())
+                .unwrap_or(true),
+            _ => args.get(param.name).is_none(),
+        };
+        if absent {
+            let hint = if param.name == "terms" && args.get("query").is_some() {
+                " (did you mean 'terms' instead of 'query'?)"
+            } else {
+                ""
+            };
+            return Some(format!(
+                "missing required argument '{}' for tool '{tool}'{hint}",
+                param.name
+            ));
+        }
+    }
+    None
 }

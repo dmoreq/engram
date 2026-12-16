@@ -2,7 +2,7 @@
 //! and bounded single-pass JSONL log reader shared by CLI and dashboard.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -98,6 +98,14 @@ pub(crate) struct UsageEntry {
     pub(crate) judge: Option<JudgeJournalCounts>,
     #[serde(default)]
     pub(crate) freshness: Option<FreshnessField>,
+    #[serde(default)]
+    pub(crate) engram_version: Option<String>,
+    #[serde(default)]
+    pub(crate) output_bytes: Option<usize>,
+    #[serde(default)]
+    pub(crate) resolved_candidates: usize,
+    #[serde(default)]
+    pub(crate) index_snapshot: Option<String>,
 }
 
 /// Serde default for `UsageEntry::outcome`: legacy lines carry no outcome.
@@ -300,4 +308,100 @@ pub(crate) fn read_usage_log(base_log: &Path) -> Result<Vec<UsageEntry>> {
         ));
     }
     Ok(entries)
+}
+
+/// Read up to `max_entries` newest entries from the last `tail_bytes` of `path`
+/// (returned newest-first). Skips per-line `repo_is_live` lstats so local
+/// hot-path callers stay O(`tail_bytes`).
+pub(crate) fn read_usage_log_tail(
+    path: &Path,
+    tail_bytes: u64,
+    max_entries: usize,
+) -> Vec<UsageEntry> {
+    if max_entries == 0 || tail_bytes == 0 {
+        return Vec::new();
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return Vec::new();
+    };
+    if !meta.is_file() {
+        return Vec::new();
+    }
+    let Ok(mut file) = File::open(path) else {
+        return Vec::new();
+    };
+    let start = meta.len().saturating_sub(tail_bytes);
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+        return Vec::new();
+    }
+    let mut raw = Vec::new();
+    if (&mut file).take(tail_bytes).read_to_end(&mut raw).is_err() {
+        return Vec::new();
+    }
+    let slice = if start > 0 {
+        let Some(pos) = raw.iter().position(|&b| b == b'\n') else {
+            return Vec::new();
+        };
+        &raw[pos + 1..]
+    } else {
+        &raw[..]
+    };
+    let mut out = Vec::with_capacity(max_entries.min(256));
+    for line in slice.rsplit(|&b| b == b'\n') {
+        if line.is_empty() || line.len() > MAX_LINE_BYTES {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(entry) = serde_json::from_str::<UsageEntry>(trimmed) {
+            out.push(entry);
+            if out.len() >= max_entries {
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_support::{remove_tree, temp_root, write_file};
+
+    #[test]
+    fn read_usage_log_tail_handles_50k_lines_bounded_and_fast() {
+        let root = temp_root("journal-tail-50k");
+        let log = root.join("usage.log");
+        let mut buf = String::with_capacity(50_000 * 96);
+        for i in 0..50_000usize {
+            buf.push_str(&format!(
+                "{{\"tool\":\"search\",\"exit_code\":0,\"session\":\"s1\",\"index_snapshot\":\"snap1\",\"args\":{{\"terms\":\"t{i}\"}}}}\n"
+            ));
+        }
+        write_file(&log, buf.as_bytes()).unwrap();
+
+        let started = std::time::Instant::now();
+        let entries = read_usage_log_tail(&log, 256 * 1024, 200);
+        let elapsed = started.elapsed();
+
+        assert_eq!(entries.len(), 200);
+        assert_eq!(
+            entries[0].args.as_ref().unwrap()["terms"].as_str(),
+            Some("t49999")
+        );
+        assert_eq!(
+            entries[199].args.as_ref().unwrap()["terms"].as_str(),
+            Some("t49800")
+        );
+        assert!(
+            elapsed.as_millis() < 200,
+            "tail read took too long: {elapsed:?}"
+        );
+        remove_tree(&root);
+    }
 }

@@ -2,6 +2,7 @@
 //! and the exact-or-suffix candidate pick is deterministic.
 
 use super::*;
+use crate::db::check_ref_status;
 use rusqlite::Connection;
 
 fn open_index() -> Connection {
@@ -71,4 +72,25 @@ fn check_ref_status_symbol_arm_anchors_on_the_newest_file() {
         RefStatus::Modified
     );
     assert_eq!(check_ref_status(&conn, "normalize", 11), RefStatus::Valid);
+}
+
+#[test]
+fn render_mem_list_respects_128_byte_budget() {
+    let items = vec![
+        (
+            "key=very-long-note-one r1 fact 100\n  ".to_string() + &"x".repeat(120),
+            "key=very-long-note-one [fact] (120B) refs=-: ".to_string() + &"x".repeat(40),
+        ),
+        (
+            "key=very-long-note-two r1 fact 100\n  ".to_string() + &"y".repeat(120),
+            "key=very-long-note-two [fact] (120B) refs=-: ".to_string() + &"y".repeat(40),
+        ),
+    ];
+    let out = super::render_mem_list(&items, 2, 2, Some(128), false, "");
+    assert!(
+        out.stdout.len() <= 128,
+        "stdout exceeded 128 bytes: len={} stdout={:?}",
+        out.stdout.len(),
+        out.stdout
+    );
 }

@@ -20,7 +20,6 @@ fn skipped_notice(stats: &crate::walk::WalkStats) -> String {
 
 struct BuildOpts {
     force: bool,
-    embed: bool,
     max_parse_error_rate: f64,
     started: Instant,
     walk_secs: f64,
@@ -63,18 +62,6 @@ pub fn run_build(
     force: bool,
     max_parse_error_rate: f64,
 ) -> Result<(String, String, usize)> {
-    let mut session = None;
-    run_build_with_session(root_arg, force, max_parse_error_rate, false, &mut session)
-}
-
-/// Walk, extract, resolve, optionally embed, and atomically publish `.engram/index.db`.
-pub fn run_build_with_session(
-    root_arg: Option<&Path>,
-    force: bool,
-    max_parse_error_rate: f64,
-    embed: bool,
-    session: &mut Option<crate::query::reuse::judge::JudgeSession>,
-) -> Result<(String, String, usize)> {
     if !max_parse_error_rate.is_finite() || !(0.0..=1.0).contains(&max_parse_error_rate) {
         return Err(EgError::Usage(format!(
             "--max-parse-error-rate must be a finite value in [0, 1], got {max_parse_error_rate}"
@@ -84,13 +71,9 @@ pub fn run_build_with_session(
     let root = crate::walk::discover_root(root_arg)?;
     crate::db::reject_tracked_eg_dir(&root)?;
     let _lock = crate::db::BuildLock::acquire(&root)?;
-    let mut prep = prepare_build(&root, force, embed, max_parse_error_rate, started)?;
+    let mut prep = prepare_build(&root, force, max_parse_error_rate, started)?;
     if let Some(line) = no_op_line(&mut prep)? {
-        let mut stderr = skipped_notice(&prep.stats);
-        if let Some(warning) = embed::no_op_warning(prep.opts.embed) {
-            stderr.push_str(&warning);
-            stderr.push('\n');
-        }
+        let stderr = skipped_notice(&prep.stats);
         return Ok((line, stderr, prep.stats.files.len()));
     }
     let t0 = Instant::now();
@@ -103,7 +86,7 @@ pub fn run_build_with_session(
         crate::extract::CarriedIndex::default(),
     );
     let resolve_secs = resolve_started.elapsed().as_secs_f64();
-    finish_index(&mut prep, fe, resolution, parse_secs, resolve_secs, session)
+    finish_index(&mut prep, fe, resolution, parse_secs, resolve_secs)
 }
 
 fn parse_gate(prep: &BuildPrep, fe: &FreshExtract) -> Result<()> {

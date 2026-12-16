@@ -11,6 +11,7 @@ use crate::extract::split_ident;
 /// Sorted for `binary_search`.
 const STOPLIST: &[&str] = &[
     "Array",
+    "Default.default",
     "Default::default",
     "Err",
     "None",
@@ -20,7 +21,9 @@ const STOPLIST: &[&str] = &[
     "Promise.all",
     "Promise.resolve",
     "Some",
+    "String.new",
     "String::new",
+    "Vec.new",
     "Vec::new",
     "and_then",
     "any",
@@ -91,18 +94,129 @@ pub(super) fn tokenize_name_sig(name: &str, sig: &str) -> (HashSet<String>, Hash
         push_token(tok, false, true);
     }
 
-    for part in sig.split(['(', ')', ',', '{', ';']) {
-        for (_, typed) in [part.split_once(':'), part.split_once("->")]
-            .into_iter()
-            .flatten()
-        {
-            for tok in split_ident(typed).split_whitespace() {
+    if let Some((params, ret)) = split_signature_parts(sig) {
+        for_each_top_level_param(params, |param| {
+            for tok in split_ident(param).split_whitespace() {
+                push_token(tok, true, false);
+            }
+        });
+        if !ret.is_empty() {
+            for tok in split_ident(ret).split_whitespace() {
                 push_token(tok, true, false);
             }
         }
     }
 
     (type_tokens, name_tokens)
+}
+
+fn split_signature_parts(sig: &str) -> Option<(&str, &str)> {
+    let open = sig.find('(')?;
+    let bytes = sig.as_bytes();
+    let mut depth = 0usize;
+    let mut close = None;
+    for (idx, &b) in bytes[open..].iter().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close = Some(open + idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close?;
+    let params = &sig[open + 1..close];
+    let tail = sig[close + 1..].trim();
+    let ret = tail
+        .strip_prefix("->")
+        .or_else(|| tail.strip_prefix(':'))
+        .unwrap_or("")
+        .trim();
+    Some((params, ret))
+}
+
+/// Visit each non-empty, trimmed top-level comma-separated parameter
+/// (commas nested in `()`, `<>`, or `[]` do not split). Allocation-free.
+fn for_each_top_level_param<'a>(s: &'a str, mut visit: impl FnMut(&'a str)) {
+    let (mut paren, mut angle, mut bracket) = (0usize, 0usize, 0usize);
+    let mut start = 0usize;
+    let bytes = s.as_bytes();
+    for (idx, &b) in bytes.iter().enumerate() {
+        match b {
+            b'(' => paren += 1,
+            b')' => paren = paren.saturating_sub(1),
+            b'<' => angle += 1,
+            b'>' if idx > 0 && bytes[idx - 1] != b'=' && bytes[idx - 1] != b'-' => {
+                angle = angle.saturating_sub(1);
+            }
+            b'[' => bracket += 1,
+            b']' => bracket = bracket.saturating_sub(1),
+            b',' if paren == 0 && angle == 0 && bracket == 0 => {
+                let part = s[start..idx].trim();
+                if !part.is_empty() {
+                    visit(part);
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = s[start..].trim();
+    if !tail.is_empty() {
+        visit(tail);
+    }
+}
+
+/// Count non-empty top-level comma-separated parameters with zero allocations.
+fn count_top_level_params(s: &str) -> usize {
+    let mut count = 0usize;
+    for_each_top_level_param(s, |_| count += 1);
+    count
+}
+
+fn is_wildcard_return(ret: &str) -> bool {
+    let mut parts = ret.split_whitespace();
+    let Some(first) = parts.next() else {
+        return true;
+    };
+    parts.next().is_none()
+        && (first.eq_ignore_ascii_case("any")
+            || first.eq_ignore_ascii_case("unknown")
+            || first.eq_ignore_ascii_case("object")
+            || first.eq_ignore_ascii_case("self"))
+}
+
+fn returns_equal_normalized(a: &str, b: &str) -> bool {
+    let mut ia = a.split_whitespace();
+    let mut ib = b.split_whitespace();
+    loop {
+        match (ia.next(), ib.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if x.eq_ignore_ascii_case(y) => {}
+            _ => return false,
+        }
+    }
+}
+
+/// Guard against semantic-neighbor decoy pairs with incompatible parameter
+/// arity (`|arity_a - arity_b| > 1`) or contradictory concrete return types.
+pub(super) fn signatures_compatible(sig_a: &str, sig_b: &str) -> bool {
+    let (Some((pa, ra)), Some((pb, rb))) =
+        (split_signature_parts(sig_a), split_signature_parts(sig_b))
+    else {
+        return true;
+    };
+    if count_top_level_params(pa).abs_diff(count_top_level_params(pb)) > 1 {
+        return false;
+    }
+    if is_wildcard_return(ra) || is_wildcard_return(rb) {
+        return true;
+    }
+    returns_equal_normalized(ra, rb)
 }
 
 /// Shared tokenizer guard: keep lowercase tokens of at least three characters
@@ -146,4 +260,33 @@ pub(super) fn build_stoplist(symbols: &HashMap<i64, SymbolData>) -> HashSet<Stri
         }
     }
     stopset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::signatures_compatible;
+
+    #[test]
+    fn signatures_compatible_blocks_arity_and_return_mismatches() {
+        assert!(signatures_compatible(
+            "(seq: Sequence) -> bool",
+            "(mapping: Mapping) -> bool"
+        ));
+        assert!(signatures_compatible("(a: int)", "(a: int, b: int)"));
+        assert!(!signatures_compatible(
+            "(a: int)",
+            "(a: int, b: int, c: int)"
+        ));
+        assert!(!signatures_compatible(
+            "(a: int) -> bool",
+            "(a: int) -> str"
+        ));
+        assert!(signatures_compatible("(a: int) -> bool", "(a: int)"));
+        assert!(signatures_compatible(
+            "(a: dict[str, int]) -> Result<i32,  Error>",
+            "(b: map<str, int>) -> result<i32, error>"
+        ));
+        assert!(signatures_compatible("(a: int) -> Any", "(b: int) -> bool"));
+        assert!(signatures_compatible("() -> int", "(a: int) -> int"));
+    }
 }

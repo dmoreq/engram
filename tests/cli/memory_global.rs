@@ -45,20 +45,20 @@ fn global_memory_write_and_local_layered_query_with_global_tag() {
     // 2. Query from inside repo without flags: layered search finds global note and tags it [global]
     let (code, stdout, stderr) = mem_out_global(&repo, &global_dir, &["query", "stack"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("developer_profile r1 decision durable "));
+    assert!(stdout.contains("developer_profile r1 decision "));
     assert!(stdout.contains(" [global]"));
     assert!(stdout.contains("Preferred stack: Rust. Style: Minimal."));
 
     // 3. Query --all also lists the global note with [global] tag
     let (code, stdout, stderr) = mem_out_global(&repo, &global_dir, &["query", "--all"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("developer_profile r1 decision durable "));
+    assert!(stdout.contains("developer_profile r1 decision "));
     assert!(stdout.contains(" [global]"));
 
     // 4. Get from repo without flags falls back to global and tags with [global]
     let (code, stdout, stderr) = mem_out_global(&repo, &global_dir, &["get", "developer_profile"]);
     assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("developer_profile r1 decision durable "));
+    assert!(stdout.contains("developer_profile r1 decision "));
     assert!(stdout.contains(" [global]"));
     assert!(stdout.contains("revs: 1"));
 
@@ -125,8 +125,8 @@ fn global_memory_write_and_local_layered_query_with_global_tag() {
 }
 
 #[test]
-fn global_memory_export_and_gc() {
-    let repo = temp_repo("mem-global-export-gc");
+fn global_memory_export() {
+    let repo = temp_repo("mem-global-export");
     let global_dir = temp_repo("global-eg-store-export");
 
     let (code, stdout, stderr) = mem_out_global(
@@ -152,14 +152,6 @@ fn global_memory_export_and_gc() {
         stdout.contains("\"body\":\"item body for export\""),
         "{stdout}"
     );
-
-    // GC with --global
-    let (code, stdout, stderr) = mem_out_global(&repo, &global_dir, &["gc", "--global"]);
-    assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(
-        stdout.contains("expired=0 removed, superseded=0 removed, durable=1 rows"),
-        "{stdout}"
-    );
 }
 
 #[test]
@@ -182,62 +174,4 @@ fn global_memory_read_never_creates_missing_directory() {
         !non_existent_global.exists(),
         "get must not create missing global directory"
     );
-}
-
-#[test]
-fn global_memory_expired_local_does_not_shadow_global() {
-    let repo = temp_repo("mem-expired-shadow");
-    let global_dir = temp_repo("global-eg-expired-shadow");
-
-    // Global note
-    let (code, _, _) = mem_out_global(
-        &repo,
-        &global_dir,
-        &[
-            "write",
-            "active_topic",
-            "--body",
-            "durable global knowledge",
-            "--kind",
-            "decision",
-            "--global",
-        ],
-    );
-    assert_eq!(code, 0);
-
-    // Local note with short TTL (1 second)
-    let (code, _, _) = mem_out_global(
-        &repo,
-        &global_dir,
-        &[
-            "write",
-            "active_topic",
-            "--body",
-            "transient local note",
-            "--kind",
-            "decision",
-            "--scope",
-            "session",
-            "--ttl",
-            "1",
-        ],
-    );
-    assert_eq!(code, 0);
-
-    // Sleep until local note is expired
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-
-    // Query must return the global note tagged [global], not be shadowed by dead local session note
-    let (code, stdout, stderr) = mem_out_global(&repo, &global_dir, &["query", "knowledge"]);
-    assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("active_topic r1 decision durable "));
-    assert!(stdout.contains(" [global]"));
-    assert!(stdout.contains("durable global knowledge"));
-
-    // Get must also return the active global note
-    let (code, stdout, stderr) = mem_out_global(&repo, &global_dir, &["get", "active_topic"]);
-    assert_eq!(code, 0, "{stdout}{stderr}");
-    assert!(stdout.contains("active_topic r1 decision durable "));
-    assert!(stdout.contains(" [global]"));
-    assert!(stdout.contains("durable global knowledge"));
 }

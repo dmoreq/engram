@@ -59,6 +59,8 @@ pub fn set_agent_context(name: &str) {
     }
 }
 
+const LOCAL_AGENT_MODE_PREFIX: &str = "local-agent-mode-";
+
 /// Alias -> canonical slug. A client may identify itself with a product name
 /// (`antigravity-client`), a binary name (`claude`), or a spelling variant;
 /// without one table the dashboard splits one agent across several rows.
@@ -86,7 +88,7 @@ const AGENT_ALIASES: &[(&str, &str)] = &[
 /// monitor`'s raw-mode renderer or the web tags. Residual: journal lines
 /// already written before this filter are not rewritten — the filter protects
 /// new writes only (same-user data, matching the worktree-pointer residual).
-fn canonical_agent(raw: &str) -> Option<String> {
+pub(crate) fn canonical_agent(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -94,6 +96,11 @@ fn canonical_agent(raw: &str) -> Option<String> {
     let lower = trimmed.to_ascii_lowercase();
     if let Some((_, canonical)) = AGENT_ALIASES.iter().find(|(alias, _)| *alias == lower) {
         return Some((*canonical).to_string());
+    }
+    // Claude desktop's local agent mode reports `local-agent-mode-<server>`
+    // as the MCP client name; it is Claude Code driving the server.
+    if lower.starts_with(LOCAL_AGENT_MODE_PREFIX) {
+        return Some("claude-code".to_string());
     }
     let safe: String = trimmed
         .chars()
@@ -142,6 +149,16 @@ const AGENT_MARKERS: &[(&str, &str)] = &[
 /// The one Zed marker that identifies the agent worktree shell rather than
 /// every terminal the editor opens.
 const ZED_WORKTREE_SHELL: &str = "worktree-shell";
+
+/// True when an agent launcher marker is present in the process environment.
+pub fn has_agent_env_marker() -> bool {
+    has_agent_env_marker_with(|key| std::env::var(key).ok())
+}
+
+fn has_agent_env_marker_with(lookup: impl Fn(&str) -> Option<String>) -> bool {
+    AGENT_MARKERS.iter().any(|(key, _)| lookup(key).is_some())
+        || lookup("ZED_ENVIRONMENT").as_deref() == Some(ZED_WORKTREE_SHELL)
+}
 
 /// Detect the calling agent identity from explicit context, environment markers,
 /// or fall back to `"user"`.

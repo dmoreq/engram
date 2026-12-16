@@ -1,0 +1,3673 @@
+{
+  "arms": {
+    "baseline": {
+      "arm": "baseline",
+      "binary": "bin/eg-baseline",
+      "worktree_src_delta_loc": null,
+      "build_stats": {
+        "cattrs": {
+          "wall_ms": 118.485,
+          "peak_rss_mb": 24.844,
+          "index_db_kib": 2064.0
+        },
+        "clap": {
+          "wall_ms": 336.142,
+          "peak_rss_mb": 58.328,
+          "index_db_kib": 6352.0
+        },
+        "engram-snap": {
+          "wall_ms": 289.702,
+          "peak_rss_mb": 49.406,
+          "index_db_kib": 5532.0
+        }
+      },
+      "pr_diff_scans": {
+        "total_commits": 15,
+        "total_surfaced": 62,
+        "commits": [
+          {
+            "repo": "cattrs",
+            "sha": "354a141",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 16.644
+          },
+          {
+            "repo": "cattrs",
+            "sha": "bde101a",
+            "files": [
+              "src/cattrs/_compat.py",
+              "src/cattrs/converters.py",
+              "src/cattrs/sentinels.py",
+              "src/cattrs/strategies/_unions.py"
+            ],
+            "surfaced": 6,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 5,
+              "provisional": 0
+            },
+            "wall_ms": 17.454
+          },
+          {
+            "repo": "cattrs",
+            "sha": "5723ff7",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 16.274
+          },
+          {
+            "repo": "cattrs",
+            "sha": "2c6cf5b",
+            "files": [
+              "src/cattrs/gen/__init__.py"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 2,
+              "provisional": 0
+            },
+            "wall_ms": 16.319
+          },
+          {
+            "repo": "cattrs",
+            "sha": "b618aab",
+            "files": [
+              "src/cattrs/disambiguators.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 1,
+              "provisional": 0
+            },
+            "wall_ms": 16.465
+          },
+          {
+            "repo": "clap",
+            "sha": "034ed9f",
+            "files": [
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 3,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 2,
+              "provisional": 0
+            },
+            "wall_ms": 29.776
+          },
+          {
+            "repo": "clap",
+            "sha": "0a2145b",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 2,
+              "medium": 8,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 30.148
+          },
+          {
+            "repo": "clap",
+            "sha": "4eca4ba",
+            "files": [
+              "clap_builder/src/lib.rs"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 19.649
+          },
+          {
+            "repo": "clap",
+            "sha": "710884f",
+            "files": [
+              "clap_builder/src/builder/arg.rs",
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/arg_matcher.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 2,
+              "medium": 8,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 30.412
+          },
+          {
+            "repo": "clap",
+            "sha": "1ab0dbd",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/output/usage.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 2,
+              "medium": 8,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 30.685
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9e092bc",
+            "files": [
+              "integrations/antigravity/engram-sidebar/hooks/hook.mjs"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 31.37
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8fca120",
+            "files": [
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 6,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 6,
+              "provisional": 0
+            },
+            "wall_ms": 31.499
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8a9ec9e",
+            "files": [
+              "src/db/memory_query.rs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 2,
+              "provisional": 0
+            },
+            "wall_ms": 30.325
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9d5ed1a",
+            "files": [
+              "src/extract/resolve.rs",
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 6,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 6,
+              "provisional": 0
+            },
+            "wall_ms": 31.717
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "cc37858",
+            "files": [
+              "src/db/memory_query.rs",
+              "src/query/analysis/search.rs",
+              "src/service/run.rs"
+            ],
+            "surfaced": 6,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 6,
+              "provisional": 0
+            },
+            "wall_ms": 32.563
+          }
+        ]
+      },
+      "full_repo_audits": {
+        "cattrs": {
+          "surfaced": 24,
+          "p50_ms": 23.986,
+          "p95_ms": 62.046,
+          "peak_rss_mb": 8.391,
+          "by_confidence": {
+            "high": 0,
+            "medium": 10,
+            "low": 13,
+            "provisional": 1
+          }
+        },
+        "clap": {
+          "surfaced": 50,
+          "p50_ms": 30.618,
+          "p95_ms": 32.995,
+          "peak_rss_mb": 16.047,
+          "by_confidence": {
+            "high": 6,
+            "medium": 44,
+            "low": 0,
+            "provisional": 0
+          }
+        },
+        "engram-snap": {
+          "surfaced": 50,
+          "p50_ms": 33.932,
+          "p95_ms": 35.797,
+          "peak_rss_mb": 16.328,
+          "by_confidence": {
+            "high": 1,
+            "medium": 21,
+            "low": 24,
+            "provisional": 4
+          }
+        }
+      },
+      "search": {
+        "overall": {
+          "n": 40,
+          "recall_at_5": 0.85,
+          "mrr": 0.7633,
+          "avg_output_bytes": 572.4
+        },
+        "by_kind": {
+          "lexical": {
+            "n": 14,
+            "recall_at_5": 0.8571,
+            "mrr": 0.8571,
+            "avg_output_bytes": 497.8
+          },
+          "conceptual": {
+            "n": 14,
+            "recall_at_5": 0.7857,
+            "mrr": 0.5381,
+            "avg_output_bytes": 786.9
+          },
+          "file_anchored": {
+            "n": 12,
+            "recall_at_5": 0.9167,
+            "mrr": 0.9167,
+            "avg_output_bytes": 409.2
+          }
+        },
+        "queries": [
+          {
+            "id": "q_lex_01",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 353,
+            "wall_ms": 15.85
+          },
+          {
+            "id": "q_lex_02",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 115,
+            "wall_ms": 14.817
+          },
+          {
+            "id": "q_lex_03",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 144,
+            "wall_ms": 17.702
+          },
+          {
+            "id": "q_lex_04",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 814,
+            "wall_ms": 16.992
+          },
+          {
+            "id": "q_lex_05",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 757,
+            "wall_ms": 14.957
+          },
+          {
+            "id": "q_lex_06",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 872,
+            "wall_ms": 15.524
+          },
+          {
+            "id": "q_lex_07",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 840,
+            "wall_ms": 15.463
+          },
+          {
+            "id": "q_lex_08",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 157,
+            "wall_ms": 15.333
+          },
+          {
+            "id": "q_lex_09",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 753,
+            "wall_ms": 17.816
+          },
+          {
+            "id": "q_lex_10",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 15.12
+          },
+          {
+            "id": "q_lex_11",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 372,
+            "wall_ms": 14.237
+          },
+          {
+            "id": "q_lex_12",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 829,
+            "wall_ms": 15.379
+          },
+          {
+            "id": "q_lex_13",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 700,
+            "wall_ms": 15.26
+          },
+          {
+            "id": "q_lex_14",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 169,
+            "wall_ms": 14.677
+          },
+          {
+            "id": "q_con_01",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 677,
+            "wall_ms": 16.958
+          },
+          {
+            "id": "q_con_02",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 2,
+            "reciprocal_rank": 0.5,
+            "output_bytes": 720,
+            "wall_ms": 17.758
+          },
+          {
+            "id": "q_con_03",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 1033,
+            "wall_ms": 16.514
+          },
+          {
+            "id": "q_con_04",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 769,
+            "wall_ms": 16.292
+          },
+          {
+            "id": "q_con_05",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 953,
+            "wall_ms": 15.005
+          },
+          {
+            "id": "q_con_06",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 4,
+            "reciprocal_rank": 0.25,
+            "output_bytes": 864,
+            "wall_ms": 15.489
+          },
+          {
+            "id": "q_con_07",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 5,
+            "reciprocal_rank": 0.2,
+            "output_bytes": 664,
+            "wall_ms": 15.937
+          },
+          {
+            "id": "q_con_08",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 799,
+            "wall_ms": 15.463
+          },
+          {
+            "id": "q_con_09",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 856,
+            "wall_ms": 15.514
+          },
+          {
+            "id": "q_con_10",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 15.893
+          },
+          {
+            "id": "q_con_11",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 969,
+            "wall_ms": 19.172
+          },
+          {
+            "id": "q_con_12",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 4,
+            "reciprocal_rank": 0.25,
+            "output_bytes": 990,
+            "wall_ms": 16.531
+          },
+          {
+            "id": "q_con_13",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 3,
+            "reciprocal_rank": 0.3333,
+            "output_bytes": 785,
+            "wall_ms": 17.417
+          },
+          {
+            "id": "q_con_14",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 844,
+            "wall_ms": 14.681
+          },
+          {
+            "id": "q_anc_01",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 353,
+            "wall_ms": 14.689
+          },
+          {
+            "id": "q_anc_02",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 610,
+            "wall_ms": 14.057
+          },
+          {
+            "id": "q_anc_03",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 144,
+            "wall_ms": 14.782
+          },
+          {
+            "id": "q_anc_04",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 97,
+            "wall_ms": 18.045
+          },
+          {
+            "id": "q_anc_05",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 872,
+            "wall_ms": 15.891
+          },
+          {
+            "id": "q_anc_06",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 840,
+            "wall_ms": 14.228
+          },
+          {
+            "id": "q_anc_07",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 374,
+            "wall_ms": 14.018
+          },
+          {
+            "id": "q_anc_08",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 157,
+            "wall_ms": 14.748
+          },
+          {
+            "id": "q_anc_09",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 13.844
+          },
+          {
+            "id": "q_anc_10",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 169,
+            "wall_ms": 14.121
+          },
+          {
+            "id": "q_anc_11",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 829,
+            "wall_ms": 17.187
+          },
+          {
+            "id": "q_anc_12",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 372,
+            "wall_ms": 14.719
+          }
+        ]
+      }
+    },
+    "opt-a": {
+      "arm": "opt-a",
+      "binary": "bin/eg-opt-a",
+      "worktree_src_delta_loc": null,
+      "build_stats": {
+        "cattrs": {
+          "wall_ms": 110.626,
+          "peak_rss_mb": 25.781,
+          "index_db_kib": 2136.0
+        },
+        "clap": {
+          "wall_ms": 359.353,
+          "peak_rss_mb": 61.438,
+          "index_db_kib": 6624.0
+        },
+        "engram-snap": {
+          "wall_ms": 338.34,
+          "peak_rss_mb": 49.328,
+          "index_db_kib": 5764.0
+        }
+      },
+      "pr_diff_scans": {
+        "total_commits": 15,
+        "total_surfaced": 52,
+        "commits": [
+          {
+            "repo": "cattrs",
+            "sha": "354a141",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 18.598
+          },
+          {
+            "repo": "cattrs",
+            "sha": "bde101a",
+            "files": [
+              "src/cattrs/_compat.py",
+              "src/cattrs/converters.py",
+              "src/cattrs/sentinels.py",
+              "src/cattrs/strategies/_unions.py"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 5,
+              "medium": 5,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 20.87
+          },
+          {
+            "repo": "cattrs",
+            "sha": "5723ff7",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 18.842
+          },
+          {
+            "repo": "cattrs",
+            "sha": "2c6cf5b",
+            "files": [
+              "src/cattrs/gen/__init__.py"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 18.519
+          },
+          {
+            "repo": "cattrs",
+            "sha": "b618aab",
+            "files": [
+              "src/cattrs/disambiguators.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 17.956
+          },
+          {
+            "repo": "clap",
+            "sha": "034ed9f",
+            "files": [
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 30.672
+          },
+          {
+            "repo": "clap",
+            "sha": "0a2145b",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 37.771
+          },
+          {
+            "repo": "clap",
+            "sha": "4eca4ba",
+            "files": [
+              "clap_builder/src/lib.rs"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 19.83
+          },
+          {
+            "repo": "clap",
+            "sha": "710884f",
+            "files": [
+              "clap_builder/src/builder/arg.rs",
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/arg_matcher.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 38.658
+          },
+          {
+            "repo": "clap",
+            "sha": "1ab0dbd",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/output/usage.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 37.856
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9e092bc",
+            "files": [
+              "integrations/antigravity/engram-sidebar/hooks/hook.mjs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 1,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 32.838
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8fca120",
+            "files": [
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 32.943
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8a9ec9e",
+            "files": [
+              "src/db/memory_query.rs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 2,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 34.19
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9d5ed1a",
+            "files": [
+              "src/extract/resolve.rs",
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 34.147
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "cc37858",
+            "files": [
+              "src/db/memory_query.rs",
+              "src/query/analysis/search.rs",
+              "src/service/run.rs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 2,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 33.518
+          }
+        ]
+      },
+      "full_repo_audits": {
+        "cattrs": {
+          "surfaced": 43,
+          "p50_ms": 21.791,
+          "p95_ms": 24.81,
+          "peak_rss_mb": 9.297,
+          "by_confidence": {
+            "high": 26,
+            "medium": 17,
+            "low": 0,
+            "provisional": 0
+          }
+        },
+        "clap": {
+          "surfaced": 50,
+          "p50_ms": 58.436,
+          "p95_ms": 88.282,
+          "peak_rss_mb": 19.391,
+          "by_confidence": {
+            "high": 50,
+            "medium": 0,
+            "low": 0,
+            "provisional": 0
+          }
+        },
+        "engram-snap": {
+          "surfaced": 50,
+          "p50_ms": 56.748,
+          "p95_ms": 60.209,
+          "peak_rss_mb": 20.75,
+          "by_confidence": {
+            "high": 50,
+            "medium": 0,
+            "low": 0,
+            "provisional": 0
+          }
+        }
+      },
+      "search": {
+        "overall": {
+          "n": 40,
+          "recall_at_5": 0.85,
+          "mrr": 0.7633,
+          "avg_output_bytes": 572.4
+        },
+        "by_kind": {
+          "lexical": {
+            "n": 14,
+            "recall_at_5": 0.8571,
+            "mrr": 0.8571,
+            "avg_output_bytes": 497.8
+          },
+          "conceptual": {
+            "n": 14,
+            "recall_at_5": 0.7857,
+            "mrr": 0.5381,
+            "avg_output_bytes": 786.9
+          },
+          "file_anchored": {
+            "n": 12,
+            "recall_at_5": 0.9167,
+            "mrr": 0.9167,
+            "avg_output_bytes": 409.2
+          }
+        },
+        "queries": [
+          {
+            "id": "q_lex_01",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 353,
+            "wall_ms": 15.057
+          },
+          {
+            "id": "q_lex_02",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 115,
+            "wall_ms": 14.095
+          },
+          {
+            "id": "q_lex_03",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 144,
+            "wall_ms": 14.526
+          },
+          {
+            "id": "q_lex_04",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 814,
+            "wall_ms": 14.845
+          },
+          {
+            "id": "q_lex_05",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 757,
+            "wall_ms": 15.343
+          },
+          {
+            "id": "q_lex_06",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 872,
+            "wall_ms": 15.273
+          },
+          {
+            "id": "q_lex_07",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 840,
+            "wall_ms": 14.517
+          },
+          {
+            "id": "q_lex_08",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 157,
+            "wall_ms": 15.381
+          },
+          {
+            "id": "q_lex_09",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 753,
+            "wall_ms": 14.585
+          },
+          {
+            "id": "q_lex_10",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 14.543
+          },
+          {
+            "id": "q_lex_11",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 372,
+            "wall_ms": 14.799
+          },
+          {
+            "id": "q_lex_12",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 829,
+            "wall_ms": 15.601
+          },
+          {
+            "id": "q_lex_13",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 700,
+            "wall_ms": 16.623
+          },
+          {
+            "id": "q_lex_14",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 169,
+            "wall_ms": 15.224
+          },
+          {
+            "id": "q_con_01",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 677,
+            "wall_ms": 14.302
+          },
+          {
+            "id": "q_con_02",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 2,
+            "reciprocal_rank": 0.5,
+            "output_bytes": 720,
+            "wall_ms": 15.743
+          },
+          {
+            "id": "q_con_03",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 1033,
+            "wall_ms": 16.031
+          },
+          {
+            "id": "q_con_04",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 769,
+            "wall_ms": 15.321
+          },
+          {
+            "id": "q_con_05",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 953,
+            "wall_ms": 16.189
+          },
+          {
+            "id": "q_con_06",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 4,
+            "reciprocal_rank": 0.25,
+            "output_bytes": 864,
+            "wall_ms": 15.081
+          },
+          {
+            "id": "q_con_07",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 5,
+            "reciprocal_rank": 0.2,
+            "output_bytes": 664,
+            "wall_ms": 15.704
+          },
+          {
+            "id": "q_con_08",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 799,
+            "wall_ms": 15.375
+          },
+          {
+            "id": "q_con_09",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 856,
+            "wall_ms": 14.628
+          },
+          {
+            "id": "q_con_10",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 13.658
+          },
+          {
+            "id": "q_con_11",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 969,
+            "wall_ms": 14.205
+          },
+          {
+            "id": "q_con_12",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 4,
+            "reciprocal_rank": 0.25,
+            "output_bytes": 990,
+            "wall_ms": 14.625
+          },
+          {
+            "id": "q_con_13",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 3,
+            "reciprocal_rank": 0.3333,
+            "output_bytes": 785,
+            "wall_ms": 17.682
+          },
+          {
+            "id": "q_con_14",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 844,
+            "wall_ms": 14.584
+          },
+          {
+            "id": "q_anc_01",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 353,
+            "wall_ms": 16.192
+          },
+          {
+            "id": "q_anc_02",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 610,
+            "wall_ms": 16.436
+          },
+          {
+            "id": "q_anc_03",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 144,
+            "wall_ms": 15.199
+          },
+          {
+            "id": "q_anc_04",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 97,
+            "wall_ms": 15.257
+          },
+          {
+            "id": "q_anc_05",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 872,
+            "wall_ms": 16.072
+          },
+          {
+            "id": "q_anc_06",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 840,
+            "wall_ms": 15.326
+          },
+          {
+            "id": "q_anc_07",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 374,
+            "wall_ms": 15.13
+          },
+          {
+            "id": "q_anc_08",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 157,
+            "wall_ms": 17.758
+          },
+          {
+            "id": "q_anc_09",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 14.863
+          },
+          {
+            "id": "q_anc_10",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 169,
+            "wall_ms": 15.512
+          },
+          {
+            "id": "q_anc_11",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 829,
+            "wall_ms": 13.804
+          },
+          {
+            "id": "q_anc_12",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 372,
+            "wall_ms": 14.111
+          }
+        ]
+      }
+    },
+    "opt-b": {
+      "arm": "opt-b",
+      "binary": "bin/eg-opt-b",
+      "worktree_src_delta_loc": null,
+      "build_stats": {
+        "cattrs": {
+          "wall_ms": 1354.933,
+          "peak_rss_mb": 116.938,
+          "index_db_kib": 2376.0
+        },
+        "clap": {
+          "wall_ms": 5960.159,
+          "peak_rss_mb": 175.828,
+          "index_db_kib": 7724.0
+        },
+        "engram-snap": {
+          "wall_ms": 10558.378,
+          "peak_rss_mb": 210.141,
+          "index_db_kib": 7524.0
+        }
+      },
+      "pr_diff_scans": {
+        "total_commits": 15,
+        "total_surfaced": 52,
+        "commits": [
+          {
+            "repo": "cattrs",
+            "sha": "354a141",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 18.151
+          },
+          {
+            "repo": "cattrs",
+            "sha": "bde101a",
+            "files": [
+              "src/cattrs/_compat.py",
+              "src/cattrs/converters.py",
+              "src/cattrs/sentinels.py",
+              "src/cattrs/strategies/_unions.py"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 5,
+              "medium": 5,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 18.877
+          },
+          {
+            "repo": "cattrs",
+            "sha": "5723ff7",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 15.881
+          },
+          {
+            "repo": "cattrs",
+            "sha": "2c6cf5b",
+            "files": [
+              "src/cattrs/gen/__init__.py"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 16.365
+          },
+          {
+            "repo": "cattrs",
+            "sha": "b618aab",
+            "files": [
+              "src/cattrs/disambiguators.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 16.061
+          },
+          {
+            "repo": "clap",
+            "sha": "034ed9f",
+            "files": [
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 28.398
+          },
+          {
+            "repo": "clap",
+            "sha": "0a2145b",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 37.622
+          },
+          {
+            "repo": "clap",
+            "sha": "4eca4ba",
+            "files": [
+              "clap_builder/src/lib.rs"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 17.423
+          },
+          {
+            "repo": "clap",
+            "sha": "710884f",
+            "files": [
+              "clap_builder/src/builder/arg.rs",
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/arg_matcher.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 40.988
+          },
+          {
+            "repo": "clap",
+            "sha": "1ab0dbd",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/output/usage.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 37.21
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9e092bc",
+            "files": [
+              "integrations/antigravity/engram-sidebar/hooks/hook.mjs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 1,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 31.912
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8fca120",
+            "files": [
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 31.242
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8a9ec9e",
+            "files": [
+              "src/db/memory_query.rs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 2,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 31.182
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9d5ed1a",
+            "files": [
+              "src/extract/resolve.rs",
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 31.839
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "cc37858",
+            "files": [
+              "src/db/memory_query.rs",
+              "src/query/analysis/search.rs",
+              "src/service/run.rs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 2,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 32.022
+          }
+        ]
+      },
+      "full_repo_audits": {
+        "cattrs": {
+          "surfaced": 43,
+          "p50_ms": 20.068,
+          "p95_ms": 21.657,
+          "peak_rss_mb": 9.922,
+          "by_confidence": {
+            "high": 26,
+            "medium": 17,
+            "low": 0,
+            "provisional": 0
+          }
+        },
+        "clap": {
+          "surfaced": 50,
+          "p50_ms": 56.203,
+          "p95_ms": 60.641,
+          "peak_rss_mb": 20.109,
+          "by_confidence": {
+            "high": 50,
+            "medium": 0,
+            "low": 0,
+            "provisional": 0
+          }
+        },
+        "engram-snap": {
+          "surfaced": 50,
+          "p50_ms": 53.331,
+          "p95_ms": 58.512,
+          "peak_rss_mb": 20.031,
+          "by_confidence": {
+            "high": 50,
+            "medium": 0,
+            "low": 0,
+            "provisional": 0
+          }
+        }
+      },
+      "search": {
+        "overall": {
+          "n": 40,
+          "recall_at_5": 0.65,
+          "mrr": 0.6062,
+          "avg_output_bytes": 657.1
+        },
+        "by_kind": {
+          "lexical": {
+            "n": 14,
+            "recall_at_5": 0.8571,
+            "mrr": 0.8571,
+            "avg_output_bytes": 656.2
+          },
+          "conceptual": {
+            "n": 14,
+            "recall_at_5": 0.2143,
+            "mrr": 0.125,
+            "avg_output_bytes": 689.1
+          },
+          "file_anchored": {
+            "n": 12,
+            "recall_at_5": 0.9167,
+            "mrr": 0.875,
+            "avg_output_bytes": 620.8
+          }
+        },
+        "queries": [
+          {
+            "id": "q_lex_01",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 353,
+            "wall_ms": 107.538
+          },
+          {
+            "id": "q_lex_02",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 263,
+            "wall_ms": 111.073
+          },
+          {
+            "id": "q_lex_03",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 144,
+            "wall_ms": 108.167
+          },
+          {
+            "id": "q_lex_04",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 1068,
+            "wall_ms": 108.234
+          },
+          {
+            "id": "q_lex_05",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 965,
+            "wall_ms": 107.437
+          },
+          {
+            "id": "q_lex_06",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 872,
+            "wall_ms": 15.995
+          },
+          {
+            "id": "q_lex_07",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 840,
+            "wall_ms": 16.516
+          },
+          {
+            "id": "q_lex_08",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 551,
+            "wall_ms": 162.476
+          },
+          {
+            "id": "q_lex_09",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 753,
+            "wall_ms": 15.159
+          },
+          {
+            "id": "q_lex_10",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 312,
+            "wall_ms": 221.162
+          },
+          {
+            "id": "q_lex_11",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 828,
+            "wall_ms": 214.863
+          },
+          {
+            "id": "q_lex_12",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 829,
+            "wall_ms": 15.606
+          },
+          {
+            "id": "q_lex_13",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 611,
+            "wall_ms": 220.808
+          },
+          {
+            "id": "q_lex_14",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 798,
+            "wall_ms": 216.442
+          },
+          {
+            "id": "q_con_01",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 677,
+            "wall_ms": 107.807
+          },
+          {
+            "id": "q_con_02",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 2,
+            "reciprocal_rank": 0.5,
+            "output_bytes": 720,
+            "wall_ms": 108.589
+          },
+          {
+            "id": "q_con_03",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 1115,
+            "wall_ms": 106.023
+          },
+          {
+            "id": "q_con_04",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 887,
+            "wall_ms": 111.172
+          },
+          {
+            "id": "q_con_05",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 1003,
+            "wall_ms": 110.766
+          },
+          {
+            "id": "q_con_06",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 4,
+            "reciprocal_rank": 0.25,
+            "output_bytes": 864,
+            "wall_ms": 234.554
+          },
+          {
+            "id": "q_con_07",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 514,
+            "wall_ms": 167.077
+          },
+          {
+            "id": "q_con_08",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 386,
+            "wall_ms": 175.161
+          },
+          {
+            "id": "q_con_09",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 547,
+            "wall_ms": 167.777
+          },
+          {
+            "id": "q_con_10",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 226.928
+          },
+          {
+            "id": "q_con_11",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 571,
+            "wall_ms": 215.52
+          },
+          {
+            "id": "q_con_12",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 881,
+            "wall_ms": 229.381
+          },
+          {
+            "id": "q_con_13",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 674,
+            "wall_ms": 213.376
+          },
+          {
+            "id": "q_con_14",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 714,
+            "wall_ms": 226.815
+          },
+          {
+            "id": "q_anc_01",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 353,
+            "wall_ms": 106.523
+          },
+          {
+            "id": "q_anc_02",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 1060,
+            "wall_ms": 108.468
+          },
+          {
+            "id": "q_anc_03",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 144,
+            "wall_ms": 118.171
+          },
+          {
+            "id": "q_anc_04",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 97,
+            "wall_ms": 107.887
+          },
+          {
+            "id": "q_anc_05",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 872,
+            "wall_ms": 15.653
+          },
+          {
+            "id": "q_anc_06",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 840,
+            "wall_ms": 15.297
+          },
+          {
+            "id": "q_anc_07",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 2,
+            "reciprocal_rank": 0.5,
+            "output_bytes": 766,
+            "wall_ms": 213.213
+          },
+          {
+            "id": "q_anc_08",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 551,
+            "wall_ms": 161.324
+          },
+          {
+            "id": "q_anc_09",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 312,
+            "wall_ms": 224.04
+          },
+          {
+            "id": "q_anc_10",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 798,
+            "wall_ms": 210.805
+          },
+          {
+            "id": "q_anc_11",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 829,
+            "wall_ms": 14.361
+          },
+          {
+            "id": "q_anc_12",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 828,
+            "wall_ms": 218.616
+          }
+        ]
+      }
+    },
+    "opt-c": {
+      "arm": "opt-c",
+      "binary": "bin/eg-opt-c",
+      "worktree_src_delta_loc": null,
+      "build_stats": {
+        "cattrs": {
+          "wall_ms": 130.706,
+          "peak_rss_mb": 25.781,
+          "index_db_kib": 2136.0
+        },
+        "clap": {
+          "wall_ms": 431.028,
+          "peak_rss_mb": 61.766,
+          "index_db_kib": 6624.0
+        },
+        "engram-snap": {
+          "wall_ms": 341.74,
+          "peak_rss_mb": 51.5,
+          "index_db_kib": 5764.0
+        }
+      },
+      "pr_diff_scans": {
+        "total_commits": 15,
+        "total_surfaced": 52,
+        "commits": [
+          {
+            "repo": "cattrs",
+            "sha": "354a141",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 17.815
+          },
+          {
+            "repo": "cattrs",
+            "sha": "bde101a",
+            "files": [
+              "src/cattrs/_compat.py",
+              "src/cattrs/converters.py",
+              "src/cattrs/sentinels.py",
+              "src/cattrs/strategies/_unions.py"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 5,
+              "medium": 5,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 20.971
+          },
+          {
+            "repo": "cattrs",
+            "sha": "5723ff7",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 22.295
+          },
+          {
+            "repo": "cattrs",
+            "sha": "2c6cf5b",
+            "files": [
+              "src/cattrs/gen/__init__.py"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 16.926
+          },
+          {
+            "repo": "cattrs",
+            "sha": "b618aab",
+            "files": [
+              "src/cattrs/disambiguators.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 19.749
+          },
+          {
+            "repo": "clap",
+            "sha": "034ed9f",
+            "files": [
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 30.22
+          },
+          {
+            "repo": "clap",
+            "sha": "0a2145b",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 35.156
+          },
+          {
+            "repo": "clap",
+            "sha": "4eca4ba",
+            "files": [
+              "clap_builder/src/lib.rs"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 19.611
+          },
+          {
+            "repo": "clap",
+            "sha": "710884f",
+            "files": [
+              "clap_builder/src/builder/arg.rs",
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/arg_matcher.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 35.698
+          },
+          {
+            "repo": "clap",
+            "sha": "1ab0dbd",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/output/usage.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 34.229
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9e092bc",
+            "files": [
+              "integrations/antigravity/engram-sidebar/hooks/hook.mjs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 1,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 32.986
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8fca120",
+            "files": [
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 32.995
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8a9ec9e",
+            "files": [
+              "src/db/memory_query.rs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 2,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 33.094
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9d5ed1a",
+            "files": [
+              "src/extract/resolve.rs",
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 34.037
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "cc37858",
+            "files": [
+              "src/db/memory_query.rs",
+              "src/query/analysis/search.rs",
+              "src/service/run.rs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 2,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 33.904
+          }
+        ]
+      },
+      "full_repo_audits": {
+        "cattrs": {
+          "surfaced": 44,
+          "p50_ms": 20.775,
+          "p95_ms": 23.077,
+          "peak_rss_mb": 9.406,
+          "by_confidence": {
+            "high": 26,
+            "medium": 18,
+            "low": 0,
+            "provisional": 0
+          }
+        },
+        "clap": {
+          "surfaced": 50,
+          "p50_ms": 52.245,
+          "p95_ms": 56.292,
+          "peak_rss_mb": 19.219,
+          "by_confidence": {
+            "high": 50,
+            "medium": 0,
+            "low": 0,
+            "provisional": 0
+          }
+        },
+        "engram-snap": {
+          "surfaced": 50,
+          "p50_ms": 47.674,
+          "p95_ms": 50.534,
+          "peak_rss_mb": 19.438,
+          "by_confidence": {
+            "high": 50,
+            "medium": 0,
+            "low": 0,
+            "provisional": 0
+          }
+        }
+      },
+      "search": {
+        "overall": {
+          "n": 40,
+          "recall_at_5": 0.6,
+          "mrr": 0.5133,
+          "avg_output_bytes": 749.4
+        },
+        "by_kind": {
+          "lexical": {
+            "n": 14,
+            "recall_at_5": 0.8571,
+            "mrr": 0.8571,
+            "avg_output_bytes": 497.8
+          },
+          "conceptual": {
+            "n": 14,
+            "recall_at_5": 0.7857,
+            "mrr": 0.5381,
+            "avg_output_bytes": 786.9
+          },
+          "file_anchored": {
+            "n": 12,
+            "recall_at_5": 0.0833,
+            "mrr": 0.0833,
+            "avg_output_bytes": 999.1
+          }
+        },
+        "queries": [
+          {
+            "id": "q_lex_01",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 353,
+            "wall_ms": 12.924
+          },
+          {
+            "id": "q_lex_02",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 115,
+            "wall_ms": 12.177
+          },
+          {
+            "id": "q_lex_03",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 144,
+            "wall_ms": 12.256
+          },
+          {
+            "id": "q_lex_04",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 814,
+            "wall_ms": 12.119
+          },
+          {
+            "id": "q_lex_05",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 757,
+            "wall_ms": 13.247
+          },
+          {
+            "id": "q_lex_06",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 872,
+            "wall_ms": 13.013
+          },
+          {
+            "id": "q_lex_07",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 840,
+            "wall_ms": 13.041
+          },
+          {
+            "id": "q_lex_08",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 157,
+            "wall_ms": 12.165
+          },
+          {
+            "id": "q_lex_09",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 753,
+            "wall_ms": 12.729
+          },
+          {
+            "id": "q_lex_10",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 12.407
+          },
+          {
+            "id": "q_lex_11",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 372,
+            "wall_ms": 12.156
+          },
+          {
+            "id": "q_lex_12",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 829,
+            "wall_ms": 12.835
+          },
+          {
+            "id": "q_lex_13",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 700,
+            "wall_ms": 13.362
+          },
+          {
+            "id": "q_lex_14",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 169,
+            "wall_ms": 12.747
+          },
+          {
+            "id": "q_con_01",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 677,
+            "wall_ms": 12.522
+          },
+          {
+            "id": "q_con_02",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 2,
+            "reciprocal_rank": 0.5,
+            "output_bytes": 720,
+            "wall_ms": 14.305
+          },
+          {
+            "id": "q_con_03",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 1033,
+            "wall_ms": 13.014
+          },
+          {
+            "id": "q_con_04",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 769,
+            "wall_ms": 13.025
+          },
+          {
+            "id": "q_con_05",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 953,
+            "wall_ms": 13.739
+          },
+          {
+            "id": "q_con_06",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 4,
+            "reciprocal_rank": 0.25,
+            "output_bytes": 864,
+            "wall_ms": 13.658
+          },
+          {
+            "id": "q_con_07",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 5,
+            "reciprocal_rank": 0.2,
+            "output_bytes": 664,
+            "wall_ms": 13.027
+          },
+          {
+            "id": "q_con_08",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 799,
+            "wall_ms": 13.03
+          },
+          {
+            "id": "q_con_09",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 856,
+            "wall_ms": 14.098
+          },
+          {
+            "id": "q_con_10",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 13.064
+          },
+          {
+            "id": "q_con_11",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 969,
+            "wall_ms": 13.147
+          },
+          {
+            "id": "q_con_12",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 4,
+            "reciprocal_rank": 0.25,
+            "output_bytes": 990,
+            "wall_ms": 14.453
+          },
+          {
+            "id": "q_con_13",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 3,
+            "reciprocal_rank": 0.3333,
+            "output_bytes": 785,
+            "wall_ms": 15.327
+          },
+          {
+            "id": "q_con_14",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 844,
+            "wall_ms": 14.246
+          },
+          {
+            "id": "q_anc_01",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 1028,
+            "wall_ms": 48.082
+          },
+          {
+            "id": "q_anc_02",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 1047,
+            "wall_ms": 24.955
+          },
+          {
+            "id": "q_anc_03",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 907,
+            "wall_ms": 25.165
+          },
+          {
+            "id": "q_anc_04",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 941,
+            "wall_ms": 24.949
+          },
+          {
+            "id": "q_anc_05",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 1288,
+            "wall_ms": 81.525
+          },
+          {
+            "id": "q_anc_06",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 1080,
+            "wall_ms": 27.028
+          },
+          {
+            "id": "q_anc_07",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 1060,
+            "wall_ms": 25.263
+          },
+          {
+            "id": "q_anc_08",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 1042,
+            "wall_ms": 25.097
+          },
+          {
+            "id": "q_anc_09",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 892,
+            "wall_ms": 58.398
+          },
+          {
+            "id": "q_anc_10",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 783,
+            "wall_ms": 24.715
+          },
+          {
+            "id": "q_anc_11",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 1010,
+            "wall_ms": 24.345
+          },
+          {
+            "id": "q_anc_12",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 911,
+            "wall_ms": 24.75
+          }
+        ]
+      }
+    },
+    "opt-d3": {
+      "arm": "opt-d3",
+      "binary": "bin/eg-opt-d3",
+      "worktree_src_delta_loc": {
+        "added": 6772,
+        "deleted": 3570,
+        "net_delta_loc": 3202
+      },
+      "build_stats": {
+        "cattrs": {
+          "wall_ms": 152.015,
+          "peak_rss_mb": 25.484,
+          "index_db_kib": 2144.0
+        },
+        "clap": {
+          "wall_ms": 440.088,
+          "peak_rss_mb": 60.734,
+          "index_db_kib": 6632.0
+        },
+        "engram-snap": {
+          "wall_ms": 391.737,
+          "peak_rss_mb": 51.031,
+          "index_db_kib": 5772.0
+        }
+      },
+      "pr_diff_scans": {
+        "total_commits": 15,
+        "total_surfaced": 52,
+        "commits": [
+          {
+            "repo": "cattrs",
+            "sha": "354a141",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 19.141
+          },
+          {
+            "repo": "cattrs",
+            "sha": "bde101a",
+            "files": [
+              "src/cattrs/_compat.py",
+              "src/cattrs/converters.py",
+              "src/cattrs/sentinels.py",
+              "src/cattrs/strategies/_unions.py"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 5,
+              "medium": 5,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 20.685
+          },
+          {
+            "repo": "cattrs",
+            "sha": "5723ff7",
+            "files": [
+              "src/cattrs/preconf/msgspec.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 18.599
+          },
+          {
+            "repo": "cattrs",
+            "sha": "2c6cf5b",
+            "files": [
+              "src/cattrs/gen/__init__.py"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 18.778
+          },
+          {
+            "repo": "cattrs",
+            "sha": "b618aab",
+            "files": [
+              "src/cattrs/disambiguators.py"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 18.769
+          },
+          {
+            "repo": "clap",
+            "sha": "034ed9f",
+            "files": [
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 34.449
+          },
+          {
+            "repo": "clap",
+            "sha": "0a2145b",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/parser.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 38.088
+          },
+          {
+            "repo": "clap",
+            "sha": "4eca4ba",
+            "files": [
+              "clap_builder/src/lib.rs"
+            ],
+            "surfaced": 0,
+            "by_confidence": {
+              "high": 0,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 21.372
+          },
+          {
+            "repo": "clap",
+            "sha": "710884f",
+            "files": [
+              "clap_builder/src/builder/arg.rs",
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/parser/arg_matcher.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 37.81
+          },
+          {
+            "repo": "clap",
+            "sha": "1ab0dbd",
+            "files": [
+              "clap_builder/src/builder/command.rs",
+              "clap_builder/src/output/usage.rs"
+            ],
+            "surfaced": 10,
+            "by_confidence": {
+              "high": 10,
+              "medium": 0,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 39.139
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9e092bc",
+            "files": [
+              "integrations/antigravity/engram-sidebar/hooks/hook.mjs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 1,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 35.22
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8fca120",
+            "files": [
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 34.223
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "8a9ec9e",
+            "files": [
+              "src/db/memory_query.rs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 2,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 34.156
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "9d5ed1a",
+            "files": [
+              "src/extract/resolve.rs",
+              "src/extract/resolve/rust.rs",
+              "src/extract/walk/chain.rs"
+            ],
+            "surfaced": 1,
+            "by_confidence": {
+              "high": 0,
+              "medium": 1,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 34.458
+          },
+          {
+            "repo": "engram-snap",
+            "sha": "cc37858",
+            "files": [
+              "src/db/memory_query.rs",
+              "src/query/analysis/search.rs",
+              "src/service/run.rs"
+            ],
+            "surfaced": 2,
+            "by_confidence": {
+              "high": 0,
+              "medium": 2,
+              "low": 0,
+              "provisional": 0
+            },
+            "wall_ms": 35.422
+          }
+        ]
+      },
+      "full_repo_audits": {
+        "cattrs": {
+          "surfaced": 43,
+          "p50_ms": 22.048,
+          "p95_ms": 25.474,
+          "peak_rss_mb": 9.266,
+          "by_confidence": {
+            "high": 26,
+            "medium": 17,
+            "low": 0,
+            "provisional": 0
+          }
+        },
+        "clap": {
+          "surfaced": 50,
+          "p50_ms": 58.388,
+          "p95_ms": 65.032,
+          "peak_rss_mb": 18.578,
+          "by_confidence": {
+            "high": 50,
+            "medium": 0,
+            "low": 0,
+            "provisional": 0
+          }
+        },
+        "engram-snap": {
+          "surfaced": 50,
+          "p50_ms": 54.657,
+          "p95_ms": 57.808,
+          "peak_rss_mb": 20.25,
+          "by_confidence": {
+            "high": 50,
+            "medium": 0,
+            "low": 0,
+            "provisional": 0
+          }
+        }
+      },
+      "search": {
+        "overall": {
+          "n": 40,
+          "recall_at_5": 0.85,
+          "mrr": 0.7633,
+          "avg_output_bytes": 572.4
+        },
+        "by_kind": {
+          "lexical": {
+            "n": 14,
+            "recall_at_5": 0.8571,
+            "mrr": 0.8571,
+            "avg_output_bytes": 497.8
+          },
+          "conceptual": {
+            "n": 14,
+            "recall_at_5": 0.7857,
+            "mrr": 0.5381,
+            "avg_output_bytes": 786.9
+          },
+          "file_anchored": {
+            "n": 12,
+            "recall_at_5": 0.9167,
+            "mrr": 0.9167,
+            "avg_output_bytes": 409.2
+          }
+        },
+        "queries": [
+          {
+            "id": "q_lex_01",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 353,
+            "wall_ms": 15.72
+          },
+          {
+            "id": "q_lex_02",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 115,
+            "wall_ms": 14.454
+          },
+          {
+            "id": "q_lex_03",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 144,
+            "wall_ms": 16.327
+          },
+          {
+            "id": "q_lex_04",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 814,
+            "wall_ms": 15.37
+          },
+          {
+            "id": "q_lex_05",
+            "kind": "lexical",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 757,
+            "wall_ms": 15.161
+          },
+          {
+            "id": "q_lex_06",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 872,
+            "wall_ms": 15.447
+          },
+          {
+            "id": "q_lex_07",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 840,
+            "wall_ms": 14.798
+          },
+          {
+            "id": "q_lex_08",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 157,
+            "wall_ms": 15.935
+          },
+          {
+            "id": "q_lex_09",
+            "kind": "lexical",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 753,
+            "wall_ms": 16.429
+          },
+          {
+            "id": "q_lex_10",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 15.636
+          },
+          {
+            "id": "q_lex_11",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 372,
+            "wall_ms": 16.407
+          },
+          {
+            "id": "q_lex_12",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 829,
+            "wall_ms": 15.565
+          },
+          {
+            "id": "q_lex_13",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 700,
+            "wall_ms": 16.183
+          },
+          {
+            "id": "q_lex_14",
+            "kind": "lexical",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 169,
+            "wall_ms": 15.729
+          },
+          {
+            "id": "q_con_01",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 677,
+            "wall_ms": 15.66
+          },
+          {
+            "id": "q_con_02",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 2,
+            "reciprocal_rank": 0.5,
+            "output_bytes": 720,
+            "wall_ms": 15.879
+          },
+          {
+            "id": "q_con_03",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 1033,
+            "wall_ms": 15.888
+          },
+          {
+            "id": "q_con_04",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 769,
+            "wall_ms": 16.725
+          },
+          {
+            "id": "q_con_05",
+            "kind": "conceptual",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 953,
+            "wall_ms": 16.261
+          },
+          {
+            "id": "q_con_06",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 4,
+            "reciprocal_rank": 0.25,
+            "output_bytes": 864,
+            "wall_ms": 16.894
+          },
+          {
+            "id": "q_con_07",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 5,
+            "reciprocal_rank": 0.2,
+            "output_bytes": 664,
+            "wall_ms": 16.606
+          },
+          {
+            "id": "q_con_08",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 799,
+            "wall_ms": 17.087
+          },
+          {
+            "id": "q_con_09",
+            "kind": "conceptual",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 856,
+            "wall_ms": 17.743
+          },
+          {
+            "id": "q_con_10",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 15.534
+          },
+          {
+            "id": "q_con_11",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 969,
+            "wall_ms": 15.563
+          },
+          {
+            "id": "q_con_12",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 4,
+            "reciprocal_rank": 0.25,
+            "output_bytes": 990,
+            "wall_ms": 16.57
+          },
+          {
+            "id": "q_con_13",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 3,
+            "reciprocal_rank": 0.3333,
+            "output_bytes": 785,
+            "wall_ms": 17.49
+          },
+          {
+            "id": "q_con_14",
+            "kind": "conceptual",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 844,
+            "wall_ms": 16.96
+          },
+          {
+            "id": "q_anc_01",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 353,
+            "wall_ms": 15.422
+          },
+          {
+            "id": "q_anc_02",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 610,
+            "wall_ms": 17.557
+          },
+          {
+            "id": "q_anc_03",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 144,
+            "wall_ms": 19.534
+          },
+          {
+            "id": "q_anc_04",
+            "kind": "file_anchored",
+            "repo": "cattrs",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 97,
+            "wall_ms": 16.226
+          },
+          {
+            "id": "q_anc_05",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 872,
+            "wall_ms": 17.613
+          },
+          {
+            "id": "q_anc_06",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 840,
+            "wall_ms": 16.315
+          },
+          {
+            "id": "q_anc_07",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 374,
+            "wall_ms": 17.097
+          },
+          {
+            "id": "q_anc_08",
+            "kind": "file_anchored",
+            "repo": "clap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 157,
+            "wall_ms": 17.033
+          },
+          {
+            "id": "q_anc_09",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 94,
+            "wall_ms": 17.441
+          },
+          {
+            "id": "q_anc_10",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 169,
+            "wall_ms": 17.144
+          },
+          {
+            "id": "q_anc_11",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": true,
+            "rank": 1,
+            "reciprocal_rank": 1.0,
+            "output_bytes": 829,
+            "wall_ms": 17.368
+          },
+          {
+            "id": "q_anc_12",
+            "kind": "file_anchored",
+            "repo": "engram-snap",
+            "hit_at_5": false,
+            "rank": null,
+            "reciprocal_rank": 0.0,
+            "output_bytes": 372,
+            "wall_ms": 17.992
+          }
+        ]
+      }
+    }
+  }
+}

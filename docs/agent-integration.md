@@ -16,7 +16,7 @@ sequenceDiagram
     Agent->>MCP: tools/call (eg_context / eg_search)
     MCP->>DB: query (< 2 ms; auto-build if EG_AUTO_BUILD=on)
     DB-->>Agent: path:line pointers + [callers=N]
-    Agent->>MCP: tools/call (eg_reuse --judge)
+    Agent->>MCP: tools/call (eg_reuse --deep)
     MCP->>Judge: warm pipe similarity / D5 check
     Judge-->>Agent: verdict + deterministic veto
 ```
@@ -69,13 +69,10 @@ call instead of answering exit `1` until a human runs `eg build`.
 
 | Variable | Default | Behaviour |
 |---|---|---|
-| `EG_AUTO_BUILD` | unset | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db`, then retries the query once. Unset, `0`, or any other value keeps the exit `1` answer. |
-| `EG_AUTO_BUILD_MAX_FILES` | `50000` | Upper bound on indexed files for a lazy build. A larger tree skips the build and keeps the original exit `1` answer. |
+| `EG_AUTO_BUILD` | unset (`agent` auto) | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db` (exit `1`), a schema-skewed `.engram/index.db` (exit `5`, atomic replace), or a stale/missed file or symbol, then retries the query once. When unset, agent shells with a recognized launcher marker default to enabled; human shells remain opt-in. Set `0` to disable explicitly. |
+| `EG_AUTO_BUILD_MAX_FILES` | `50000` | Upper bound on indexed files for a lazy build. A larger tree skips the build and keeps the original exit `1` / `5` answer. |
 
-Schema skew (exit `5`), corruption (exit `3`), and a busy build lock (exit `4`)
-never rebuild. A failed build is swallowed, so the caller still sees the
-original exit `1`. The build uses the normal build path: writes stay inside
-`.engram/`, with no daemon, watcher, or network access.
+`.engram/memory.db` schema skew (exit `5`), corruption (exit `3`), and a busy build lock (exit `4`) never rebuild. A failed build is swallowed, so the caller still sees the original exit `1` or `5`. The build uses the normal build path: writes stay inside `.engram/`, with no daemon, watcher, or network access.
 
 A manual registration adds the variable itself:
 
@@ -148,27 +145,28 @@ Add to `antigravity.json` in your project or global configuration directory:
 
 ### Default Core Surface (14 Tools) & Compact Surface (`--compact`, 10 Tools)
 
-By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call; if `rootUri` was omitted, `eg mcp` falls back to `roots/list` or infers the root from `file`/`path`/`paths[]`/`refs`). Pass `--compact` to expose only the 10 essential agent tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`):
+By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call; if `rootUri` was omitted, `eg mcp` falls back to `roots/list` or infers the root from `file`/`path`/`paths[]`/`refs`; a root taken from `--root`, the launch directory, `rootUri`, or `roots/list` is final, while an inferred root is re-inferred on each call that names a path, so one server shared by several projects follows each call). Pass `--compact` to expose only the 10 essential agent tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_get`):
 
 | Tool Name | Parameters | Responsibility |
 |---|---|---|
-| `build` | `force?`, `embed?`, `max_parse_error_rate?` | Rebuild local AST index (~0.02s incremental; `embed` populates `symbol_embeddings` for D5) |
+| `build` | `force?`, `max_parse_error_rate?` | Rebuild local AST index (~0.02s incremental; carries forward unchanged `symbol_embeddings`) |
 | `callers` | `name`, `depth?`, `limit?` | Find incoming caller sites |
 | `callees` | `name`, `depth?`, `limit?` | Trace outgoing function calls |
 | `context` | `name?`, `names?`, `limit?`, `body?`, `max_lines?`, `max_bytes?` | 1-call definition, optional bounded body, callers, and callees (`names[]` batches up to 20 symbols) |
 | `impact` | `file?`, `diff?`, `staged?`, `base?`, `symbol?`, `sites?`, `depth?`, `edges?`, `co_change?`, `split_tests?`, `limit?` | Reverse dependency analysis; `symbol` narrows to one definition, `split_tests` separates `production:`/`tests:` rows |
 | `imports` | `file`, `limit?` | Outbound resolved imports |
+| `unresolved` | `names?`, `internal?`, `path?`, `limit?` | Unresolved edge sites (`[internal]` flags index-known resolver gaps; excluded from `--compact`) |
 | `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
 | `search` | `terms`, `limit?`, `max_bytes?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
-| `reuse` | `paths?`, `limit?`, `min_confidence?`, `explain?`, `show_suppressed?`, `judge?` | Anti-reinvention scan, allowlist visibility, and optional judge |
-| `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `scope?`, `ttl?`, `supersedes?`, `touch?`, `global?`, `confirm?` | Persist architectural decisions and gotchas; durable `--refs` enforce write-time path hygiene unless `confirm=true`; `touch=true` re-asserts the invocation's TTL (`expires_at`) instead of the verify anchor; `confirm=true` is required for `reuse-allow/` over MCP |
-| `mem_query` | `terms?`, `all?`, `kind?`, `scope?`, `limit?`, `include_superseded?`, `global?`, `ref?`, `since?`, `until?`, `local?`, `explain?`, `max_bytes?`, `stale?` | Zero-token layered memory search; Unicode-aware with `--max-bytes` budget and `--stale` ref filter |
+| `reuse` | `paths?`, `all?`, `limit?`, `min_confidence?`, `explain?`, `show_suppressed?`, `deep?` | Anti-reinvention scan, allowlist visibility, and optional `--deep` Layer 2 arbitration + D5 |
+| `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `global?`, `confirm?` | Persist architectural decisions, gotchas, facts, procedures, and contrastive directives (`kind`: `decision\|gotcha\|fact\|procedure\|directive`); `--refs` enforce write-time path hygiene unless `confirm=true`; `confirm=true` is required for `reuse-allow/` over MCP |
+| `mem_query` | `terms?`, `all?`, `kind?`, `limit?`, `global?`, `ref?`, `local?`, `max_bytes?`, `compact?`, `stale?` | Zero-token layered memory search; Unicode-aware with adaptive `--max-bytes` budget, `--compact` cards, and `--stale` ref filter |
 | `mem_touch` | `key`, `global?` | Refresh `anchored_at` (last verified) without revision churn |
-| `mem_get` | `key`, `global?`, `include_superseded?` | Show current note (or latest superseded revision with `include_superseded=true`) for one exact key plus revision count |
+| `mem_get` | `key`, `global?` | Show note and `rev` count for one exact key |
 
-*Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem gc`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, use CLI `eg callees`, `eg imports`, and `eg mem get` as fallbacks when needed.
+*Note*: `doctor`, `usage`, `stats`, and memory maintenance subcommands (`mem delete`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, `mem_get`, `compact`, `max_bytes`, and `mem_write.confirm` are built in; `callees`, `imports`, `unresolved`, and `mem_touch` are excluded from `--compact` (use CLI `eg callees`, `eg imports`, `eg unresolved`, and `eg mem touch` as fallbacks when needed).
 
-Compact schemas advertise the core call knobs only (about 35% smaller payload). Optional niche parameters remain accepted if a host already passes them. Memory row headers print `key=<bare-key>`; copy that value verbatim into `mem_write`, `mem_touch`, and `mem_get`.
+Compact schemas advertise the core call knobs only (about 35% smaller payload, including `co_change` on `impact`). Optional niche parameters remain accepted if a host already passes them. Memory row headers print `key=<bare-key>`; copy that value verbatim into `mem_write`, `mem_touch`, and `mem_get`.
 
 ---
 
@@ -223,6 +221,21 @@ export to the shells they spawn: `CLAUDECODE` (claude-code), `CODEX_TOOL_CALL_ID
 its value. When nothing matches, the line falls back to `agent: "user"` —
 a human terminal or an unidentified invoker; the dashboard tags that fallback
 with hover help, and `ENGRAM_AGENT=<name>` labels it precisely going forward.
+
+### Session Sidebar
+
+A host pane shows engram's effect on the current session in three layers:
+
+| Layer | Owns | Location |
+|---|---|---|
+| Core | All aggregation and token coefficients | `eg session --json` (`engram.session/1`) |
+| View model | JSON to KPI rows and warning thresholds | `integrations/shared/session-view.ts` |
+| Host adapter | Poll timer, pane lifecycle, host-only signals | `integrations/<host>/` |
+
+- **Antigravity UI Sidecar** (`integrations/antigravity/engram-sidebar/`): packages lifecycle hooks (`hooks.json` for `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`) and a `sidecar_sdk` web pane (`SIDECAR_UI_ENTRYPOINT_AUX_PANE`) rendering Overview, Evidence, Tools, and a toggleable compact Capsule strip in Light and Dark themes. Install by symlinking `integrations/antigravity/engram-sidebar` into `~/.gemini/config/plugins/engram-sidebar` (or running `./scripts/install.sh`) and enabling it in Antigravity Customizations.
+- **Claude Code** (`integrations/claude-code/engram-sidebar/`): installs via `claude plugin marketplace add <path to this repository>` and `claude plugin install engram-sidebar@engram-local`.
+
+An adapter polls `eg session --json --since <session start> --agent <slug>` and renders the view model. It recomputes no core metric. Claude Code ships first as `integrations/claude-code/engram-sidebar/`. Install it from this checkout with `claude plugin marketplace add <path to this repository>` and `claude plugin install engram-sidebar@engram-local`; a later edit needs only `/reload-plugins`. For development, `claude --plugin-dir integrations/claude-code/engram-sidebar` loads it for one session. The adapter finds `eg` on `PATH`, then in `~/.cargo/bin` and `~/.local/bin`, because a GUI-launched host often lacks the shell `PATH`. The pane answers one question first: is engram helping this session. The header shows the engram mark and wordmark (never the project or branch), a status pill (`Live · OK`, `Idle · OK`, or `Live · Check N`) and a refresh button. Three tabs follow: Overview, Evidence, and Tools (with its row count); the selection survives polls like the window switch. Overview holds the window switch (Session, 1h, 24h, 7d) with `updated Ns ago · N calls`, the bento, warnings, pillars, loop, and the live feed. Evidence holds the measured figures and the outcome split. Tools holds activity and the ranked tool list. The hero shows estimated tokens saved (with a dollar range and the change against the previous window of equal length) and adoption, the share of engram calls among all code navigation in the same window. Adoption is engram calls over engram calls plus discovery: native `Grep` and `Glob` and shell `rg`, `grep`, `fd`, `find`, `git grep` (first stage of a pipeline, so `cargo test | grep FAIL` does not count). Plain file reads are not counted, because engram does not replace reading a file already located. Claude Code navigates mostly through `Bash`, so counting only native tools overstated adoption. The adapter keeps a small ledger (kind and time only, never command text) of discovery, edit, and engram calls. From it the Loop section shows, around the edits of the window, whether memory was read first, whether a search or graph query came before each edit burst, and whether `reuse` followed it; Graph, Reuse, and Memory tiles group the tools by pillar. The adapter also adds one short routing section to the system prompt when engram or `ToolSearch` is available, and attaches one reminder to a discovery command's result at most every two minutes and only when no engram call happened in the last twelve ledger entries; it never blocks a call. The Overview opens with a bento (Saved with a sparkline, Adoption with a 75% target tick, hit rate, p95; errors only when present). A Live card lists the newest engram calls from `recent[]` (age, tool, latency, items, saved tokens) and interleaves the host's discovery and edit entries, so a `rg` that skipped engram shows next to engram calls. A capsule band above the prompt shows adoption, saved tokens, the age of the last engram call, and index state; `Hide` removes it until the next session. The Evidence tab shows only what the host measured, never the savings estimate: tokens per call for engram, shell search, and file reads (result length divided by four, the same ratio for every side), how often an engram lookup was followed by `rg` within three calls, the median latency of engram against shell search, how many reminders were followed by an engram call, and how many `rg` or `Grep` lookups on source code engram could have answered. Each comparison appears only after three samples on both sides. The ledger stores kind, time, result length, duration, and two flags; never command or result text. The adapter re-reads every 2 seconds while a turn runs and once right after each engram or discovery call. Warnings sit directly under the bento; reliability and stale rate appear only when they cross a threshold. The Tools tab ends with a per-tool table (click a row for p50/p95, misses, errors, stale). On the desktop every card is an Svg drawn on a fixed 400 px grid (12 px padding, 8 px gaps, radius 12, 4 px bars with a 75% target tick), with the design's light and dark colour tables carried inside each Svg as a `prefers-color-scheme` media query; the header, tabs, window buttons, tool rows, `retry` and `Hide` are plain Buttons that hold an Svg, so a press works anywhere on them. This needs Claude Code 2.1.347 or newer, whose Buttons accept an Svg. One accent, one warning, one error, everything else neutral; the three pillars are the accent at 100%, 60%, and 30%. The bento layout follows antigravity-usage-monitor and the card structure is adapted from material-kit-react (MIT); no code or dependency is shared. The type stacks are Inter, Geist Mono and Instrument Serif; an Svg draws only fonts the system has, so each falls back to a system sans, `ui-monospace` and Georgia unless you install the three fonts. Svg text cannot wrap or be selected, so long strings are cut to an estimated width. The terminal draws no Svg: it gets Box and Text cards with single-value tints from `integrations/shared/tokens.ts`. The pane is static by design: no animation, hover effect, or interactive SVG, and a test fails if one is added. Type `/engram` to reopen the pane. A host plugin cannot import outside its own folder, so `scripts/sync-sidebar-view.sh` copies the shared view model into each adapter; `scripts/sync-sidebar-view.sh --check` fails on drift. Claude Code desktop starts one `eg mcp` server for every project it opens. The mod therefore adds `root` (the session folder) to any engram tool call that lacks one, so calls are journaled in the right repository; a `root` the agent passes wins. The pane also reports calls the same agent logged in other repositories and calls written by an older `eg` (a long-lived server that predates an upgrade). After upgrading `eg`, restart the servers with `pkill -f 'eg mcp'`; hosts respawn them. Attribution is by time and agent, so two concurrent sessions of one agent in one repository share counts unless the host exports `ENGRAM_SESSION` and passes `--session`.
 
 ### Reuse Usage Telemetry
 

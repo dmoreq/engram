@@ -91,7 +91,7 @@ fn mcp_reuse_judge_note_is_merged() {
         &mut srv,
         1,
         "tools/call",
-        json!({"name": "reuse", "arguments": {"paths": ["gray_b.py"], "judge": true}}),
+        json!({"name": "reuse", "arguments": {"paths": ["gray_b.py"], "deep": true}}),
     );
     assert_eq!(judged["result"]["isError"], false, "{judged}");
     let text = result_text(&judged);
@@ -124,7 +124,7 @@ fn mcp_reuse_judge_note_is_merged() {
         &mut srv,
         2,
         "tools/call",
-        json!({"name": "reuse", "arguments": {"paths": ["gray_b.py"], "judge": true}}),
+        json!({"name": "reuse", "arguments": {"paths": ["gray_b.py"], "deep": true}}),
     );
     assert_eq!(reloaded["result"]["isError"], false, "{reloaded}");
     let _ = fs::remove_dir_all(&repo);

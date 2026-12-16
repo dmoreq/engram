@@ -2,6 +2,7 @@
 //! Reads `.engram/usage.log`, `.engram/index.db`, and `.engram/memory.db`.
 
 pub(crate) mod analytics;
+mod analytics_agg;
 mod analytics_signals;
 pub(crate) mod memories;
 mod reuse;

@@ -1,0 +1,238 @@
+//! Journaled argument lists per command family (`.engram/usage.log` `args`).
+
+use super::*;
+use crate::journal::JournalArgs;
+
+pub(super) fn journal_args(cmd: &Cmd) -> JournalArgs {
+    let mut out = Vec::new();
+    match cmd {
+        Cmd::Mem { action } => mem_args(action, &mut out),
+        Cmd::Impact { .. } => impact_args(cmd, &mut out),
+        Cmd::Reuse { .. } | Cmd::Unresolved { .. } => reuse_args(cmd, &mut out),
+        Cmd::Search { .. } | Cmd::Stats { .. } | Cmd::Usage { .. } | Cmd::Session { .. } => {
+            admin_args(cmd, &mut out)
+        }
+        Cmd::Doctor { .. } | Cmd::Mcp { .. } | Cmd::Dashboard { .. } => {}
+        _ => nav_args(cmd, &mut out),
+    }
+    out
+}
+
+/// Graph navigation commands.
+fn nav_args(cmd: &Cmd, out: &mut JournalArgs) {
+    match cmd {
+        Cmd::Build { force, .. } => {
+            out.push(("force", force.to_string()));
+        }
+        Cmd::Callers { name, limit, depth } | Cmd::Callees { name, limit, depth } => {
+            out.push(("name", name.clone()));
+            out.push(("limit", limit.to_string()));
+            out.push(("depth", depth.to_string()));
+        }
+        Cmd::Context {
+            names,
+            limit,
+            body,
+            max_lines,
+            max_bytes,
+        } => {
+            out.push(("name", names.join(",")));
+            out.push(("limit", limit.to_string()));
+            out.push(("body", body.to_string()));
+            out.push(("max_lines", max_lines.to_string()));
+            if let Some(b) = max_bytes {
+                out.push(("max_bytes", b.to_string()));
+            }
+        }
+        Cmd::Imports { file, limit } => {
+            out.push(("file", file.clone()));
+            out.push(("limit", limit.to_string()));
+        }
+        Cmd::Symbols {
+            file,
+            outline,
+            limit,
+        } => {
+            out.push(("file", file.clone()));
+            out.push(("outline", outline.to_string()));
+            out.push(("limit", limit.to_string()));
+        }
+        _ => {}
+    }
+}
+
+/// Search, stats, usage, and session commands.
+fn admin_args(cmd: &Cmd, out: &mut JournalArgs) {
+    match cmd {
+        Cmd::Search {
+            terms,
+            limit,
+            max_bytes,
+        } => {
+            out.push(("terms", terms.clone()));
+            out.push(("limit", limit.to_string()));
+            if let Some(b) = max_bytes {
+                out.push(("max_bytes", b.to_string()));
+            }
+        }
+        Cmd::Stats { path } => out.push(("path", path.clone().unwrap_or_default())),
+        Cmd::Usage { quality, global } => {
+            out.push(("quality", quality.to_string()));
+            out.push(("global", global.to_string()));
+        }
+        Cmd::Session { json, since, .. } => {
+            out.push(("json", json.to_string()));
+            out.push(("since", since.map(|s| s.to_string()).unwrap_or_default()));
+        }
+        _ => {}
+    }
+}
+
+/// Impact analysis.
+fn impact_args(cmd: &Cmd, out: &mut JournalArgs) {
+    let Cmd::Impact {
+        file,
+        diff,
+        staged,
+        base,
+        symbol,
+        depth,
+        edges,
+        co_change,
+        split_tests,
+        limit,
+        ..
+    } = cmd
+    else {
+        return;
+    };
+    if let Some(f) = file {
+        out.push(("file", f.clone()));
+    }
+    out.push(("diff", diff.to_string()));
+    out.push(("staged", staged.to_string()));
+    if let Some(b) = base {
+        out.push(("base", b.clone()));
+    }
+    if let Some(sym) = symbol {
+        out.push(("symbol", sym.clone()));
+    }
+    out.push(("depth", depth.to_string()));
+    out.push(("edges", edges.clone()));
+    out.push(("co_change", co_change.to_string()));
+    out.push(("split_tests", split_tests.to_string()));
+    out.push(("limit", limit.to_string()));
+}
+
+/// Reuse and unresolved-reference commands.
+fn reuse_args(cmd: &Cmd, out: &mut JournalArgs) {
+    match cmd {
+        Cmd::Unresolved {
+            names,
+            internal,
+            path,
+            limit,
+        } => {
+            out.push(("names", names.to_string()));
+            out.push(("internal", internal.to_string()));
+            if let Some(p) = path {
+                out.push(("path", p.clone()));
+            }
+            out.push(("limit", limit.to_string()));
+        }
+        Cmd::Reuse {
+            paths,
+            all,
+            limit,
+            min_confidence,
+            explain,
+            show_suppressed,
+            deep,
+        } => {
+            out.push(("paths", paths.join(",")));
+            out.push(("all", all.to_string()));
+            out.push(("limit", limit.to_string()));
+            out.push(("min_confidence", min_confidence.clone()));
+            out.push(("explain", explain.to_string()));
+            out.push(("show_suppressed", show_suppressed.to_string()));
+            out.push(("deep", deep.to_string()));
+        }
+        _ => {}
+    }
+}
+
+fn mem_args(action: &MemAction, out: &mut JournalArgs) {
+    match action {
+        MemAction::Write {
+            key,
+            body,
+            kind,
+            global,
+            confirm,
+            ..
+        } => {
+            out.push(("key", key.clone()));
+            out.push(("body_len", body.len().to_string()));
+            out.push(("kind", kind.clone()));
+            out.push(("global", global.to_string()));
+            out.push(("confirm", confirm.to_string()));
+        }
+        MemAction::Query { .. } => mem_query_args(action, out),
+        MemAction::Touch { key, global }
+        | MemAction::Delete { key, global }
+        | MemAction::Get { key, global } => {
+            out.push(("key", key.clone()));
+            out.push(("global", global.to_string()));
+        }
+        MemAction::Export { global } => {
+            out.push(("global", global.to_string()));
+        }
+        MemAction::Import {
+            path,
+            force,
+            global,
+        } => {
+            out.push(("path", path.clone()));
+            out.push(("force", force.to_string()));
+            out.push(("global", global.to_string()));
+        }
+    }
+}
+
+fn mem_query_args(action: &MemAction, out: &mut JournalArgs) {
+    let MemAction::Query {
+        terms,
+        all,
+        kind,
+        limit,
+        global,
+        local,
+        reference,
+        max_bytes,
+        compact,
+        stale,
+    } = action
+    else {
+        return;
+    };
+    out.push(("terms", terms.join(" ")));
+    out.push(("all", all.to_string()));
+    if let Some(k) = kind {
+        out.push(("kind", k.clone()));
+    }
+    out.push(("limit", limit.to_string()));
+    out.push(("global", global.to_string()));
+    out.push(("local", local.to_string()));
+    if let Some(r) = reference {
+        out.push(("ref", r.clone()));
+    }
+    if let Some(b) = max_bytes {
+        out.push(("max_bytes", b.to_string()));
+    }
+    if *compact {
+        out.push(("compact", "true".to_string()));
+    }
+    if *stale {
+        out.push(("stale", "true".to_string()));
+    }
+}

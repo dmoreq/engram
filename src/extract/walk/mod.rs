@@ -38,6 +38,13 @@ pub(super) fn extract_web_file(root: Node<'_>, src: &[u8], fx: &mut FileExtracti
     }
 }
 
+/// First named child of `node` with grammar kind `kind`.
+fn named_child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    let mut cursor = node.walk();
+    let found = node.named_children(&mut cursor).find(|n| n.kind() == kind);
+    found
+}
+
 pub(super) struct WalkCtx {
     class_stack: Vec<String>, // class/impl qualnames
     mod_stack: Vec<String>,   // inline `mod` qualnames (Rust)
@@ -180,6 +187,9 @@ impl NewSymbol {
         sig_node: Node<'_>,
         is_test: bool,
     ) -> Self {
+        let fp = crate::extract::fingerprint::compute_fingerprint(
+            w.fx.lang, &w.fx.rel, kind, &name, line_node, w.src,
+        );
         NewSymbol {
             kind,
             name,
@@ -191,6 +201,10 @@ impl NewSymbol {
             line_end: line_node.end_position().row + 1,
             is_test,
             return_type: String::new(),
+            ast_minhash: fp.ast_minhash,
+            stmt_hashes: fp.stmt_hashes,
+            ast_nodes: fp.ast_nodes,
+            ast_flags: fp.ast_flags,
         }
     }
 }

@@ -98,7 +98,7 @@ fn mcp_response_includes_kpi_footer() {
         &mut srv,
         12,
         "tools/call",
-        json!({"name": "reuse", "arguments": {}}),
+        json!({"name": "reuse", "arguments": {"all": true, "min_confidence": "low"}}),
     );
     assert_eq!(reuse["result"]["isError"], false);
     let text = result_text(&reuse);

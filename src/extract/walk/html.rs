@@ -120,6 +120,7 @@ fn emit_anchor(
             doc_summary: String::new(),
             is_test: fx.is_test_file,
             return_type: String::new(),
+            ..Default::default()
         });
     }
     // Every element occurrence references the CSS selector it matches, even
@@ -270,11 +271,15 @@ fn visit_style(element: Node<'_>, src: &[u8], fx: &mut FileExtraction, seen: &mu
 /// module symbol.
 fn merge_embedded(fx: &mut FileExtraction, mut sub: FileExtraction, offset: usize) {
     let base = fx.symbols.len();
+    let is_script = sub.lang != Lang::Css;
     let bindings = std::mem::take(&mut sub.bindings);
     for mut sym in std::mem::take(&mut sub.symbols).into_iter().skip(1) {
         sym.file_idx = fx.file_idx;
         sym.line_start += offset;
         sym.line_end += offset;
+        if is_script {
+            sym.ast_flags |= crate::extract::fingerprint::AST_FLAG_INLINE_SCRIPT;
+        }
         fx.push_symbol(sym);
     }
     for (idx, chain) in std::mem::take(&mut sub.inherits) {
@@ -337,12 +342,6 @@ fn merge_embedded(fx: &mut FileExtraction, mut sub: FileExtraction, offset: usiz
             .from_import_parents
             .insert((line + offset, module));
     }
-}
-
-fn named_child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
-    let mut cursor = node.walk();
-    let found = node.named_children(&mut cursor).find(|n| n.kind() == kind);
-    found
 }
 
 fn attributes(tag: Node<'_>, src: &[u8]) -> Vec<(String, String)> {

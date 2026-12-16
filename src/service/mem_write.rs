@@ -1,17 +1,14 @@
-//! Memory writes: note validation, normalization, revision outcome lines,
-//! and local/global store resolution.
+//! Memory writes: note validation, normalization, citation-lock ref hashing,
+//! revision outcome lines, and local/global store resolution.
 
 use super::*;
 
-/// Persist one note (validation, normalization, and the write outcome line).
 fn validate_write_preconditions(
     key: &str,
-    scope: &str,
-    supersedes: Option<&str>,
     global: bool,
     confirm: bool,
     surface: Surface,
-) -> Result<crate::memory::MemScope> {
+) -> Result<()> {
     if key.trim_start().starts_with("reuse-allow/") && global {
         return Err(EgError::Usage(
             "mem write: reuse-allow notes must be local, not --global".to_string(),
@@ -22,19 +19,30 @@ fn validate_write_preconditions(
             "mem write: MCP allowlist writes require confirm=true".to_string(),
         ));
     }
-    if let Some(target) = supersedes {
-        if target.trim() == key.trim() {
-            return Err(EgError::Usage(
-                "mem write: --supersedes must name a different key (same-key updates go through the revision chain)"
-                    .to_string(),
-            ));
-        }
-    }
-    crate::memory::MemScope::parse(scope).ok_or_else(|| {
-        EgError::Usage(format!(
-            "mem write: scope must be 'durable' or 'session' (got '{scope}')"
-        ))
-    })
+    Ok(())
+}
+
+pub(super) fn build_ref_records(
+    refs: &str,
+    index_conn: Option<&rusqlite::Connection>,
+    root: Option<&Path>,
+    canon_root: Option<&Path>,
+    is_global: bool,
+) -> Vec<crate::db::MemoryRefRecord> {
+    refs.split_whitespace()
+        .map(|r| {
+            let parsed = crate::db::parse_ref_spec(r);
+            let anchor_hash = crate::db::compute_ref_anchor_hash(
+                index_conn, root, canon_root, &parsed, is_global,
+            );
+            crate::db::MemoryRefRecord {
+                ref_raw: parsed.ref_raw,
+                file_path: parsed.file_path,
+                symbol_name: parsed.symbol_name,
+                anchor_hash,
+            }
+        })
+        .collect()
 }
 
 pub(super) fn run_mem_write(
@@ -48,20 +56,14 @@ pub(super) fn run_mem_write(
         kind,
         tags,
         refs,
-        scope,
-        ttl,
-        supersedes,
         global,
-        touch,
         confirm,
     } = action
     else {
         unreachable!("run_mem_write called with non-Write action");
     };
-    let (ttl, global, touch, confirm) = (*ttl, *global, *touch, *confirm);
-    let supersedes = supersedes.as_deref();
-    let parsed_scope =
-        validate_write_preconditions(key, scope, supersedes, global, confirm, surface)?;
+    let (global, confirm) = (*global, *confirm);
+    validate_write_preconditions(key, global, confirm, surface)?;
     let (root, index_conn) = if !global {
         stale_ref_root_and_conn(root_arg, surface)
     } else {
@@ -73,7 +75,6 @@ pub(super) fn run_mem_write(
         refs_joined.as_deref(),
         root.as_deref(),
         index_conn.as_deref(),
-        parsed_scope,
         global,
         confirm,
     )?;
@@ -82,23 +83,36 @@ pub(super) fn run_mem_write(
         kind,
         tags: tags_joined.as_deref(),
         refs: clean_refs.as_deref(),
-        scope,
         body,
-        ttl,
     })?;
+    let canon_root = root.as_deref().and_then(|r| std::fs::canonicalize(r).ok());
+    let ref_records = build_ref_records(
+        &note.refs,
+        index_conn.as_deref(),
+        root.as_deref(),
+        canon_root.as_deref(),
+        global,
+    );
     let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Store)?;
-    let outcome = write_note(&mut conn, &note, surface, supersedes, touch)?;
+    let outcome = write_note(&mut conn, &note, &ref_records, surface)?;
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
     let line = outcome_line(&outcome, &note.key);
-    let stdout = format!("{}\n{line}\n", crate::memory::MEMORY_CAVEAT);
+    let mut stdout = format!("{}\n{line}\n", crate::memory::MEMORY_CAVEAT);
+    append_write_hints(&conn, &note, &ref_records, global, &mut stdout)?;
     let mut stderr = String::new();
-    if !global && !note.refs.is_empty() {
-        for r in note.refs.split_whitespace() {
-            let resolved =
-                crate::db::resolve_ref_detail(index_conn.as_deref(), root.as_deref(), r, i64::MAX);
-            if !resolved.status.is_verified() {
+    if !global && !ref_records.is_empty() {
+        for rec in &ref_records {
+            let status = crate::db::resolve_ref_v6(
+                index_conn.as_deref(),
+                root.as_deref(),
+                canon_root.as_deref(),
+                rec,
+                false,
+            );
+            if !status.is_verified() {
                 stderr.push_str(&format!(
-                    "eg: warning: unverified ref '{r}' (not found on disk or in index)\n"
+                    "eg: warning: unverified ref '{}' (not found on disk or in index)\n",
+                    rec.ref_raw
                 ));
             }
         }
@@ -106,12 +120,61 @@ pub(super) fn run_mem_write(
     Ok(ArmOut::plain(stdout, stderr))
 }
 
+fn append_write_hints(
+    conn: &rusqlite::Connection,
+    note: &crate::memory::NormalizedNote,
+    ref_records: &[crate::db::MemoryRefRecord],
+    global: bool,
+    stdout: &mut String,
+) -> Result<()> {
+    if !global && !ref_records.is_empty() {
+        let mut seen_files = std::collections::HashSet::new();
+        for rec in ref_records {
+            if rec.file_path.is_empty() || !seen_files.insert(rec.file_path.as_str()) {
+                continue;
+            }
+            let (count, keys) =
+                crate::db::overlapping_ref_keys(conn, &note.key, &rec.file_path, 3)?;
+            if count > 0 {
+                stdout.push_str(&format!(
+                    "hint: {count} other note(s) anchor '{}' ({}) — reuse an existing key to update in place if same topic\n",
+                    rec.file_path,
+                    keys.join(", ")
+                ));
+            }
+        }
+    }
+    if note.kind == crate::memory::MemKind::Directive {
+        if !crate::memory::directive::directive_has_avoid(&note.body) {
+            stdout.push_str(&format!(
+                "hint: directive has no 'AVOID:' line — include 'DO: ...' and 'AVOID: ...' lines via mem write {} to prevent ambiguous interpretation\n",
+                note.key
+            ));
+        }
+        let first_tag = note.tags.split_whitespace().find(|tag| {
+            *tag == "always"
+                || crate::memory::directive::DOMAIN_FACETS
+                    .iter()
+                    .any(|(facet, _)| facet == tag)
+        });
+        if let Some(tag) = first_tag {
+            let keys = crate::db::overlapping_directive_keys(conn, &note.key, tag, 3)?;
+            if !keys.is_empty() {
+                stdout.push_str(&format!(
+                    "hint: existing directive(s) share tag '{tag}' ({}) — update an existing key in place if refining the same preference\n",
+                    keys.join(", ")
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn write_note(
     conn: &mut rusqlite::Connection,
     note: &crate::memory::NormalizedNote,
+    ref_records: &[crate::db::MemoryRefRecord],
     surface: Surface,
-    supersedes: Option<&str>,
-    touch: bool,
 ) -> Result<crate::db::MemWriteOutcome> {
     let session = crate::journal::session_tag();
     let now = crate::db::unix_now();
@@ -122,18 +185,13 @@ fn write_note(
             kind: note.kind.as_str(),
             tags: &note.tags,
             refs: &note.refs,
-            scope: note.scope.as_str(),
+            ref_records,
             session: &session,
             body: &note.body,
             source: surface.as_str(),
-            expires_at: if note.ttl_secs == 0 {
-                0
-            } else {
-                now + note.ttl_secs
-            },
             created_at: None,
-            supersedes,
-            touch,
+            updated_at: None,
+            initial_rev: None,
         },
         now,
     )
@@ -151,15 +209,9 @@ fn outcome_line(outcome: &crate::db::MemWriteOutcome, key: &str) -> String {
         crate::db::MemWriteOutcome::Duplicate { rev } => {
             format!("ok: '{key}' unchanged at rev {rev} (identical content)")
         }
-        crate::db::MemWriteOutcome::Touched { rev } => {
-            format!("ok: '{key}' touched at rev {rev} (timestamp refreshed)")
-        }
     }
 }
 
-/// The query-shaped fields of `MemQuery`, bundled once and passed to the
-/// single-store and merged-store listings (the Data Clump those functions used
-/// to receive as loose parameters; `include_superseded` rides in `filter`).
 pub(super) struct MemQueryArgs<'a> {
     pub(super) terms: &'a [String],
     pub(super) all: bool,
@@ -168,8 +220,8 @@ pub(super) struct MemQueryArgs<'a> {
     pub(super) index_conn: Option<&'a rusqlite::Connection>,
     pub(super) root: Option<&'a Path>,
     pub(super) reference: Option<&'a str>,
-    pub(super) explain: bool,
     pub(super) max_bytes: Option<usize>,
+    pub(super) compact: bool,
     pub(super) stale: bool,
 }
 
@@ -178,8 +230,6 @@ pub(super) struct MemoryStores {
     pub global: Option<rusqlite::Connection>,
 }
 
-/// Open the memory stores both `mem query` and `mem get` read: the local store
-/// (only when root discovery and the open succeed) and the global one.
 pub(super) fn resolve_memory_stores(root_arg: Option<&Path>) -> Result<MemoryStores> {
     let local = match crate::walk::discover_root(root_arg) {
         Ok(root) => match open_mem_conn(Some(&root), false, crate::db::StoreMode::Query) {
@@ -198,8 +248,6 @@ pub(super) fn resolve_memory_stores(root_arg: Option<&Path>) -> Result<MemorySto
     Ok(MemoryStores { local, global })
 }
 
-/// The shared "no memory store anywhere" error: name the local root when
-/// discovery worked, the generic write hint otherwise.
 pub(super) fn no_memory_store_error(root_arg: Option<&Path>) -> EgError {
     if let Ok(root) = crate::walk::discover_root(root_arg) {
         crate::db::no_memory_error(&root)

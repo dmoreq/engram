@@ -97,29 +97,7 @@ pub struct ResolvedRef {
     pub mtime_secs: Option<i64>,
 }
 
-impl ResolvedRef {
-    /// Re-evaluate freshness against a different note `anchor` without re-querying.
-    pub fn with_anchor(&self, anchor: i64) -> Self {
-        let status = match (self.status, self.mtime_secs) {
-            (RefStatus::Valid | RefStatus::Modified, Some(mtime)) => {
-                if mtime > anchor {
-                    RefStatus::Modified
-                } else {
-                    RefStatus::Valid
-                }
-            }
-            _ => self.status,
-        };
-        Self {
-            status,
-            kind: self.kind,
-            detail: self.detail.clone(),
-            mtime_secs: self.mtime_secs,
-        }
-    }
-}
-
 mod refs;
-#[allow(unused_imports)]
-pub(crate) use refs::{check_ref_status, lookup_symbol_ref, split_line_suffix};
-pub use refs::{resolve_ref_detail, resolve_ref_detail_with_canon};
+mod refs_detail;
+pub(crate) use refs::{compute_ref_anchor_hash, parse_ref_spec, resolve_ref_v6, split_line_suffix};
+pub(crate) use refs_detail::{check_ref_status, lookup_symbol_ref};

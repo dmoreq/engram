@@ -3,7 +3,6 @@
 use super::*;
 
 mod search;
-mod search_hybrid;
 mod symbols;
 mod unresolved;
 

@@ -97,15 +97,21 @@ pub(super) fn ambiguous_edge(src_idx: usize, name: String, site_line: usize) -> 
 }
 
 pub(super) fn source_symbol_idx(t: &Tables, fctx: &FileCtx, site: &CallSite) -> usize {
-    if site.scope_func.is_empty() {
+    symbol_in_file(t, fctx, &site.scope_func)
+}
+
+/// Index of the symbol `qualname` declared in `fctx`'s own file; the file's
+/// module symbol when `qualname` is empty or has no match in this file.
+pub(super) fn symbol_in_file(t: &Tables, fctx: &FileCtx, qualname: &str) -> usize {
+    if qualname.is_empty() {
         return fctx.module_sym_idx;
     }
     // Two files can produce the same qualname (`a/b.py` and `a.b.py` both map
-    // to `a.b`); the call belongs to THIS file, so filter candidates by the
+    // to `a.b`); the symbol belongs to THIS file, so filter candidates by the
     // file the enclosing module symbol lives in instead of taking the first.
     let file_idx = t.symbols[fctx.module_sym_idx].file_idx;
     t.by_qualname
-        .get(&site.scope_func)
+        .get(qualname)
         .and_then(|v| {
             v.iter()
                 .copied()

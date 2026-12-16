@@ -1,4 +1,6 @@
-//! Shared reuse confidence, reason, and count types.
+//! Shared reuse confidence, reason, count, and option types.
+
+use crate::error::{EgError, Result};
 
 /// Ordinal confidence tier. Higher tiers require stricter structural evidence;
 /// they are not calibrated probabilities.
@@ -81,4 +83,56 @@ pub struct ReuseCounts {
     pub shown: usize,
     pub total: usize,
     pub truncated: bool,
+}
+
+pub struct ReuseRunArgs {
+    pub paths: Vec<String>,
+    pub all: bool,
+    pub limit: usize,
+    pub min_confidence: ReuseConfidence,
+    pub explain: bool,
+    pub show_suppressed: bool,
+    pub deep: bool,
+}
+
+pub(crate) struct ReuseOpts {
+    pub(super) paths: Vec<String>,
+    pub(super) all: bool,
+    pub(super) limit: usize,
+    pub(super) min_confidence: ReuseConfidence,
+    pub(super) explain: bool,
+    pub(super) show_suppressed: bool,
+    pub(super) deep: bool,
+    pub(super) check_freshness: bool,
+}
+
+impl ReuseOpts {
+    pub(super) fn from_run_args(args: ReuseRunArgs) -> Result<Self> {
+        if args.limit > 100 {
+            return Err(EgError::Usage("limit must be 0..=100".to_string()));
+        }
+        Ok(Self {
+            paths: args.paths,
+            all: args.all,
+            limit: args.limit,
+            min_confidence: args.min_confidence,
+            explain: args.explain,
+            show_suppressed: args.show_suppressed,
+            deep: args.deep,
+            check_freshness: true,
+        })
+    }
+
+    pub(super) fn for_hints() -> Self {
+        Self {
+            paths: Vec::new(),
+            all: false,
+            limit: 3,
+            min_confidence: ReuseConfidence::Low,
+            explain: false,
+            show_suppressed: false,
+            deep: false,
+            check_freshness: false,
+        }
+    }
 }

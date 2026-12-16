@@ -1,29 +1,55 @@
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedRef {
+    pub ref_raw: String,
+    pub file_path: String,
+    pub symbol_name: String,
+    pub line_range: Option<(u64, u64)>,
+}
+
+pub(crate) fn clean_ref_path(p: &str) -> String {
+    let mut s = p.trim();
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest;
+    }
+    s.to_string()
+}
+
+pub(crate) fn normalize_qualname(s: &str) -> String {
+    s.trim().replace("::", ".")
+}
+
 /// Strip an optional `:line` or `:start-end` suffix (verifying numeric range).
 /// Leaves Rust `::` paths untouched.
 pub(crate) fn split_line_suffix(r: &str) -> &str {
+    split_line_suffix_range(r).0
+}
+
+fn split_line_suffix_range(r: &str) -> (&str, Option<(u64, u64)>) {
     let Some((prefix, suffix)) = r.rsplit_once(':') else {
-        return r;
+        return (r, None);
     };
     if prefix.ends_with(':') || suffix.is_empty() {
-        return r;
+        return (r, None);
     }
     if let Some((a, b)) = suffix.split_once('-') {
         if let (Ok(start), Ok(end)) = (a.parse::<u64>(), b.parse::<u64>()) {
             if start >= 1 && end >= start {
-                return prefix;
+                return (prefix, Some((start, end)));
             }
         }
-        return r;
+        return (r, None);
     }
-    if suffix.parse::<u64>().is_ok_and(|line| line >= 1) {
-        return prefix;
+    if let Ok(line) = suffix.parse::<u64>() {
+        if line >= 1 {
+            return (prefix, Some((line, line)));
+        }
     }
-    r
+    (r, None)
 }
 
-fn has_known_file_ext(path: &str) -> bool {
+pub(crate) fn has_known_file_ext(path: &str) -> bool {
     let Some((_, ext)) = path.rsplit_once('.') else {
         return false;
     };
@@ -58,15 +84,63 @@ fn has_known_file_ext(path: &str) -> bool {
     )
 }
 
-fn check_disk_ref_inner(
+pub(crate) fn parse_ref_spec(raw: &str) -> ParsedRef {
+    let trimmed = raw.trim();
+    if let Some((left, right)) = trimmed.split_once('#') {
+        let (l, r) = (left.trim(), right.trim());
+        if !l.is_empty() && !r.is_empty() {
+            return ParsedRef {
+                ref_raw: trimmed.to_string(),
+                file_path: clean_ref_path(l),
+                symbol_name: normalize_qualname(r),
+                line_range: None,
+            };
+        }
+    }
+    let (prefix, range) = split_line_suffix_range(trimmed);
+    if let Some((start, end)) = range {
+        return ParsedRef {
+            ref_raw: trimmed.to_string(),
+            file_path: clean_ref_path(prefix),
+            symbol_name: String::new(),
+            line_range: Some((start, end)),
+        };
+    }
+    let clean = clean_ref_path(trimmed);
+    if clean.contains("::") || (!clean.contains('/') && !has_known_file_ext(&clean)) {
+        ParsedRef {
+            ref_raw: trimmed.to_string(),
+            file_path: String::new(),
+            symbol_name: normalize_qualname(&clean),
+            line_range: None,
+        }
+    } else {
+        ParsedRef {
+            ref_raw: trimmed.to_string(),
+            file_path: clean,
+            symbol_name: String::new(),
+            line_range: None,
+        }
+    }
+}
+
+pub fn non_zero_hash(h: u64) -> i64 {
+    let i = h as i64;
+    if i == 0 {
+        1
+    } else {
+        i
+    }
+}
+
+pub(super) fn validate_contained_file(
     root: &Path,
     canon_root: Option<&Path>,
-    r: &str,
-) -> Option<(u64, i64, bool)> {
-    let clean = split_line_suffix(r);
-    let rel = Path::new(clean);
-    if clean.is_empty()
-        || clean.contains('\\')
+    rel_path: &str,
+) -> Option<(PathBuf, std::fs::Metadata)> {
+    let rel = Path::new(rel_path);
+    if rel_path.is_empty()
+        || rel_path.contains('\\')
         || rel.is_absolute()
         || !rel
             .components()
@@ -76,8 +150,7 @@ fn check_disk_ref_inner(
     }
     let abs = root.join(rel);
     let meta = std::fs::symlink_metadata(&abs).ok()?;
-    let is_dir = meta.is_dir();
-    if meta.file_type().is_symlink() || (!meta.is_file() && !is_dir) {
+    if meta.file_type().is_symlink() || (!meta.is_file() && !meta.is_dir()) {
         return None;
     }
     let owned_canon;
@@ -89,166 +162,226 @@ fn check_disk_ref_inner(
         }
     };
     let canon_abs = std::fs::canonicalize(&abs).ok()?;
-    if !canon_abs.starts_with(root_canon) {
+    canon_abs.starts_with(root_canon).then_some((abs, meta))
+}
+
+pub(crate) fn hash_file_lines(
+    root: &Path,
+    canon_root: Option<&Path>,
+    rel_path: &str,
+    start: u64,
+    end: u64,
+) -> Option<i64> {
+    if start < 1 || end < start {
         return None;
     }
-    let mtime_secs = meta
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs() as i64;
-    Some((meta.len(), mtime_secs, is_dir))
+    let (abs, meta) = validate_contained_file(root, canon_root, rel_path)?;
+    if !meta.is_file() {
+        return None;
+    }
+    let bytes = crate::walk::read_bounded(&abs).ok()?;
+    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+    let lines: Vec<&str> = text.split('\n').collect();
+    let start_idx = (start - 1) as usize;
+    if start_idx >= lines.len() {
+        return None;
+    }
+    let end_idx = (end as usize).min(lines.len());
+    let joined = lines[start_idx..end_idx].join("\n");
+    Some(non_zero_hash(crate::hash::fnv1a64(joined.as_bytes())))
 }
 
-pub(crate) fn check_ref_status(
-    index_conn: &rusqlite::Connection,
-    r: &str,
-    anchor: i64,
-) -> RefStatus {
-    resolve_ref_detail(Some(index_conn), None, r, anchor).status
+#[derive(Clone)]
+struct SymMatch {
+    file_path: String,
+    qualname: String,
+    name: String,
+    line_start: u64,
+    line_end: u64,
 }
 
-pub fn resolve_ref_detail(
-    index_conn: Option<&Connection>,
-    root: Option<&Path>,
-    r: &str,
-    anchor: i64,
-) -> ResolvedRef {
-    resolve_ref_detail_with_canon(index_conn, root, None, r, anchor)
+enum SymbolLookup {
+    Unique(SymMatch),
+    Missing,
+    Ambiguous,
 }
 
-fn disk_ref_resolved(
-    root: Option<&Path>,
-    canon_root: Option<&Path>,
-    r_path: &str,
-    anchor: i64,
-) -> Option<ResolvedRef> {
-    let (size, mtime_secs, is_dir) =
-        root.and_then(|repo| check_disk_ref_inner(repo, canon_root, r_path))?;
-    let (kind, detail) = if is_dir {
-        ("path", format!("{r_path}/"))
-    } else {
-        ("file", format!("{r_path} ({size} bytes)"))
-    };
-    Some(ResolvedRef {
-        status: if mtime_secs > anchor {
-            RefStatus::Modified
-        } else {
-            RefStatus::Valid
-        },
-        kind,
-        detail,
-        mtime_secs: Some(mtime_secs),
+fn map_sym_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SymMatch> {
+    Ok(SymMatch {
+        file_path: r.get(0)?,
+        qualname: r.get(1)?,
+        name: r.get(2)?,
+        line_start: r.get::<_, i64>(3)? as u64,
+        line_end: r.get::<_, i64>(4)? as u64,
     })
 }
 
-/// Resolve one `--refs` token against `index_conn` and optional `root`,
-/// accepting a pre-canonicalized `canon_root` for batch checks.
-pub fn resolve_ref_detail_with_canon(
+fn query_symbol_matches(iconn: &Connection, file_path: &str, symbol_name: &str) -> SymbolLookup {
+    let mut out = Vec::new();
+    if file_path.is_empty() {
+        let Ok(mut stmt) = iconn.prepare_cached(
+            "SELECT f.path, s.qualname, s.name, s.line_start, s.line_end
+             FROM symbols s JOIN files f ON s.file_id = f.id
+             WHERE s.qualname = ?1 OR s.name = ?1",
+        ) else {
+            return SymbolLookup::Missing;
+        };
+        if let Ok(rows) = stmt.query_map(rusqlite::params![symbol_name], map_sym_row) {
+            out.extend(rows.flatten());
+        }
+        return match out.len() {
+            0 => SymbolLookup::Missing,
+            1 => SymbolLookup::Unique(out.into_iter().next().unwrap()),
+            _ => SymbolLookup::Ambiguous,
+        };
+    }
+
+    let Ok(mut stmt) = iconn.prepare_cached(
+        "SELECT f.path, s.qualname, s.name, s.line_start, s.line_end
+         FROM symbols s JOIN files f ON s.file_id = f.id
+         WHERE f.path = ?1 AND (s.qualname = ?2 OR s.name = ?2)",
+    ) else {
+        return SymbolLookup::Missing;
+    };
+    if let Ok(rows) = stmt.query_map(rusqlite::params![file_path, symbol_name], map_sym_row) {
+        out.extend(rows.flatten());
+    }
+    if out.is_empty() {
+        return SymbolLookup::Missing;
+    }
+    if out.len() == 1 {
+        return SymbolLookup::Unique(out.into_iter().next().unwrap());
+    }
+    let exact_q: Vec<SymMatch> = out
+        .iter()
+        .filter(|m| m.qualname == symbol_name)
+        .cloned()
+        .collect();
+    if exact_q.len() == 1 {
+        return SymbolLookup::Unique(exact_q.into_iter().next().unwrap());
+    }
+    let exact_n: Vec<SymMatch> = out
+        .iter()
+        .filter(|m| m.name == symbol_name)
+        .cloned()
+        .collect();
+    if exact_n.len() == 1 {
+        return SymbolLookup::Unique(exact_n.into_iter().next().unwrap());
+    }
+    SymbolLookup::Ambiguous
+}
+
+pub(crate) fn compute_ref_anchor_hash(
     index_conn: Option<&Connection>,
     root: Option<&Path>,
     canon_root: Option<&Path>,
-    r: &str,
-    anchor: i64,
-) -> ResolvedRef {
-    let from_mtime = |kind: &'static str, detail: String, mtime_secs: i64| ResolvedRef {
-        status: if mtime_secs > anchor {
-            RefStatus::Modified
-        } else {
-            RefStatus::Valid
-        },
-        kind,
-        detail,
-        mtime_secs: Some(mtime_secs),
-    };
-    let r_path = split_line_suffix(r);
-    let Some(iconn) = index_conn else {
-        return disk_ref_resolved(root, canon_root, r_path, anchor).unwrap_or(ResolvedRef {
-            status: RefStatus::Unverified,
-            kind: "path",
-            detail: String::new(),
-            mtime_secs: None,
-        });
-    };
-    let query_file = |sql: &str, param: &str| -> Option<(String, i64, i64)> {
-        iconn
-            .prepare_cached(sql)
-            .ok()?
-            .query_row(rusqlite::params![param], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            })
-            .ok()
-    };
-    let file_like_eligible = r_path.contains('/') || has_known_file_ext(r_path);
-    let file_hit = query_file("SELECT path, size, mtime FROM files WHERE path = ?1 LIMIT 1", r_path)
-        .or_else(|| {
-            file_like_eligible.then(|| {
-                query_file(
-                    "SELECT path, size, mtime FROM files WHERE path LIKE ?1 ESCAPE '\\' ORDER BY mtime DESC, path ASC LIMIT 1",
-                    &format!("%/{}", like_escape(r_path)),
-                )
-            })?
-        });
-    if let Some((path, size, mtime_nanos)) = file_hit {
-        return from_mtime(
-            "file",
-            format!("{path} ({size} bytes)"),
-            mtime_nanos / 1_000_000_000,
-        );
+    parsed: &ParsedRef,
+    is_global: bool,
+) -> i64 {
+    if is_global {
+        return 0;
     }
-    if let Some((fp, ls, le, mtime_nanos)) = lookup_symbol_ref(iconn, r) {
-        return from_mtime(
-            "symbol",
-            format!("{fp}:{ls}-{le}"),
-            mtime_nanos / 1_000_000_000,
-        );
+    if !parsed.symbol_name.is_empty() {
+        let (Some(iconn), Some(repo)) = (index_conn, root) else {
+            return 0;
+        };
+        return match query_symbol_matches(iconn, &parsed.file_path, &parsed.symbol_name) {
+            SymbolLookup::Unique(m) => {
+                hash_file_lines(repo, canon_root, &m.file_path, m.line_start, m.line_end)
+                    .unwrap_or(0)
+            }
+            SymbolLookup::Missing | SymbolLookup::Ambiguous => 0,
+        };
     }
-    disk_ref_resolved(root, canon_root, r_path, anchor).unwrap_or(ResolvedRef {
-        status: RefStatus::Broken,
-        kind: "path",
-        detail: String::new(),
-        mtime_secs: None,
-    })
-}
-
-pub(crate) fn lookup_symbol_ref(iconn: &Connection, r: &str) -> Option<(String, i64, i64, i64)> {
-    let query_sym = |sql: &str, param: &str| -> Option<(String, i64, i64, i64)> {
-        iconn
-            .prepare_cached(sql)
-            .ok()?
-            .query_row(rusqlite::params![param], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
-            })
-            .ok()
-    };
-    const EXACT_SQL: &str =
-        "SELECT f.path, s.line_start, s.line_end, f.mtime FROM symbols s JOIN files f ON s.file_id = f.id
-         WHERE s.qualname = ?1 OR s.name = ?1 ORDER BY f.mtime DESC, s.qualname, s.file_path LIMIT 1";
-    const SUFFIX_SQL: &str =
-        "SELECT f.path, s.line_start, s.line_end, f.mtime FROM symbols s JOIN files f ON s.file_id = f.id
-         WHERE s.qualname LIKE ?1 ESCAPE '\\' ORDER BY f.mtime DESC, s.qualname, s.file_path LIMIT 1";
-
-    if let Some(hit) = query_sym(EXACT_SQL, r) {
-        return Some(hit);
+    if let Some((start, end)) = parsed.line_range {
+        return root
+            .and_then(|repo| hash_file_lines(repo, canon_root, &parsed.file_path, start, end))
+            .unwrap_or(0);
     }
-    let norm = r.replace("::", ".");
-    if norm != r {
-        if let Some(hit) = query_sym(EXACT_SQL, &norm) {
-            return Some(hit);
+    if let Some(repo) = root {
+        if let Some((abs, meta)) = validate_contained_file(repo, canon_root, &parsed.file_path) {
+            if meta.is_dir() {
+                return 0;
+            }
+            if meta.is_file() {
+                if let Ok(bytes) = crate::walk::read_bounded(&abs) {
+                    return non_zero_hash(crate::hash::fnv1a64(&bytes));
+                }
+            }
         }
     }
-    if norm.contains('.') {
-        return query_sym(SUFFIX_SQL, &format!("%.{}", like_escape(&norm)));
+    if let Some(iconn) = index_conn {
+        if let Ok(h) = iconn.query_row(
+            "SELECT content_hash FROM files WHERE path = ?1 LIMIT 1",
+            rusqlite::params![&parsed.file_path],
+            |r| r.get::<_, i64>(0),
+        ) {
+            return if h == 0 { 1 } else { h };
+        }
     }
-    None
+    0
+}
+
+pub(crate) fn resolve_ref_v6(
+    index_conn: Option<&Connection>,
+    root: Option<&Path>,
+    canon_root: Option<&Path>,
+    rec: &MemoryRefRecord,
+    is_global: bool,
+) -> RefStatus {
+    if is_global {
+        return RefStatus::Unverified;
+    }
+    let parsed = parse_ref_spec(&rec.ref_raw);
+    if !parsed.symbol_name.is_empty() {
+        let Some(iconn) = index_conn else {
+            return RefStatus::Unverified;
+        };
+        match query_symbol_matches(iconn, &parsed.file_path, &parsed.symbol_name) {
+            SymbolLookup::Missing => return RefStatus::Broken,
+            SymbolLookup::Ambiguous => return RefStatus::Unverified,
+            SymbolLookup::Unique(_) => {}
+        }
+    } else if !parsed.file_path.is_empty() {
+        let (mut exists_on_disk, mut is_dir) = (false, false);
+        if let Some(repo) = root {
+            if let Some((_, meta)) = validate_contained_file(repo, canon_root, &parsed.file_path) {
+                exists_on_disk = true;
+                is_dir = meta.is_dir();
+            }
+        }
+        if is_dir {
+            return RefStatus::Unverified;
+        }
+        let exists_in_index = index_conn.is_some_and(|iconn| {
+            iconn
+                .query_row(
+                    "SELECT 1 FROM files WHERE path = ?1 LIMIT 1",
+                    rusqlite::params![&parsed.file_path],
+                    |_| Ok(()),
+                )
+                .is_ok()
+        });
+        if !exists_on_disk && !exists_in_index {
+            return RefStatus::Broken;
+        }
+    } else {
+        return RefStatus::Broken;
+    }
+
+    if rec.anchor_hash == 0 {
+        return RefStatus::Unverified;
+    }
+    let live_hash = compute_ref_anchor_hash(index_conn, root, canon_root, &parsed, false);
+    if live_hash == 0 {
+        if parsed.line_range.is_some() {
+            RefStatus::Modified
+        } else {
+            RefStatus::Unverified
+        }
+    } else if live_hash == rec.anchor_hash {
+        RefStatus::Valid
+    } else {
+        RefStatus::Modified
+    }
 }

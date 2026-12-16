@@ -5,7 +5,6 @@ fn all_commands() -> Vec<Cmd> {
         Cmd::Build {
             force: false,
             max_parse_error_rate: 0.05,
-            embed: false,
         },
         Cmd::Callers {
             name: "x".into(),
@@ -54,11 +53,12 @@ fn all_commands() -> Vec<Cmd> {
         },
         Cmd::Reuse {
             paths: vec!["f".into()],
+            all: false,
             limit: 10,
-            min_confidence: "low".into(),
+            min_confidence: "medium".into(),
             explain: false,
             show_suppressed: false,
-            judge: false,
+            deep: false,
         },
         Cmd::Search {
             terms: "x".into(),
@@ -70,6 +70,13 @@ fn all_commands() -> Vec<Cmd> {
             quality: false,
             global: false,
         },
+        Cmd::Session {
+            json: false,
+            since: None,
+            compare: false,
+            session: None,
+            agent: None,
+        },
         Cmd::Mem {
             action: MemAction::Write {
                 key: "k".into(),
@@ -77,11 +84,7 @@ fn all_commands() -> Vec<Cmd> {
                 kind: "fact".into(),
                 tags: vec![],
                 refs: vec![],
-                scope: "durable".into(),
-                ttl: None,
-                supersedes: None,
                 global: false,
-                touch: false,
                 confirm: false,
             },
         },
@@ -90,16 +93,12 @@ fn all_commands() -> Vec<Cmd> {
                 terms: vec!["x".into()],
                 all: false,
                 kind: None,
-                scope: None,
-                limit: 10,
-                include_superseded: false,
+                limit: 5,
                 global: false,
                 reference: None,
-                since: None,
-                until: None,
                 local: false,
-                explain: false,
                 max_bytes: None,
+                compact: false,
                 stale: false,
             },
         },
@@ -113,7 +112,6 @@ fn all_commands() -> Vec<Cmd> {
             action: MemAction::Get {
                 key: "k".into(),
                 global: false,
-                include_superseded: false,
             },
         },
         Cmd::Mem {
@@ -123,16 +121,7 @@ fn all_commands() -> Vec<Cmd> {
             },
         },
         Cmd::Mem {
-            action: MemAction::Gc { global: false },
-        },
-        Cmd::Mem {
-            action: MemAction::Export {
-                limit: None,
-                global: false,
-                since: None,
-                until: None,
-                scan: false,
-            },
+            action: MemAction::Export { global: false },
         },
         Cmd::Mem {
             action: MemAction::Import {
@@ -153,10 +142,10 @@ fn tool_specs_cover_every_request_shape() {
                 c,
                 Cmd::Stats { .. }
                     | Cmd::Usage { .. }
+                    | Cmd::Session { .. }
                     | Cmd::Unresolved { .. }
                     | Cmd::Mem {
                         action: MemAction::Delete { .. }
-                            | MemAction::Gc { .. }
                             | MemAction::Export { .. }
                             | MemAction::Import { .. }
                     }

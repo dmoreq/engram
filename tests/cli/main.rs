@@ -2,6 +2,7 @@
 //! snapshot invariant, exercised against a throwaway fixture repo.
 
 mod autobuild;
+mod autobuild_refresh;
 mod common;
 mod context_body;
 mod cuj;
@@ -17,13 +18,20 @@ mod incremental;
 mod invalidation;
 mod judge_batch;
 mod judge_d5;
+mod memory_anchors_adversarial;
 mod memory_basics;
+mod memory_directives_adversarial;
 mod memory_doctor;
 mod memory_enhancements;
 mod memory_exchange;
 mod memory_global;
 mod memory_parity;
-mod memory_session;
+mod memory_resilience_and_security;
+mod memory_retrieval_and_hybrid;
+mod memory_surfacing;
+mod memory_v6;
+mod opt_d3;
+mod opt_d3_funnel;
 mod p8_impact;
 mod packaging;
 mod reuse;
@@ -32,6 +40,7 @@ mod reuse_phase1;
 mod reuse_phase1_guards;
 mod robustness;
 mod security_guards;
+mod session_export;
 mod stats;
 mod symbols;
 mod unresolved_internal;

@@ -1,6 +1,6 @@
 [package]
 name = "engram"
-version = "1.4.1"
+version = "1.5.0"
 edition = "2021"
 description = "Local deterministic code graph, real-time anti-reinvention engine, and zero-token persistent memory for AI coding agents."
 license = "MIT OR Apache-2.0"
@@ -20,6 +20,7 @@ include = [
     "/bench/queries.jsonl",
     "/bench/corpus/**",
     "/skills/**",
+    "/integrations/**",
     "/tests/cli/**",
     "/tests/fixtures/*.rs",
     "/tests/fixtures/memory/**",

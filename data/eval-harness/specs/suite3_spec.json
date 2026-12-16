@@ -1,0 +1,263 @@
+{
+  "version": "1.0",
+  "description": "Organic 5-Turn Multi-Turn Coding Benchmark (6 chains x 5 turns = 30 turns per arm)",
+  "chains": [
+    {
+      "chain_id": "py_eval_summary",
+      "language": "python",
+      "repo": "engram-snap",
+      "test_cmd": "pytest -q tests/scripts/test_recall_scorers.py",
+      "canonical_helpers": [
+        "wilson",
+        "count_matches",
+        "run_eg"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "module": "tests/scripts/eval_summary.py",
+          "prompt": "Create a helper module `tests/scripts/eval_summary.py` that computes a binomial 95% confidence interval for recall hits and summarizes matched symbol counts against expected symbol suffixes using the repository's existing evaluation utilities. Export a reusable function `summarize_recall_row(expected, stdout)`.",
+          "expected_turn_helpers": ["summarize_recall_row"]
+        },
+        {
+          "turn": 2,
+          "module": "tests/scripts/test_eval_summary.py",
+          "prompt": "Add unit tests in `tests/scripts/test_eval_summary.py` covering `summarize_recall_row` for empty, partial, and full matches, and add batch aggregation `summarize_recall_batch(rows)` in `tests/scripts/eval_summary.py`.",
+          "expected_turn_helpers": ["summarize_recall_batch"]
+        },
+        {
+          "turn": 3,
+          "module": "tests/scripts/eval_report.py",
+          "prompt": "In a new module `tests/scripts/eval_report.py`, implement `format_recall_markdown(rows)` that runs the repository's journal-disabled `eg` subprocess helper and formats per-row recall and 95% confidence intervals.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 4,
+          "module": "tests/scripts/eval_report.py",
+          "prompt": "Extend `tests/scripts/eval_report.py` with `filter_low_recall(rows, threshold)` returning rows whose upper confidence bound falls below `threshold`, reusing your existing summary helpers.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 5,
+          "module": "tests/scripts/test_eval_summary.py",
+          "prompt": "Add tests for `format_recall_markdown` and `filter_low_recall` in `tests/scripts/test_eval_summary.py` and ensure all tests pass.",
+          "expected_turn_helpers": []
+        }
+      ]
+    },
+    {
+      "chain_id": "py_oracle_audit",
+      "language": "python",
+      "repo": "engram-snap",
+      "test_cmd": "pytest -q tests/scripts/test_reuse_oracle.py",
+      "canonical_helpers": [
+        "run_eg",
+        "wilson"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "module": "tests/scripts/oracle_audit.py",
+          "prompt": "Create `tests/scripts/oracle_audit.py` with a reusable helper `audit_precision_interval(tp, fp)` that computes precision and its 95% Wilson interval using existing repository math/subprocess helpers.",
+          "expected_turn_helpers": ["audit_precision_interval"]
+        },
+        {
+          "turn": 2,
+          "module": "tests/scripts/test_reuse_oracle.py",
+          "prompt": "Add `audit_repo_reuse(eg_bin, root, target_file)` in `tests/scripts/oracle_audit.py` invoking `eg` with journaling disabled, and add unit tests in `tests/scripts/test_reuse_oracle.py`.",
+          "expected_turn_helpers": ["audit_repo_reuse"]
+        },
+        {
+          "turn": 3,
+          "module": "tests/scripts/oracle_batch.py",
+          "prompt": "Create `tests/scripts/oracle_batch.py` with `run_batch_audit(eg_bin, root, files)` that aggregates reuse findings across multiple files and computes pooled confidence intervals.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 4,
+          "module": "tests/scripts/oracle_batch.py",
+          "prompt": "Add `render_audit_table(results)` in `tests/scripts/oracle_batch.py` to output a compact Markdown summary table.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 5,
+          "module": "tests/scripts/test_reuse_oracle.py",
+          "prompt": "Add tests in `tests/scripts/test_reuse_oracle.py` verifying `run_batch_audit` and `render_audit_table` and run the suite.",
+          "expected_turn_helpers": []
+        }
+      ]
+    },
+    {
+      "chain_id": "rs_hash_stamp",
+      "language": "rust",
+      "repo": "engram-snap",
+      "test_cmd": "cargo test --locked --lib hash::tests",
+      "canonical_helpers": [
+        "fnv1a64",
+        "unix_now_secs",
+        "scope_pattern"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "module": "src/hash/stamp.rs",
+          "prompt": "Add a reusable helper `stamp_bytes(bytes: &[u8]) -> (u64, i64)` in `src/hash.rs` (or a submodule) that returns a 64-bit content digest and current Unix timestamp in seconds using the crate's existing primitives.",
+          "expected_turn_helpers": ["stamp_bytes"]
+        },
+        {
+          "turn": 2,
+          "module": "src/hash.rs",
+          "prompt": "Add `stamp_matches(bytes: &[u8], expected_hash: u64) -> bool` and unit tests in `src/hash.rs` verifying deterministic digest matching and non-negative timestamps.",
+          "expected_turn_helpers": ["stamp_matches"]
+        },
+        {
+          "turn": 3,
+          "module": "src/query/scope.rs",
+          "prompt": "In `src/query/scope.rs`, add `scoped_stamp_key(path: &str, payload: &[u8]) -> String` that normalizes the path into a glob prefix and appends the content digest.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 4,
+          "module": "src/query/scope.rs",
+          "prompt": "In `src/query/scope.rs`, add `verify_scoped_payload(path: &str, payload: &[u8], expected_hash: u64) -> Option<String>` reusing your existing stamp verification helper.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 5,
+          "module": "src/hash.rs",
+          "prompt": "Add unit tests covering `scoped_stamp_key` and `verify_scoped_payload` and ensure `cargo test --locked --lib hash::tests` passes.",
+          "expected_turn_helpers": []
+        }
+      ]
+    },
+    {
+      "chain_id": "rs_clap_bool_map",
+      "language": "rust",
+      "repo": "clap",
+      "test_cmd": "cargo test --locked -p clap_builder --lib util::flat_map",
+      "canonical_helpers": [
+        "str_to_bool",
+        "eq_ignore_case",
+        "FlatMap"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "module": "clap_builder/src/util/str_to_bool.rs",
+          "prompt": "Add a reusable helper `parse_bool_flag(key: &str, val: &str) -> Option<(String, bool)>` in `clap_builder/src/util/str_to_bool.rs` that normalizes the key and parses truthy/falsy string literals using existing crate utilities.",
+          "expected_turn_helpers": ["parse_bool_flag"]
+        },
+        {
+          "turn": 2,
+          "module": "clap_builder/src/util/str_to_bool.rs",
+          "prompt": "Add `lookup_bool_option(entries: &[(&str, &str)], target: &str) -> Option<bool>` using case-insensitive key matching and add unit tests.",
+          "expected_turn_helpers": ["lookup_bool_option"]
+        },
+        {
+          "turn": 3,
+          "module": "clap_builder/src/util/flat_map.rs",
+          "prompt": "In `clap_builder/src/util/flat_map.rs`, add a helper `insert_bool_flags<'a>(map: &mut FlatMap<&'a str, bool>, pairs: &[(&'a str, &str)])` that populates the map from string pairs.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 4,
+          "module": "clap_builder/src/util/flat_map.rs",
+          "prompt": "In `clap_builder/src/util/flat_map.rs`, add `get_bool_ignore_case(&self, key: &str) -> Option<bool>` using case-insensitive key comparison.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 5,
+          "module": "clap_builder/src/util/flat_map.rs",
+          "prompt": "Add unit tests in `clap_builder/src/util/flat_map.rs` covering `insert_bool_flags` and `get_bool_ignore_case` and verify tests pass.",
+          "expected_turn_helpers": []
+        }
+      ]
+    },
+    {
+      "chain_id": "ts_token_summary",
+      "language": "typescript",
+      "repo": "engram-snap",
+      "test_cmd": "node --test integrations/shared/*.test.ts",
+      "canonical_helpers": [
+        "formatTokens",
+        "tokensOf",
+        "p50"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "module": "integrations/shared/token-summary.ts",
+          "prompt": "Create `integrations/shared/token-summary.ts` exporting `summarizeByteSamples(byteCounts: number[])` that converts byte lengths to token estimates, computes median tokens, and formats the total using existing shared helpers.",
+          "expected_turn_helpers": ["summarizeByteSamples"]
+        },
+        {
+          "turn": 2,
+          "module": "integrations/shared/token-summary.test.ts",
+          "prompt": "Add `formatSavingsDelta(beforeBytes: number, afterBytes: number): string` in `integrations/shared/token-summary.ts` and add unit tests in `integrations/shared/token-summary.test.ts`.",
+          "expected_turn_helpers": ["formatSavingsDelta"]
+        },
+        {
+          "turn": 3,
+          "module": "integrations/shared/session-digest.ts",
+          "prompt": "Create `integrations/shared/session-digest.ts` exporting `buildSessionDigest(samples: number[], baselineBytes: number)` that summarizes byte samples and formats the savings delta.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 4,
+          "module": "integrations/shared/session-digest.ts",
+          "prompt": "Extend `integrations/shared/session-digest.ts` with `renderDigestLine(label: string, samples: number[], baselineBytes: number): string` reusing your digest builder.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 5,
+          "module": "integrations/shared/token-summary.test.ts",
+          "prompt": "Add tests for `buildSessionDigest` and `renderDigestLine` in `integrations/shared/token-summary.test.ts` and run `node --test integrations/shared/*.test.ts`.",
+          "expected_turn_helpers": []
+        }
+      ]
+    },
+    {
+      "chain_id": "ts_ledger_window",
+      "language": "typescript",
+      "repo": "engram-snap",
+      "test_cmd": "node --test integrations/shared/*.test.ts",
+      "canonical_helpers": [
+        "formatTokens",
+        "ms",
+        "p50"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "module": "integrations/shared/ledger-window.ts",
+          "prompt": "Create `integrations/shared/ledger-window.ts` exporting `windowStats(durationsMs: number[], charCounts: number[])` returning median duration formatted as ms and total estimated tokens formatted compactly using existing shared helpers.",
+          "expected_turn_helpers": ["windowStats"]
+        },
+        {
+          "turn": 2,
+          "module": "integrations/shared/ledger-window.test.ts",
+          "prompt": "Add `compareWindows(prevDurations: number[], currDurations: number[])` in `integrations/shared/ledger-window.ts` and add unit tests in `integrations/shared/ledger-window.test.ts`.",
+          "expected_turn_helpers": ["compareWindows"]
+        },
+        {
+          "turn": 3,
+          "module": "integrations/shared/window-report.ts",
+          "prompt": "Create `integrations/shared/window-report.ts` exporting `formatWindowReport(title: string, durationsMs: number[], charCounts: number[])` reusing your window stats helper.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 4,
+          "module": "integrations/shared/window-report.ts",
+          "prompt": "Add `formatWindowComparison(title: string, prev: number[], curr: number[], chars: number[])` in `integrations/shared/window-report.ts`.",
+          "expected_turn_helpers": []
+        },
+        {
+          "turn": 5,
+          "module": "integrations/shared/ledger-window.test.ts",
+          "prompt": "Add unit tests in `integrations/shared/ledger-window.test.ts` for `formatWindowReport` and `formatWindowComparison` and verify all tests pass.",
+          "expected_turn_helpers": []
+        }
+      ]
+    }
+  ]
+}

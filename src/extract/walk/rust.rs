@@ -42,8 +42,26 @@ pub(super) fn record_rust_let(
         }
         v
     };
-    let chain = rust_constructor_target(value, src, ctx).unwrap_or_default();
+    let chain = rust_constructor_target(value, src, ctx)
+        .or_else(|| rust_call_assignment_chain(value, src))
+        .unwrap_or_default();
     push_assignment(fx, var, chain, ctx, line);
+}
+
+fn rust_call_assignment_chain(value: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
+    if value.kind() != "call_expression" {
+        return None;
+    }
+    let func = value.child_by_field_name("function")?;
+    let mut chain = dotted_chain(func, src)?;
+    if func.kind() == "scoped_identifier" {
+        match chain.first().map(String::as_str) {
+            Some("self") => chain[0] = "self::".to_string(),
+            Some("super") => chain[0] = "super::".to_string(),
+            _ => {}
+        }
+    }
+    Some(chain)
 }
 
 /// Constructor-shaped Rust value: `Foo::new()`, `Self::new()`, or a struct
@@ -426,6 +444,18 @@ fn visit_impl_item<'a>(w: &mut Walker<'a, '_, '_>) {
         Some(parent) => format!("{parent}.{type_name}"),
         None => format!("{}.{}", w.fx.module, type_name),
     };
+    if let Some(target_chain) = w
+        .node
+        .child_by_field_name("type")
+        .and_then(|ty| dotted_chain(unwrap_ref_type(ty), w.src))
+    {
+        w.fx.bindings.assignments.push(Assignment {
+            scope_func: "__rust_impl__".to_string(),
+            var: qualname.clone(),
+            site_line: w.node.start_position().row + 1,
+            target_dotted: target_chain,
+        });
+    }
     let trait_impl = w
         .node
         .child_by_field_name("trait")

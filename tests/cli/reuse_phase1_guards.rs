@@ -19,7 +19,7 @@ fn reuse_repo_root_and_inner_dot_targets_scan() {
     build(&repo);
     for target in [".", "./"] {
         let out = eg(&repo)
-            .args(["reuse", target, "--explain"])
+            .args(["reuse", target, "--min-confidence", "low", "--explain"])
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(0), "{target}");
@@ -29,7 +29,7 @@ fn reuse_repo_root_and_inner_dot_targets_scan() {
     }
     for target in ["src/.", "src/./", "./src/"] {
         let out = eg(&repo)
-            .args(["reuse", target, "--explain"])
+            .args(["reuse", target, "--min-confidence", "low", "--explain"])
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(0), "{target}");
@@ -68,7 +68,7 @@ fn empty_below_threshold_run_journals_counts() {
     );
     build(&repo);
     let out = eg(&repo)
-        .args(["reuse", "--min-confidence", "high"])
+        .args(["reuse", "--all", "--min-confidence", "high"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
@@ -119,7 +119,10 @@ fn fresh_higher_confidence_sorts_before_stale_low() {
         "a1.py",
         "from helpers import h1, h2, h3\n\ndef alpha_case():\n    return h1() + h2() + h3() + 1\n",
     );
-    let out = eg(&repo).args(["reuse", "--limit", "1"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low", "--limit", "1"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("parse_token_value") && !stdout.contains("confidence=low"),
@@ -144,10 +147,13 @@ fn class_constructors_are_not_callee_footprints() {
     write(
         &repo,
         "b.py",
-        "from models import Widget, Parser, normalize\n\ndef beta_case(value):\n    Widget()\n    Parser()\n    return normalize(value)\n",
+        "from models import Widget, Parser, normalize\n\ndef beta_case(value):\n    if value is None:\n        return None\n    Parser()\n    Widget()\n    res = normalize(value)\n    return res\n",
     );
     build(&repo);
-    let out = eg(&repo).args(["reuse", "--explain"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low", "--explain"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         !stdout.contains("detector=D1"),
@@ -176,7 +182,10 @@ fn stoplisted_constructor_disqualifies_pass_through_wrapper() {
         "from models import W\n\ndef a():\n    W()\n\ndef b():\n    W()\n\ndef c():\n    W()\n",
     );
     build(&repo);
-    let out = eg(&repo).args(["reuse", "--explain"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low", "--explain"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         !stdout.contains("pass-through wrapper"),
@@ -204,7 +213,10 @@ fn resolved_callee_name_collisions_do_not_create_d1_overlap() {
         "from common import normalize\n\ndef load():\n    return 1\n\ndef save():\n    return 2\n\ndef render():\n    return 3\n\ndef run_beta():\n    return load() + save() + render() + normalize(1)\n",
     );
     build(&repo);
-    let out = eg(&repo).args(["reuse", "--explain"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low", "--explain"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         !stdout.contains("detector=D1"),
@@ -231,7 +243,10 @@ fn resolved_different_symbol_is_not_caller_callee_reason() {
         "from common import a, b, c, parse\n\ndef parse_all():\n    return parse() + a() + b() + c()\n",
     );
     build(&repo);
-    let out = eg(&repo).args(["reuse", "--explain"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low", "--explain"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("target.parse_all"), "{stdout}");
     assert!(
@@ -260,7 +275,10 @@ fn duplicate_qualname_scan_is_deterministic_after_freshness_change() {
     );
     let mut outputs = Vec::new();
     for _ in 0..8 {
-        let out = eg(&repo).args(["reuse", "--limit", "5"]).output().unwrap();
+        let out = eg(&repo)
+            .args(["reuse", "--all", "--min-confidence", "low", "--limit", "5"])
+            .output()
+            .unwrap();
         outputs.push(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     for output in &outputs[1..] {
@@ -301,7 +319,10 @@ fn indexed_d1_matches_shared_ids_with_duplicate_names() {
     }
     write(&repo, "noise.py", &noise);
     build(&repo);
-    let out = eg(&repo).args(["reuse", "--explain"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low", "--explain"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("detector=D1") && stdout.contains("__init__"),
@@ -327,9 +348,12 @@ fn scan_output_cap_30k() {
             imports.push(name.clone());
             calls.push(format!("{name}()"));
         }
+        let tag = ((b'a' + pair as u8) as char).to_string().repeat(3);
         let call = calls.join(" + ");
-        a.push_str(&format!("def dup_{pair}():\n    return {call}\n"));
-        b.push_str(&format!("def dup_{pair}():\n    return {call}\n"));
+        a.push_str(&format!("def dup_{tag}_{pair}():\n    return {call}\n"));
+        b.push_str(&format!(
+            "def dup_{tag}_{pair}():\n    total = {call}\n    if total:\n        return total\n    return 0\n"
+        ));
     }
     let import_line = format!("from helpers import {}\n", imports.join(", "));
     write(&repo, "helpers.py", &helpers);
@@ -337,7 +361,7 @@ fn scan_output_cap_30k() {
     write(&repo, "b.py", &format!("{import_line}{b}"));
     build(&repo);
     let out = eg(&repo)
-        .args(["reuse", "b.py", "--limit", "100"])
+        .args(["reuse", "b.py", "--min-confidence", "low", "--limit", "100"])
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -391,7 +415,7 @@ fn scan_bal_boundaries() {
         );
         build(&repo);
         let out = eg(&repo)
-            .args(["reuse", "b.py", "--explain"])
+            .args(["reuse", "b.py", "--min-confidence", "low", "--explain"])
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);

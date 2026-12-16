@@ -1,13 +1,9 @@
-//! JSONL import: stream parsing and transactional batch write. The parser is
-//! pure text handling; the store is opened only after every note validates, so
-//! a rejected import writes nothing.
+//! JSONL import: stream parsing and transactional batch write.
 
 use std::io::Read;
 
 use super::*;
 
-/// Import one file (or stdin) into the memory store. `force` is required to
-/// overwrite a key whose local content differs; identical content is a no-op.
 pub(super) fn run_mem_import(
     path: &str,
     force: bool,
@@ -16,7 +12,35 @@ pub(super) fn run_mem_import(
 ) -> Result<ArmOut> {
     let text = read_input(path)?;
     let now = crate::db::unix_now();
-    let parsed = parse_jsonl(&text, now)?;
+    let mut parsed = dedup_by_key(parse_jsonl(&text)?);
+    check_import_batch(&parsed)?;
+
+    let (root, index_conn) = if !global {
+        stale_ref_root_and_conn(root_arg, Surface::Cli)
+    } else {
+        (None, None)
+    };
+    let canon_root = root.as_deref().and_then(|r| std::fs::canonicalize(r).ok());
+    normalize_import_refs(&mut parsed, root.as_deref(), index_conn.as_deref(), global)?;
+    let ref_vecs: Vec<Vec<crate::db::MemoryRefRecord>> = parsed
+        .iter()
+        .map(|note| {
+            build_ref_records(
+                &note.refs,
+                index_conn.as_deref(),
+                root.as_deref(),
+                canon_root.as_deref(),
+                global,
+            )
+        })
+        .collect();
+
+    let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Store)?;
+    commit_import(&parsed, &ref_vecs, &mut conn, now, force)
+}
+
+/// Reject oversized, empty, or `reuse-allow/` batches before any store access.
+fn check_import_batch(parsed: &[crate::memory::NormalizedImport]) -> Result<()> {
     if parsed.len() > crate::memory::MAX_IMPORT_NOTES {
         return Err(EgError::Usage(format!(
             "mem import: {} notes exceeds the {}-note cap",
@@ -24,23 +48,12 @@ pub(super) fn run_mem_import(
             crate::memory::MAX_IMPORT_NOTES
         )));
     }
-    reject_duplicate_keys(&parsed)?;
-
-    let mut expired = 0usize;
-    let mut normalized = Vec::with_capacity(parsed.len());
-    for note in parsed {
-        if note.expired {
-            expired += 1;
-        } else {
-            normalized.push(note);
-        }
-    }
-    if normalized.is_empty() && expired == 0 {
+    if parsed.is_empty() {
         return Err(EgError::NoResults(
             "mem import: no importable notes".to_string(),
         ));
     }
-    if normalized
+    if parsed
         .iter()
         .any(|note| note.key.starts_with("reuse-allow/"))
     {
@@ -48,29 +61,72 @@ pub(super) fn run_mem_import(
             "mem import: reuse-allow notes require an explicit mem write with confirm".to_string(),
         ));
     }
+    Ok(())
+}
 
-    // Open/create the store only after every note passed validation.
-    let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Store)?;
-    let session = crate::journal::session_tag();
-    let inputs: Vec<crate::db::MemNoteInput<'_>> = normalized
+/// Validate and normalize each note's refs against the repo index.
+fn normalize_import_refs(
+    parsed: &mut [crate::memory::NormalizedImport],
+    root: Option<&Path>,
+    index_conn: Option<&rusqlite::Connection>,
+    global: bool,
+) -> Result<()> {
+    for note in parsed.iter_mut().filter(|n| !n.refs.is_empty()) {
+        let checked = crate::memory::hygiene::validate_and_normalize_refs(
+            Some(&note.refs),
+            root,
+            index_conn,
+            global,
+            false,
+        )?;
+        note.refs = crate::memory::normalize_note(crate::memory::NoteInput {
+            key: &note.key,
+            kind: note.kind.as_str(),
+            tags: Some(&note.tags),
+            refs: checked.as_deref(),
+            body: &note.body,
+        })?
+        .refs;
+    }
+    Ok(())
+}
+
+/// Pair each imported note with its ref records as store write inputs.
+fn note_inputs<'a>(
+    parsed: &'a [crate::memory::NormalizedImport],
+    ref_vecs: &'a [Vec<crate::db::MemoryRefRecord>],
+    session: &'a str,
+) -> Vec<crate::db::MemNoteInput<'a>> {
+    parsed
         .iter()
-        .map(|note| crate::db::MemNoteInput {
+        .zip(ref_vecs.iter())
+        .map(|(note, recs)| crate::db::MemNoteInput {
             key: &note.key,
             kind: note.kind.as_str(),
             tags: &note.tags,
             refs: &note.refs,
-            scope: note.scope.as_str(),
-            session: &session,
+            ref_records: recs,
+            session,
             body: &note.body,
             source: "import",
-            expires_at: note.expires_at,
             created_at: note.created_at,
-            supersedes: None,
-            touch: false,
+            updated_at: note.updated_at,
+            initial_rev: Some(note.rev.max(1)),
         })
-        .collect();
-    let mut stats = crate::db::memory_write_batch(&mut conn, &inputs, now, force)?;
-    stats.expired += expired;
+        .collect()
+}
+
+/// Write the batch in one transaction and render the import summary.
+fn commit_import(
+    parsed: &[crate::memory::NormalizedImport],
+    ref_vecs: &[Vec<crate::db::MemoryRefRecord>],
+    conn: &mut rusqlite::Connection,
+    now: i64,
+    force: bool,
+) -> Result<ArmOut> {
+    let session = crate::journal::session_tag();
+    let inputs = note_inputs(parsed, ref_vecs, &session);
+    let stats = crate::db::memory_write_batch(conn, &inputs, now, force)?;
 
     if stats.imported == 0 && stats.conflicts > 0 {
         return Err(EgError::Usage(format!(
@@ -92,12 +148,11 @@ pub(super) fn run_mem_import(
     }
     Ok(ArmOut::plain(
         format!(
-            "{}\nok: imported {}, skipped {}, conflicts {}, expired {}\n",
+            "{}\nok: imported {}, skipped {}, conflicts {}\n",
             crate::memory::MEMORY_CAVEAT,
             stats.imported,
             stats.skipped,
-            stats.conflicts,
-            stats.expired
+            stats.conflicts
         ),
         stderr,
     ))
@@ -149,9 +204,9 @@ fn read_input(path: &str) -> Result<String> {
     std::fs::read_to_string(resolved).map_err(|e| EgError::Internal(format!("io error: {e}")))
 }
 
-/// JSONL parser: one exported note object per line.
-fn parse_jsonl(text: &str, now: i64) -> Result<Vec<crate::memory::NormalizedImport>> {
+fn parse_jsonl(text: &str) -> Result<Vec<(usize, crate::memory::NormalizedImport)>> {
     let mut out = Vec::new();
+    let mut saw_json = false;
     for (index, raw) in text.lines().enumerate() {
         let raw = raw.trim();
         if raw.is_empty() {
@@ -160,25 +215,38 @@ fn parse_jsonl(text: &str, now: i64) -> Result<Vec<crate::memory::NormalizedImpo
         let value: serde_json::Value = serde_json::from_str(raw).map_err(|e| {
             EgError::Usage(format!("mem import: line {}: invalid JSON: {e}", index + 1))
         })?;
-        out.push(crate::memory::parse_import_json(&value, index + 1, now)?);
+        saw_json = true;
+        if value.get("superseded_by").is_some_and(|v| !v.is_null()) {
+            continue;
+        }
+        out.push((index, crate::memory::parse_import_json(&value, index + 1)?));
     }
-    if out.is_empty() {
+    if !saw_json {
         return Err(EgError::Usage("mem import: no notes found".to_string()));
     }
     Ok(out)
 }
 
-/// A key may appear at most once per import; a second appearance is ambiguous
-/// (two revisions in one batch) and is rejected before any write.
-fn reject_duplicate_keys(parsed: &[crate::memory::NormalizedImport]) -> Result<()> {
-    let mut seen = std::collections::HashSet::new();
-    for note in parsed {
-        let key = note.key.trim();
-        if !seen.insert(key.to_string()) {
-            return Err(EgError::Usage(format!(
-                "mem import: duplicate key '{key}' in one import"
-            )));
+fn dedup_by_key(
+    parsed: Vec<(usize, crate::memory::NormalizedImport)>,
+) -> Vec<crate::memory::NormalizedImport> {
+    let mut slots: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out: Vec<(usize, crate::memory::NormalizedImport)> = Vec::new();
+    for (line_idx, note) in parsed {
+        if let Some(&slot) = slots.get(&note.key) {
+            let new_rank = (note.rev, note.updated_at.unwrap_or(0), line_idx);
+            let old_rank = (
+                out[slot].1.rev,
+                out[slot].1.updated_at.unwrap_or(0),
+                out[slot].0,
+            );
+            if new_rank > old_rank {
+                out[slot] = (line_idx, note);
+            }
+        } else {
+            slots.insert(note.key.clone(), out.len());
+            out.push((line_idx, note));
         }
     }
-    Ok(())
+    out.into_iter().map(|(_, n)| n).collect()
 }

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::{read_frame, write_result, Frame, PROTOCOL_VERSION};
+use super::{read_frame, write_result, Frame, McpState, PROTOCOL_VERSION};
 
 pub(super) fn handle_initialize(
     params: Option<&Value>,
@@ -100,7 +100,7 @@ pub(super) fn root_from_path(start: &Path) -> Option<PathBuf> {
 
 /// Query the client's workspace roots via `roots/list` once per connection
 /// when `initialize` omitted `rootUri` and the client declared `capabilities.roots`.
-pub(super) fn request_client_roots(
+fn request_client_roots(
     root: &mut Option<PathBuf>,
     roots_queried: &mut bool,
     reader: &mut impl BufRead,
@@ -118,34 +118,40 @@ pub(super) fn request_client_roots(
     out.flush()?;
     let mut buf = Vec::new();
     loop {
-        match read_frame(reader, out, &mut buf)? {
+        let msg = match read_frame(reader, out, &mut buf)? {
             Frame::Eof => return Ok(()),
             Frame::Skip => continue,
-            Frame::Message(msg) => {
-                if msg.get("id").and_then(|v| v.as_str()) == Some(ROOTS_REQ_ID) {
-                    if let Some(roots) = msg
-                        .get("result")
-                        .and_then(|r| r.get("roots"))
-                        .and_then(|r| r.as_array())
-                    {
-                        for entry in roots {
-                            if let Some(uri) = entry.get("uri").and_then(|u| u.as_str()) {
-                                if let Some(resolved) = root_from_uri(uri) {
-                                    *root = Some(resolved);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    return Ok(());
-                }
-            }
+            Frame::Message(msg) => msg,
+        };
+        if msg.get("id").and_then(|v| v.as_str()) != Some(ROOTS_REQ_ID) {
+            continue;
         }
+        if let Some(resolved) = first_resolvable_root(&msg) {
+            *root = Some(resolved);
+        }
+        return Ok(());
     }
 }
 
-pub(super) fn infer_active_root(root: &mut Option<PathBuf>, arguments: &Value) {
-    if root.is_some() {
+/// First `roots/list` entry whose `file://` URI resolves to a repository root.
+fn first_resolvable_root(msg: &Value) -> Option<PathBuf> {
+    msg.get("result")?
+        .get("roots")?
+        .as_array()?
+        .iter()
+        .filter_map(|entry| entry.get("uri").and_then(|u| u.as_str()))
+        .find_map(root_from_uri)
+}
+
+/// Pick the repository for a call that carries no `root` override.
+///
+/// An `explicit` root (`--root`, the launch directory, `rootUri`, or
+/// `roots/list`) is final. Otherwise the root is a guess and is re-inferred
+/// from every call that names a path: one server can be shared by several
+/// projects, so the first guess must not outlive its call. A call without a
+/// path keeps the last guess.
+fn infer_active_root(root: &mut Option<PathBuf>, explicit: bool, arguments: &Value) {
+    if explicit && root.is_some() {
         return;
     }
     let path_candidate = arguments
@@ -184,7 +190,59 @@ pub(super) fn infer_active_root(root: &mut Option<PathBuf>, arguments: &Value) {
             return;
         }
     }
-    if let Ok(r) = crate::walk::discover_root(None) {
-        *root = Some(r);
+    if root.is_none() {
+        if let Ok(r) = crate::walk::discover_root(None) {
+            *root = Some(r);
+        }
     }
+}
+
+/// Journal a missing-required-argument error under the best-known root.
+pub(super) fn journal_arg_error(tool_name: &str, arguments: &Value, state_root: Option<&Path>) {
+    let opt_root = arguments
+        .get("root")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            let p = Path::new(s);
+            root_from_path(p).unwrap_or_else(|| p.to_path_buf())
+        })
+        .or_else(|| state_root.map(Path::to_path_buf));
+    let Some(r) = opt_root.as_deref() else {
+        crate::journal::record_global_error("mcp", tool_name, 2);
+        return;
+    };
+    crate::journal::begin("mcp", tool_name, &Vec::new());
+    crate::journal::set_outcome("error");
+    crate::journal::finalize(Some(r), 2, 0);
+}
+
+/// The per-call `root` override; `Err` carries the -32602 message.
+pub(super) fn parse_override_root(arguments: &Value) -> Result<Option<PathBuf>, &'static str> {
+    match arguments.get("root") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if !s.trim().is_empty() => {
+            let p = Path::new(s);
+            Ok(Some(root_from_path(p).unwrap_or_else(|| p.to_path_buf())))
+        }
+        Some(Value::String(_)) => Err("root must be a non-empty string"),
+        Some(_) => Err("root must be a string"),
+    }
+}
+
+/// Resolve the connection root for a call without an override: query the
+/// client's roots once, then infer from the call's path arguments.
+pub(super) fn resolve_state_root(
+    state: &mut McpState,
+    arguments: &Value,
+    reader: &mut impl BufRead,
+    out: &mut impl Write,
+) -> std::io::Result<Option<PathBuf>> {
+    if state.root.is_none() && state.client_supports_roots && !state.roots_queried {
+        request_client_roots(&mut state.root, &mut state.roots_queried, reader, out)?;
+        state.root_explicit |= state.root.is_some();
+    }
+    infer_active_root(&mut state.root, state.root_explicit, arguments);
+    Ok(state.root.clone())
 }

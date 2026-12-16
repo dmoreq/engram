@@ -69,8 +69,8 @@ fn unsolicited_stdout_desync_and_oversized_stdout_are_rejected() {
             ready.display()
         ),
     );
-    let mut sess = JudgeSession::new(bin.clone(), reg.clone());
-    sess.process = ServeProcess::spawn(&bin, &reg, None);
+    let sess = JudgeSession::new(bin.clone(), reg.clone());
+    sess.state.0.lock().unwrap().process = ServeProcess::spawn(&bin, &reg, None);
     for _ in 0..100 {
         if ready.exists() {
             break;
@@ -78,10 +78,13 @@ fn unsolicited_stdout_desync_and_oversized_stdout_are_rejected() {
         std::thread::sleep(Duration::from_millis(10));
     }
     std::thread::sleep(Duration::from_millis(150));
-    let proc = sess.process.as_mut().unwrap();
-    assert!(proc.request(b"{}\n", Duration::from_millis(200)).is_none());
-    assert!(proc.force_kill);
-    sess.process.take();
+    {
+        let mut inner = sess.state.0.lock().unwrap();
+        let proc = inner.process.as_mut().unwrap();
+        assert!(proc.request(b"{}\n", Duration::from_millis(200)).is_none());
+        assert!(proc.force_kill);
+        inner.process.take();
+    }
 
     make_exec(
         &bin,
@@ -108,8 +111,8 @@ fn extra_unsolicited_lines_do_not_deadlock_shutdown() {
             ready.display()
         ),
     );
-    let mut sess = JudgeSession::new(bin.clone(), reg.clone());
-    sess.process = ServeProcess::spawn(&bin, &reg, None);
+    let sess = JudgeSession::new(bin.clone(), reg.clone());
+    sess.state.0.lock().unwrap().process = ServeProcess::spawn(&bin, &reg, None);
     for _ in 0..200 {
         if ready.exists() {
             break;
@@ -117,12 +120,15 @@ fn extra_unsolicited_lines_do_not_deadlock_shutdown() {
         std::thread::sleep(Duration::from_millis(5));
     }
     std::thread::sleep(Duration::from_millis(50));
-    let proc = sess.process.as_mut().unwrap();
-    assert!(proc.request(b"{}\n", Duration::from_millis(200)).is_none());
-    assert!(proc.force_kill);
+    {
+        let mut inner = sess.state.0.lock().unwrap();
+        let proc = inner.process.as_mut().unwrap();
+        assert!(proc.request(b"{}\n", Duration::from_millis(200)).is_none());
+        assert!(proc.force_kill);
+    }
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let dropper = std::thread::spawn(move || {
-        sess.process.take();
+        sess.state.0.lock().unwrap().process.take();
         let _ = done_tx.send(());
     });
     assert!(
@@ -141,14 +147,49 @@ fn large_write_to_sleeping_child_and_reap_if_idle_do_not_deadlock() {
     make_exec(&bin, "#!/bin/sh\nsleep 60\n");
     let mut sess = JudgeSession::new(bin, reg);
     let big = "a".repeat(64 * 1024);
-    sess.process = ServeProcess::spawn(&sess.binary, &sess.registry, None);
-    let proc = sess.process.as_mut().unwrap();
-    assert!(proc
-        .request(big.as_bytes(), Duration::from_millis(50))
-        .is_none());
-    assert!(proc.force_kill);
-    sess.last_used = Instant::now() - Duration::from_secs(600);
+    {
+        let mut inner = sess.state.0.lock().unwrap();
+        inner.process = ServeProcess::spawn(&sess.binary, &sess.registry, None);
+        let proc = inner.process.as_mut().unwrap();
+        assert!(proc
+            .request(big.as_bytes(), Duration::from_millis(50))
+            .is_none());
+        assert!(proc.force_kill);
+        inner.last_used = Instant::now() - Duration::from_secs(600);
+    }
     sess.reap_if_idle(Duration::from_secs(300));
-    assert!(sess.process.is_none());
+    assert!(sess.state.0.lock().unwrap().process.is_none());
+    remove_tree(&root);
+}
+
+#[test]
+fn background_idle_reaper_reaps_child_and_exits() {
+    let root = temp_root("judge-bg-reaper");
+    let reg = test_registry(&root);
+    let bin = root.join("eg-judge");
+    make_exec(
+        &bin,
+        "#!/bin/sh\nwhile IFS= read -r _; do printf '%s\\n' '{\"decision\":\"distinct\",\"similarity\":0.1}'; done\n",
+    );
+    let mut sess = JudgeSession::new(bin, reg);
+    sess.idle_ttl = Duration::from_millis(80);
+    sess.poll_interval = Duration::from_millis(20);
+    assert!(matches!(
+        sess.similarity_outcome("python", "def a(): pass", "def b(): pass"),
+        SendOutcome::Ok(_)
+    ));
+    assert!(sess.state.0.lock().unwrap().process.is_some());
+    assert!(sess.state.0.lock().unwrap().reaper_active);
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(20));
+        let inner = sess.state.0.lock().unwrap();
+        if inner.process.is_none() && !inner.reaper_active {
+            break;
+        }
+    }
+    let inner = sess.state.0.lock().unwrap();
+    assert!(inner.process.is_none());
+    assert!(!inner.reaper_active);
+    drop(inner);
     remove_tree(&root);
 }

@@ -243,6 +243,8 @@ pub struct ToolAggRow {
     pub p50: Option<f64>,
     pub p95: Option<f64>,
     pub saved_tokens: usize,
+    /// Items returned by successful calls (cards, callers, notes).
+    pub items: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -338,12 +340,11 @@ pub struct MemoryNoteRow {
     pub key: String,
     pub rev: i64,
     pub kind: String,
-    pub scope: String,
     pub body: String,
     pub tags: Vec<String>,
     pub refs: Vec<String>,
     pub recall_count: usize,
     pub created_at: i64,
+    pub updated_at: i64,
     pub anchored_at: i64,
-    pub expires_at: i64,
 }

@@ -174,38 +174,44 @@ pub(crate) fn snapshot_from_conn(conn: &Connection, root: &Path) -> Result<Index
 fn count_stale_refs(mem_conn: &Connection, index_conn: &Connection, root: &Path) -> (usize, usize) {
     let filter = db::MemFilter {
         kind: None,
-        scope: None,
         now: db::unix_now(),
-        include_superseded: false,
-        window: crate::memory::TimeWindow {
-            since: None,
-            until: None,
-        },
     };
     let Ok(rows) = db::memory_current_rows_with_refs(mem_conn, &filter, None, true) else {
         return (0, 0);
     };
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let refs_map = db::memory_refs_for_ids(mem_conn, &ids).unwrap_or_default();
     let canon_root = std::fs::canonicalize(root).ok();
-    let mut cache = std::collections::HashMap::new();
     let (mut broken, mut modified) = (0usize, 0usize);
     for row in &rows {
-        let anchor = row.anchor();
+        let stored = refs_map.get(&row.id).map(Vec::as_slice).unwrap_or(&[]);
+        let parsed: Vec<db::MemoryRefRecord>;
+        let records = if stored.is_empty() {
+            parsed = row
+                .refs
+                .split_whitespace()
+                .map(|r| db::MemoryRefRecord {
+                    ref_raw: r.to_string(),
+                    file_path: String::new(),
+                    symbol_name: String::new(),
+                    anchor_hash: 0,
+                })
+                .collect();
+            parsed.as_slice()
+        } else {
+            stored
+        };
         let mut has_modified = false;
         let mut is_broken = false;
-        for r in row.refs.split_whitespace() {
-            let resolved = cache
-                .entry(r.to_string())
-                .or_insert_with(|| {
-                    db::resolve_ref_detail_with_canon(
-                        Some(index_conn),
-                        Some(root),
-                        canon_root.as_deref(),
-                        r,
-                        anchor,
-                    )
-                })
-                .with_anchor(anchor);
-            match resolved.status {
+        for rec in records {
+            let status = db::resolve_ref_v6(
+                Some(index_conn),
+                Some(root),
+                canon_root.as_deref(),
+                rec,
+                false,
+            );
+            match status {
                 db::RefStatus::Broken => {
                     is_broken = true;
                     break;
@@ -244,24 +250,12 @@ fn memory_report_line(root: &Path, index_conn: &Connection) -> String {
             ));
         }
         let notes: i64 = db::durable_note_count(&conn).unwrap_or(0);
-        let expired: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM memories WHERE expires_at > 0 AND expires_at <= ?1",
-                [db::unix_now()],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
         let (broken, modified) = count_stale_refs(&conn, index_conn, root);
         let stale = broken + modified;
         let mut out = format!("  memory: integrity ok, {notes} notes, {size} bytes");
-        if expired > 0 {
-            out.push_str(&format!(
-                "; {expired} expired notes pending gc (run eg mem gc)"
-            ));
-        }
         if stale > 0 {
             out.push_str(&format!(
-                "; {stale} stale refs ({broken} broken, {modified} modified — run eg mem query --stale)"
+                "; {stale} stale refs ({broken} broken, {modified} modified)"
             ));
         }
         Ok(out)
@@ -272,6 +266,29 @@ fn memory_report_line(root: &Path, index_conn: &Connection) -> String {
     }
 }
 
+/// Bounded index health snapshot for `eg session --json`.
+pub(crate) struct IndexHealth {
+    pub symbols: usize,
+    pub stale_files: Option<usize>,
+}
+
+/// Count indexed symbols and, when `files` does not exceed `max_files`,
+/// count files whose on-disk mtime/size/hash differs from the index.
+pub(crate) fn index_health_bounded(
+    conn: &Connection,
+    root: &Path,
+    max_files: usize,
+) -> Result<IndexHealth> {
+    let symbols: usize = conn
+        .query_row("SELECT COUNT(*) FROM symbols", [], |r| r.get::<_, i64>(0))?
+        .max(0) as usize;
+    let stale_files = stale_counts_bounded(conn, root, Some(max_files))?.map(|(c, _)| c);
+    Ok(IndexHealth {
+        symbols,
+        stale_files,
+    })
+}
+
 /// Compute the fraction of indexed files that changed on disk using a single
 /// `files` scan. Returns `Ok(None)` when `max_files` is exceeded.
 pub(crate) fn stale_ratio_bounded(
@@ -279,6 +296,22 @@ pub(crate) fn stale_ratio_bounded(
     root: &Path,
     max_files: Option<usize>,
 ) -> Result<Option<f64>> {
+    Ok(
+        stale_counts_bounded(conn, root, max_files)?.map(|(changed, total)| {
+            if total == 0 {
+                0.0
+            } else {
+                changed as f64 / total as f64
+            }
+        }),
+    )
+}
+
+fn stale_counts_bounded(
+    conn: &Connection,
+    root: &Path,
+    max_files: Option<usize>,
+) -> Result<Option<(usize, usize)>> {
     let mut stmt = conn.prepare("SELECT path, mtime, size, content_hash FROM files")?;
     let rows = stmt
         .query_map(rusqlite::params![], |r| {
@@ -291,7 +324,7 @@ pub(crate) fn stale_ratio_bounded(
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     if rows.is_empty() {
-        return Ok(Some(0.0));
+        return Ok(Some((0, 0)));
     }
     if max_files.is_some_and(|cap| rows.len() > cap) {
         return Ok(None);
@@ -302,7 +335,7 @@ pub(crate) fn stale_ratio_bounded(
             row_changed(root, rel, *stored_mtime, *stored_size, *stored_hash)
         })
         .count();
-    Ok(Some(changed as f64 / rows.len() as f64))
+    Ok(Some((changed, rows.len())))
 }
 
 fn row_changed(
@@ -312,32 +345,7 @@ fn row_changed(
     stored_size: i64,
     stored_hash: i64,
 ) -> bool {
-    let safe = !rel.is_empty()
-        && !rel.contains('\\')
-        && !Path::new(rel).is_absolute()
-        && Path::new(rel)
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)));
-    if !safe {
-        return true;
-    }
-    let abs = root.join(rel);
-    let Ok(meta) = std::fs::symlink_metadata(&abs) else {
-        return true;
-    };
-    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() != stored_size as u64 {
-        return true;
-    }
-    let Some(mtime) = db::metadata_mtime(&meta) else {
-        return true;
-    };
-    if mtime != stored_mtime {
-        let Ok(bytes) = crate::walk::read_bounded(&abs) else {
-            return true;
-        };
-        return crate::hash::fnv1a64(&bytes) as i64 != stored_hash;
-    }
-    false
+    crate::query::file_meta_changed(root, rel, (stored_mtime, stored_size, stored_hash))
 }
 
 /// Probe `.engram/build.lock` without acquiring it: `eg doctor` uses this to detect an active build.

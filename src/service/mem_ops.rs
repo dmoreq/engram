@@ -1,4 +1,4 @@
-//! Memory operations: get, delete, export, garbage-collection entry, and
+//! Memory operations: get, delete, touch, candidate ranking, and
 //! connection openers for both stores.
 
 use super::*;
@@ -7,11 +7,11 @@ use super::*;
 pub(super) fn run_mem_get(
     key: &str,
     global: bool,
-    include_superseded: bool,
     root_arg: Option<&Path>,
     surface: Surface,
 ) -> Result<ArmOut> {
     let (root, index_conn) = stale_ref_root_and_conn(root_arg, surface);
+    let canon_root = root.as_deref().and_then(|r| std::fs::canonicalize(r).ok());
     let pairs: Vec<(bool, Option<rusqlite::Connection>)> = if global {
         vec![(
             true,
@@ -27,15 +27,20 @@ pub(super) fn run_mem_get(
 
     for (is_global, conn) in pairs {
         let Some(conn) = conn else { continue };
-        if let Some((row, revs)) =
-            crate::db::memory_get_with_options(&conn, key, include_superseded)?
-        {
-            let (ic, r) = if is_global {
-                (None, None)
+        if let Some((row, revs)) = crate::db::memory_get(&conn, key)? {
+            let (ic, r, cr) = if is_global {
+                (None, None, None)
             } else {
-                (index_conn.as_deref(), root.as_deref())
+                (
+                    index_conn.as_deref(),
+                    root.as_deref(),
+                    canon_root.as_deref(),
+                )
             };
-            let ref_statuses = collect_ref_statuses(ic, r, &row);
+            let records = crate::db::memory_refs_for_ids(&conn, &[row.id])?
+                .remove(&row.id)
+                .unwrap_or_default();
+            let ref_statuses = collect_ref_statuses(ic, r, cr, &row, &records, is_global);
             let status = aggregate_ref_status(&ref_statuses);
             let tag = mem_row_tag(&row, is_global, status);
             return Ok(render_mem_hit(&row, &tag, revs, &ref_statuses));
@@ -44,7 +49,7 @@ pub(super) fn run_mem_get(
     Err(mem_unknown_key(key))
 }
 
-/// Hard-delete every revision of one key.
+/// Hard-delete one key.
 pub(super) fn run_mem_delete(key: &str, global: bool, root_arg: Option<&Path>) -> Result<ArmOut> {
     let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Mutation)?;
     let Some(revs) = crate::db::memory_delete(&mut conn, key)? else {
@@ -64,11 +69,30 @@ pub(super) fn run_mem_delete(key: &str, global: bool, root_arg: Option<&Path>) -
     ))
 }
 
-/// Refresh anchored_at (last verified) on the active revision.
-pub(super) fn run_mem_touch(key: &str, global: bool, root_arg: Option<&Path>) -> Result<ArmOut> {
+/// Refresh `anchored_at` and re-compute `memory_refs` without revision churn.
+pub(super) fn run_mem_touch(
+    key: &str,
+    global: bool,
+    root_arg: Option<&Path>,
+    surface: Surface,
+) -> Result<ArmOut> {
     let now = crate::db::unix_now();
+    let (root, index_conn) = if !global {
+        stale_ref_root_and_conn(root_arg, surface)
+    } else {
+        (None, None)
+    };
+    let canon_root = root.as_deref().and_then(|r| std::fs::canonicalize(r).ok());
     let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Mutation)?;
-    let rev = match crate::db::memory_touch(&mut conn, key, now)? {
+    let rev = match crate::db::memory_touch_with_refs(&mut conn, key, now, |refs| {
+        build_ref_records(
+            refs,
+            index_conn.as_deref(),
+            root.as_deref(),
+            canon_root.as_deref(),
+            global,
+        )
+    })? {
         Some(rev) => rev,
         None => return Err(mem_unknown_key(key)),
     };
@@ -82,22 +106,41 @@ pub(super) fn run_mem_touch(key: &str, global: bool, root_arg: Option<&Path>) ->
     ))
 }
 
-fn collect_ref_statuses(
+pub(super) fn collect_ref_statuses(
     index_conn: Option<&rusqlite::Connection>,
     root: Option<&Path>,
+    canon_root: Option<&Path>,
     row: &crate::db::MemRow,
+    records: &[crate::db::MemoryRefRecord],
+    is_global: bool,
 ) -> Vec<(String, crate::db::RefStatus)> {
-    let anchor = row.anchored_at.max(row.created_at);
+    if !records.is_empty() {
+        return records
+            .iter()
+            .map(|rec| {
+                let st = crate::db::resolve_ref_v6(index_conn, root, canon_root, rec, is_global);
+                (rec.ref_raw.clone(), st)
+            })
+            .collect();
+    }
     row.refs
         .split_whitespace()
         .map(|r| {
-            let st = crate::db::resolve_ref_detail(index_conn, root, r, anchor).status;
+            let rec = crate::db::MemoryRefRecord {
+                ref_raw: r.to_string(),
+                file_path: String::new(),
+                symbol_name: String::new(),
+                anchor_hash: 0,
+            };
+            let st = crate::db::resolve_ref_v6(index_conn, root, canon_root, &rec, is_global);
             (r.to_string(), st)
         })
         .collect()
 }
 
-fn aggregate_ref_status(statuses: &[(String, crate::db::RefStatus)]) -> crate::db::RefStatus {
+pub(super) fn aggregate_ref_status(
+    statuses: &[(String, crate::db::RefStatus)],
+) -> crate::db::RefStatus {
     use crate::db::RefStatus;
     if statuses.iter().any(|(_, s)| *s == RefStatus::Broken) {
         RefStatus::Broken
@@ -110,9 +153,6 @@ fn aggregate_ref_status(statuses: &[(String, crate::db::RefStatus)]) -> crate::d
     }
 }
 
-/// Best-effort repo root and index connection for stale-ref verification:
-/// resolved from the explicit root, else the discovered one; absence degrades
-/// reads to unverified (never stale) refs. Shared by the mem query and get paths.
 pub(super) fn stale_ref_root_and_conn(
     root_arg: Option<&Path>,
     surface: Surface,
@@ -133,8 +173,6 @@ fn open_conn_for_surface(root: &Path, surface: Surface) -> Result<QueryConn> {
     }
 }
 
-/// Caveated empty-result error shared by the mem read commands (stdout keeps
-/// the caveat line, stderr the diagnostic, exit 1).
 pub(super) fn mem_empty(detail: &str) -> EgError {
     EgError::NoResultsCaveated {
         caveat: crate::memory::MEMORY_CAVEAT,
@@ -142,8 +180,6 @@ pub(super) fn mem_empty(detail: &str) -> EgError {
     }
 }
 
-/// The mem_empty error for a key with no current row: shared by mem get and
-/// mem delete so the message cannot drift.
 pub(super) fn mem_unknown_key(key: &str) -> EgError {
     mem_empty(&format!("unknown memory key '{key}'"))
 }
@@ -152,18 +188,15 @@ struct RankCtx<'a> {
     query_tokens: &'a std::collections::BTreeSet<String>,
     filter: &'a crate::db::MemFilter,
     is_global: bool,
+    index_conn: Option<&'a rusqlite::Connection>,
+    root: Option<&'a Path>,
+    canon_root: Option<&'a Path>,
 }
 
-/// The resolver: FTS candidates capped at CANDIDATE_CAP, ref/tag token
-/// overlap, recency decay, fixed-weight fusion (D4-A). The fetch stays here;
-/// the filter/signal work lives in `mem_candidate`, so this function returns
-/// candidates with `is_global` marked. Ranked mode never lists superseded rows
-/// (`validate_mem_query` pins `include_superseded` to `--all`), so the filter
-/// rides through unchanged.
 pub(super) fn mem_ranked(
     conn: &rusqlite::Connection,
     joined_terms: &str,
-    filter: &crate::db::MemFilter,
+    args: &MemQueryArgs<'_>,
     is_global: bool,
 ) -> Result<Vec<crate::memory::Candidate>> {
     let query = crate::memory::mem_query_terms(joined_terms);
@@ -171,14 +204,12 @@ pub(super) fn mem_ranked(
     let hits = crate::db::memory_fts_candidates(
         conn,
         &query,
-        &filter.window,
-        filter.now,
+        args.filter.kind,
         crate::memory::CANDIDATE_CAP,
     )?;
     let query_tokens: std::collections::BTreeSet<String> =
         query_tokens_vec.iter().cloned().collect();
 
-    let fts_ids: std::collections::HashSet<i64> = hits.iter().map(|(id, _)| *id).collect();
     let mut hit_map: std::collections::HashMap<i64, Option<f64>> = hits
         .into_iter()
         .map(|(id, bm25)| (id, Some(bm25)))
@@ -187,8 +218,7 @@ pub(super) fn mem_ranked(
         crate::db::memory_ref_candidate_rows(
             conn,
             &query_tokens_vec,
-            &filter.window,
-            filter.now,
+            args.filter.kind,
             crate::memory::CANDIDATE_CAP,
         )?
     } else {
@@ -198,8 +228,6 @@ pub(super) fn mem_ranked(
     let mut by_id: std::collections::HashMap<i64, crate::db::MemRow> =
         std::collections::HashMap::new();
     for row in ref_rows {
-        // Ref-only hits carry `None` for `lex_raw` so they receive `lex = 0.0`
-        // without distorting FTS min-max bounds.
         hit_map.entry(row.id).or_insert(None);
         by_id.insert(row.id, row);
     }
@@ -219,57 +247,73 @@ pub(super) fn mem_ranked(
         }
     }
 
+    let all_ids: Vec<i64> = by_id
+        .iter()
+        .filter(|(_, r)| !r.refs.is_empty())
+        .map(|(id, _)| *id)
+        .collect();
+    let refs_map = if !is_global && !all_ids.is_empty() {
+        crate::db::memory_refs_for_ids(conn, &all_ids)?
+    } else {
+        std::collections::HashMap::new()
+    };
+    let canon_root = args.root.and_then(|r| std::fs::canonicalize(r).ok());
     let ctx = RankCtx {
         query_tokens: &query_tokens,
-        filter,
+        filter: &args.filter,
         is_global,
+        index_conn: args.index_conn,
+        root: args.root,
+        canon_root: canon_root.as_deref(),
     };
     let candidates: Vec<crate::memory::Candidate> = hit_map
         .into_iter()
         .filter_map(|(id, lex_raw)| {
-            mem_candidate(by_id.get(&id)?, lex_raw, &ctx, fts_ids.contains(&id))
+            let row = by_id.get(&id)?;
+            let recs = refs_map.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+            mem_candidate(row, recs, lex_raw, &ctx)
         })
         .collect();
 
     Ok(candidates)
 }
 
-/// One ranked candidate: the current-row filter (same rules as the `--all`
-/// SQL filter via `db::memory_row_is_current`) plus the ref/tag overlap and
-/// recency signals. `None` when the row is not current or its FTS entry
-/// outlived the row.
 fn mem_candidate(
     row: &crate::db::MemRow,
+    records: &[crate::db::MemoryRefRecord],
     lex_raw: Option<f64>,
     ctx: &RankCtx<'_>,
-    from_fts: bool,
 ) -> Option<crate::memory::Candidate> {
-    // Enforce expiry, window, kind, and scope filters on FTS/ref candidates.
     if !crate::db::memory_row_is_current(row, ctx.filter) {
         return None;
     }
     let set = crate::memory::mem_ref_tag_tokens(&row.refs, &row.tags);
-    let ref_raw = if set.is_empty() {
-        0.0
+    let ref_cov = (set.intersection(ctx.query_tokens).count() as f64
+        / ctx.query_tokens.len().max(1) as f64)
+        .min(1.0);
+    if lex_raw.is_none() && ref_cov == 0.0 {
+        return None;
+    }
+    let is_broken = if !ctx.is_global && !records.is_empty() {
+        records.iter().any(|rec| {
+            crate::db::resolve_ref_v6(ctx.index_conn, ctx.root, ctx.canon_root, rec, false)
+                == crate::db::RefStatus::Broken
+        })
     } else {
-        set.intersection(ctx.query_tokens).count() as f64 / set.len() as f64
+        false
     };
-    // Recency anchors on the verify clock: `mem touch` moves anchored_at
-    // forward, and a touched note must actually rise in the ranking.
     let age_days = (ctx.filter.now - row.anchor()).max(0) as f64 / 86400.0;
     Some(crate::memory::Candidate {
         row: row.clone(),
         lex_raw,
-        ref_raw,
+        ref_cov,
         age_days,
         score: 0.0,
         is_global: ctx.is_global,
-        from_fts,
+        is_broken,
     })
 }
 
-/// Read-only index connection wrapper so CLI (`Connection`) and MCP
-/// (`CachedConnection`) share a single dispatch path.
 pub(super) enum QueryConn {
     Owned(rusqlite::Connection),
     Cached(crate::db::CachedConnection),
@@ -285,8 +329,6 @@ impl std::ops::Deref for QueryConn {
     }
 }
 
-/// Resolve the repo root and open the index read-only (the shared query gate:
-/// missing -> 1, corrupt -> 3, skew -> 5).
 pub(super) fn open_query_for_surface(
     root_arg: Option<&Path>,
     surface: Surface,
@@ -296,8 +338,6 @@ pub(super) fn open_query_for_surface(
     Ok((root, conn))
 }
 
-/// The single mem-command connection gate: `global` routes to the home-dir
-/// store, otherwise the project store under `root_arg`, both in `store_mode`.
 pub(super) fn open_mem_conn(
     root_arg: Option<&Path>,
     global: bool,
@@ -310,8 +350,3 @@ pub(super) fn open_mem_conn(
         crate::db::open_memory(crate::db::StoreLocation::Local(&root), store_mode)
     }
 }
-
-// ---------------------------------------------------------------------------
-// MCP tool registry: the single declarative table both the JSON Schema
-// renderer and the required-argument validator read.
-// ---------------------------------------------------------------------------

@@ -125,7 +125,9 @@ pub fn impact_diff(
         Vec::new()
     };
 
-    let (lines, shown) = format_diff_output(&modified, &callers, &reuse_hints, &co_hits, limit);
+    let mod_syms: Vec<String> = modified.iter().map(|m| m.row.qualname.clone()).collect();
+    let (mut lines, shown) = format_diff_output(&modified, &callers, &reuse_hints, &co_hits, limit);
+    crate::query::mem_surface::append_anchored_memories(qctx, &mod_files, &mod_syms, &mut lines);
     crate::journal::record_result(crate::journal::OutcomeCounts::of(shown, shown), false, 0);
     Ok(LineQuery::new(lines, String::new(), shown))
 }

@@ -9,9 +9,8 @@ fn allows_double_colon_qualname_and_blocks_tmp_engram_abs() {
             Some("crate::memory::hygiene"),
             Some(&root),
             None,
-            MemScope::Durable,
             false,
-            false,
+            false
         )
         .unwrap()
         .as_deref(),
@@ -23,26 +22,14 @@ fn allows_double_colon_qualname_and_blocks_tmp_engram_abs() {
         "/etc/passwd",
         "../escape",
     ] {
-        let err = validate_and_normalize_refs(
-            Some(bad),
-            Some(&root),
-            None,
-            MemScope::Durable,
-            false,
-            false,
-        )
-        .unwrap_err();
+        let err =
+            validate_and_normalize_refs(Some(bad), Some(&root), None, false, false).unwrap_err();
         assert_eq!(err.exit_code(), 2, "{bad}");
     }
-    assert!(validate_and_normalize_refs(
-        Some(".tmp/scratch.txt"),
-        Some(&root),
-        None,
-        MemScope::Session,
-        false,
-        false,
-    )
-    .is_ok());
+    assert!(
+        validate_and_normalize_refs(Some(".tmp/scratch.txt"), Some(&root), None, false, true)
+            .is_ok()
+    );
     remove_tree(&root);
 }
 
@@ -58,7 +45,6 @@ fn blocks_relative_symlink_escape() {
         Some("src/escape/secret.txt"),
         Some(&root),
         None,
-        MemScope::Durable,
         false,
         false,
     )

@@ -118,8 +118,39 @@ fn comment_only_change_is_not_vetoed() {
 }
 
 #[test]
-fn string_content_is_not_an_operator_site() {
-    assert!(!py("return 'a + b'", "return 'a - b'"));
+fn string_literal_swap_is_vetoed() {
+    assert!(py("return 'GET'", "return 'DELETE'"));
+    assert!(py("return 'a + b'", "return 'a - b'"));
+    assert!(!py("return 'GET'", "return \"GET\""));
+}
+
+#[test]
+fn python_triple_quoted_and_rust_raw_strings_veto() {
+    assert!(py("return \"\"\"GET\"\"\"", "return \"\"\"POST\"\"\""));
+    assert!(rs("let s = r#\"GET\"#;", "let s = r#\"DELETE\"#;"));
+    assert!(!rs("let s = r#\"GET\"#;", "let s = \"GET\";"));
+    assert!(single_site_veto(
+        "function a() { return 'GET'; }",
+        "function b() { return 'DELETE'; }",
+        "typescript"
+    ));
+    assert!(single_site_veto(
+        "function a() { return `GET`; }",
+        "function b() { return `DELETE`; }",
+        "typescript"
+    ));
+}
+
+#[test]
+fn unary_minus_digit_folding_vetoes_sign_flip() {
+    assert!(py("def f(x):\n    return -1", "def g(y):\n    return 1"));
+    assert!(rs(
+        "fn f(x: i32) -> i32 { x + -1 }",
+        "fn g(y: i32) -> i32 { y + 1 }"
+    ));
+    assert!(py("return -1_000.5", "return 1_000.5"));
+    assert!(py("return \"\"\"doc\"\"\"", "return \"\"\"other\"\"\""));
+    assert!(rs("let s = r#\"raw\"#;", "let s = r#\"other\"#;"));
 }
 
 #[test]

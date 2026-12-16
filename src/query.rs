@@ -99,12 +99,13 @@ pub(crate) use scope::normalize_scope;
 pub(crate) use scope::scoped_params;
 pub(crate) use scope::validate_path_scope;
 use scope::*;
-pub(crate) use staleness::file_changed;
 use staleness::*;
+pub(crate) use staleness::{file_changed, file_meta_changed};
 
 mod analysis;
 mod callgraph;
 mod impact;
+mod mem_surface;
 pub mod reuse;
 
 pub use analysis::{search, symbols, unresolved, unresolved_names, SymbolsOpts};
@@ -114,7 +115,7 @@ pub use callgraph::{
 /// Re-exported for the service boundary: `--edges` is validated where the
 /// request is built, not at query time.
 pub(crate) use impact::parse_edge_kinds;
-pub use impact::{impact, impact_cochange, impact_diff, ImpactOpts};
+pub use impact::{impact, impact_cochange, impact_diff, impact_with_memory, ImpactOpts};
 pub use reuse::{run_reuse, run_reuse_with_session};
 
 /// One resolved name candidate: (path, line, qualname). Defined in `error`
