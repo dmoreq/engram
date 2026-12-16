@@ -2,6 +2,13 @@
 
 ## Problem & Evidence
 
+```mermaid
+flowchart LR
+    Pin[rust-toolchain.toml: 1.100.1] --> CI[ci.yml: fmt + clippy -D warnings + test]
+    MSRV[RUSTUP_TOOLCHAIN=1.90.0] --> CI
+    Weekly[weekly-check.yml: cargo audit + stable clippy] -. non-blocking .-> CI
+```
+
 All 5 consecutive GitHub Actions CI failures in `engram` share the same structural root cause rather than transient flakiness:
 
 | Run / Release | Failing Job | Failing Step | Direct Cause |

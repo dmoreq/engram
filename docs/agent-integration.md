@@ -6,6 +6,21 @@ This document provides setup instructions for integrating `engram` (`eg`) with A
 
 ## Architecture Overview
 
+```mermaid
+sequenceDiagram
+    participant Agent as AI Agent (Claude/Cursor/AGY)
+    participant MCP as eg mcp (stdio JSON-RPC)
+    participant DB as .engram/index.db + memory.db
+    participant Judge as eg-judge serve (NDJSON pipe)
+
+    Agent->>MCP: tools/call (eg_context / eg_search)
+    MCP->>DB: query (< 2 ms; auto-build if EG_AUTO_BUILD=on)
+    DB-->>Agent: path:line pointers + [callers=N]
+    Agent->>MCP: tools/call (eg_reuse --judge)
+    MCP->>Judge: warm pipe similarity / D5 check
+    Judge-->>Agent: verdict + deterministic veto
+```
+
 `eg` serves AI agents via the Model Context Protocol (MCP) over standard input/output (stdio) using newline-delimited JSON-RPC 2.0.
 
 ```text

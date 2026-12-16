@@ -4,6 +4,14 @@ Comprehensive reference for the `engram` (`eg`) command-line interface.
 
 All commands operate as consultative inspection tools: zero runtime network calls, zero background daemons, zero file watchers, and zero modifications outside `.engram/` (or `~/.engram/` for global memory).
 
+```mermaid
+flowchart LR
+    Idx[Index: build, stats, doctor] --> Nav[Navigate: search, context, callers, callees, imports, impact, symbols]
+    Nav --> Reuse[Anti-Reinvention: reuse --judge]
+    Reuse --> Mem[Memory: mem write/query/get/touch/gc]
+    Nav --> Agent[Agent: mcp, dashboard, usage]
+```
+
 ---
 
 ## Global Options
