@@ -274,7 +274,7 @@ Create a permanent, reproducible offline benchmark suite under `../engram-judge/
 4. **`README.md`** (`[MODIFY]`):
    - Add a concise **Benchmarks & Empirical Evidence** section summarizing the reproducible multi-model Kaggle Benchmarks (v1.1 token savings, v2.1/scale memory & multi-turn findings, and v1.4.0 + `eg-judge` D5 results) with honest static-resolution caveats.
    - Align USP 1/2/3 bullet metrics so they do not rely solely on one historical Grok Build run.
-   - Add `[Evaluation & Benchmarks](docs/evaluation.md)` under `## Documentation`.
+   - Add `[Evaluation & Benchmarks](../evaluation.md)` under `## Documentation`.
 5. **`docs/README.md` & `CHANGELOG.md`** (`[MODIFY]`): Index all updated benchmark docs and log any v1.4.0 fixes cleanly.
 
 ---

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 210" width="1200" height="210" role="img" aria-label="engram 5-step agent workflow">
+  <title>engram — 5-Step Agent Workflow</title>
+  <rect x="1" y="1" width="1198" height="208" rx="16" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
+  <text x="36" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#F0F6FC">How It Works — The engram-first Agent Loop</text>
+  <text x="1164" y="40" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#8B949E">CLI &amp; MCP byte-identical</text>
+  <rect x="36" y="68" width="204" height="106" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <text x="52" y="94" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#38BDF8">1. MEMORY</text>
+  <text x="52" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#F0F6FC">eg mem query</text>
+  <text x="52" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#8B949E">0-token FTS5 recall</text>
+  <line x1="244" y1="121" x2="258" y2="121" stroke="#38BDF8" stroke-width="2"/>
+  <polygon points="256,117 262,121 256,125" fill="#38BDF8"/>
+  <rect x="266" y="68" width="204" height="106" rx="12" fill="#161B22" stroke="#38BDF8" stroke-width="1.8"/>
+  <text x="282" y="94" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#38BDF8">2. NAVIGATE</text>
+  <text x="282" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#F0F6FC">eg search / context</text>
+  <text x="282" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#8B949E">&lt; 2 ms SQLite graph</text>
+  <line x1="474" y1="121" x2="488" y2="121" stroke="#38BDF8" stroke-width="2"/>
+  <polygon points="486,117 492,121 486,125" fill="#38BDF8"/>
+  <rect x="496" y="68" width="204" height="106" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <text x="512" y="94" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#38BDF8">3. EDIT</text>
+  <text x="512" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#F0F6FC">Modify code</text>
+  <text x="512" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#8B949E">Targeted path:line patch</text>
+  <line x1="704" y1="121" x2="718" y2="121" stroke="#38BDF8" stroke-width="2"/>
+  <polygon points="716,117 722,121 716,125" fill="#38BDF8"/>
+  <rect x="726" y="68" width="204" height="106" rx="12" fill="#161B22" stroke="#38BDF8" stroke-width="1.8"/>
+  <text x="742" y="94" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#38BDF8">4. VERIFY</text>
+  <text x="742" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#F0F6FC">eg reuse --judge</text>
+  <text x="742" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#8B949E">D1–D5 + Metal INT8</text>
+  <line x1="934" y1="121" x2="948" y2="121" stroke="#38BDF8" stroke-width="2"/>
+  <polygon points="946,117 952,121 946,125" fill="#38BDF8"/>
+  <rect x="956" y="68" width="204" height="106" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <text x="972" y="94" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#38BDF8">5. PERSIST</text>
+  <text x="972" y="122" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#F0F6FC">eg mem write</text>
+  <text x="972" y="148" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" fill="#8B949E">Save gotchas &amp; decisions</text>
+</svg>

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="engram query latency benchmark">
+  <title>engram — Query Latency &amp; Operational Speed</title>
+  <rect x="1" y="1" width="1198" height="318" rx="16" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.5"/>
+
+  <text x="36" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="21" font-weight="700" fill="#0F172A">Query Latency (ms, log scale — lower is better)</text>
+  <text x="36" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569">In-process SQLite index vs language servers and whole-file search</text>
+  <rect x="978" y="24" width="186" height="28" rx="14" fill="#E0F2FE"/>
+  <text x="1071" y="42.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="600" fill="#0369A1">50–2,500x faster</text>
+
+  <!-- Gridlines -->
+  <line x1="260" y1="86" x2="260" y2="212" stroke="#CBD5E1" stroke-dasharray="2,3"/>
+  <line x1="449.2" y1="86" x2="449.2" y2="212" stroke="#CBD5E1" stroke-dasharray="2,3"/>
+  <line x1="638.5" y1="86" x2="638.5" y2="212" stroke="#CBD5E1" stroke-dasharray="2,3"/>
+  <line x1="827.7" y1="86" x2="827.7" y2="212" stroke="#CBD5E1" stroke-dasharray="2,3"/>
+  <line x1="960.0" y1="86" x2="960.0" y2="212" stroke="#CBD5E1" stroke-dasharray="2,3"/>
+
+  <!-- Bars -->
+  <text x="36" y="112" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">engram (eg)</text>
+  <rect x="260" y="94" width="700" height="24" rx="6" fill="#E2E8F0"/>
+  <rect x="260" y="94" width="57.0" height="24" rx="6" fill="#0EA5E9"/>
+  <text x="976" y="111" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" font-weight="700" fill="#0EA5E9">&lt; 2 ms</text>
+
+  <text x="36" y="154" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#1E293B">Language Server (LSP)</text>
+  <rect x="260" y="136" width="700" height="24" rx="6" fill="#E2E8F0"/>
+  <rect x="260" y="136" width="624.7" height="24" rx="6" fill="#94A3B8" opacity="0.35"/>
+  <rect x="581.5" y="136" width="303.2" height="24" rx="6" fill="#94A3B8"/>
+  <text x="976" y="153" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" fill="#64748B">50–2,000 ms</text>
+
+  <text x="36" y="196" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" fill="#1E293B">Grep / Whole-File Reads</text>
+  <rect x="260" y="178" width="700" height="24" rx="6" fill="#E2E8F0"/>
+  <rect x="260" y="178" width="700.0" height="24" rx="6" fill="#94A3B8" opacity="0.35"/>
+  <rect x="638.5" y="178" width="321.5" height="24" rx="6" fill="#94A3B8"/>
+  <text x="976" y="195" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" fill="#64748B">100–5,000 ms</text>
+
+  <!-- Axis labels -->
+  <text x="260" y="228" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748B">1 ms</text>
+  <text x="449.2" y="228" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748B">10 ms</text>
+  <text x="638.5" y="228" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748B">100 ms</text>
+  <text x="827.7" y="228" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748B">1,000 ms</text>
+  <text x="960.0" y="228" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748B">5,000 ms</text>
+
+  <!-- Bottom KPI Strip -->
+  <rect x="36" y="246" width="1128" height="54" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="64" y="268" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#64748B">INCREMENTAL REBUILD</text>
+  <text x="64" y="288" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#0F172A">0.02–0.03 s per edit</text>
+
+  <line x1="412" y1="256" x2="412" y2="290" stroke="#E2E8F0"/>
+  <text x="440" y="268" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#64748B">TOOL CALL VOLUME</text>
+  <text x="440" y="288" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#0EA5E9">1–2 queries (-57% to -86% vs grep)</text>
+
+  <line x1="820" y1="256" x2="820" y2="290" stroke="#E2E8F0"/>
+  <text x="848" y="268" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#64748B">RUNTIME FOOTPRINT</text>
+  <text x="848" y="288" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#0F172A">0 daemons · 0 network</text>
+</svg>
