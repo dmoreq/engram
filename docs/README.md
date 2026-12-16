@@ -27,6 +27,7 @@ Current, maintained specifications of the shipping system:
 |---|---|
 | **[Code Index](architecture/code-index.md)** | Storage layout, build lifecycle, incremental fast path, query engines, and exit codes. |
 | **[Memory Store](architecture/memory-store.md)** | Note schema, revision chains, FTS5 retrieval scoring, reference currency, and confinement. |
+| **[Judge Integration](architecture/judge-integration.md)** | `eg-judge` NDJSON `serve` pipe, `D5` embedding prefilter, deterministic veto, and `ServeProcess` lifecycle. |
 
 ---
 
