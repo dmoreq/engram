@@ -2,6 +2,14 @@
 
 Get up and running with `engram` in under 5 minutes. Learn how to index a repository, navigate code relationships deterministically, prevent duplicate code, and carry zero-token memory across sessions.
 
+```mermaid
+flowchart LR
+    I[1. ./install.sh] --> B[2. eg build]
+    B --> N[3. eg search / context]
+    N --> R[4. eg reuse --judge]
+    R --> M[5. eg mem write / query]
+```
+
 ---
 
 ## 1. Installation

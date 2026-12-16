@@ -11,6 +11,12 @@ Execution contract: Execute Phases 0 through 6 sequentially without stopping bet
 
 ## 1. Complete Finding Traceability Matrix
 
+```mermaid
+flowchart LR
+    J[engram-judge v1.1.3] -->|serve + Metal INT8| E[engram v1.4.0]
+    E -->|D5 + veto + client hardening| G[6 Repo Verification Gates]
+```
+
 | Finding | Repo | Severity | Location | Target Phase |
 |---|---|---|---|---|
 | `C1` | `engram` | Critical | `src/query/reuse/judge/f16.rs#L23-L26` | Phase 2 |

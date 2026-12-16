@@ -8,6 +8,13 @@
 
 ## TL;DR
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/feature-usage-split-dark.svg" />
+    <img src="../../assets/feature-usage-split-light.svg" width="100%" alt="engram 14-day production telemetry split" />
+  </picture>
+</p>
+
 The 14-day `engram_version >= 1.3.0` window recorded **717 calls across 14 active UTC days** (`63.7%` CLI, `36.3%` MCP), passing the `>= 300` calls / `>= 5` days sample gate. Core navigation, search, and memory tools (`mem_query`, `mem_write`, `build`, `context`, `search`, `symbols`, `callers`, `impact`, `mem_get`) plus `context --body` (`66` calls) and `mem_query --max-bytes` (`74` calls) clear **KEEP** thresholds, while `impact --co-change` (`2` calls) requires **FIX ROUTING ONCE**. Under the strict non-relaxed rubric, **6 non-operator subcommands** (`imports`, `callees`, `mem touch`, `mem delete`, `mem export`, `mem gc`) and **48 logged optional flags** (`44` non-operator, `4` operator-subcommand) with `< 5` calls in 14 days meet **SUNSET / REMOVE** criteria; operational caveats (new `v1.3.7`–`v1.3.9` features with `< 14` days exposure, schema-reset `mem export` pairing, and unlogged `journal_args` flags) are itemized separately.
 
 ---

@@ -13,6 +13,23 @@ model, and the confinement rules.
 
 ## Data Management Model & Two Stores
 
+```mermaid
+stateDiagram-v2
+    [*] --> Active: eg mem write
+    Active --> Active: --touch (refresh created_at/TTL)
+    Active --> Superseded: --supersedes key
+    Active --> StaleRef: AST ref changed/missing
+    Superseded --> Pruned: eg mem gc
+```
+
+```mermaid
+flowchart LR
+    Q[eg mem query] --> L[SQLite FTS5 BM25<br/>w=0.50]
+    Q --> R[AST Ref Overlap<br/>w=0.30]
+    Q --> T[Recency Decay<br/>w=0.20]
+    L & R & T --> F[Rank Fusion + Citation Lock Check]
+```
+
 Under the formal agent-native memory system framework $\mathcal{M}_{sys} = \langle \mathcal{R}, \mathcal{S}, \mathcal{Q}, \mathcal{U} \rangle$ ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)), `eg` implements representation $\mathcal{R}$ as raw interaction notes, extraction $\mathcal{S}$ through caller-provided schemas, retrieval $\mathcal{Q}$ via FTS5 BM25 + reference/recency ranking, and update $\mathcal{U}$ through content-hashed revision chains and TTL-based GC:
 
 | Store | Location | Scope |

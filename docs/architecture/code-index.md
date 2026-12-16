@@ -7,6 +7,20 @@ queried, and invalidated.
 
 ## Storage
 
+```mermaid
+sequenceDiagram
+    participant CLI as eg build
+    participant Lock as .engram/build.lock
+    participant Tmp as .engram/index.db.new
+    participant DB as .engram/index.db
+
+    CLI->>Lock: acquire exclusive flock
+    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=16)
+    CLI->>Tmp: create secondary indexes + fsync
+    CLI->>DB: atomic rename swap
+    CLI->>Lock: release flock
+```
+
 | Artifact | Location | Lifetime |
 |---|---|---|
 | Code index | `.engram/index.db` | Rebuilt by `eg build`; disposable |

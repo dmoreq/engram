@@ -130,8 +130,28 @@ Supported languages: **Python**, **TypeScript / JavaScript**, **Rust**, **HTML**
 | **[CLI Reference](docs/cli-reference.md)** | Subcommands, flags, exit codes, and output contracts. |
 | **[Agent Integration](docs/agent-integration.md)** | MCP host setup (`eg mcp`), `EG_AUTO_BUILD`, and `engram-first` routing rules. |
 | **[Concepts & Architecture](docs/concepts.md)** | [Concepts](docs/concepts.md), [Code Index](docs/architecture/code-index.md), and [Memory Store](docs/architecture/memory-store.md). |
-| **[Evaluation & Reports](docs/evaluation.md)** | Seven-era benchmark matrix, protocols, and [audit reports](docs/reports/2026-12-14_kaggle-campaign-execution.md). |
+| **[Evaluation & Reports](docs/evaluation.md)** | Seven-era benchmark matrix, protocols, and [audit reports](docs/reports/kaggle-campaign-report.md). |
 | **[Documentation Index & Security](docs/README.md)** | [Full docs map](docs/README.md) and [Security Policy](SECURITY.md). |
+
+---
+
+## Research & References
+
+`engram` translates peer-reviewed findings in autonomous software engineering and agent memory into deterministic tooling:
+
+<details>
+<summary>Foundational papers (RepoReuse, Zero-Mem, Agent Zero Memory, Agent-Native Memory, Agent-as-a-Judge, Termination Lag)</summary>
+
+| Paper | Key Discovery | `engram` Implementation |
+|---|---|---|
+| **RepoReuse** ([arXiv:2609.35357](https://arxiv.org/abs/2609.35357)) | Dumping full source code increases duplication (`70.7%`); zero-body **Interface Memory** preserves clean reuse (`46.7%`). | `eg search` returns zero-body `[callers=N]` Interface Cards; `eg reuse` runs D1–D5 detectors. |
+| **Zero-Mem** ([arXiv:2607.29377](https://arxiv.org/abs/2607.29377)) | Removing LLM calls from memory indexing and retrieval cuts latency `57.6%` and token waste to zero. | All `eg mem` commands consume `0` LLM tokens via SQLite FTS5 BM25 + recency fusion. |
+| **Agent Zero Memory** ([arXiv:2608.29606](https://arxiv.org/abs/2608.29606)) | Citation locks over immutable provenance triples prevent ungrounded memory hallucinations. | `eg mem write --refs` anchors notes to AST symbols and flags stale targets with `[stale-ref]`. |
+| **Agent-Native Memory** ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)) | Raw interaction records preserve `2×` more signal than LLM summaries (`30–40×` faster local maintenance). | Dual SQLite stores (`.engram/memory.db`, `~/.engram/memory.db`) with `--supersedes` chains. |
+| **Agent-as-a-Judge** ([arXiv:2601.05111](https://arxiv.org/abs/2601.05111)) | Reliable verification requires tool-executing, AST-grounded checks over superficial prose judging. | Deterministic `path:line` pointers, `eg doctor`, and `engram-first` verification gates. |
+| **Termination Lag** ([arXiv:2611.14960](https://arxiv.org/abs/2611.14960)) | Agents often finish valid patches early yet burn extra steps in post-solution lag. | `eg impact --diff`, `eg mcp --compact`, and `eg context --body` scoped scouting. |
+
+</details>
 
 ---
 

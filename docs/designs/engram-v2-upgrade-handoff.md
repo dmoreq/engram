@@ -13,6 +13,14 @@ Execution contract: Execute Phases 0 through 6 sequentially without stopping bet
 
 ## 1. Problem & Empirical Baseline
 
+```mermaid
+flowchart LR
+    V1[v1.3.8 Baseline] --> P1[Python src-layout fix]
+    P1 --> P2[Compact MCP Surface: 10 tools]
+    P2 --> P3[Kaggle v2.1 Multi-Turn Eval]
+    P3 --> P4[Scale: clap 345 files]
+```
+
 From `bench/kaggle-eval/REPORT.md` (v1.1: 400 runs) and `bench/kaggle-eval/REPORT_V2.md` (v2: 320 remote runs across 4 models + 40 `engram-unrouted` ablation runs on `python-attrs/cattrs`, 126 `.py` files):
 
 | Model (v2 multi-turn) | Core delta (`impact+rootcause`, n=20) | 95% CI | `memory` delta / in-tok savings | `impact+rc+reuse` savings | Exhausted (B -> E, /40) |
