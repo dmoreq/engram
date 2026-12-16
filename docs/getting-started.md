@@ -4,7 +4,7 @@ Get up and running with `engram` in under 5 minutes. Learn how to index a reposi
 
 ```mermaid
 flowchart LR
-    I[1. ./install.sh] --> B[2. eg build]
+    I[1. bash scripts/install.sh] --> B[2. eg build]
     B --> N[3. eg search / context]
     N --> R[4. eg reuse --deep]
     R --> M[5. eg mem write / query]
@@ -119,7 +119,7 @@ Output delivers **Concise Interface Cards** ranked by caller popularity:
 ```text
 src/walk.rs:250 fn read_bounded(path: &Path) -> Result<Vec<u8>> [callers=8]
 ```
-The `[callers=14]` tag signals that `read_bounded` is an established, canonical helper that you should reuse.
+The `[callers=8]` tag signals that `read_bounded` is an established, canonical helper that you should reuse.
 
 #### Post-Edit Verification
 Verify that your changes did not introduce duplicate logic or bypass existing helpers:
@@ -177,6 +177,8 @@ Local repository notes automatically shadow global notes with the same key. Glob
 | **Python** | `.py` |
 | **TypeScript** | `.ts`, `.tsx`, `.mts`, `.cts` |
 | **JavaScript** | `.js`, `.jsx`, `.mjs`, `.cjs` |
+| **HTML / SVG** | `.html`, `.htm`, `.svg` |
+| **CSS** | `.css` |
 
 ### Index Boundaries
 - **Size Cap**: Individual files larger than 1 MiB are skipped to avoid indexing large generated assets.

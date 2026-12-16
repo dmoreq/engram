@@ -39,6 +39,7 @@ pub fn open_for_query(root: &Path) -> Result<Connection> {
     // Hardened before the schema check: the version probe itself is the first
     // statement against repository-controlled bytes.
     let conn = open_readonly_hardened(&path)?;
+    conn.busy_timeout(std::time::Duration::from_millis(500))?;
     check_schema_version(&conn)?;
     let _ = conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;");
     Ok(conn)

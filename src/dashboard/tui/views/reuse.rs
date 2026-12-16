@@ -16,6 +16,22 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
     let med = cands.iter().filter(|c| c.confidence == "medium").count();
     let prov_low = cands.len().saturating_sub(high + med);
 
+    let resolved: usize = state
+        .snapshot
+        .entries
+        .iter()
+        .map(|e| e.resolved_candidates)
+        .sum();
+    let prewrite_sub = if resolved > 0 {
+        format!(
+            "cache {} | {} resolved",
+            if sum.cache_hit { "hit" } else { "scan" },
+            fmt_num(resolved)
+        )
+    } else {
+        format!("cache {}", if sum.cache_hit { "hit" } else { "scan" })
+    };
+
     let cards = [
         KpiCard {
             label: "Candidates",
@@ -34,7 +50,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             label: "Preventable LOC",
             value: fmt_num(filtered_loc.max(0) as usize),
             sub: format!(
-                "corpus {} | avg {:.1}x",
+                "top-25 LOC | all {} | {:.1}x",
                 fmt_num(sum.total_candidates),
                 sum.avg_callers
             ),
@@ -44,7 +60,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
         KpiCard {
             label: "Pre-Write Searches",
             value: fmt_num(sum.prewrite_count),
-            sub: format!("cache {}", if sum.cache_hit { "hit" } else { "scan" }),
+            sub: prewrite_sub,
             tone: KpiTone::Normal,
             sub_style: None,
         },
@@ -109,6 +125,14 @@ fn render_detector_bar(frame: &mut Frame, area: Rect, state: &AppState, theme: &
     );
 }
 
+fn detector_cell(detector: &str) -> &str {
+    match detector {
+        "YAGNI-ORPHAN" => "YAGNI-ORPH",
+        "YAGNI-SINGLE-IMPL" => "YAGNI-1IMP",
+        other => other,
+    }
+}
+
 fn render_candidates_table(
     frame: &mut Frame,
     area: Rect,
@@ -138,7 +162,7 @@ fn render_candidates_table(
                     .unwrap_or_else(|| "-".to_string());
                 Row::new([
                     Cell::from(Span::styled(c.confidence.as_str(), conf_style)),
-                    Cell::from(c.detector.as_str()),
+                    Cell::from(detector_cell(c.detector.as_str())),
                     Cell::from(truncate(&c.symbol, 26)),
                     Cell::from(format!(
                         "{} [{}]",
@@ -172,7 +196,7 @@ fn render_candidates_table(
         rows,
         [
             Constraint::Length(7),
-            Constraint::Length(5),
+            Constraint::Length(10),
             Constraint::Ratio(1, 3),
             Constraint::Ratio(1, 3),
             Constraint::Length(7),

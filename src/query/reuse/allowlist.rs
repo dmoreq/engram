@@ -39,8 +39,10 @@ pub(super) fn load(ctx: &QueryCtx<'_>) -> HashSet<(String, String)> {
         let Some(pair) = key.strip_prefix("reuse-allow/") else {
             continue;
         };
-        let Some((target, canonical)) = pair.split_once("->") else {
-            continue;
+        let (target, canonical) = match pair.split_once("->") {
+            Some((t, c)) => (t, c),
+            None if !pair.is_empty() => (pair, pair),
+            None => continue,
         };
         let refs: Vec<&str> = refs_str.split_whitespace().collect();
         let anchor = anchored_at.max(updated_at).max(created_at);

@@ -177,7 +177,10 @@ export function workflowCoverage(all: Entry[], since: number): Coverage {
     } else if (after.length >= REUSE_LOOKAHEAD) reuse.total++
   }
   const first = found[0]
-  const memory = first === undefined ? null : kinds.slice(0, first.start).includes('eg:mem_query')
+  const memory =
+    first === undefined
+      ? null
+      : kinds.slice(0, first.start).some(k => k === 'eg:mem_query' || k === 'eg:mem_get')
   return { memory, search, reuse }
 }
 

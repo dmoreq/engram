@@ -117,7 +117,7 @@ def _parse_usage_log(sandbox: Path) -> dict[str, Any]:
     attributed = 0
     timestamps: list[float] = []
     for e in entries:
-        key = (str(e.get("cmd", "")), str(e.get("arg", e.get("query", ""))))
+        key = (str(e.get("tool", "")), json.dumps(e.get("args", {}), sort_keys=True))
         if key in seen:
             dups += 1
         else:

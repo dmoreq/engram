@@ -42,7 +42,7 @@ Optional variables adjust runtime behaviour without flags. They apply to the CLI
 | `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `eg-judge` registry `index.json`. |
 | `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
 
-A lazy-build failure never replaces the query answer: the original exit `1` stands. Schema skew (`5`) and corruption (`3`) never rebuild, and a held build lock is swallowed, so the query still exits `1`. `eg doctor` never builds; it reports.
+A lazy-build failure never replaces the query answer: the original exit `1` (or `5` on `index.db` skew failure) stands. `EG_AUTO_BUILD=1` atomically replaces a schema-skewed `.engram/index.db` (`exit 5`; `memory.db` skew stays `exit 5`), does NOT rebuild a corrupt database (`exit 3`), and swallows a held build lock so the original exit stands. `eg doctor` never builds; it reports.
 
 ---
 
@@ -141,7 +141,7 @@ eg impact --diff [--staged | --base <REF>] [--depth <N>] [--edges <KINDS>] [--co
 
 ---
 
-### 7. `eg imports`
+### 6. `eg imports`
 List outbound resolved imports declared by a specific file.
 
 ```bash
@@ -155,7 +155,7 @@ eg imports <FILE> [--limit <N>]
 
 ---
 
-### 8. `eg search`
+### 7. `eg search`
 Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, signatures, and indexed doc summaries (Python docstrings, Rust doc lines, TS/JS JSDoc), weighted by inbound caller popularity. Exact identifier matches always rank first, followed by FTS5 `AND -> OR` fallback.
 
 ```bash
@@ -174,7 +174,7 @@ eg search <TERMS> [--limit <N>] [--max-bytes <N>]
 
 ---
 
-### 9. `eg symbols`
+### 8. `eg symbols`
 List indexed definitions in a file or directory ordered by line number, with `[NL]` line count per symbol. Web files contribute `element` (`#id`, `.class`), `selector`, and `style_var` (`--token`, `@keyframes`) kinds; `.html`, `.svg`, and `.css` are accepted as file arguments.
 
 ```bash
@@ -189,7 +189,7 @@ eg symbols <FILE_OR_DIR> [--outline] [--limit <N>]
 
 ---
 
-### 10. `eg reuse`
+### 9. `eg reuse`
 Real-time anti-reinvention engine. Detects cross-file and intra-file duplicate functions, callee footprint overlap, client bypasses, and wrapper inflation.
 
 ```bash
@@ -217,7 +217,10 @@ Deep mode (`--deep`) is best-effort. Layer 1 authoritative detectors (`D4`, `D_A
 - **D2: Interface Token Overlap ($\ge 60\%$)**: Flags functions with heavily overlapping signatures and parameter types.
 - **D3: Raw Client Bypass**: Warns when callers invoke raw primitives rather than existing canonical wrappers.
 - **D4: 1-Caller Wrappers**: Surfaces redundant single-use forwarding functions.
+- **D_AST: Structural AST Clones**: Detects structural and zero-callee clones using MinHash Jaccard and winnowed k-gram matching over normalized AST tokens.
 - **D5: Semantic Clone (`--deep`)**: Lazily populates `f16` `symbol_embeddings` on demand and verifies top candidates via `eg-judge serve`.
+- **YAGNI-ORPHAN**: Flags newly added production helpers in the git diff with zero callers.
+- **YAGNI-SINGLE-IMPL**: Flags newly added traits or interfaces in the git diff with $\le 1$ implementation.
 
 ---
 
@@ -292,7 +295,6 @@ Verify index integrity, versions, parse errors, and changed file ratios.
 eg doctor [--invalidate]
 ```
 Checks `.engram/index.db` integrity, stale file ratio, `symbol_embeddings` coverage (`embedded=N/M`), `eg-judge` version (`>= 1.1.3`), and `reuse-allow/` note status.
-```
 
 - `--invalidate`: Resets derived `.engram/` data (removes `.engram/index.db`, journals, and orphan locks). Primary memory data (`.engram/memory.db`) is safely preserved.
 
@@ -375,7 +377,7 @@ eg mcp [--compact]
 ```
 
 - **Default (Core Surface)**: Exposes the 14 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `unresolved`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
-- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_get`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only (including `co_change` on `impact` and `compact`/`max_bytes` on `mem_query`); niche optional parameters (for example `base`, `staged`, `ref`, `kind`, `local`, `stale`, `confirm`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, and `eg mem touch` as fallbacks when needed.
+- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_get`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only (including `co_change` on `impact`, `confirm` on `mem_write`, and `compact`/`max_bytes` on `mem_query`); niche optional parameters (for example `base`, `staged`, `ref`, `kind`, `local`, `stale`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, and `eg mem touch` as fallbacks when needed.
 
 ---
 

@@ -185,7 +185,7 @@ export const register: Register = on => {
     if (e.props.hasSurvey || (await read($, bandHidden))) return next(e)
     const parsed = parseSessionDoc(await read($, doc))
     if (parsed === null || parsed.calls === 0) return next(e)
-    const vm = toViewModel(parsed, { ledger: await read($, ledger) })
+    const vm = toViewModel(parsed, { ledger: await read($, ledger), suppressStaleAttention: true })
     const active = (await read($, win)) as WindowId
     const els = $.ui.resolve(e)
     return capsule(els, {
@@ -210,7 +210,7 @@ export const register: Register = on => {
     }
     const parsed = parseSessionDoc(await read($, doc))
     if (parsed === null) return errorPane(base)
-    const vm = toViewModel(parsed, { ledger: await read($, ledger) })
+    const vm = toViewModel(parsed, { ledger: await read($, ledger), suppressStaleAttention: true })
     const selected = await read($, selTool)
     return readyPane({
       ...base, vm, selected,

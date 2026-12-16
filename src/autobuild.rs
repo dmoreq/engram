@@ -103,16 +103,41 @@ pub fn is_refreshable_miss(err: &crate::error::EgError) -> bool {
     if msg.starts_with("symbol '") && msg.contains("' not in index") {
         return true;
     }
-    let Some(file) = msg
-        .strip_prefix("path '")
-        .and_then(|rest| rest.strip_suffix("' not indexed"))
-    else {
+    let Some(raw) = extract_unindexed_path(msg) else {
         return false;
     };
+    let file = strip_line_suffix(raw);
     Path::new(file)
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| crate::walk::source_exts().contains(&ext))
+}
+
+fn extract_unindexed_path(msg: &str) -> Option<&str> {
+    if let Some(file) = msg
+        .strip_prefix("path '")
+        .and_then(|rest| rest.strip_suffix("' not indexed"))
+    {
+        return Some(file);
+    }
+    if let Some(file) = msg
+        .strip_prefix("path is not indexed: ")
+        .and_then(|rest| rest.strip_suffix("; run eg build"))
+    {
+        return Some(file);
+    }
+    msg.strip_prefix("path not found/not indexed: ")
+}
+
+fn strip_line_suffix(raw: &str) -> &str {
+    match raw.rsplit_once(':') {
+        Some((file, line))
+            if !file.is_empty() && !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            file
+        }
+        _ => raw,
+    }
 }
 
 /// Run one incremental build when an index already exists. `true` only when
@@ -191,6 +216,21 @@ mod tests {
         assert!(!is_refreshable_miss(&EgError::not_indexed("Makefile")));
         let unknown = EgError::NoResults("symbol 'fresh' not in index".into());
         assert!(is_refreshable_miss(&unknown));
+        assert!(is_refreshable_miss(&EgError::NoResults(
+            "path is not indexed: src/new.py; run eg build".into()
+        )));
+        assert!(!is_refreshable_miss(&EgError::NoResults(
+            "path is not indexed: data.bin; run eg build".into()
+        )));
+        assert!(is_refreshable_miss(&EgError::NoResults(
+            "path not found/not indexed: src/new.py:12".into()
+        )));
+        assert!(is_refreshable_miss(&EgError::NoResults(
+            "path not found/not indexed: src/new.py".into()
+        )));
+        assert!(!is_refreshable_miss(&EgError::NoResults(
+            "path not found/not indexed: notes.txt:3".into()
+        )));
         let other = EgError::NoResults("no callers".into());
         assert!(!is_refreshable_miss(&other));
     }

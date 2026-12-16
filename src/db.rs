@@ -304,6 +304,13 @@ pub struct VerifiedEmbeddingRow {
     pub line_end: i64,
 }
 
+fn open_embeddings_rw(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    open::harden_connection(&conn)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(conn)
+}
+
 /// Lazily persist symbol embeddings into an existing `.engram/index.db` under
 /// `BuildLock` and snapshot verification (`BUILT_AT`).
 pub fn upsert_symbol_embeddings(
@@ -323,8 +330,7 @@ pub fn upsert_symbol_embeddings(
         Err(EgError::Locked(_)) => return Ok(UpsertEmbeddingsOutcome::LockBusy),
         Err(err) => return Err(err),
     };
-    let mut conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    conn.busy_timeout(Duration::from_secs(5))?;
+    let mut conn = open_embeddings_rw(&path)?;
     check_schema_version(&conn)?;
     if let Some(expected) = expected_built_at {
         if meta_get(&conn, meta_keys::BUILT_AT).as_deref() != Some(expected) {
@@ -336,6 +342,9 @@ pub fn upsert_symbol_embeddings(
     let count = valid_rows.len();
     inserts::insert_symbol_embeddings(&tx, &valid_rows)?;
     tx.commit()?;
+    if count > 0 {
+        evict_mcp_cache(Some(root));
+    }
     Ok(UpsertEmbeddingsOutcome::Written(count))
 }
 
@@ -445,3 +454,6 @@ pub use paths::{db_new_path, db_path, eg_dir};
 pub(crate) use query_state::*;
 pub(crate) use security::*;
 pub(crate) use sql::*;
+
+#[cfg(test)]
+mod embedding_tests;

@@ -23,7 +23,10 @@ TMP_GLOBAL_DIR = HARNESS_ROOT / "tmp_global"
 DEFAULT_ARMS = ("baseline", "opt-a", "opt-b", "opt-c", "opt-d3")
 
 REUSE_CANDIDATE_RE = re.compile(
-    r"^symbol\s+'([^']+)'\s+.*?'([^']+)'.*?\[confidence=([a-z]+)\]\s+detector=([^\s;]+)"
+    r"^symbol\s+'([^']+)'\s+.*?'([^']+)'.*?\[confidence=([a-z]+)\](?:\s+detector=([^\s;]+))?"
+)
+REUSE_YAGNI_RE = re.compile(
+    r"^symbol\s+'([^']+)'\s+is a newly added\s+.*?\(in\s+[^)]+:\d+\)\s+\[confidence=([a-z]+)\](?:\s+detector=(YAGNI-ORPHAN|YAGNI-SINGLE-IMPL))?"
 )
 SEARCH_LINE_RE = re.compile(r"^(\S+:\d+)\s+\S+\s+(\S+)")
 RSS_MAC_RE = re.compile(r"^\s*(\d+)\s+maximum resident set size", re.MULTILINE)
@@ -91,16 +94,32 @@ def run_eg(
 
 def parse_reuse_candidates(stdout: str) -> list[dict[str, str]]:
     candidates: list[dict[str, str]] = []
-    for line in stdout.splitlines():
-        m = REUSE_CANDIDATE_RE.match(line.strip())
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        ym = REUSE_YAGNI_RE.match(line)
+        if ym:
+            detector = ym.group(3) or (
+                "YAGNI-SINGLE-IMPL" if "trait/interface" in line else "YAGNI-ORPHAN"
+            )
+            candidates.append(
+                {
+                    "target": ym.group(1),
+                    "canonical": ym.group(1),
+                    "confidence": ym.group(2),
+                    "detector": detector,
+                    "raw": line,
+                }
+            )
+            continue
+        m = REUSE_CANDIDATE_RE.match(line)
         if m:
             candidates.append(
                 {
                     "target": m.group(1),
                     "canonical": m.group(2),
                     "confidence": m.group(3),
-                    "detector": m.group(4),
-                    "raw": line.strip(),
+                    "detector": m.group(4) or "",
+                    "raw": line,
                 }
             )
     return candidates

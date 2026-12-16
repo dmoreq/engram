@@ -33,7 +33,7 @@ struct PendingEmbed {
     body_hash: i64,
 }
 
-struct DbSymbolRow {
+pub(crate) struct DbSymbolRow {
     id: i64,
     file_path: String,
     line_start: i64,
@@ -44,35 +44,100 @@ struct DbSymbolRow {
     se_hash: Option<i64>,
 }
 
-/// Foreground entry point for `eg reuse --deep`.
-pub(super) fn populate_missing_embeddings(ctx: &QueryCtx<'_>, sess: &mut JudgeSession) {
-    let _ = populate_missing_embeddings_with_control(ctx, sess, None, None);
+pub(crate) struct CandidateSnapshot {
+    pub(crate) built_at: Option<String>,
+    pub(crate) rows: Vec<DbSymbolRow>,
 }
 
-/// Streaming batch lazy-embed with cooperative `stop`/`pause` and `BUILT_AT` guard.
-pub(crate) fn populate_missing_embeddings_with_control(
-    ctx: &QueryCtx<'_>,
+/// Read only `BUILT_AT` and drop the read connection immediately.
+pub(crate) fn read_built_at(root: &Path) -> Option<Option<String>> {
+    let conn = crate::db::open_for_query(root).ok()?;
+    let built_at = meta_get(&conn, meta_keys::BUILT_AT);
+    drop(conn);
+    Some(built_at)
+}
+
+pub(crate) fn registry_stamp(reg: &super::registry::Registry) -> String {
+    reg.languages
+        .values()
+        .map(|l| l.model_stamp.as_str())
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// Open `index.db`, read `BUILT_AT` and candidate symbol rows, and drop `conn`
+/// immediately before any `embed_batch` work runs.
+pub(crate) fn load_snapshot_and_candidates(root: &Path) -> Option<CandidateSnapshot> {
+    let conn = crate::db::open_for_query(root).ok()?;
+    let built_at = meta_get(&conn, meta_keys::BUILT_AT);
+    let rows = load_candidate_rows(&conn);
+    drop(conn);
+    Some(CandidateSnapshot { built_at, rows })
+}
+
+/// Foreground entry point for `eg reuse --deep`.
+pub(super) fn populate_missing_embeddings(ctx: &QueryCtx<'_>, sess: &mut JudgeSession) {
+    let built_at = meta_get(ctx.conn, meta_keys::BUILT_AT);
+    // Collect lightweight row metadata and drop the SQLite statement before
+    // streaming batches so `ctx.conn` holds no SHARED lock during writes.
+    let db_rows = load_candidate_rows(ctx.conn);
+    let _ = run_embed_batches(ctx.root, built_at.as_deref(), db_rows, sess, None, None);
+}
+
+pub(crate) struct EmbedPassResult {
+    pub(crate) status: LazyEmbedStatus,
+    pub(crate) built_at: Option<Option<String>>,
+    pub(crate) reg_stamp: String,
+}
+
+/// Background worker entry point: opens and closes `index.db` before embedding.
+pub(crate) fn populate_missing_embeddings_from_root(
+    root: &Path,
+    sess: &mut JudgeSession,
+    stop: Option<&AtomicBool>,
+    pause: Option<&AtomicBool>,
+) -> EmbedPassResult {
+    let reg_stamp = registry_stamp(sess.registry());
+    if should_yield(stop, pause) {
+        return EmbedPassResult {
+            status: LazyEmbedStatus::StoppedOrPaused,
+            built_at: None,
+            reg_stamp,
+        };
+    }
+    let Some(snap) = load_snapshot_and_candidates(root) else {
+        return EmbedPassResult {
+            status: LazyEmbedStatus::Completed,
+            built_at: None,
+            reg_stamp,
+        };
+    };
+    let status = run_embed_batches(root, snap.built_at.as_deref(), snap.rows, sess, stop, pause);
+    EmbedPassResult {
+        status,
+        built_at: Some(snap.built_at),
+        reg_stamp,
+    }
+}
+
+fn run_embed_batches(
+    root: &Path,
+    built_at: Option<&str>,
+    db_rows: Vec<DbSymbolRow>,
     sess: &mut JudgeSession,
     stop: Option<&AtomicBool>,
     pause: Option<&AtomicBool>,
 ) -> LazyEmbedStatus {
-    let Ok(canon_root) = std::fs::canonicalize(ctx.root) else {
+    let Ok(canon_root) = std::fs::canonicalize(root) else {
         return LazyEmbedStatus::Completed;
     };
-    let built_at = meta_get(ctx.conn, meta_keys::BUILT_AT);
-    // Collect lightweight row metadata and drop the SQLite statement before
-    // streaming batches so `ctx.conn` holds no SHARED lock when
-    // `upsert_symbol_embeddings` upgrades to an IMMEDIATE write transaction.
-    let db_rows = load_candidate_rows(ctx.conn);
-
     let mut current_file: Option<(String, Option<Vec<String>>)> = None;
     let mut buffers: BTreeMap<String, Vec<PendingEmbed>> = BTreeMap::new();
     for row in db_rows {
         if should_yield(stop, pause) {
             return LazyEmbedStatus::StoppedOrPaused;
         }
-        let Some(item) = prepare_pending(ctx.root, &canon_root, sess, &mut current_file, row)
-        else {
+        let Some(item) = prepare_pending(root, &canon_root, sess, &mut current_file, row) else {
             continue;
         };
         let lang = item.lang.clone();
@@ -80,13 +145,24 @@ pub(crate) fn populate_missing_embeddings_with_control(
         buf.push(item);
         if buf.len() >= EMBED_BATCH_SIZE {
             let batch = std::mem::take(buf);
-            let status = flush_batch(ctx.root, built_at.as_deref(), sess, &lang, &batch);
+            let status = flush_batch(root, built_at, sess, &lang, &batch);
             if status != LazyEmbedStatus::Completed {
                 return status;
             }
         }
     }
 
+    flush_remaining_batches(root, built_at, sess, buffers, stop, pause)
+}
+
+fn flush_remaining_batches(
+    root: &Path,
+    built_at: Option<&str>,
+    sess: &mut JudgeSession,
+    buffers: BTreeMap<String, Vec<PendingEmbed>>,
+    stop: Option<&AtomicBool>,
+    pause: Option<&AtomicBool>,
+) -> LazyEmbedStatus {
     for (lang, batch) in buffers {
         if batch.is_empty() {
             continue;
@@ -94,7 +170,7 @@ pub(crate) fn populate_missing_embeddings_with_control(
         if should_yield(stop, pause) {
             return LazyEmbedStatus::StoppedOrPaused;
         }
-        let status = flush_batch(ctx.root, built_at.as_deref(), sess, &lang, &batch);
+        let status = flush_batch(root, built_at, sess, &lang, &batch);
         if status != LazyEmbedStatus::Completed {
             return status;
         }

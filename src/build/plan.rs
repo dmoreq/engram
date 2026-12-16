@@ -160,25 +160,31 @@ fn has_deleted(
 }
 
 pub(super) fn record_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Connection) {
+    if let Some(resolved) = count_resolved_reuse_outcomes(root, conn) {
+        crate::journal::set_resolved_candidates(resolved);
+    }
+}
+
+fn count_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Connection) -> Option<usize> {
     let pairs = crate::journal::recent_surfaced_reuse_pairs(root);
     if pairs.is_empty() {
-        return;
+        return None;
     }
-    let Ok(mut exists_stmt) =
-        conn.prepare("SELECT EXISTS(SELECT 1 FROM symbols WHERE qualname = ?1)")
-    else {
-        return;
-    };
-    let Ok(mut calls_stmt) = conn.prepare(
-        "SELECT EXISTS(
-            SELECT 1 FROM edges e
-            JOIN symbols s1 ON s1.id = e.src_id
-            JOIN symbols s2 ON s2.id = e.dst_id
-            WHERE s1.qualname = ?1 AND s2.qualname = ?2 AND e.kind = 'calls'
-        )",
-    ) else {
-        return;
-    };
+    let mut exists_stmt = conn
+        .prepare("SELECT EXISTS(SELECT 1 FROM symbols WHERE qualname = ?1)")
+        .ok()?;
+    let mut calls_stmt = conn
+        .prepare(
+            "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s1 ON s1.id = e.src_id \
+             JOIN symbols s2 ON s2.id = e.dst_id WHERE s1.qualname = ?1 AND s2.qualname = ?2 AND e.kind = 'calls')",
+        )
+        .ok()?;
+    let mut inbound_stmt = conn
+        .prepare(
+            "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s ON s.id = e.dst_id \
+             WHERE s.qualname = ?1 AND e.src_id != e.dst_id AND e.kind IN ('calls', 'inherits'))",
+        )
+        .ok()?;
     let mut resolved = 0usize;
     for (sym, canon) in pairs {
         let sym_exists: bool = exists_stmt
@@ -188,16 +194,22 @@ pub(super) fn record_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Conne
             resolved += 1;
             continue;
         }
-        let calls_canon: bool = calls_stmt
-            .query_row(rusqlite::params![sym.as_str(), canon.as_str()], |r| {
-                r.get(0)
-            })
-            .unwrap_or(false);
-        if calls_canon {
+        let ok: bool = if sym == canon {
+            inbound_stmt
+                .query_row([sym.as_str()], |r| r.get(0))
+                .unwrap_or(false)
+        } else {
+            calls_stmt
+                .query_row(rusqlite::params![sym.as_str(), canon.as_str()], |r| {
+                    r.get(0)
+                })
+                .unwrap_or(false)
+        };
+        if ok {
             resolved += 1;
         }
     }
-    crate::journal::set_resolved_candidates(resolved);
+    Some(resolved)
 }
 
 pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
@@ -263,7 +275,7 @@ fn has_any_change(
 
 #[cfg(test)]
 mod tests {
-    use super::record_resolved_reuse_outcomes;
+    use super::{count_resolved_reuse_outcomes, record_resolved_reuse_outcomes};
     use crate::db::test_support::{make_dir_all, remove_tree, temp_root, write_file};
 
     #[test]
@@ -288,6 +300,41 @@ mod tests {
         let started = std::time::Instant::now();
         record_resolved_reuse_outcomes(&root, &conn);
         assert!(started.elapsed().as_millis() < 250);
+        remove_tree(&root);
+    }
+
+    #[test]
+    fn yagni_self_pair_resolves_via_external_caller_or_inherit_not_self_call() {
+        let root = temp_root("plan-yagni-resolve");
+        make_dir_all(root.join(".engram")).unwrap();
+        write_file(
+            root.join(".engram/usage.log"),
+            b"{\"tool\":\"reuse\",\"args\":{\"candidates\":\"a.helper->a.helper\\na.Port->a.Port\"}}\n",
+        )
+        .unwrap();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE symbols(id INTEGER PRIMARY KEY, qualname TEXT);
+             CREATE TABLE edges(src_id INTEGER, dst_id INTEGER, kind TEXT);
+             INSERT INTO symbols(id, qualname) VALUES (1, 'a.helper'), (2, 'a.caller'), (3, 'a.Port'), (4, 'a.Impl');
+             INSERT INTO edges(src_id, dst_id, kind) VALUES (1, 1, 'calls');",
+        )
+        .unwrap();
+        assert_eq!(count_resolved_reuse_outcomes(&root, &conn), Some(0));
+
+        conn.execute(
+            "INSERT INTO edges(src_id, dst_id, kind) VALUES (2, 1, 'calls')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count_resolved_reuse_outcomes(&root, &conn), Some(1));
+
+        conn.execute(
+            "INSERT INTO edges(src_id, dst_id, kind) VALUES (4, 3, 'inherits')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count_resolved_reuse_outcomes(&root, &conn), Some(2));
         remove_tree(&root);
     }
 }

@@ -97,7 +97,10 @@ With `--deep`, Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-*`, `High`
 - **D2: Interface Token Overlap ($\ge 60\%$)**: Surfaces functions with overlapping parameter names, types, and return signatures.
 - **D3: Raw Client Bypass**: Detects callers invoking raw primitives directly when a high-level wrapper exists.
 - **D4: 1-Caller Wrappers**: Highlights trivial single-caller forwarders that inflate codebase complexity.
+- **D_AST: Structural AST Clones**: Detects structural and zero-callee clones using MinHash Jaccard and winnowed k-gram matching over normalized AST tokens.
 - **D5: Semantic Clone (`--deep`)**: Flags semantically equivalent functions via on-demand `f16` embedding cosine prefilter and `eg-judge` verification.
+- **YAGNI-ORPHAN**: Flags newly added production helpers in the git diff with zero callers.
+- **YAGNI-SINGLE-IMPL**: Flags newly added traits or interfaces in the git diff with $\le 1$ implementation.
 
 ---
 

@@ -385,9 +385,9 @@ fn handle_tools_call(
         };
         active_root
     };
-    let (text, is_error, latency_ms, shown) =
+    let (text, is_error, latency_ms, shown, notify) =
         run_tool_journaled(active_root, &tool_name, &arguments, &state.bg_embed);
-    if !is_error {
+    if !is_error && notify {
         state.bg_embed.notify(active_root);
     }
     let session_dirs = crate::service::mcp_first_call_directives(
@@ -422,10 +422,10 @@ fn run_tool_journaled(
     tool_name: &str,
     arguments: &Value,
     bg_embed: &BgEmbedWorker,
-) -> (String, bool, f64, Option<usize>) {
+) -> (String, bool, f64, Option<usize>, bool) {
     let started = Instant::now();
     // Panic isolation (R6d A7): one tool must not kill the server.
-    let (text, is_error, exit_code, shown) =
+    let (text, is_error, exit_code, shown, notify) =
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             call_tool(root, tool_name, arguments, false, bg_embed)
         })) {
@@ -437,6 +437,7 @@ fn run_tool_journaled(
                     true,
                     6,
                     None,
+                    false,
                 )
             }
         };
@@ -445,46 +446,45 @@ fn run_tool_journaled(
     // Finalize covers the panic path (the pending journal line is still
     // armed); non-panic paths were finalized in the service.
     crate::journal::finalize(Some(root), exit_code, latency_us);
-    (text, is_error, latency_ms, shown)
+    (text, is_error, latency_ms, shown, notify)
 }
 
-/// Render one tool result: (text, is_error, exit_code, shown items). Success
-/// text is the CLI's stdout; error text is the CLI's stdout (caveat/candidates)
-/// followed by its stderr diagnostic — Amendment 8's error contract.
+/// Render one tool result: (text, is_error, exit_code, shown items, notify_bg_embed).
 fn call_tool(
     root: &Path,
     tool: &str,
     args: &Value,
     no_journal: bool,
     bg_embed: &BgEmbedWorker,
-) -> (String, bool, i32, Option<usize>) {
+) -> (String, bool, i32, Option<usize>, bool) {
     let is_deep_reuse =
         tool == "reuse" && args.get("deep").and_then(|v| v.as_bool()).unwrap_or(false);
     let outcome = from_tool_args(tool, args).map(|cmd| {
+        let notify = BgEmbedWorker::should_notify_cmd(&cmd);
         let exec = bg_embed.execute_tool(&cmd, root, no_journal, is_deep_reuse);
-        (exec.stdout, exec.stderr, exec.exit_code, exec.shown)
+        (exec.stdout, exec.stderr, exec.exit_code, exec.shown, notify)
     });
     match outcome {
-        Ok((mut stdout, stderr, 0, shown)) => {
+        Ok((mut stdout, stderr, 0, shown, notify)) => {
             if !stderr.is_empty() {
                 if !stdout.is_empty() && !stdout.ends_with('\n') {
                     stdout.push('\n');
                 }
                 stdout.push_str(&stderr);
             }
-            (stdout, false, 0, shown)
+            (stdout, false, 0, shown, notify)
         }
-        Ok((stdout, stderr, code, _shown)) => {
+        Ok((stdout, stderr, code, _shown, _)) => {
             let mut text = stdout;
             text.push_str(&stderr);
-            (text, true, code, None)
+            (text, true, code, None, false)
         }
         Err(e) => {
             if !no_journal {
                 crate::journal::begin("mcp", tool, &Vec::new());
                 crate::journal::set_outcome("error");
             }
-            (format!("{e}\n"), true, e.exit_code(), None)
+            (format!("{e}\n"), true, e.exit_code(), None, false)
         }
     }
 }

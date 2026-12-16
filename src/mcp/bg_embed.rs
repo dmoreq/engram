@@ -1,28 +1,34 @@
 //! In-process MCP background lazy-embed worker for the main git repository.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, TryLockError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::query::reuse::judge::lazy_embed::{
-    populate_missing_embeddings_with_control, LazyEmbedStatus,
+    populate_missing_embeddings_from_root, read_built_at, registry_stamp, EmbedPassResult,
+    LazyEmbedStatus,
 };
 use crate::query::reuse::judge::{self, JudgeSession};
-use crate::query::QueryCtx;
 
 const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const RETRY_WAIT: Duration = Duration::from_millis(100);
+const MAX_RETRIES: usize = 3;
 
 struct WorkerShared {
     stop: AtomicBool,
     pause: AtomicBool,
+    /// Set when a tool panic could not take the judge lock without blocking; the
+    /// worker drops the (possibly corrupt) session at the start of its next pass.
+    reset_requested: AtomicBool,
     pending_root: Mutex<Option<PathBuf>>,
     cvar: Condvar,
     judge: Arc<Mutex<Option<JudgeSession>>>,
 }
 
-/// Cooperative pause guard for foreground `reuse --deep` calls.
+/// Cooperative pause guard for foreground `reuse --deep` and `build` calls.
 pub(super) struct PauseGuard<'a> {
     shared: &'a WorkerShared,
 }
@@ -45,6 +51,7 @@ impl BgEmbedWorker {
         let shared = Arc::new(WorkerShared {
             stop: AtomicBool::new(false),
             pause: AtomicBool::new(false),
+            reset_requested: AtomicBool::new(false),
             pending_root: Mutex::new(None),
             cvar: Condvar::new(),
             judge: Arc::new(Mutex::new(None)),
@@ -58,17 +65,38 @@ impl BgEmbedWorker {
     }
 
     pub(super) fn reap_idle_judge(&self) {
-        if let Ok(mut guard) = self.shared.judge.try_lock() {
-            if let Some(j) = guard.as_mut() {
-                j.reap_if_idle(Duration::from_secs(120));
+        let mut guard = match self.shared.judge.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if let Some(j) = guard.as_mut() {
+            j.reap_if_idle(Duration::from_secs(120));
+        }
+    }
+
+    /// Drop the shared session after a tool panic. Never blocks the MCP thread:
+    /// when the worker holds the lock mid-pass, it applies the reset itself.
+    pub(super) fn reset_judge(&self) {
+        match self.shared.judge.try_lock() {
+            Ok(mut g) => *g = None,
+            Err(TryLockError::Poisoned(e)) => *e.into_inner() = None,
+            Err(TryLockError::WouldBlock) => {
+                self.shared.reset_requested.store(true, Ordering::Release);
             }
         }
     }
 
-    pub(super) fn reset_judge(&self) {
-        if let Ok(mut guard) = self.shared.judge.lock() {
-            *guard = None;
-        }
+    pub(super) fn should_notify_cmd(cmd: &crate::cli::Cmd) -> bool {
+        !matches!(
+            cmd,
+            crate::cli::Cmd::Mem { .. }
+                | crate::cli::Cmd::Session { .. }
+                | crate::cli::Cmd::Doctor { .. }
+                | crate::cli::Cmd::Usage { .. }
+                | crate::cli::Cmd::Mcp { .. }
+                | crate::cli::Cmd::Dashboard { .. }
+        )
     }
 
     pub(super) fn execute_tool(
@@ -78,8 +106,9 @@ impl BgEmbedWorker {
         no_journal: bool,
         is_deep_reuse: bool,
     ) -> crate::service::ExecutionResult {
+        let is_build = matches!(cmd, crate::cli::Cmd::Build { .. });
+        let _pause = (is_deep_reuse || is_build).then(|| self.pause_guard());
         if is_deep_reuse {
-            let _pause = self.pause_guard();
             let mut guard = self.shared.judge.lock().unwrap_or_else(|e| e.into_inner());
             crate::service::execute_with_judge(
                 cmd,
@@ -106,13 +135,16 @@ impl BgEmbedWorker {
         if self.shared.stop.load(Ordering::Acquire) || !crate::db::db_path(root).is_file() {
             return;
         }
-        if let Ok(mut pending) = self.shared.pending_root.lock() {
-            *pending = Some(root.to_path_buf());
-            self.shared.cvar.notify_all();
-        }
+        let mut pending = self
+            .shared
+            .pending_root
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *pending = Some(root.to_path_buf());
+        self.shared.cvar.notify_all();
     }
 
-    /// Cooperatively pause the background worker while foreground `--deep` runs.
+    /// Cooperatively pause the background worker while foreground `--deep`/`build` runs.
     pub(super) fn pause_guard(&self) -> PauseGuard<'_> {
         self.shared.pause.store(true, Ordering::Release);
         self.shared.cvar.notify_all();
@@ -132,63 +164,182 @@ impl Drop for BgEmbedWorker {
     }
 }
 
-fn worker_loop(shared: &WorkerShared) {
-    let mut main_repo_cache: std::collections::HashMap<PathBuf, bool> =
-        std::collections::HashMap::new();
+fn next_pending_root(shared: &WorkerShared) -> Option<PathBuf> {
+    let mut pending = shared
+        .pending_root
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     loop {
-        let root = {
-            let Ok(mut pending) = shared.pending_root.lock() else {
-                return;
-            };
-            loop {
-                if shared.stop.load(Ordering::Acquire) {
-                    return;
-                }
-                if shared.pause.load(Ordering::Acquire) {
-                    let (guard, _) = shared
-                        .cvar
-                        .wait_timeout(pending, PAUSE_POLL_INTERVAL)
-                        .unwrap_or_else(|e| e.into_inner());
-                    pending = guard;
-                    continue;
-                }
-                if let Some(r) = pending.take() {
-                    break r;
-                }
-                pending = shared.cvar.wait(pending).unwrap_or_else(|e| e.into_inner());
-            }
-        };
+        if shared.stop.load(Ordering::Acquire) {
+            return None;
+        }
+        if shared.pause.load(Ordering::Acquire) {
+            let (guard, _) = shared
+                .cvar
+                .wait_timeout(pending, PAUSE_POLL_INTERVAL)
+                .unwrap_or_else(|e| e.into_inner());
+            pending = guard;
+            continue;
+        }
+        if let Some(root) = pending.take() {
+            return Some(root);
+        }
+        pending = shared.cvar.wait(pending).unwrap_or_else(|e| e.into_inner());
+    }
+}
 
+fn is_already_completed(
+    root: &Path,
+    completed_cache: &HashMap<PathBuf, (Option<String>, String)>,
+) -> Option<bool> {
+    judge::find_bin()?;
+    let reg = judge::registry::Registry::discover().ok()?;
+    let reg_stamp = registry_stamp(&reg);
+    let built_at = read_built_at(root)?;
+    Some(completed_cache.get(root) == Some(&(built_at, reg_stamp)))
+}
+
+fn requeue_with_retry(
+    shared: &WorkerShared,
+    root: PathBuf,
+    retry_counts: &mut HashMap<PathBuf, usize>,
+) {
+    if shared.stop.load(Ordering::Acquire) {
+        return;
+    }
+    let retries = retry_counts.entry(root.clone()).or_insert(0);
+    if *retries >= MAX_RETRIES {
+        retry_counts.remove(&root);
+        return;
+    }
+    *retries += 1;
+    let mut pending = shared
+        .pending_root
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if pending.is_none() {
+        *pending = Some(root);
+    }
+    let (guard, _) = shared
+        .cvar
+        .wait_timeout(pending, RETRY_WAIT)
+        .unwrap_or_else(|e| e.into_inner());
+    drop(guard);
+}
+
+fn worker_loop(shared: &WorkerShared) {
+    let mut main_repo_cache: HashMap<PathBuf, bool> = HashMap::new();
+    let mut completed_cache: HashMap<PathBuf, (Option<String>, String)> = HashMap::new();
+    let mut retry_counts: HashMap<PathBuf, usize> = HashMap::new();
+    while let Some(root) = next_pending_root(shared) {
         let is_main = *main_repo_cache
             .entry(root.clone())
             .or_insert_with(|| crate::repo::is_main_git_repo(&root));
         if !is_main {
             continue;
         }
-        let status = run_embed_pass(shared, &root);
-        if status == LazyEmbedStatus::StoppedOrPaused && !shared.stop.load(Ordering::Acquire) {
-            if let Ok(mut pending) = shared.pending_root.lock() {
-                if pending.is_none() {
-                    *pending = Some(root);
-                }
+        if is_already_completed(&root, &completed_cache) != Some(false) {
+            retry_counts.remove(&root);
+            continue;
+        }
+        let res = run_embed_pass(shared, &root);
+        if res.status == LazyEmbedStatus::Completed {
+            // Cache a finished pass even when some symbols could not be embedded:
+            // a symbol that fails once fails again, and an uncached pass would
+            // re-read and re-hash every source file on each tool call. A rebuild
+            // or a registry change invalidates the key.
+            if let Some(built_at) = res.built_at {
+                completed_cache.insert(root.clone(), (built_at, res.reg_stamp));
             }
+            retry_counts.remove(&root);
+        } else {
+            requeue_with_retry(shared, root, &mut retry_counts);
         }
     }
 }
 
-fn run_embed_pass(shared: &WorkerShared, root: &Path) -> LazyEmbedStatus {
+fn run_embed_pass(shared: &WorkerShared, root: &Path) -> EmbedPassResult {
     if !judge::is_available() {
-        return LazyEmbedStatus::Completed;
+        return EmbedPassResult {
+            status: LazyEmbedStatus::Completed,
+            built_at: None,
+            reg_stamp: String::new(),
+        };
     }
-    let Ok(conn) = crate::db::open_for_query(root) else {
-        return LazyEmbedStatus::Completed;
-    };
-    let Ok(mut guard) = shared.judge.lock() else {
-        return LazyEmbedStatus::Completed;
-    };
+    let mut guard = shared.judge.lock().unwrap_or_else(|e| e.into_inner());
+    if shared.reset_requested.swap(false, Ordering::AcqRel) {
+        *guard = None;
+    }
     let Ok(sess) = judge::ensure_session(&mut guard) else {
-        return LazyEmbedStatus::Completed;
+        return EmbedPassResult {
+            status: LazyEmbedStatus::Completed,
+            built_at: None,
+            reg_stamp: String::new(),
+        };
     };
-    let ctx = QueryCtx { conn: &conn, root };
-    populate_missing_embeddings_with_control(&ctx, sess, Some(&shared.stop), Some(&shared.pause))
+    populate_missing_embeddings_from_root(root, sess, Some(&shared.stop), Some(&shared.pause))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_support::{make_dir_all, remove_tree, temp_root, write_file};
+
+    fn poison_judge(shared: &Arc<WorkerShared>) {
+        let judge = Arc::clone(&shared.judge);
+        let _ = std::thread::spawn(move || {
+            let _guard = judge.lock().unwrap();
+            panic!("simulated judge panic");
+        })
+        .join();
+        assert!(shared.judge.is_poisoned());
+    }
+
+    #[test]
+    fn worker_recovers_cleanly_from_poisoned_judge_mutex() {
+        let root = temp_root("bg-embed-poison");
+        write_file(root.join("a.py"), b"def alpha(x):\n    return x + 1\n").unwrap();
+        crate::build::run_build(Some(&root), false, 0.05).unwrap();
+        let models = root.join("models");
+        make_dir_all(models.join("py-6l")).unwrap();
+        write_file(models.join("py-6l/model.safetensors"), b"{}").unwrap();
+        write_file(
+            models.join("index.json"),
+            br#"{"schema":1,"languages":{"python":{"dir":"py-6l","threshold":0.52}}}"#,
+        )
+        .unwrap();
+        let reg = judge::registry::Registry::load(&models).unwrap();
+
+        let worker = BgEmbedWorker::new();
+        poison_judge(&worker.shared);
+        worker.reap_idle_judge();
+
+        let exec = worker.execute_tool(&crate::cli::Cmd::Stats { path: None }, &root, true, true);
+        assert_eq!(exec.exit_code, 0);
+
+        poison_judge(&worker.shared);
+        let mut guard = worker
+            .shared
+            .judge
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(JudgeSession::new(root.join("missing-judge"), reg));
+        let sess = guard.as_mut().unwrap();
+        let res = populate_missing_embeddings_from_root(&root, sess, None, None);
+        assert_eq!(res.status, LazyEmbedStatus::Completed);
+        assert!(res.built_at.is_some());
+        assert!(!res.reg_stamp.is_empty());
+        drop(guard);
+
+        poison_judge(&worker.shared);
+        worker.reset_judge();
+        assert!(worker
+            .shared
+            .judge
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none());
+
+        remove_tree(&root);
+    }
 }

@@ -25,6 +25,7 @@ pub(super) fn refresh_and_retry(
     // The build wrote its counts into the armed entry; clear them so the retried
     // answer journals as one invocation.
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
+    crate::journal::set_resolved_candidates(0);
     Some(run_with_judge(cmd, target, surface, judge))
 }
 
@@ -45,5 +46,6 @@ pub(super) fn repair_and_retry(
         return None;
     }
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
+    crate::journal::set_resolved_candidates(0);
     Some(run_with_judge(cmd, target, surface, judge))
 }
