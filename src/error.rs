@@ -150,11 +150,14 @@ impl EgError {
         EgError::NoResults(format!("path '{file}' not indexed"))
     }
 
-    /// The missing-index shape, and the only error [`crate::autobuild`] retries
-    /// after one build. Schema skew, corruption, and lock errors are excluded on
-    /// purpose: rebuilding them would hide a real contract violation.
+    /// The missing-index shape that [`crate::autobuild`] creates on demand.
     pub(crate) fn is_no_index(&self) -> bool {
         matches!(self, EgError::NoIndex(_))
+    }
+
+    /// Schema skew on `.engram/index.db` (disposable; never `MemorySchema`).
+    pub(crate) fn is_schema_mismatch(&self) -> bool {
+        matches!(self, EgError::SchemaMismatch { .. })
     }
 
     pub fn exit_code(&self) -> i32 {

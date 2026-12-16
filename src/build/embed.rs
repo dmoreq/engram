@@ -112,6 +112,7 @@ pub(super) fn plan_embeddings(
     let mut out = Vec::new();
     let mut pending: Vec<(i64, LangFamily, &'static str, String, i64)> = Vec::new();
     let mut skipped = 0usize;
+    let mut dropped_stamp = 0usize;
     for (file_idx, file_syms) in by_file {
         let path = &file_paths[file_idx];
         let lf = language_family(path);
@@ -134,17 +135,22 @@ pub(super) fn plan_embeddings(
             };
             let body_hash = crate::hash::fnv1a64(body.as_bytes()) as i64;
             let carried_hit = carried_map.get(&(path.as_str(), sym.qualname.as_str()));
-            if let Some(row) = try_carry_embedding(
-                carried_hit.copied(),
-                sym_id,
-                lang_name,
-                body_hash,
-                registry.as_ref().and_then(|r| r.get(lf)),
-            ) {
+            let spec = registry.as_ref().and_then(|r| r.get(lf));
+            if let Some(row) =
+                try_carry_embedding(carried_hit.copied(), sym_id, lang_name, body_hash, spec)
+            {
                 out.push(row);
                 continue;
             }
             if !embed {
+                if let (Some(c), Some(s)) = (carried_hit, spec) {
+                    if c.lang == lang_name
+                        && c.body_hash == body_hash
+                        && c.model_stamp != s.model_stamp
+                    {
+                        dropped_stamp += 1;
+                    }
+                }
                 continue;
             }
             pending.push((sym_id, lf, lang_name, body, body_hash));
@@ -160,7 +166,18 @@ pub(super) fn plan_embeddings(
             "eg: build --embed: skipped {skipped} symbol(s) during embedding"
         ));
     }
+    if warning.is_none() && dropped_stamp > 0 {
+        warning = stamp_mismatch_warning(dropped_stamp);
+    }
     (out, warning)
+}
+
+fn stamp_mismatch_warning(dropped_stamp: usize) -> Option<String> {
+    (dropped_stamp > 0).then(|| {
+        format!(
+            "eg: build: dropped {dropped_stamp} cached embedding(s) due to judge model update — run eg build --embed to refresh"
+        )
+    })
 }
 
 fn try_carry_embedding(
@@ -253,4 +270,17 @@ fn embed_symbol(
         dim,
         vec: encode_f16_le(&vec),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamp_mismatch_emits_clear_warning() {
+        assert_eq!(stamp_mismatch_warning(0), None);
+        let msg = stamp_mismatch_warning(42).unwrap();
+        assert!(msg.contains("dropped 42 cached embedding(s)"));
+        assert!(msg.contains("eg build --embed"));
+    }
 }

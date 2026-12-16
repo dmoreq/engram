@@ -71,6 +71,11 @@ pub(super) fn resolve_attr_with_type_ref(
     if !matches!(out, Outcome::Unresolved | Outcome::Dropped) {
         return (out, None);
     }
+    if ctx.fctx.lang == Lang::Rust && matches!(out, Outcome::Unresolved) {
+        if let Some(chained) = resolve_rust_chained_call(ctx, chain) {
+            return (chained, None);
+        }
+    }
     // Unknown Rust receiver: fall back to a same-file method name only
     // when it is unique. Ubiquitous trait/stdlib names never fall
     // back, and several matches stay unresolved instead of emitting
@@ -95,7 +100,7 @@ pub(super) fn resolve_attr_with_type_ref(
     (out, None)
 }
 
-fn walk_field_chain(t: &Tables, start_class: &str, fields: &[String]) -> Option<String> {
+pub(super) fn walk_field_chain(t: &Tables, start_class: &str, fields: &[String]) -> Option<String> {
     let mut cur = start_class.to_string();
     for field in fields {
         cur = resolve_self_attr_type(t, &cur, field)?;
@@ -207,152 +212,10 @@ pub(super) fn resolve_receiver_method(
     None
 }
 
-/// Rust path keywords: `Self::`, `self::`, `super::`, and `crate::`. `None`
-/// means the chain does not start with one of them.
-pub(super) fn resolve_rust_keyword_path(ctx: &CallCtx<'_>, chain: &[String]) -> Option<Outcome> {
-    if chain[0] == "Self" {
-        if let Some(class_qn) = &ctx.site.scope_class {
-            if chain.len() == 2 {
-                return Some(mro_outcome(ctx.t, class_qn, &chain[1]));
-            }
-        }
-        return Some(Outcome::Unresolved);
-    }
-    if chain[0] == "self::" || chain[0] == "super::" {
-        let mut module = ctx
-            .site
-            .scope_mod
-            .clone()
-            .unwrap_or_else(|| ctx.fctx.module.to_string());
-        let mut rest: &[String] = &chain[1..];
-        if chain[0] == "super::" {
-            loop {
-                let Some((parent, _)) = module.rsplit_once('.') else {
-                    return Some(Outcome::Unresolved);
-                };
-                module = parent.to_string();
-                if rest.first().map(String::as_str) == Some("super") {
-                    rest = &rest[1..];
-                    continue;
-                }
-                break;
-            }
-        }
-        return Some(module_scoped_call(ctx.t, ctx.fctx.lang, &module, rest));
-    }
-    // Rust crate::path::call — map crate:: to the crate root dir.
-    if chain[0] == "crate" {
-        return Some(crate_keyword_path(ctx, chain));
-    }
-    None
-}
-
 /// Shared full-qualname lookup at call sites: excludes `SymbolKind::Module`.
 pub(super) fn qualname_outcome(t: &Tables, full: &str) -> Outcome {
     bare_candidates(t, t.by_qualname.get(full).map(Vec::as_slice), full, false)
         .unwrap_or(Outcome::Unresolved)
-}
-
-pub(super) fn crate_keyword_path(ctx: &CallCtx<'_>, chain: &[String]) -> Outcome {
-    let Some(root) = &ctx.fctx.crate_root else {
-        return Outcome::Unresolved;
-    };
-    let out = module_chain_outcome(
-        ctx.t,
-        ctx.fi,
-        &root_chain(root, chain),
-        &ctx.site.scope_func,
-    );
-    if !matches!(out, Outcome::Unresolved) {
-        return out;
-    }
-    // Intermediate segments may be plain namespaces (a src/ tree with no
-    // mod.rs): look the whole path up as a qualname under the crate root
-    // (Amendment 7a).
-    let full = format!("{}.{}", root, chain[1..].join("."));
-    let out = qualname_outcome(ctx.t, &full);
-    if !matches!(out, Outcome::Unresolved) {
-        return out;
-    }
-    // Binary-only crate (`src/main.rs` without `src/lib.rs`): `crate::`
-    // re-exports and items live in `<root>.main` (or `"main"` at repo root).
-    if !ctx.t.file_by_module.contains_key(root.as_str()) {
-        let main_mod = main_module_for(root);
-        let out = chain_from_module(ctx.t, ctx.fctx.lang, main_mod.clone(), &chain[1..]);
-        if !matches!(out, Outcome::Unresolved) {
-            return out;
-        }
-        return qualname_outcome(ctx.t, &format!("{main_mod}.{}", chain[1..].join(".")));
-    }
-    Outcome::Unresolved
-}
-
-pub(super) fn main_module_for(root: &str) -> String {
-    if root.is_empty() {
-        "main".to_string()
-    } else {
-        format!("{root}.main")
-    }
-}
-
-/// Method names so common that a same-file match is not evidence of the
-/// receiver's type.
-pub(super) const UBIQUITOUS_METHODS: &[&str] = &[
-    "new",
-    "default",
-    "clone",
-    "into",
-    "from",
-    "iter",
-    "len",
-    "next",
-    "fmt",
-    "drop",
-    "eq",
-    "cmp",
-    "to_string",
-    "as_ref",
-    "as_mut",
-    "unwrap",
-    "expect",
-    "map",
-    "and_then",
-    "push",
-    "pop",
-    "get",
-    "insert",
-    "remove",
-    "contains",
-    "is_empty",
-    "write",
-    "read",
-    "send",
-    "recv",
-    "poll",
-    "main",
-];
-
-/// Conservatively resolve `receiver.method()` when the receiver type is
-/// unknown: exactly one same-file method with that name wins. Common stdlib
-/// and trait method names are excluded so they cannot manufacture edges.
-pub(super) fn rust_unknown_receiver_outcome(t: &Tables, fi: usize, method: &str) -> Outcome {
-    if UBIQUITOUS_METHODS.contains(&method) {
-        return Outcome::Unresolved;
-    }
-    let mut found: Option<usize> = None;
-    let Some(idxs) = t.methods_by_name.get(method) else {
-        return Outcome::Unresolved;
-    };
-    for &idx in idxs {
-        if t.symbols[idx].file_idx != fi {
-            continue;
-        }
-        if found.is_some_and(|f| f != idx) {
-            return Outcome::Unresolved;
-        }
-        found = Some(idx);
-    }
-    found.map(Outcome::Extracted).unwrap_or(Outcome::Unresolved)
 }
 
 /// Module-qualified call from `self::`/`super::`. The parent directory may

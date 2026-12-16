@@ -209,7 +209,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_bool!("sites", "All call sites"),
             DEPTH_PARAM,
             p_str!("edges", false, "Edges: calls,imports,inherits,all"),
-            hidden(p_bool!("co_change", "Append git co-change pairs")),
+            p_bool!("co_change", "Append git co-change pairs"),
             p_bool!("split_tests", "Partition rows into production:/tests:"),
             LIMIT_PARAM,
         ],

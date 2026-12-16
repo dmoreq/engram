@@ -242,15 +242,13 @@ fn aggregate(
 
 fn resolution_line(aggs: &BTreeMap<String, ToolAgg>) -> String {
     let (mut engine_errors, mut exit1, mut exit2, mut total) = (0usize, 0usize, 0usize, 0usize);
-    let (mut data, mut empty_target) = (0usize, 0usize);
     for agg in aggs.values() {
         engine_errors += agg.errors;
         exit1 += agg.exit1;
         exit2 += agg.exit2;
-        data += agg.outcome_data;
-        empty_target += agg.outcome_empty_target;
         total += agg.calls;
     }
+    let returned_data = total.saturating_sub(engine_errors + exit1 + exit2);
     let pct = |part: usize| {
         if total > 0 {
             100.0 * part as f64 / total as f64
@@ -262,8 +260,8 @@ fn resolution_line(aggs: &BTreeMap<String, ToolAgg>) -> String {
         "eg usage: engine health {:.1}% clean ({} crashes/corrupt) · query resolution {:.1}% ({} returned data, {} empty/miss, {} ambiguous)",
         100.0 - pct(engine_errors),
         engine_errors,
-        pct(data + empty_target),
-        total.saturating_sub(engine_errors + exit1 + exit2),
+        pct(returned_data),
+        returned_data,
         exit1,
         exit2,
     )
@@ -332,6 +330,7 @@ fn savings_basis(aggs: &BTreeMap<String, ToolAgg>) -> String {
         ("search", &["search"]),
         ("reuse", &["reuse"]),
         ("symbols", &["symbols"]),
+        ("memory", &["mem_query", "mem_get"]),
         ("build", &["build"]),
     ] {
         let sum: usize = tools

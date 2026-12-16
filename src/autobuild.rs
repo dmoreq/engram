@@ -110,8 +110,8 @@ pub fn is_refreshable_miss(err: &crate::error::EgError) -> bool {
 /// Run one incremental build when an index already exists. `true` only when
 /// the build finished and the caller should retry its query.
 ///
-/// An absent index is [`build_if_missing`]'s job, and a skewed or corrupt one
-/// stays an error: the refresh only repairs staleness.
+/// An absent index is [`build_if_missing`]'s job, and a corrupt one stays an
+/// error: the refresh only repairs staleness.
 pub fn refresh_if_stale(root_arg: Option<&Path>) -> bool {
     if !enabled() {
         return false;
@@ -125,8 +125,33 @@ pub fn refresh_if_stale(root_arg: Option<&Path>) -> bool {
     build(&root).is_ok()
 }
 
+/// Replace a schema-skewed `.engram/index.db` when `EG_AUTO_BUILD` is enabled.
+/// Uses `force = true` so the skewed DB is replaced atomically without probing.
+pub fn rebuild_if_skewed(root_arg: Option<&Path>) -> bool {
+    if !enabled() {
+        return false;
+    }
+    let Ok(root) = crate::walk::discover_root(root_arg) else {
+        return false;
+    };
+    if !crate::db::db_path(&root).exists() {
+        return false;
+    }
+    let Ok(stats) = crate::walk::walk(&root, &crate::walk::source_exts()) else {
+        return false;
+    };
+    if stats.files.len() > file_cap() {
+        return false;
+    }
+    build_with_force(&root, true).is_ok()
+}
+
 fn build(root: &Path) -> Result<()> {
-    crate::build::run_build(Some(root), false, MAX_PARSE_ERROR_RATE)?;
+    build_with_force(root, false)
+}
+
+fn build_with_force(root: &Path, force: bool) -> Result<()> {
+    crate::build::run_build(Some(root), force, MAX_PARSE_ERROR_RATE)?;
     // The MCP process caches read-only connections; drop any entry stamped
     // before this build so the retry opens the new file.
     crate::db::evict_mcp_cache(Some(root));

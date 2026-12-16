@@ -90,3 +90,32 @@ fn doctor_never_refreshes() {
         .unwrap();
     assert_eq!(before, after, "doctor must not mutate the index");
 }
+
+#[test]
+fn skewed_index_rebuilds_only_when_gate_is_on() {
+    let repo = built_repo("refresh-skew");
+    let conn = rusqlite::Connection::open(repo.join(".engram/index.db")).unwrap();
+    conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+    drop(conn);
+
+    let (code, _, stderr) = run(&repo, false, &["callers", "greet"]);
+    assert_eq!(code, 5, "gate off must preserve exit 5: {stderr}");
+
+    let (code, stdout, stderr) = run(&repo, true, &["callers", "greet"]);
+    assert_eq!(code, 0, "gate on must rebuild skewed index: {stderr}");
+    assert!(stdout.contains("app.py:2"), "{stdout}");
+}
+
+#[test]
+fn doctor_never_rebuilds_skewed_index() {
+    let repo = built_repo("refresh-doctor-skew");
+    let conn = rusqlite::Connection::open(repo.join(".engram/index.db")).unwrap();
+    conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+    drop(conn);
+
+    let (code, _, stderr) = run(&repo, true, &["doctor"]);
+    assert_eq!(
+        code, 5,
+        "doctor must report skew without rebuilding: {stderr}"
+    );
+}
