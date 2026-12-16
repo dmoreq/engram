@@ -169,3 +169,18 @@ fn three_site_mutant_is_vetoed_but_four_site_is_not() {
     assert!(rs(base, three));
     assert!(!rs(base, four));
 }
+
+#[test]
+fn python_fstring_and_docstring_whitespace_preserve_single_site_veto() {
+    let orig = "def sentinel_structure(value: Any, target: Any) -> Any:\n    \"\"\"Restore a sentinel from its name.\n\n    .. versionadded:: NEXT\n    \"\"\"\n    if isinstance(value, str) and value == target.__name__:\n        return target\n    raise CattrsError(f\"{value!r} is not the name of sentinel {target!r}\")";
+    let mutant = "def sentinel_structure(value_d341: Any, target_d340: Any) -> Any:\n    \"\"\"Restore a sentinel from its name.\n\n    .. versionadded:: NEXT\n    \"\"\"\n    if isinstance(value_d341, str) and value_d341 != target_d340.__name__:\n        return target_d340\n    raise CattrsError(f'{value_d341!r} is not the name of sentinel {target_d340!r}')";
+    assert!(py(orig, mutant));
+    assert!(py(
+        "def send_get(u):\n    return req(f\"GET {u}\")",
+        "def send_post(v):\n    return req(f\"POST {v}\")"
+    ));
+    assert!(!py(
+        "def send_get(u):\n    return req(f\"GET {u}\")",
+        "def send_get(v):\n    return req(f\"GET {v}\")"
+    ));
+}

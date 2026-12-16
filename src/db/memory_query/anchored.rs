@@ -32,10 +32,40 @@ pub fn memory_anchored_for_targets(
     whole_file_syms: &[String],
     limit: usize,
 ) -> Result<Vec<(MemRow, Vec<MemoryRefRecord>, bool)>> {
-    if limit == 0 || (files.is_empty() && symbols.is_empty()) {
+    query_anchored_by_kinds(
+        conn,
+        files,
+        symbols,
+        whole_file_syms,
+        &["gotcha", "decision"],
+        limit,
+    )
+}
+
+/// Return anchored `decision` / `directive` notes matching `files` or `symbols`.
+pub fn memory_decisions_for_targets(
+    conn: &Connection,
+    files: &[String],
+    symbols: &[String],
+    limit: usize,
+) -> Result<Vec<(MemRow, Vec<MemoryRefRecord>, bool)>> {
+    query_anchored_by_kinds(conn, files, symbols, &[], &["decision", "directive"], limit)
+}
+
+fn query_anchored_by_kinds(
+    conn: &Connection,
+    files: &[String],
+    symbols: &[String],
+    whole_file_syms: &[String],
+    kinds: &[&str],
+    limit: usize,
+) -> Result<Vec<(MemRow, Vec<MemoryRefRecord>, bool)>> {
+    if limit == 0 || kinds.is_empty() || (files.is_empty() && symbols.is_empty()) {
         return Ok(Vec::new());
     }
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
+    let kind_strs: Vec<String> = kinds.iter().map(|k| (*k).to_string()).collect();
+    let kind_in = push_in_list(&mut values, &kind_strs);
     let (where_targets, sym_case) = if !symbols.is_empty() {
         let sym_in = push_in_list(&mut values, symbols);
         if files.is_empty() {
@@ -81,7 +111,7 @@ pub fn memory_anchored_for_targets(
         "SELECT {cols}, {sym_case} AS symbol_hit
          FROM memories m
          JOIN memory_refs r ON m.id = r.memory_id
-         WHERE m.kind IN ('gotcha', 'decision')
+         WHERE m.kind IN ({kind_in})
            AND m.key NOT LIKE 'reuse-allow/%'
            AND ({where_targets})
          GROUP BY m.id

@@ -232,10 +232,6 @@ pub(super) fn mem_ranked(
         by_id.insert(row.id, row);
     }
 
-    if hit_map.is_empty() {
-        return Ok(Vec::new());
-    }
-
     let missing_ids: Vec<i64> = hit_map
         .keys()
         .copied()
@@ -245,6 +241,31 @@ pub(super) fn mem_ranked(
         for row in crate::db::memory_rows_by_ids(conn, &missing_ids)? {
             by_id.insert(row.id, row);
         }
+    }
+
+    let graph_boosts = if !is_global && !args.stale {
+        if let Some(idx_conn) = args.index_conn {
+            let (assoc_rows, boosts) = super::mem_assoc::associative_graph_candidates(
+                conn,
+                idx_conn,
+                &query_tokens_vec,
+                &by_id,
+                args.filter.kind,
+            )?;
+            for row in assoc_rows {
+                hit_map.entry(row.id).or_insert(None);
+                by_id.insert(row.id, row);
+            }
+            boosts
+        } else {
+            std::collections::HashMap::new()
+        }
+    } else {
+        std::collections::HashMap::new()
+    };
+
+    if hit_map.is_empty() {
+        return Ok(Vec::new());
     }
 
     let all_ids: Vec<i64> = by_id
@@ -271,7 +292,8 @@ pub(super) fn mem_ranked(
         .filter_map(|(id, lex_raw)| {
             let row = by_id.get(&id)?;
             let recs = refs_map.get(&id).map(Vec::as_slice).unwrap_or(&[]);
-            mem_candidate(row, recs, lex_raw, &ctx)
+            let boost = graph_boosts.get(&id).copied().unwrap_or(0.0);
+            mem_candidate(row, recs, lex_raw, boost, &ctx)
         })
         .collect();
 
@@ -282,6 +304,7 @@ fn mem_candidate(
     row: &crate::db::MemRow,
     records: &[crate::db::MemoryRefRecord],
     lex_raw: Option<f64>,
+    graph_boost: f64,
     ctx: &RankCtx<'_>,
 ) -> Option<crate::memory::Candidate> {
     if !crate::db::memory_row_is_current(row, ctx.filter) {
@@ -291,7 +314,7 @@ fn mem_candidate(
     let ref_cov = (set.intersection(ctx.query_tokens).count() as f64
         / ctx.query_tokens.len().max(1) as f64)
         .min(1.0);
-    if lex_raw.is_none() && ref_cov == 0.0 {
+    if lex_raw.is_none() && ref_cov == 0.0 && graph_boost <= 0.0 {
         return None;
     }
     let is_broken = if !ctx.is_global && !records.is_empty() {
@@ -307,6 +330,7 @@ fn mem_candidate(
         row: row.clone(),
         lex_raw,
         ref_cov,
+        graph_boost,
         age_days,
         score: 0.0,
         is_global: ctx.is_global,

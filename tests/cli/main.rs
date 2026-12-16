@@ -5,6 +5,7 @@ mod autobuild;
 mod autobuild_refresh;
 mod common;
 mod context_body;
+mod cross_pillar;
 mod cuj;
 mod dashboard;
 mod doc_summary;

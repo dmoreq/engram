@@ -175,3 +175,71 @@ fn mcp_reuse_phase1_parity() {
     );
     let _ = fs::remove_dir_all(&repo);
 }
+
+#[test]
+fn mcp_cross_pillar_callers_and_mem_query_parity() {
+    let repo = super::common::mem_fixture("mcp-cross-pillar");
+    fs::write(repo.join("leaf.py"), "def leaf_fn(x):\n    return x + 1\n").unwrap();
+    fs::write(
+        repo.join("mid.py"),
+        "from leaf import leaf_fn\n\ndef mid_fn(x):\n    return leaf_fn(x)\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("top.py"),
+        "from mid import mid_fn\n\ndef top_fn(x):\n    return mid_fn(x)\n",
+    )
+    .unwrap();
+    let build = eg_cmd(&repo).arg("build").output().unwrap();
+    assert_eq!(build.status.code(), Some(0));
+
+    let write_note = eg_cmd(&repo)
+        .args([
+            "mem",
+            "write",
+            "leaf-rule",
+            "--kind",
+            "gotcha",
+            "--refs",
+            "leaf.py#leaf.leaf_fn",
+            "--body",
+            "Never pass negative values to leaf_fn",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(write_note.status.code(), Some(0));
+
+    let cli_callers = eg_cmd(&repo).args(["callers", "mid_fn"]).output().unwrap();
+    assert_eq!(cli_callers.status.code(), Some(0));
+    let cli_mem = eg_cmd(&repo)
+        .args(["mem", "query", "mid_fn", "--local"])
+        .output()
+        .unwrap();
+    assert_eq!(cli_mem.status.code(), Some(0));
+
+    let mut srv = spawn(&repo);
+    let mcp_callers = rpc(
+        &mut srv,
+        1,
+        "tools/call",
+        json!({"name": "callers", "arguments": {"name": "mid_fn"}}),
+    );
+    assert_eq!(mcp_callers["result"]["isError"], false, "{mcp_callers}");
+    assert_eq!(
+        strip_footer(&result_text(&mcp_callers)),
+        String::from_utf8_lossy(&cli_callers.stdout)
+    );
+
+    let mcp_mem = rpc(
+        &mut srv,
+        2,
+        "tools/call",
+        json!({"name": "mem_query", "arguments": {"terms": "mid_fn", "local": true}}),
+    );
+    assert_eq!(mcp_mem["result"]["isError"], false, "{mcp_mem}");
+    assert_eq!(
+        strip_footer(&result_text(&mcp_mem)),
+        String::from_utf8_lossy(&cli_mem.stdout)
+    );
+    let _ = fs::remove_dir_all(&repo);
+}

@@ -236,6 +236,7 @@ impl ArmOut {
 mod args;
 mod directives;
 mod journal_args;
+mod mem_assoc;
 mod mem_export;
 mod mem_import;
 mod mem_ops;
