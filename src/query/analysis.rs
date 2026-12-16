@@ -7,6 +7,7 @@ mod symbols;
 mod unresolved;
 
 pub use self::search::search;
+pub(crate) use self::symbols::dir_has_files;
 pub use self::symbols::{symbols, SymbolsOpts};
 pub use unresolved::{unresolved, unresolved_names};
 

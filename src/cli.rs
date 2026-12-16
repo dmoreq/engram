@@ -76,6 +76,9 @@ pub enum Cmd {
         /// Maximum output bytes (clamped to 128..=32768)
         #[arg(long)]
         max_bytes: Option<usize>,
+        /// Ego-graph neighborhood hops (1 or 2)
+        #[arg(long, default_value_t = 1)]
+        hops: usize,
     },
     /// What does this file import (outbound resolved imports)
     Imports {
@@ -141,13 +144,25 @@ pub enum Cmd {
         #[arg(long, default_value_t = crate::query::DEFAULT_LIMIT)]
         limit: usize,
     },
-    /// Symbols of one indexed file, ordered by line
+    /// Symbols of one indexed file, ordered by line (or PPR-ranked map with --ranked)
     Symbols {
         /// Repo-relative path of the indexed file or directory
         file: String,
         /// Append the one-line signature column
         #[arg(long)]
         outline: bool,
+        /// Rank directory/repo symbols by PageRank/PPR under a token budget
+        #[arg(long)]
+        ranked: bool,
+        /// Seed PPR ranking from git diff (implies --ranked)
+        #[arg(long)]
+        diff: bool,
+        /// Seed PPR ranking from space-separated terms or paths (implies --ranked)
+        #[arg(long)]
+        seed: Option<String>,
+        /// Token budget for --ranked map (default 1200, clamped 128..=8192)
+        #[arg(long)]
+        max_tokens: Option<usize>,
         /// Maximum results shown (default 50, max 10000)
         #[arg(long, default_value_t = crate::query::DEFAULT_LIMIT)]
         limit: usize,

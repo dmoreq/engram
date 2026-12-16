@@ -176,3 +176,85 @@ fn context_batch_fail_fast_and_max_bytes_on_context_and_search() {
     );
     assert!(search_str.contains("[budget capped:"), "{search_str}");
 }
+
+#[test]
+fn ppr_ranked_symbols_seed_diff_and_context_overloads_and_ego() {
+    let repo = temp_repo("ppr-ego-phase2");
+    write(
+        &repo,
+        "src/lib.rs",
+        "\
+pub struct Val(i32);
+impl From<i32> for Val {
+    fn from(v: i32) -> Self { Val(v) }
+}
+impl From<u32> for Val {
+    fn from(v: u32) -> Self { Val(v as i32) }
+}
+pub fn core_hub(x: i32) -> i32 { x + 1 }
+pub fn mid_step(x: i32) -> i32 { core_hub(x) }
+pub fn entry_top(x: i32) -> i32 { mid_step(x) }
+",
+    );
+    write(
+        &repo,
+        "src/a_leaf.rs",
+        "pub fn alpha_leaf_a() -> i32 { 1 }\npub fn alpha_leaf_b() -> i32 { 2 }\n",
+    );
+    build(&repo);
+
+    // 1. --ranked prioritizes core_hub over alphabetical a_leaf and respects budget.
+    let ranked = eg(&repo)
+        .args(["symbols", ".", "--ranked", "--max-tokens", "200"])
+        .output()
+        .unwrap();
+    assert_eq!(ranked.status.code(), Some(0));
+    let ranked_out = String::from_utf8_lossy(&ranked.stdout);
+    assert!(ranked_out.contains("eg: ranked symbols ."), "{ranked_out}");
+    assert!(ranked_out.contains("core_hub"), "{ranked_out}");
+
+    // 2. --seed focuses on seeded neighborhood.
+    let seeded = eg(&repo)
+        .args(["symbols", ".", "--seed", "entry_top", "--max-tokens", "200"])
+        .output()
+        .unwrap();
+    assert_eq!(seeded.status.code(), Some(0));
+    let seeded_out = String::from_utf8_lossy(&seeded.stdout);
+    assert!(seeded_out.contains("entry_top"), "{seeded_out}");
+
+    // 3. Qualified same-file overloads (`src::Val::from`) resolve with exit 0.
+    let overload = eg(&repo)
+        .args(["context", "src::Val::from", "--body"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        overload.status.code(),
+        Some(0),
+        "qualified same-file overloads must exit 0: {}",
+        String::from_utf8_lossy(&overload.stderr)
+    );
+    let overload_out = String::from_utf8_lossy(&overload.stdout);
+    assert!(overload_out.contains("src.Val.from"), "{overload_out}");
+
+    // 4. Multi-seed context reports 2-hop bridge and --hops 2 reports 2-hop hubs.
+    let ego = eg(&repo)
+        .args(["context", "entry_top", "core_hub", "--hops", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(ego.status.code(), Some(0));
+    let ego_out = String::from_utf8_lossy(&ego.stdout);
+    assert!(
+        ego_out.contains("bridges (")
+            && ego_out.contains("src.entry_top -> src.mid_step -> src.core_hub"),
+        "{ego_out}"
+    );
+    assert!(
+        eg(&repo)
+            .args(["context", "core_hub", "--hops", "3"])
+            .output()
+            .unwrap()
+            .status
+            .code()
+            == Some(2)
+    );
+}

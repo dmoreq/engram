@@ -136,7 +136,7 @@ fn search_fts_page(conn: &Connection, expr: &str, limit: usize) -> Result<(Vec<P
     }
     let fetch_limit = (limit * 2).clamp(50, crate::query::MAX_LIMIT);
     let mut stmt = conn.prepare(&format!(
-        "SELECT {}, sub.bm25_score
+        "SELECT {}, sub.bm25_score, s.pagerank
          FROM (
              SELECT ft.rowid AS id, bm25(symbols_fts) AS bm25_score
              FROM symbols_fts ft
@@ -151,8 +151,11 @@ fn search_fts_page(conn: &Connection, expr: &str, limit: usize) -> Result<(Vec<P
         .query_map(rusqlite::params![expr, fetch_limit as i64], |r| {
             let pointer = search_pointer(r)?;
             let bm25_score: f64 = r.get(7)?;
+            let pagerank: f64 = r.get(8)?;
             let callers: i64 = r.get(6)?;
-            let score = bm25_score - 0.3 * (1.0 + callers as f64).ln();
+            let score = bm25_score
+                - 0.25 * (1.0 + callers as f64).ln()
+                - 0.15 * (1.0 + pagerank.max(0.0)).ln();
             let path: String = r.get(0)?;
             let line: i64 = r.get(1)?;
             let qualname: String = r.get(4)?;

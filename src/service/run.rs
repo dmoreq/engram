@@ -169,14 +169,27 @@ fn run_query(
 /// Graph navigation and symbol-listing commands.
 fn run_graph_query(ctx: &crate::query::QueryCtx, cmd: &Cmd) -> Result<ArmOut> {
     match cmd {
-        Cmd::Callers { name, limit, depth } => emit(crate::query::callers(
-            ctx,
-            name,
-            crate::query::GraphQueryOpts {
-                limit: *limit,
-                depth: *depth,
-            },
-        )?),
+        Cmd::Callers { name, limit, depth } => {
+            let mut arm = emit(crate::query::callers(
+                ctx,
+                name,
+                crate::query::GraphQueryOpts {
+                    limit: *limit,
+                    depth: *depth,
+                },
+            )?)?;
+            let mut mem_lines = Vec::new();
+            crate::query::mem_surface::append_anchored_memories(
+                ctx,
+                &[],
+                std::slice::from_ref(name),
+                &mut mem_lines,
+            );
+            if !mem_lines.is_empty() {
+                arm.stdout.push_str(&join_lines(mem_lines));
+            }
+            Ok(arm)
+        }
         Cmd::Callees { name, limit, depth } => emit(crate::query::callees(
             ctx,
             name,
@@ -191,6 +204,7 @@ fn run_graph_query(ctx: &crate::query::QueryCtx, cmd: &Cmd) -> Result<ArmOut> {
             body,
             max_lines,
             max_bytes,
+            hops,
         } => Ok(ArmOut::from_line_query(crate::query::context_many(
             ctx,
             names,
@@ -199,19 +213,39 @@ fn run_graph_query(ctx: &crate::query::QueryCtx, cmd: &Cmd) -> Result<ArmOut> {
                 body: *body,
                 max_lines: *max_lines,
                 max_bytes: *max_bytes,
+                hops: *hops,
             },
         )?)),
         Cmd::Imports { file, limit } => emit(crate::query::imports(ctx, file, *limit)?),
         Cmd::Symbols {
             file,
             outline,
+            ranked,
+            diff,
+            seed,
+            max_tokens,
             limit,
-        } => Ok(ArmOut::from_line_query(crate::query::symbols(
-            ctx,
-            file,
-            *limit,
-            crate::query::SymbolsOpts { outline: *outline },
-        )?)),
+        } => {
+            if *ranked || *diff || seed.is_some() || max_tokens.is_some() {
+                Ok(ArmOut::from_line_query(crate::query::ranked_symbols_map(
+                    ctx,
+                    file,
+                    *limit,
+                    crate::query::PprMapOpts {
+                        diff: *diff,
+                        seed: seed.clone(),
+                        max_tokens: max_tokens.unwrap_or(crate::query::DEFAULT_MAP_TOKENS),
+                    },
+                )?))
+            } else {
+                Ok(ArmOut::from_line_query(crate::query::symbols(
+                    ctx,
+                    file,
+                    *limit,
+                    crate::query::SymbolsOpts { outline: *outline },
+                )?))
+            }
+        }
         _ => unreachable!("run_query called with a non-query command"),
     }
 }
