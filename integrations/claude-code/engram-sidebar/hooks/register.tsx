@@ -10,7 +10,7 @@ import { WINDOWS, parseSessionDoc, toViewModel, windowSince } from './session-vi
 import type { TabId, WindowId } from './session-view'
 import { annotate, classifyTool, isCodeLookup, record } from './ledger.ts'
 import type { Entry } from './ledger.ts'
-import { ROUTING, ROUTING_ID, hintAfter, offersEngram } from './steer.ts'
+import { ROUTING, ROUTING_ID, hintAfter, offersEngram, writeHintAfter } from './steer.ts'
 
 const PANE = 'engram'
 // While a turn runs the pane re-reads every 2 s; an engram or discovery call also triggers one read (at most one per second).
@@ -28,6 +28,8 @@ const tab = atom({ plugin: 'engram-sidebar', key: 'tab' } as const, 'overview', 
 const selTool = atom({ plugin: 'engram-sidebar', key: 'selTool' } as const, '', { shape: 'sel-1' })
 const bandHidden = atom({ plugin: 'engram-sidebar', key: 'bandHidden' } as const, false, { shape: 'band-1' })
 const cwd = atom({ plugin: 'engram-sidebar', key: 'cwd' } as const, '', { shape: 'cwd-1' })
+const directives = atom({ plugin: 'engram-sidebar', key: 'directives' } as const, '', { shape: 'directives-1' })
+const lastWriteHint = atom({ plugin: 'engram-sidebar', key: 'lastWriteHint' } as const, 0, { shape: 'writehint-1' })
 
 // A GUI-launched host may lack the shell PATH, so try the usual install
 // folders after a bare `eg`. The first candidate that runs is cached.
@@ -69,6 +71,23 @@ async function refresh($: EngineInterface) {
   }
 }
 
+async function refreshDirectives($: EngineInterface) {
+  const root = await read($, cwd)
+  const run = await runEg($, ['mem', 'query', '--kind', 'directive', '--compact', '--limit', '20', '--max-bytes', '768'], root)
+  if (run === null || run.exitCode !== 0) return
+  const text = run.stdout
+    .split('\n')
+    .filter(
+      line =>
+        !line.startsWith('eg: memory') &&
+        !line.startsWith('[budget capped') &&
+        !line.startsWith('showing '),
+    )
+    .join('\n')
+    .trim()
+  await update($, directives, () => text)
+}
+
 export const register: Register = on => {
   let lastCallRefresh = 0
 
@@ -79,6 +98,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'engram', description: 'Show the engram session pane' })
     // A hidden band comes back with a new session.
     await update($, bandHidden, () => false)
+    void refreshDirectives($).catch(() => undefined)
     void $.ui.open({ id: PANE, title: 'engram' })
     $.clock.every(POLL_MS, async () => {
       if ((await $.session.info()).state === 'idle') return
@@ -120,7 +140,19 @@ export const register: Register = on => {
     const result = await next(needsRoot ? { ...e, root: own } : e)
     const took = Date.now() - started
     const denied = 'deny' in result
-    const hint = kind === 'discover' && !denied ? hintAfter(before, await read($, lastHint), now, command) : null
+    let hint = kind === 'discover' && !denied ? hintAfter(before, await read($, lastHint), now, command) : null
+    let usedWriteHint = false
+    if (hint === null && kind === 'eg:reuse' && !denied) {
+      const afterList = await read($, ledger)
+      const wHint = writeHintAfter(afterList, await read($, lastWriteHint))
+      if (wHint !== null) {
+        hint = wHint
+        usedWriteHint = true
+      }
+    }
+    if (!denied && e.tool === 'mcp__engram__mem_write') {
+      void refreshDirectives($).catch(() => undefined)
+    }
     // What the host measured: result length (never the text) and duration, for the evidence card.
     const text = denied ? undefined : result.text
     if (kind !== null && (text !== undefined || hint !== null)) {
@@ -133,7 +165,7 @@ export const register: Register = on => {
       void refresh($).catch(() => undefined)
     }
     if (hint === null || denied) return result
-    await update($, lastHint, () => now)
+    await update($, usedWriteHint ? lastWriteHint : lastHint, () => now)
     return { ...result, context: [...(result.context ?? []), hint] }
   })
 
@@ -141,7 +173,12 @@ export const register: Register = on => {
   on('prompt.compose', async ($, e, next) => {
     const out = await next(e)
     if (!offersEngram(e.tools)) return out
-    return { sections: [...out.sections, { id: ROUTING_ID, text: ROUTING, scope: 'session' as const }] }
+    const sections = [...out.sections, { id: ROUTING_ID, text: ROUTING, scope: 'session' as const }]
+    const dirText = await read($, directives)
+    if (dirText.trim() !== '') {
+      sections.push({ id: 'engram-sidebar:directives', text: `Active user directives:\n${dirText}`, scope: 'session' as const })
+    }
+    return { sections }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

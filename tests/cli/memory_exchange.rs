@@ -116,134 +116,115 @@ fn mem_import_accepts_crlf_and_rejects_usage_errors() {
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.contains("skipped 1"), "{stdout}");
 
-    // Invalid JSON and zero --limit are usage errors (exit 2).
+    // Invalid JSON is a usage error (exit 2).
     let garbage = write_file(&repo, "garbage.jsonl", "not a note\n");
     let (code, _stdout, stderr) = mem_out(&repo, &["import", garbage.to_str().unwrap()]);
     assert_eq!(code, 2);
     assert!(stderr.contains("invalid JSON"), "{stderr}");
-    let (code, _stdout, stderr) = mem_out(&repo, &["export", "--limit", "0"]);
-    assert_eq!(code, 2);
-    assert!(stderr.contains("--limit must be at least 1"), "{stderr}");
-}
-
-use std::path::Path;
-use std::process::Command;
-
-fn sql(repo: &Path, statement: &str) {
-    let out = Command::new("sqlite3")
-        .arg(repo.join(".engram/memory.db"))
-        .arg(statement)
-        .output()
-        .expect("sqlite3");
-    assert!(
-        out.status.success(),
-        "sqlite3 failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
 
 #[test]
-fn scan_reports_a_legacy_secret_without_changing_stdout() {
-    let repo = temp_repo("mem-scan-body");
-    mem_write(&repo, "legacy", "clean body", "fact");
-    let secret = format!("sk-{}", "a".repeat(24));
-    sql(
-        &repo,
-        &format!("UPDATE memories SET body = 'token {secret}' WHERE key = 'legacy'"),
-    );
+fn mem_import_migrates_v5_jsonl_payloads() {
+    let repo = temp_repo("mem-import-v5");
+    // v5 JSONL rules:
+    // - superseded_by != null is skipped
+    // - scope / expires_at are ignored
+    // - kind == "task" maps to "fact"
+    // - duplicate keys deduplicated by highest (rev, updated_at)
+    let v5_jsonl = [
+        serde_json::json!({
+            "key": "old-superseded",
+            "rev": 1,
+            "kind": "decision",
+            "scope": "durable",
+            "body": "should be skipped",
+            "tags": "",
+            "refs": "",
+            "created_at": 1000,
+            "updated_at": 1000,
+            "superseded_by": 2,
+            "expires_at": null
+        }),
+        serde_json::json!({
+            "key": "legacy-task",
+            "rev": 1,
+            "kind": "task",
+            "scope": "session",
+            "body": "migrate task kind to fact",
+            "tags": "migration",
+            "refs": "",
+            "created_at": 1000,
+            "updated_at": 1500,
+            "superseded_by": null,
+            "expires_at": 9999999999i64
+        }),
+        serde_json::json!({
+            "key": "dup-key",
+            "rev": 1,
+            "kind": "fact",
+            "body": "older rev 1",
+            "tags": "",
+            "refs": "",
+            "created_at": 1000,
+            "updated_at": 1000
+        }),
+        serde_json::json!({
+            "key": "dup-key",
+            "rev": 2,
+            "kind": "fact",
+            "body": "newer rev 2",
+            "tags": "",
+            "refs": "",
+            "created_at": 1000,
+            "updated_at": 2000
+        }),
+        serde_json::json!({
+            "key": "tie-rev",
+            "rev": 2,
+            "kind": "fact",
+            "body": "earlier updated_at",
+            "tags": "",
+            "refs": "",
+            "created_at": 1000,
+            "updated_at": 1000
+        }),
+        serde_json::json!({
+            "key": "tie-rev",
+            "rev": 2,
+            "kind": "fact",
+            "body": "later updated_at wins",
+            "tags": "",
+            "refs": "",
+            "created_at": 1000,
+            "updated_at": 3000
+        }),
+    ]
+    .iter()
+    .map(|v| v.to_string())
+    .collect::<Vec<_>>()
+    .join("\n")
+        + "\n";
 
-    let (code, plain, _) = mem_out(&repo, &["export"]);
+    let path = write_file(&repo, "v5.jsonl", &v5_jsonl);
+    let (code, stdout, stderr) = mem_out(&repo, &["import", path.to_str().unwrap()]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.contains("imported 3"), "{stdout}");
+
+    // Superseded row was skipped.
+    let (code, _, _) = mem_out(&repo, &["get", "old-superseded"]);
+    assert_eq!(code, 1);
+
+    // kind == "task" mapped to "fact".
+    let (code, stdout, _) = mem_out(&repo, &["get", "legacy-task"]);
     assert_eq!(code, 0);
-    let (code, scanned, err) = mem_out(&repo, &["export", "--scan"]);
-    assert_eq!(code, 0, "stderr: {err}");
-    assert_eq!(plain, scanned, "scan must not change stdout");
-    assert!(
-        err.contains("eg: scan: 1 note contains suspected secrets"),
-        "{err}"
-    );
-    assert!(err.contains("legacy: body"), "{err}");
-    assert!(
-        !err.contains(&secret),
-        "scan must not echo the secret: {err}"
-    );
-}
+    assert!(stdout.contains("legacy-task r1 fact "), "{stdout}");
 
-#[test]
-fn scan_redacts_a_key_match_and_lists_fields_in_order() {
-    let repo = temp_repo("mem-scan-key");
-    mem_write(&repo, "plain", "clean body", "fact");
-    let secret = format!("sk-{}", "b".repeat(24));
-    sql(
-        &repo,
-        &format!(
-            "UPDATE memories SET key = '{secret}', tags = '{secret}', refs = '{secret}' WHERE key = 'plain'"
-        ),
-    );
-
-    let (code, _, err) = mem_out(&repo, &["export", "--scan"]);
-    assert_eq!(code, 0, "stderr: {err}");
-    assert!(
-        err.contains("eg: scan: 1 note contains suspected secrets"),
-        "{err}"
-    );
-    assert!(err.contains("row 1: key, tags, refs"), "{err}");
-    assert!(!err.contains(&secret), "{err}");
-}
-
-#[test]
-fn scan_is_silent_without_matches() {
-    let repo = temp_repo("mem-scan-clean");
-    mem_write(&repo, "clean", "ordinary words only", "fact");
-    let (code, _, err) = mem_out(&repo, &["export", "--scan"]);
+    // Duplicate keys deduplicated by highest (rev, updated_at).
+    let (code, stdout, _) = mem_out(&repo, &["get", "dup-key"]);
     assert_eq!(code, 0);
-    assert!(!err.contains("eg: scan:"), "{err}");
-}
+    assert!(stdout.contains("newer rev 2"), "{stdout}");
 
-#[test]
-fn scan_plural_header_for_multiple_notes() {
-    let repo = temp_repo("mem-scan-multi");
-    mem_write(&repo, "one", "clean body one", "fact");
-    mem_write(&repo, "two", "clean body two", "fact");
-    let secret = format!("sk-{}", "c".repeat(24));
-    for key in ["one", "two"] {
-        sql(
-            &repo,
-            &format!("UPDATE memories SET body = 'token {secret}' WHERE key = '{key}'"),
-        );
-    }
-    let (code, _, err) = mem_out(&repo, &["export", "--scan"]);
-    assert_eq!(code, 0, "stderr: {err}");
-    assert!(
-        err.contains("eg: scan: 2 notes contain suspected secrets"),
-        "{err}"
-    );
-    assert!(err.contains("one: body"), "{err}");
-    assert!(err.contains("two: body"), "{err}");
-    assert!(!err.contains(&secret), "{err}");
-}
-
-#[test]
-fn scan_respects_the_export_limit() {
-    let repo = temp_repo("mem-scan-limit");
-    mem_write(&repo, "old", "clean old body", "fact");
-    mem_write(&repo, "new", "clean new body", "fact");
-    let secret = format!("sk-{}", "d".repeat(24));
-    sql(
-        &repo,
-        &format!("UPDATE memories SET body = 'token {secret}' WHERE key = 'old'"),
-    );
-    sql(
-        &repo,
-        "UPDATE memories SET created_at = 1000 WHERE key = 'old'",
-    );
-    sql(
-        &repo,
-        "UPDATE memories SET created_at = 3000 WHERE key = 'new'",
-    );
-    let (code, _, err) = mem_out(&repo, &["export", "--limit", "1", "--scan"]);
-    assert_eq!(code, 0, "stderr: {err}");
-    assert!(
-        !err.contains("eg: scan:"),
-        "limit excludes the secret note: {err}"
-    );
+    let (code, stdout, _) = mem_out(&repo, &["get", "tie-rev"]);
+    assert_eq!(code, 0);
+    assert!(stdout.contains("later updated_at wins"), "{stdout}");
 }

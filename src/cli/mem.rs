@@ -5,14 +5,14 @@ use clap::Subcommand;
 #[derive(Debug, Subcommand)]
 pub enum MemAction {
     /// Persist a note (agent-authored prose; identical content under the same
-    /// key is a no-op, different content opens a new revision)
+    /// key is a no-op, different content updates the revision)
     Write {
         /// Stable identity for the note (<= 200 chars, no control characters)
         key: String,
         /// Note body, agent-authored prose (<= 8192 bytes)
         #[arg(long)]
         body: String,
-        /// One of: decision, gotcha, fact, task, procedure
+        /// One of: decision, gotcha, fact, procedure, directive
         #[arg(long)]
         kind: String,
         /// Whitespace-separated lowercase tags (<= 16 x 32 chars). Accepts
@@ -23,75 +23,46 @@ pub enum MemAction {
         /// (<= 16 x 256 chars). Accepts several values or a repeated flag.
         #[arg(long, num_args = 1..)]
         refs: Vec<String>,
-        /// Note scope: durable (default, never expires) or session (expires
-        /// after the TTL)
-        #[arg(long, default_value = "durable")]
-        scope: String,
-        /// Session lifetime in seconds (only with --scope session; default
-        /// 604800 = 7 days)
-        #[arg(long)]
-        ttl: Option<u64>,
-        /// Key whose current note this one replaces (cross-key supersession;
-        /// unknown target exits 1, same key exits 2)
-        #[arg(long)]
-        supersedes: Option<String>,
         /// Persist to the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Refresh created_at and re-assert the invocation's TTL (expires_at;
-        /// explicit --ttl wins, else the 7-day session default) when
-        /// content_hash matches an existing current note
-        #[arg(long)]
-        touch: bool,
-        /// Confirm an allowlist write (`reuse-allow/...`) or override durable ref hygiene checks
+        /// Confirm an allowlist write (`reuse-allow/...`) or override ref hygiene checks
         #[arg(long)]
         confirm: bool,
     },
-    /// Rank current notes for the terms (bm25 + ref-token overlap + recency)
+    /// Rank notes for the terms (bm25 + ref-token overlap + recency)
     Query {
         /// Space-separated terms (mutually exclusive with --all)
         terms: Vec<String>,
-        /// List current notes by recency instead of ranking
+        /// List notes by recency instead of ranking
         #[arg(long)]
         all: bool,
         /// Restrict search to notes referencing this path or symbol
         #[arg(long = "ref")]
         reference: Option<String>,
-        /// Restrict to one kind: decision, gotcha, fact, task, procedure
+        /// Restrict to one kind: decision, gotcha, fact, procedure, directive
         #[arg(long)]
         kind: Option<String>,
-        /// Restrict to one scope: durable or session
-        #[arg(long)]
-        scope: Option<String>,
-        /// Maximum results shown (default 10, max 100)
+        /// Maximum results shown (default 5, max 100)
         #[arg(long, default_value_t = crate::memory::DEFAULT_MEM_LIMIT)]
         limit: usize,
-        /// With --all, also list superseded revisions (tagged [superseded])
-        #[arg(long)]
-        include_superseded: bool,
         /// Restrict search exclusively to the global store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Lower bound on created_at (last asserted): YYYY-MM-DD, RFC 3339, or @unix-seconds
-        #[arg(long)]
-        since: Option<String>,
-        /// Exclusive upper bound on created_at: YYYY-MM-DD, RFC 3339, or @unix-seconds
-        #[arg(long)]
-        until: Option<String>,
         /// Restrict to the project store only (default searches local and global)
         #[arg(long)]
         local: bool,
-        /// Add one causal why: line per shown ranked note
-        #[arg(long)]
-        explain: bool,
         /// Maximum output bytes for rendered notes (clamped to 128..=32768)
         #[arg(long)]
         max_bytes: Option<usize>,
-        /// Only list notes whose code refs are modified or broken
+        /// Render compact single-line cards
+        #[arg(long)]
+        compact: bool,
+        /// Only return notes with [stale-ref] (broken or modified local refs)
         #[arg(long)]
         stale: bool,
     },
-    /// Refresh anchored_at (last verified) on the active revision without revision churn
+    /// Refresh anchored_at (last verified) without revision churn
     Touch {
         /// The note's stable identity
         key: String,
@@ -99,18 +70,15 @@ pub enum MemAction {
         #[arg(long)]
         global: bool,
     },
-    /// Show the current note for one exact key plus its revision count
+    /// Show the note for one exact key plus its revision count
     Get {
         /// The note's stable identity
         key: String,
         /// Fetch from the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Include the latest superseded revision if no active revision exists
-        #[arg(long)]
-        include_superseded: bool,
     },
-    /// Hard-delete every revision of one key
+    /// Hard-delete one key
     Delete {
         /// The note's stable identity
         key: String,
@@ -118,24 +86,12 @@ pub enum MemAction {
         #[arg(long)]
         global: bool,
     },
-    /// Write current notes to stdout as JSONL; the caveat goes to stderr so
+    /// Write notes to stdout as JSONL; the caveat goes to stderr so
     /// pipelines parse stdout
     Export {
-        /// Take the N most recent notes instead of all of them
-        #[arg(long)]
-        limit: Option<usize>,
         /// Export from the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
-        /// Lower bound on created_at: YYYY-MM-DD, RFC 3339, or @unix-seconds
-        #[arg(long)]
-        since: Option<String>,
-        /// Exclusive upper bound on created_at: YYYY-MM-DD, RFC 3339, or @unix-seconds
-        #[arg(long)]
-        until: Option<String>,
-        /// Report suspected secrets in exported notes on stderr (advisory; exit stays 0)
-        #[arg(long)]
-        scan: bool,
     },
     /// Restore notes from a JSONL export (use '-' for stdin).
     /// Conflicting keys are skipped unless --force overwrites them.
@@ -146,13 +102,6 @@ pub enum MemAction {
         #[arg(long)]
         force: bool,
         /// Import into the cross-project global memory store (~/.engram/memory.db)
-        #[arg(long)]
-        global: bool,
-    },
-    /// Reclaim disk: purge expired session notes and superseded revisions
-    /// older than the 30-day retention clock, then report counts
-    Gc {
-        /// Run GC on the cross-project global memory store (~/.engram/memory.db)
         #[arg(long)]
         global: bool,
     },

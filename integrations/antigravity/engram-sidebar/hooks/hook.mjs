@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
@@ -13,17 +15,24 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { classifyTool, isCodeLookup, isCodePath, isRepoDiscovery, LEDGER_KEEP_SECS, LEDGER_MAX } from '../shared/ledger.ts';
-import { hintAfter } from '../shared/steer.ts';
+import {
+  DIRECTIVE_CAPTURE_HINT,
+  WRITE_HINT,
+  detectPromptDomains,
+  extractPromptKeywords,
+  hasPreferenceCue,
+  hintAfter,
+  writeHintAfter,
+} from '../shared/steer.ts';
 
 const HINT_TEXT =
   'engram: call `search` (pass `terms`, not `query`, and `root` in worktrees), `callers`, or `context` on the `engram` MCP server for path:line and caller counts in one call. Fall back to shell or grep only when engram has no answer.';
 const EDIT_HINT_TEXT =
   'engram: before or after editing source code, check `impact` and `reuse` on the `engram` MCP server (pass `root` in worktrees) to catch affected callers and duplicate helpers.';
-const MEM_WRITE_HINT_TEXT =
-  'engram: you have made multiple source edits without recording project memory — after verifying this fix, save non-obvious gotchas or decisions via `mem_write` (kind: gotcha|decision).';
 const EDIT_LOOKBACK_TOOLS = new Set(['eg:search', 'eg:context', 'eg:callers', 'eg:impact', 'eg:reuse']);
 const QUIET_SECS = 120;
 const EDIT_QUIET_SECS = 180;
@@ -210,6 +219,98 @@ function resolveStartedAt(prevStartedAt, transcriptPath, now) {
   return candidates.length > 0 ? Math.min(...candidates) : now;
 }
 
+const DIRECTIVE_LINE_RE = /^key=(\S+)\s+\[directive\]\s+\(([^)]+)\)\s+(.+)$/;
+const DIRECTIVE_INJECT_MAX_BYTES = 768;
+
+function globalEnDir() {
+  return process.env.ENGRAM_GLOBAL_DIR || join(homedir(), '.engram');
+}
+
+function fileMtimeMs(path) {
+  if (!path) return 0;
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+function dbStampMs(dbPath) {
+  if (!dbPath) return 0;
+  return Math.max(fileMtimeMs(dbPath), fileMtimeMs(`${dbPath}-wal`));
+}
+
+function parseDirectiveLines(stdout) {
+  const items = [];
+  for (const line of String(stdout || '').split('\n')) {
+    const m = DIRECTIVE_LINE_RE.exec(line.trim());
+    if (!m) continue;
+    const [, key, scope, rest] = m;
+    items.push({
+      key,
+      always: scope === 'always',
+      domains: scope === 'always' ? [] : scope.split(',').map((s) => s.trim()).filter(Boolean),
+      card: `[${key}] (${scope}) ${rest}`,
+    });
+  }
+  return items;
+}
+
+function queryDirectives(repo, globalDir) {
+  const candidates = process.env.ENGRAM_BIN
+    ? [process.env.ENGRAM_BIN]
+    : ['eg', join(homedir(), '.cargo/bin/eg'), join(homedir(), '.local/bin/eg')];
+  const env = { ...process.env, ENGRAM_GLOBAL_DIR: globalDir };
+  const args = ['--root', repo || process.cwd(), '--no-journal', 'mem', 'query', '--kind', 'directive', '--compact', '--limit', '20', '--max-bytes', '1536'];
+  for (const bin of candidates) {
+    const res = spawnSync(bin, args, { timeout: 2500, encoding: 'utf8', env });
+    if (res.error?.code === 'ENOENT') continue;
+    if (res.status !== 0) return [];
+    return parseDirectiveLines(res.stdout);
+  }
+  return [];
+}
+
+function queryPromptRecall(repo, globalDir, keywords) {
+  const candidates = process.env.ENGRAM_BIN
+    ? [process.env.ENGRAM_BIN]
+    : ['eg', join(homedir(), '.cargo/bin/eg'), join(homedir(), '.local/bin/eg')];
+  const env = { ...process.env, ENGRAM_GLOBAL_DIR: globalDir };
+  const args = ['--root', repo || process.cwd(), '--no-journal', 'mem', 'query', '--compact', '--limit', '2', '--max-bytes', '384', '--', keywords];
+  for (const bin of candidates) {
+    const res = spawnSync(bin, args, { timeout: 1500, encoding: 'utf8', env });
+    if (res.error?.code === 'ENOENT') continue;
+    if (res.status !== 0) return [];
+    const items = [];
+    for (const raw of String(res.stdout || '').split('\n')) {
+      if (raw.startsWith('  ')) continue;
+      const line = raw.trim();
+      if (!line.startsWith('key=') || line.includes(' [directive] ')) continue;
+      const key = line.slice(4).split(/\s+/, 1)[0];
+      if (key) items.push({ key, card: line });
+    }
+    return items;
+  }
+  return [];
+}
+
+function loadDirectiveCache(prevCache, repo) {
+  const globalDir = globalEnDir();
+  const localMtimeMs = repo ? dbStampMs(join(repo, '.engram', 'memory.db')) : 0;
+  const globalMtimeMs = dbStampMs(join(globalDir, 'memory.db'));
+  if (localMtimeMs === 0 && globalMtimeMs === 0) {
+    const unchanged = prevCache?.localMtimeMs === 0 && prevCache?.globalMtimeMs === 0;
+    return { cache: { localMtimeMs: 0, globalMtimeMs: 0, items: [] }, changed: !unchanged };
+  }
+  if (prevCache && prevCache.localMtimeMs === localMtimeMs && prevCache.globalMtimeMs === globalMtimeMs) {
+    return { cache: prevCache, changed: false };
+  }
+  return {
+    cache: { localMtimeMs, globalMtimeMs, items: queryDirectives(repo, globalDir) },
+    changed: true,
+  };
+}
+
 export function handleHook(payload, nowMs = Date.now()) {
   const dir = stateDirFor(payload);
   if (!dir) return {};
@@ -224,11 +325,12 @@ export function handleHook(payload, nowMs = Date.now()) {
     const prev = readJson(metaPath, {});
     const repo = firstWorkspace(payload) || prev.repo || '';
     const next = {
+      ...prev,
       conversationId: payload.conversationId || prev.conversationId || '',
       repo,
       startedAt: resolveStartedAt(prev.startedAt, payload.transcriptPath, now),
       lastHint: typeof prev.lastHint === 'number' ? prev.lastHint : 0,
-      pendingHint: Boolean(prev.pendingHint),
+      pendingHint: prev.pendingHint ?? '',
     };
     writeJsonAtomic(metaPath, next);
     return {};
@@ -242,6 +344,7 @@ export function handleHook(payload, nowMs = Date.now()) {
     if (!prev.repo || resolvedStart !== prev.startedAt) {
       if (repo || resolvedStart !== prev.startedAt) {
         writeJsonAtomic(metaPath, {
+          ...prev,
           conversationId: payload.conversationId || prev.conversationId || '',
           repo,
           startedAt: resolvedStart,
@@ -303,7 +406,7 @@ export function handleHook(payload, nowMs = Date.now()) {
     };
     if (!payload.error) {
       let nextHint = '';
-      let memHinted = Boolean(meta.memHinted);
+      let nextLastWriteHint = meta.lastWriteHint || 0;
       const recent = readLedger(ledgerPath, now);
       if (finalKind === 'discover' && code !== false) {
         if (hintAfter(recent, meta.lastHint || 0, now, command)) {
@@ -313,18 +416,18 @@ export function handleHook(payload, nowMs = Date.now()) {
         const lastReuseIdx = recent.findLastIndex((x) => x.k === 'eg:reuse');
         const editsSinceReuse =
           recent.slice(lastReuseIdx + 1).filter((x) => x.k === 'edit' && x.code !== false).length + 1;
-        const totalCodeEdits = recent.filter((x) => x.k === 'edit' && x.code !== false).length + 1;
-        const hasMemWrite = recent.some((x) => x.k === 'eg:mem_write');
         const sinceLastHint = now - (meta.lastHint || 0);
         const hasLookup = recent.slice(-10).some((x) => EDIT_LOOKBACK_TOOLS.has(x.k));
 
-        if (!memHinted && totalCodeEdits >= 5 && !hasMemWrite && sinceLastHint >= QUIET_SECS) {
-          nextHint = MEM_WRITE_HINT_TEXT;
-          memHinted = true;
-        } else if (editsSinceReuse >= 3 && sinceLastHint >= EDIT_QUIET_SECS) {
+        if (editsSinceReuse >= 3 && sinceLastHint >= EDIT_QUIET_SECS) {
           nextHint = `engram: ${editsSinceReuse} source edits since last reuse check — run \`impact\` and \`reuse\` on the \`engram\` MCP server${repo ? ` (root="${repo}")` : ''} to verify affected callers and avoid duplicate helpers.`;
         } else if (sinceLastHint >= QUIET_SECS && !hasLookup) {
           nextHint = EDIT_HINT_TEXT;
+        }
+      } else if (finalKind === 'eg:reuse') {
+        if (writeHintAfter([...recent, entry], nextLastWriteHint)) {
+          nextHint = WRITE_HINT;
+          nextLastWriteHint = now;
         }
       }
       if (nextHint) {
@@ -335,8 +438,8 @@ export function handleHook(payload, nowMs = Date.now()) {
           repo,
           startedAt: resolveStartedAt(meta.startedAt, payload.transcriptPath, now),
           lastHint: now,
+          lastWriteHint: nextLastWriteHint,
           pendingHint: nextHint,
-          memHinted,
         });
       }
     }
@@ -345,20 +448,95 @@ export function handleHook(payload, nowMs = Date.now()) {
   }
 
   if (event === 'PreInvocation') {
-    const meta = readJson(metaPath, null);
-    const msg =
-      typeof meta?.pendingHint === 'string' && meta.pendingHint
+    const meta = readJson(metaPath, {});
+    const repo = meta.repo || firstWorkspace(payload);
+    const userPrompt =
+      [payload?.lastUserInput, payload?.userPrompt, payload?.prompt].find((s) => typeof s === 'string' && s.trim()) || '';
+    const parts = [];
+    let metaChanged = false;
+    const nextMeta = { ...meta };
+
+    const pendingMsg =
+      typeof meta.pendingHint === 'string' && meta.pendingHint
         ? meta.pendingHint
-        : meta?.pendingHint === true
+        : meta.pendingHint === true
           ? HINT_TEXT
           : '';
-    if (!msg) return {};
-    writeJsonAtomic(metaPath, { ...meta, pendingHint: '' });
+    if (pendingMsg) {
+      parts.push(pendingMsg);
+      nextMeta.pendingHint = '';
+      metaChanged = true;
+    }
+
+    if ((payload?.invocationNum ?? 0) === 0) {
+      const { cache, changed } = loadDirectiveCache(meta.directiveCache, repo);
+      if (changed) {
+        nextMeta.directiveCache = cache;
+        metaChanged = true;
+      }
+      const promptDomains = userPrompt ? detectPromptDomains(userPrompt) : [];
+      const injectedCards =
+        meta.injectedDirectiveCards && typeof meta.injectedDirectiveCards === 'object'
+          ? { ...meta.injectedDirectiveCards }
+          : Object.fromEntries(
+              (Array.isArray(meta.injectedDirectiveKeys) ? meta.injectedDirectiveKeys : []).map((k) => [k, true]),
+            );
+      const lines = [];
+      let usedBytes = Buffer.byteLength('Active user directives:', 'utf8');
+      for (const item of cache.items) {
+        if (injectedCards[item.key] === item.card || injectedCards[item.key] === true) continue;
+        if (!item.always && !item.domains.some((d) => promptDomains.includes(d))) continue;
+        const lineBytes = 1 + Buffer.byteLength(item.card, 'utf8');
+        if (usedBytes + lineBytes > DIRECTIVE_INJECT_MAX_BYTES) continue;
+        usedBytes += lineBytes;
+        lines.push(item.card);
+        injectedCards[item.key] = item.card;
+      }
+      if (lines.length > 0) {
+        parts.push(`Active user directives:\n${lines.join('\n')}`);
+        nextMeta.injectedDirectiveCards = injectedCards;
+        nextMeta.injectedDirectiveKeys = Object.keys(injectedCards);
+        metaChanged = true;
+      }
+      if (userPrompt && (cache.localMtimeMs > 0 || cache.globalMtimeMs > 0)) {
+        const kw = extractPromptKeywords(userPrompt);
+        if (kw) {
+          const recalled = queryPromptRecall(repo, globalEnDir(), kw);
+          const injectedRecall =
+            meta.injectedRecallCards && typeof meta.injectedRecallCards === 'object'
+              ? { ...meta.injectedRecallCards }
+              : {};
+          const recallLines = [];
+          for (const item of recalled) {
+            if (injectedRecall[item.key] === item.card) continue;
+            recallLines.push(item.card);
+            injectedRecall[item.key] = item.card;
+          }
+          if (recallLines.length > 0) {
+            parts.push(`Relevant memory:\n${recallLines.join('\n')}`);
+            nextMeta.injectedRecallCards = injectedRecall;
+            metaChanged = true;
+          }
+        }
+      }
+    }
+
+    if (userPrompt && hasPreferenceCue(userPrompt)) {
+      const cueHash = createHash('sha256').update(userPrompt.trim()).digest('hex').slice(0, 16);
+      if (cueHash !== meta.lastCueHash) {
+        parts.push(DIRECTIVE_CAPTURE_HINT);
+        nextMeta.lastCueHash = cueHash;
+        metaChanged = true;
+      }
+    }
+
+    if (metaChanged) writeJsonAtomic(metaPath, nextMeta);
+    if (parts.length === 0) return {};
     return {
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: msg,
+            systemMessage: parts.join('\n\n'),
           },
         },
       ],

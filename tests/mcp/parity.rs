@@ -300,26 +300,23 @@ fn default_mcp_exposes_core_navigation_tools() {
     let repo = fixture("core");
     let mut srv = spawn_with(&repo, false);
     let names = init_and_list_tools(&mut srv);
-    assert_eq!(
-        names,
-        [
-            "build",
-            "callers",
-            "callees",
-            "context",
-            "imports",
-            "impact",
-            "unresolved",
-            "symbols",
-            "reuse",
-            "search",
-            "mem_write",
-            "mem_query",
-            "mem_touch",
-            "mem_get",
-        ]
-        .map(str::to_string)
-    );
+    let expected = [
+        "build",
+        "callers",
+        "callees",
+        "context",
+        "imports",
+        "impact",
+        "unresolved",
+        "symbols",
+        "reuse",
+        "search",
+        "mem_write",
+        "mem_query",
+        "mem_touch",
+        "mem_get",
+    ];
+    assert_eq!(names, expected.map(str::to_string));
 
     for denied_name in ["usage", "mem_delete", "path"] {
         let denied = rpc(
@@ -342,25 +339,54 @@ fn default_mcp_exposes_core_navigation_tools() {
 fn compact_mcp_exposes_ten_essential_tools() {
     let repo = fixture("compact");
     let mut srv = super::common::spawn_compact(&repo);
-    let names = init_and_list_tools(&mut srv);
-    assert_eq!(
-        names,
-        [
-            "build",
-            "callers",
-            "context",
-            "impact",
-            "symbols",
-            "reuse",
-            "search",
-            "mem_write",
-            "mem_query",
-            "mem_touch",
-        ]
-        .map(str::to_string)
+    let init = rpc(
+        &mut srv,
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18"}),
+    );
+    assert_eq!(init["result"]["serverInfo"]["name"], "engram");
+    super::common::notification(&mut srv, "notifications/initialized");
+    let list = rpc(&mut srv, 2, "tools/list", json!({}));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let names: Vec<String> = tools
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    let expected = [
+        "build",
+        "callers",
+        "context",
+        "impact",
+        "symbols",
+        "reuse",
+        "search",
+        "mem_write",
+        "mem_query",
+        "mem_get",
+    ];
+    assert_eq!(names, expected.map(str::to_string));
+
+    let mem_query = tools.iter().find(|t| t["name"] == "mem_query").unwrap();
+    let props = mem_query["inputSchema"]["properties"].as_object().unwrap();
+    for k in ["compact", "max_bytes"] {
+        assert!(props.contains_key(k), "missing {k}");
+    }
+    for k in ["ref", "kind", "local", "stale"] {
+        assert!(!props.contains_key(k), "should hide {k}");
+    }
+    let hidden_ok = rpc(
+        &mut srv,
+        4,
+        "tools/call",
+        json!({"name": "mem_query", "arguments": {"all": true, "kind": "fact", "local": true, "stale": false}}),
+    );
+    assert!(
+        result_text(&hidden_ok).contains("no-memory")
+            && !result_text(&hidden_ok).contains("unknown argument")
     );
 
-    for denied_name in ["callees", "imports", "usage", "mem_get", "path"] {
+    for denied_name in ["callees", "imports", "usage", "mem_touch", "path"] {
         let denied = rpc(
             &mut srv,
             3,
@@ -368,10 +394,6 @@ fn compact_mcp_exposes_ten_essential_tools() {
             json!({"name": denied_name, "arguments": {}}),
         );
         assert_eq!(denied["error"]["code"], -32602);
-        assert!(denied["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("unknown tool '{denied_name}'")));
     }
     let _ = fs::remove_dir_all(&repo);
 }

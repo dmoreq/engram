@@ -28,17 +28,32 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from precision_recall import run_eg, wilson
+from precision_recall import wilson
 
 CAVEAT_PREFIX = "eg: memory"
 SHOWING_PREFIX = "showing "
+IGNORE_PREFIXES = (CAVEAT_PREFIX, SHOWING_PREFIX, "+ ", "[budget capped:", "directives (")
+
+
+def _run_eg(eg: str, root: Path, args: list[str]) -> subprocess.CompletedProcess:
+    env = {**os.environ, "ENGRAM_GLOBAL_DIR": str(root / ".global")}
+    return subprocess.run(
+        [eg, "--root", str(root), "--no-journal", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        env=env,
+    )
 
 
 def fixture_digest(fixture: dict) -> str:
@@ -53,7 +68,7 @@ def parse_query_keys(stdout: str) -> list[str]:
     indented, the caveat and cap lines never start with a row header."""
     keys: list[str] = []
     for raw in stdout.splitlines():
-        if raw.startswith("  ") or not raw or raw.startswith((CAVEAT_PREFIX, SHOWING_PREFIX)):
+        if raw.startswith("  ") or not raw or raw.startswith(IGNORE_PREFIXES):
             continue
         keys.append(raw.split(" ")[0].removeprefix("key="))
     return keys
@@ -61,13 +76,14 @@ def parse_query_keys(stdout: str) -> list[str]:
 
 def seed_notes(eg: str, root: Path, notes: list[dict]) -> None:
     for note in notes:
-        proc = run_eg(
+        kind = "fact" if note["kind"] == "task" else note["kind"]
+        proc = _run_eg(
             eg,
             root,
             [
                 "mem", "write", note["key"],
                 "--body", note["body"],
-                "--kind", note["kind"],
+                "--kind", kind,
                 "--tags", note.get("tags", ""),
                 "--refs", note.get("refs", ""),
             ],
@@ -96,7 +112,7 @@ def run_queries(eg: str, root: Path, fixture: dict, limit: int) -> list[list[str
     """Run every frozen query against the seeded store and return the retrievals."""
     retrievals: list[list[str]] = []
     for query in fixture["queries"]:
-        proc = run_eg(eg, root, ["mem", "query", query["terms"], "--limit", str(limit)])
+        proc = _run_eg(eg, root, ["mem", "query", query["terms"], "--limit", str(limit)])
         if proc.returncode == 1:
             # No-results is a miss, not a harness failure: the frozen
             # oracle must be able to score a regression instead of aborting.

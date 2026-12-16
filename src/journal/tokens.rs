@@ -43,7 +43,6 @@ pub const UNPRICED_TOOLS: &[&str] = &[
     "mem_write",
     "mem_touch",
     "mem_delete",
-    "mem_gc",
     "mem_export",
     "mem_import",
 ];

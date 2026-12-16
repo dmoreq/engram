@@ -277,6 +277,27 @@ pub fn impact(
     Ok(out)
 }
 
+/// Impact query with anchored memory surfacing: runs AST impact, journals it,
+/// and appends up to 2 valid anchored gotcha/decision notes when present.
+pub fn impact_with_memory(
+    qctx: &QueryCtx<'_>,
+    file: &str,
+    limit: usize,
+    opts: ImpactOpts,
+) -> Result<LineQuery> {
+    let target = resolve_impact_target(qctx, file, opts.symbol.as_deref())?;
+    let syms: Vec<String> = target.symbol_origin.into_iter().collect();
+    let out = impact(qctx, file, limit, opts)?;
+    let ambiguous = out.pointers.iter().filter(|p| !p.tag.is_empty()).count();
+    let stderr = journal_output(&out, ambiguous);
+    let mut lines: Vec<String> = render_output(&out)
+        .lines()
+        .map(ToString::to_string)
+        .collect();
+    crate::query::mem_surface::append_anchored_memories(qctx, &[target.rel], &syms, &mut lines);
+    Ok(LineQuery::new(lines, stderr, out.shown))
+}
+
 /// Impact query with `--co-change`: runs AST impact, excludes AST-reported
 /// files from `co_changes`, and appends the `co-changed (git history):` section.
 pub fn impact_cochange(
@@ -285,14 +306,16 @@ pub fn impact_cochange(
     limit: usize,
     opts: ImpactOpts,
 ) -> Result<LineQuery> {
-    let rel = resolve_impact_target(qctx, file, opts.symbol.as_deref())?.rel;
+    let target = resolve_impact_target(qctx, file, opts.symbol.as_deref())?;
+    let rel = target.rel;
+    let syms: Vec<String> = target.symbol_origin.into_iter().collect();
     match impact(qctx, file, limit, opts) {
         Ok(out) => {
             let excluded: std::collections::HashSet<String> =
                 out.pointers.iter().map(|p| p.file.clone()).collect();
             let hits = cochange::query_co_changes(
                 qctx.conn,
-                &[rel],
+                std::slice::from_ref(&rel),
                 &excluded,
                 cochange::CO_CHANGE_LIMIT,
             )?;
@@ -303,12 +326,13 @@ pub fn impact_cochange(
                 .map(ToString::to_string)
                 .collect();
             cochange::format_co_change_section(&hits, &mut lines);
+            crate::query::mem_surface::append_anchored_memories(qctx, &[rel], &syms, &mut lines);
             Ok(LineQuery::new(lines, stderr, out.shown + hits.len()))
         }
         Err(err @ EgError::NoResultsCaveated { caveat, .. }) => {
             let hits = cochange::query_co_changes(
                 qctx.conn,
-                &[rel],
+                std::slice::from_ref(&rel),
                 &std::collections::HashSet::new(),
                 cochange::CO_CHANGE_LIMIT,
             )?;
@@ -320,6 +344,7 @@ pub fn impact_cochange(
                 lines.push(caveat.to_string());
             }
             cochange::format_co_change_section(&hits, &mut lines);
+            crate::query::mem_surface::append_anchored_memories(qctx, &[rel], &syms, &mut lines);
             crate::journal::record_result(
                 crate::journal::OutcomeCounts::of(hits.len(), hits.len()),
                 false,

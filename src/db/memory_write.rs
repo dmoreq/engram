@@ -1,10 +1,14 @@
-//! Memory rows and revisioned writes: content dedup, revision chains,
-//! supersession (same-key and cross-key), and the unix clock.
+//! Memory rows and one-row-per-key writes: content dedup, in-place revision
+//! updates, `memory_refs` synchronization, touch, and overlap queries.
 
 use super::*;
-use revision::Revision;
+use revision::{
+    current_revision, insert_new_memory, replace_memory_refs, stored_content_matches,
+    update_existing_memory,
+};
+use rusqlite::OptionalExtension;
 
-/// Unix seconds (writes stamp created_at/superseded_at).
+/// Unix seconds (writes stamp created_at/updated_at/anchored_at).
 pub fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -12,35 +16,30 @@ pub fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-/// One memory note row as returned to the presentation layer. `superseded_by`
-/// is read only for the `--include-superseded` listing tag; `superseded_at`
-/// stays internal (the gc retention clock).
+/// One memory note row as returned to the presentation layer.
 #[derive(Debug, Clone)]
 pub struct MemRow {
     pub id: i64,
     pub key: String,
     pub rev: i64,
     pub kind: String,
-    pub scope: String,
     pub session: String,
     pub body: String,
     pub tags: String,
     pub refs: String,
     pub source: String,
     pub created_at: i64,
+    pub updated_at: i64,
     pub anchored_at: i64,
-    pub expires_at: i64,
-    pub superseded_by: Option<i64>,
 }
 
 pub(super) const MEM_ROW_SQL: &str =
-    "id, key, rev, kind, scope, session, body, tags, refs, source, created_at, expires_at, superseded_by, anchored_at";
+    "id, key, rev, kind, session, body, tags, refs, source, created_at, updated_at, anchored_at";
 
 impl MemRow {
-    /// The freshness anchor: a verified note uses `anchored_at`, otherwise it
-    /// falls back to `created_at`.
+    /// The freshness anchor: `max(anchored_at, updated_at, created_at)`.
     pub fn anchor(&self) -> i64 {
-        self.anchored_at.max(self.created_at)
+        self.anchored_at.max(self.updated_at).max(self.created_at)
     }
 }
 
@@ -50,51 +49,49 @@ pub(super) fn mem_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemRow> {
         key: r.get(1)?,
         rev: r.get(2)?,
         kind: r.get(3)?,
-        scope: r.get(4)?,
-        session: r.get(5)?,
-        body: r.get(6)?,
-        tags: r.get(7)?,
-        refs: r.get(8)?,
-        source: r.get(9)?,
-        created_at: r.get(10)?,
-        expires_at: r.get(11)?,
-        superseded_by: r.get(12)?,
-        anchored_at: r.get(13)?,
+        session: r.get(4)?,
+        body: r.get(5)?,
+        tags: r.get(6)?,
+        refs: r.get(7)?,
+        source: r.get(8)?,
+        created_at: r.get(9)?,
+        updated_at: r.get(10)?,
+        anchored_at: r.get(11)?,
     })
 }
 
-/// Validated note ready for the write transaction (built by the service layer
-/// through `memory::normalize_note`). `expires_at` is 0 for durable notes and
-/// the absolute unix deadline for session notes; `supersedes` names a
-/// different key whose current note this write replaces.
+/// One normalized citation-lock ref record persisted in `memory_refs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryRefRecord {
+    pub ref_raw: String,
+    pub file_path: String,
+    pub symbol_name: String,
+    pub anchor_hash: i64,
+}
+
+/// Validated note ready for the write transaction.
 pub struct MemNoteInput<'a> {
     pub key: &'a str,
     pub kind: &'a str,
     pub tags: &'a str,
     pub refs: &'a str,
-    pub scope: &'a str,
+    pub ref_records: &'a [MemoryRefRecord],
     pub session: &'a str,
     pub body: &'a str,
     pub source: &'a str,
-    pub expires_at: i64,
-    /// Preserve the exported row's authorship date on import; `None` stamps
-    /// the write time.
     pub created_at: Option<i64>,
-    pub supersedes: Option<&'a str>,
-    pub touch: bool,
+    pub updated_at: Option<i64>,
+    pub initial_rev: Option<i64>,
 }
 
-/// Write outcome: a new revision, an idempotent duplicate, or a refreshed timestamp.
-#[derive(Debug)]
+/// Write outcome: a new revision or an idempotent duplicate.
+#[derive(Debug, PartialEq, Eq)]
 pub enum MemWriteOutcome {
     Written {
         rev: i64,
         superseded_rev: Option<i64>,
     },
     Duplicate {
-        rev: i64,
-    },
-    Touched {
         rev: i64,
     },
 }
@@ -115,40 +112,7 @@ pub fn memory_write(
     note: &MemNoteInput<'_>,
     now: i64,
 ) -> Result<MemWriteOutcome> {
-    let outcome = write_revision_once(conn, note, now)?;
-    if matches!(outcome, MemWriteOutcome::Written { .. }) {
-        let _ = opportunistic_gc(conn, now);
-    }
-    Ok(outcome)
-}
-
-/// Expired-session or stale superseded/retired notes above this count trigger
-/// an opportunistic gc after a committed write.
-const OPPORTUNISTIC_GC_THRESHOLD: i64 = 50;
-
-/// Best-effort prune when the expired or stale superseded/retired backlog grows
-/// past the threshold. Runs post-commit and never fails the write.
-fn opportunistic_gc(conn: &mut Connection, now: i64) -> Result<()> {
-    let cutoff = now - crate::memory::RETENTION_DAYS * 86_400;
-    let expired: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM memories WHERE expires_at > 0 AND expires_at <= ?1",
-            rusqlite::params![now],
-            |r| r.get(0),
-        )
-        .map_err(map_memory_err)?;
-    let stale_superseded: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM memories WHERE superseded_by IS NOT NULL AND superseded_at > 0 AND superseded_at <= ?1",
-            rusqlite::params![cutoff],
-            |r| r.get(0),
-        )
-        .map_err(map_memory_err)?;
-    if expired <= OPPORTUNISTIC_GC_THRESHOLD && stale_superseded <= OPPORTUNISTIC_GC_THRESHOLD {
-        return Ok(());
-    }
-    let _ = crate::db::memory_gc(conn, now)?;
-    Ok(())
+    write_revision_once(conn, note, now)
 }
 
 /// Aggregate outcome of one import batch.
@@ -161,9 +125,6 @@ pub struct BatchImportStats {
 }
 
 /// Write many imported notes under ONE `BEGIN IMMEDIATE` and one commit.
-/// Conflict policy: identical content (same hash) is a no-op; differing
-/// content is skipped unless `force` opens a new revision; an already-expired
-/// session note is counted and skipped. Any SQL error rolls the batch back.
 pub fn memory_write_batch(
     conn: &mut Connection,
     notes: &[MemNoteInput<'_>],
@@ -175,25 +136,21 @@ pub fn memory_write_batch(
         .map_err(map_memory_err)?;
     let mut stats = BatchImportStats::default();
     for note in notes {
-        if note.expires_at != 0 && note.expires_at <= now {
-            stats.expired += 1;
-            continue;
-        }
         let (hash, fts_unicode) = note_digest(note);
         let current = current_revision(&tx, note.key)?;
         if let Some(row) = &current {
-            if is_active_duplicate(&tx, row, now, hash, note)? {
+            if row.content_hash == hash && stored_content_matches(&tx, row.id, note)? {
                 stats.skipped += 1;
                 continue;
             }
-            if row.is_active(now) && !force {
+            if !force {
                 stats.conflicts += 1;
                 continue;
             }
+            update_existing_memory(&tx, row, note, now, hash, &fts_unicode)?;
+        } else {
+            insert_new_memory(&tx, note, now, hash, &fts_unicode)?;
         }
-        let rev = current.as_ref().map_or(1, |row| row.rev + 1);
-        insert_revision(&tx, note, now, hash, rev).map_err(map_memory_err)?;
-        index_new_revision(&tx, &current, now, &fts_unicode)?;
         stats.imported += 1;
     }
     tx.commit().map_err(map_memory_err)?;
@@ -201,32 +158,9 @@ pub fn memory_write_batch(
 }
 
 fn note_digest(note: &MemNoteInput<'_>) -> (i64, String) {
-    let hash =
-        crate::memory::mem_content_hash(note.kind, note.body, note.tags, note.refs, note.scope)
-            as i64;
+    let hash = crate::memory::mem_content_hash(note.kind, note.body, note.tags, note.refs) as i64;
     let fts = crate::memory::mem_fts_text(note.key, note.tags, note.body);
     (hash, fts)
-}
-
-fn is_active_duplicate(
-    tx: &rusqlite::Transaction<'_>,
-    row: &Revision,
-    now: i64,
-    hash: i64,
-    note: &MemNoteInput<'_>,
-) -> Result<bool> {
-    Ok(row.is_active(now) && row.content_hash == hash && stored_content_matches(tx, row.id, note)?)
-}
-
-fn index_new_revision(
-    tx: &rusqlite::Transaction<'_>,
-    current: &Option<Revision>,
-    now: i64,
-    fts_unicode: &str,
-) -> Result<i64> {
-    let new_id = tx.last_insert_rowid();
-    write_fts_and_supersede(tx, current, new_id, now, fts_unicode)?;
-    Ok(new_id)
 }
 
 fn write_revision_once(
@@ -240,73 +174,131 @@ fn write_revision_once(
         .map_err(map_memory_err)?;
     let current = current_revision(&tx, note.key)?;
     if let Some(row) = &current {
-        // An inactive (superseded or expired) row is live only for revision
-        // numbering: identical content must fall through to `insert_revision`
-        // so the key re-enters the FTS index, never return Duplicate/Touched.
-        if is_active_duplicate(&tx, row, now, hash, note)? {
-            if note.touch {
-                // The Touch contract owns `anchored_at`; `mem write --touch`
-                // re-asserts the invocation's TTL policy instead: `created_at`
-                // moves to now and `expires_at` comes from the normalized input.
-                tx.execute(
-                    "UPDATE memories SET created_at = ?1, expires_at = ?2 WHERE id = ?3",
-                    rusqlite::params![now, note.expires_at, row.id],
-                )
-                .map_err(map_memory_err)?;
-                tx.commit().map_err(map_memory_err)?;
-                return Ok(MemWriteOutcome::Touched { rev: row.rev });
-            }
-            // Idempotent replay: nothing written for THIS key — but a
-            // cross-key supersession requested on the same call must never be
-            // silently dropped just because the content is a duplicate.
-            if let Some(target) = note.supersedes {
-                supersede_cross_key(&tx, row.id, now, target)?;
-            }
+        if row.content_hash == hash && stored_content_matches(&tx, row.id, note)? {
             tx.commit().map_err(map_memory_err)?;
             return Ok(MemWriteOutcome::Duplicate { rev: row.rev });
         }
+        let new_rev = update_existing_memory(&tx, row, note, now, hash, &fts_unicode)?;
+        tx.commit().map_err(map_memory_err)?;
+        return Ok(MemWriteOutcome::Written {
+            rev: new_rev,
+            superseded_rev: Some(row.rev),
+        });
     }
-    let new_rev = current.as_ref().map_or(1, |row| row.rev + 1);
-    insert_revision(&tx, note, now, hash, new_rev).map_err(map_memory_err)?;
-    let new_id = index_new_revision(&tx, &current, now, &fts_unicode)?;
-    if let Some(target) = note.supersedes {
-        supersede_cross_key(&tx, new_id, now, target)?;
-    }
+    insert_new_memory(&tx, note, now, hash, &fts_unicode)?;
     tx.commit().map_err(map_memory_err)?;
     Ok(MemWriteOutcome::Written {
-        rev: new_rev,
-        superseded_rev: current.as_ref().map(|row| row.rev),
+        rev: 1,
+        superseded_rev: None,
     })
 }
 
-/// Refresh `anchored_at = now` on the current active revision of `key`,
-/// leaving `created_at` (the authorship date) untouched.
-/// Returns `Ok(Some(rev))` if the active revision was updated, or `Ok(None)`
-/// if the key does not exist or its current revision is inactive (superseded
-/// or expired).
-pub fn memory_touch(conn: &mut Connection, key: &str, now: i64) -> Result<Option<i64>> {
+/// Refresh `anchored_at = now` and re-compute `memory_refs` anchor hashes
+/// without bumping `rev` or `updated_at`. Returns `Ok(None)` if missing.
+pub fn memory_touch_with_refs(
+    conn: &mut Connection,
+    key: &str,
+    now: i64,
+    build_refs: impl FnOnce(&str) -> Vec<MemoryRefRecord>,
+) -> Result<Option<i64>> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(map_memory_err)?;
-    let current = current_revision(&tx, key)?;
-    let Some(rev_info) = current else {
+    let found: Option<(i64, i64, String)> = tx
+        .query_row(
+            "SELECT id, rev, refs FROM memories WHERE key = ?1",
+            rusqlite::params![key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(map_memory_err)?;
+    let Some((id, rev, refs)) = found else {
         return Ok(None);
     };
-    if !rev_info.is_active(now) {
-        return Ok(None);
-    }
     tx.execute(
         "UPDATE memories SET anchored_at = ?1 WHERE id = ?2",
-        rusqlite::params![now, rev_info.id],
+        rusqlite::params![now, id],
     )
     .map_err(map_memory_err)?;
+    let records = build_refs(&refs);
+    replace_memory_refs(&tx, id, &records)?;
     tx.commit().map_err(map_memory_err)?;
-    Ok(Some(rev_info.rev))
+    Ok(Some(rev))
+}
+
+/// Total count and up to `limit` distinct keys `!= exclude_key` referencing `file_path`.
+pub fn overlapping_ref_keys(
+    conn: &Connection,
+    exclude_key: &str,
+    file_path: &str,
+    limit: usize,
+) -> Result<(usize, Vec<String>)> {
+    let total: i64 = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT m.key)
+             FROM memories m
+             JOIN memory_refs r ON m.id = r.memory_id
+             WHERE r.file_path = ?1 AND m.key != ?2",
+            rusqlite::params![file_path, exclude_key],
+            |r| r.get(0),
+        )
+        .map_err(map_memory_err)?;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT DISTINCT m.key
+             FROM memories m
+             JOIN memory_refs r ON m.id = r.memory_id
+             WHERE r.file_path = ?1 AND m.key != ?2
+             ORDER BY m.updated_at DESC, m.key ASC
+             LIMIT ?3",
+        )
+        .map_err(map_memory_err)?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params![file_path, exclude_key, limit as i64],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(map_memory_err)?;
+    let mut keys = Vec::new();
+    for row in rows {
+        keys.push(row.map_err(map_memory_err)?);
+    }
+    Ok((total as usize, keys))
+}
+
+/// Up to `limit` keys `!= exclude_key` where `kind = 'directive'` and whitespace-split `tags` contains `tag`.
+pub fn overlapping_directive_keys(
+    conn: &Connection,
+    exclude_key: &str,
+    tag: &str,
+    limit: usize,
+) -> Result<Vec<String>> {
+    if limit == 0 || tag.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT key, tags FROM memories
+             WHERE kind = 'directive' AND key != ?1
+             ORDER BY updated_at DESC, key ASC",
+        )
+        .map_err(map_memory_err)?;
+    let rows = stmt
+        .query_map(rusqlite::params![exclude_key], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(map_memory_err)?;
+    let mut keys = Vec::new();
+    for row in rows {
+        let (key, tags) = row.map_err(map_memory_err)?;
+        if tags.split_whitespace().any(|t| t == tag) {
+            keys.push(key);
+            if keys.len() >= limit {
+                break;
+            }
+        }
+    }
+    Ok(keys)
 }
 
 mod revision;
-
-use revision::{
-    current_revision, insert_revision, stored_content_matches, supersede_cross_key,
-    write_fts_and_supersede,
-};

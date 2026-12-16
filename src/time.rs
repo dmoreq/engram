@@ -5,6 +5,7 @@
 
 /// Days since 1970-01-01 for a civil date. `month` is 1-12 and `day` is 1-31;
 /// callers validate the calendar before calling this.
+#[allow(dead_code)]
 pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let y = year - if month <= 2 { 1 } else { 0 };
     let era = if y >= 0 { y } else { y - 399 } / 400;

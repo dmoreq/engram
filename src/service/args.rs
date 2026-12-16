@@ -363,13 +363,7 @@ fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
             kind: a.req("kind")?,
             tags: a.s_opt_spec(tool, "tags")?.into_iter().collect(),
             refs: a.s_opt_spec(tool, "refs")?.into_iter().collect(),
-            scope: a
-                .s_opt_spec(tool, "scope")?
-                .unwrap_or_else(|| "durable".to_string()),
-            ttl: a.n_opt_spec(tool, "ttl")?.map(|v| v as u64),
-            supersedes: a.s_opt_spec(tool, "supersedes")?,
             global: a.b_spec(tool, "global")?,
-            touch: a.b_spec(tool, "touch")?,
             confirm: a.b_spec(tool, "confirm")?,
         },
         "mem_touch" => MemAction::Touch {
@@ -380,7 +374,6 @@ fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
         "mem_get" => MemAction::Get {
             key: a.req("key")?,
             global: a.b_spec(tool, "global")?,
-            include_superseded: a.b_spec(tool, "include_superseded")?,
         },
         _ => return Err(unknown_tool(tool)),
     };
@@ -391,14 +384,8 @@ fn from_mem_query(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::MemAction
     let local = a.b_spec(tool, "local")?;
     let global = a.b_spec(tool, "global")?;
     StoreScope::from_flags(local, global)?;
-    let since = a.s_opt_spec(tool, "since")?;
-    let until = a.s_opt_spec(tool, "until")?;
-    let _ =
-        crate::memory::time::parse_time_window(since.as_deref(), until.as_deref(), "mem query")?;
     let kind = a.s_opt_spec(tool, "kind")?;
     let _ = crate::memory::parse_kind_filter("mem query", kind.as_deref())?;
-    let scope = a.s_opt_spec(tool, "scope")?;
-    let _ = crate::memory::parse_scope_filter("mem query", scope.as_deref())?;
     let terms = a
         .s_opt_spec(tool, "terms")?
         .map(|t| {
@@ -413,19 +400,15 @@ fn from_mem_query(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::MemAction
         terms,
         all: a.b_spec(tool, "all")?,
         kind,
-        scope,
         limit: a.n_spec(tool, "limit", crate::memory::DEFAULT_MEM_LIMIT)?,
-        include_superseded: a.b_spec(tool, "include_superseded")?,
         global,
         reference: match a.s_opt_spec(tool, "ref")? {
             Some(v) => Some(v),
             None => a.s("reference"),
         },
-        since,
-        until,
         local,
-        explain: a.b_spec(tool, "explain")?,
         max_bytes: a.n_opt_spec(tool, "max_bytes")?,
+        compact: a.b_spec(tool, "compact")?,
         stale: a.b_spec(tool, "stale")?,
     })
 }

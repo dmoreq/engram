@@ -18,11 +18,15 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 ## [Unreleased]
 
 ### Changed
+- **Memory Store v6 (`MEMORY_SCHEMA_VERSION = 6`)**: Replaced append-only revision rows and TTL scopes with a 1-row-per-key `memories` schema (`rev + 1` in-place updates, `updated_at`), normalized `memory_refs` with FNV-1a 64 `anchor_hash` Citation-Lock (`file#Symbol`, `file:start-end`, `file`), saturating cross-store ranking (`|bm25| / (|bm25| + 4)`, 14-day recency, `+0.12` local prior, `-0.15` local `[broken-ref]` penalty), and adaptive `--max-bytes` overflow into `+ ` compact cards.
+- **Compact MCP Surface (`eg mcp --compact`)**: Replaced `mem_touch` with `mem_get` in the 10-tool compact schema and exposed `compact` and `max_bytes` on `mem_query`; `skills/engram-first/SKILL.md`, `scripts/install.sh`, and docs now route `mem_touch` via CLI `eg mem touch <key>` on `--compact` MCP hosts.
 - `EG_AUTO_BUILD=1` now also atomically rebuilds a schema-skewed `.engram/index.db` (`exit 5`) via `force = true` and retries once; `.engram/memory.db` schema skew stays strict `exit 5`.
 - `eg mcp --compact` now advertises `co_change` on the `impact` tool; `skills/engram-first/SKILL.md` and `scripts/install.sh` align `opencode`, `antigravity`, and `claude-code` steering, `[stale-ref]` refresh, and empty/stale fallback rules.
 - `eg build` emits a clear warning when cached `symbol_embeddings` are dropped due to a judge `model_stamp` update and prompts `eg build --embed`.
 - Sidebar redesign: on the desktop every card is an Svg on a fixed 400 px grid with the design's exact light and dark colour tables (a `prefers-color-scheme` media query inside each Svg): a paper-style header (logo mark, italic serif wordmark, a `Live \u00B7 OK` status pill, a refresh button; no project or branch), three tabs (Overview, Evidence, Tools with its row count) that keep their selection across polls, mono eyebrows, a bento grid, and one accent, one warning and one error colour. Tabs, window buttons, tool rows, `retry` and `Hide` are Buttons that hold an Svg, which needs Claude Code 2.1.347 or newer. The violet and teal pillar hues are gone: Graph, Reuse and Memory are the accent at 100%, 60% and 30%. The Evidence tab leads with two headline tiles (tokens per call, latency p50); Activity moved to the Tools tab. The footer no longer names the project. Long windows label activity with the date. Error and empty states are restyled (`> waiting for first call_`, a `retry` link). Inter, Geist Mono and Instrument Serif are used where installed, with system fallbacks. The terminal keeps Box and Text cards.
 ### Added
+- **Pillar 0 Contrastive Directives & 3-Channel Push**: Added `directive` to the closed `--kind` set (`decision|gotcha|fact|procedure|directive`) for `DO:` / `AVOID:` preference rules, delivered via `mem query` pinned directives, MCP session-first delivery, and `context` / `impact` / `impact --diff` AST-anchored memory surfacing (up to 2 valid `gotcha` / `decision` notes).
+- **`eg mem query --compact`**: Single-line card rendering for memory search results.
 - `eg session --json` reports `recent[]`, the newest calls in scope, for live feeds.
 - Sidebar: an Evidence card of host-measured figures (tokens per call by path, second-look rate, latency against shell search, reminder conversion, missed lookups), and a `read` ledger kind.
 - Sidebar: a Live card (newest engram calls with latency, items, and saved tokens, interleaved with the host's discovery and edits), a capsule band above the prompt (adoption, saved, last call, index state), and an immediate refresh after each engram or discovery call.
@@ -35,6 +39,9 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - `eg session --json` reports `elsewhere` (the same agent's calls journaled under other repositories) and `outdated_servers` (calls written by an older `eg`).
 - Claude desktop's MCP client name `local-agent-mode-<server>` now canonicalizes to the `claude-code` agent slug, and `eg session --agent` compares canonical slugs so older journal lines match.
 - `integrations/`: shared sidebar view model and a Claude Code session pane, installable through the repository's `.claude-plugin/marketplace.json`.
+
+### Removed
+- Removed unused memory v5 flags and subcommands: `--scope`, `--ttl`, `--supersedes`, `mem write --touch`, `--include-superseded`, `--since`, `--until`, `--explain`, `mem export --limit`/`--scan`, `mem gc`, and `kind=task`.
 
 ## [1.4.1] - 2026-12-16
 

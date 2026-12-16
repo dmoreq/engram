@@ -1,12 +1,11 @@
 //! Write-time ref hygiene for `mem write`: blocks unsafe tokens,
-//! symlink-escaping refs, and transient/internal/external refs on `durable` notes.
+//! symlink-escaping refs, and transient/internal/external refs without `--confirm`.
 
 use std::path::{Component, Path};
 
 use rusqlite::Connection;
 
 use crate::error::{EgError, Result};
-use crate::memory::MemScope;
 
 fn reject_hygiene(reason: &'static str, detail: String) -> EgError {
     EgError::Hygiene { reason, detail }
@@ -53,12 +52,21 @@ fn relativize_contained(p: &Path, root: &Path) -> Option<String> {
     (!rel.as_os_str().is_empty()).then(|| rel.to_string_lossy().into_owned())
 }
 
+fn split_ref_suffix(tok: &str) -> (&str, &str) {
+    if let Some((left, right)) = tok.split_once('#') {
+        if !left.is_empty() && !right.is_empty() {
+            return (left, &tok[left.len()..]);
+        }
+    }
+    let clean = crate::db::split_line_suffix(tok);
+    (clean, &tok[clean.len()..])
+}
+
 /// Validate `--refs` for `mem write`.
 pub fn validate_and_normalize_refs(
     refs: Option<&str>,
     root: Option<&Path>,
     index_conn: Option<&Connection>,
-    scope: MemScope,
     global: bool,
     confirm: bool,
 ) -> Result<Option<String>> {
@@ -77,15 +85,12 @@ pub fn validate_and_normalize_refs(
                 format!("unsafe ref token '{tok}'"),
             ));
         }
-        let clean = crate::db::split_line_suffix(tok);
-        let suffix = &tok[clean.len()..];
+        let (clean, suffix) = split_ref_suffix(tok);
         if global || is_symbol_ref(clean, index_conn) {
-            if global && scope == MemScope::Durable && !confirm && Path::new(clean).is_absolute() {
+            if global && !confirm && Path::new(clean).is_absolute() {
                 return Err(reject_hygiene(
                     "external_path",
-                    format!(
-                        "global durable ref '{tok}' uses an absolute path (use --scope session or --confirm)"
-                    ),
+                    format!("global ref '{tok}' uses an absolute path (use --confirm)"),
                 ));
             }
             out.push(tok.to_string());
@@ -97,12 +102,10 @@ pub fn validate_and_normalize_refs(
             if let Some(rel) = root.and_then(|r| relativize_contained(p, r)) {
                 owned_rel = rel;
                 p = Path::new(&owned_rel);
-            } else if scope == MemScope::Durable && !confirm {
+            } else if !confirm {
                 return Err(reject_hygiene(
                     "external_path",
-                    format!(
-                        "durable ref '{tok}' is an absolute path (use --scope session or --confirm)"
-                    ),
+                    format!("ref '{tok}' is an absolute path (use --confirm)"),
                 ));
             }
         }
@@ -112,20 +115,20 @@ pub fn validate_and_normalize_refs(
                 format!("ref '{clean}' traverses a symlink"),
             ));
         }
-        if scope == MemScope::Durable && !confirm {
+        if !confirm {
             if let Some(Component::Normal(first)) =
                 p.components().find(|c| !matches!(c, Component::CurDir))
             {
                 if first == ".tmp" {
                     return Err(reject_hygiene(
                         "tmp_path",
-                        format!("durable ref '{clean}' points to '.tmp/' (use --scope session or --confirm)"),
+                        format!("ref '{clean}' points to '.tmp/' (use --confirm)"),
                     ));
                 }
                 if first == ".engram" {
                     return Err(reject_hygiene(
                         "internal_store_path",
-                        format!("durable ref '{clean}' points to '.engram/' (use --scope session or --confirm)"),
+                        format!("ref '{clean}' points to '.engram/' (use --confirm)"),
                     ));
                 }
             }

@@ -335,8 +335,6 @@ pub(crate) mod test_support {
 pub(crate) use test_support::temp_root;
 
 mod inserts;
-#[cfg(test)]
-mod memory_gc_tests;
 mod memory_query;
 mod memory_store;
 #[cfg(test)]

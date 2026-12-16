@@ -196,7 +196,7 @@ impl ArmOut {
 }
 
 mod args;
-mod explain;
+mod directives;
 mod mem_export;
 mod mem_import;
 mod mem_ops;
@@ -216,6 +216,7 @@ use refresh::{refresh_and_retry, refreshable, repair_and_retry};
 use run::*;
 
 pub(crate) use args::from_tool_args;
+pub(crate) use directives::mcp_first_call_directives;
 pub use tools::{ParamKind, ParamSpec, ToolSpec, MAX_STR_ARRAY_ITEMS, TOOL_SPECS};
 
 pub(crate) fn tool_name(cmd: &Cmd) -> &'static str {
@@ -242,18 +243,10 @@ pub(crate) fn tool_name(cmd: &Cmd) -> &'static str {
             MemAction::Touch { .. } => "mem_touch",
             MemAction::Get { .. } => "mem_get",
             MemAction::Delete { .. } => "mem_delete",
-            MemAction::Gc { .. } => "mem_gc",
             MemAction::Export { .. } => "mem_export",
             MemAction::Import { .. } => "mem_import",
         },
     }
-}
-
-fn push_time_bound(out: &mut JournalArgs, key: &'static str, command: &str, flag: &str, raw: &str) {
-    let val = crate::memory::parse_time_bound(raw, command, flag)
-        .map(|t| t.to_string())
-        .unwrap_or_else(|_| raw.to_string());
-    out.push((key, val));
 }
 
 fn journal_args(cmd: &Cmd) -> JournalArgs {
@@ -380,43 +373,32 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
                 key,
                 body,
                 kind,
-                scope,
                 global,
-                touch,
                 confirm,
                 ..
             } => {
                 out.push(("key", key.clone()));
                 out.push(("body_len", body.len().to_string()));
                 out.push(("kind", kind.clone()));
-                out.push(("scope", scope.clone()));
                 out.push(("global", global.to_string()));
-                out.push(("touch", touch.to_string()));
                 out.push(("confirm", confirm.to_string()));
             }
             MemAction::Query {
                 terms,
                 all,
                 kind,
-                scope,
                 limit,
                 global,
                 local,
                 reference,
-                since,
-                until,
-                explain,
                 max_bytes,
+                compact,
                 stale,
-                ..
             } => {
                 out.push(("terms", terms.join(" ")));
                 out.push(("all", all.to_string()));
                 if let Some(k) = kind {
                     out.push(("kind", k.clone()));
-                }
-                if let Some(s) = scope {
-                    out.push(("scope", s.clone()));
                 }
                 out.push(("limit", limit.to_string()));
                 out.push(("global", global.to_string()));
@@ -424,15 +406,11 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
                 if let Some(r) = reference {
                     out.push(("ref", r.clone()));
                 }
-                if let Some(s) = since {
-                    push_time_bound(&mut out, "since", "mem query", "--since", s);
-                }
-                if let Some(u) = until {
-                    push_time_bound(&mut out, "until", "mem query", "--until", u);
-                }
-                out.push(("explain", explain.to_string()));
                 if let Some(b) = max_bytes {
                     out.push(("max_bytes", b.to_string()));
+                }
+                if *compact {
+                    out.push(("compact", "true".to_string()));
                 }
                 if *stale {
                     out.push(("stale", "true".to_string()));
@@ -442,34 +420,12 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
                 out.push(("key", key.clone()));
                 out.push(("global", global.to_string()));
             }
-            MemAction::Get {
-                key,
-                global,
-                include_superseded,
-            } => {
+            MemAction::Get { key, global } => {
                 out.push(("key", key.clone()));
                 out.push(("global", global.to_string()));
-                out.push(("include_superseded", include_superseded.to_string()));
             }
-            MemAction::Gc { global } => out.push(("global", global.to_string())),
-            MemAction::Export {
-                limit,
-                global,
-                since,
-                until,
-                scan,
-            } => {
-                if let Some(l) = limit {
-                    out.push(("limit", l.to_string()));
-                }
+            MemAction::Export { global } => {
                 out.push(("global", global.to_string()));
-                if let Some(s) = since {
-                    push_time_bound(&mut out, "since", "mem export", "--since", s);
-                }
-                if let Some(u) = until {
-                    push_time_bound(&mut out, "until", "mem export", "--until", u);
-                }
-                out.push(("scan", scan.to_string()));
             }
             MemAction::Import {
                 path,

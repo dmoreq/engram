@@ -174,44 +174,58 @@ pub(crate) fn snapshot_from_conn(conn: &Connection, root: &Path) -> Result<Index
 fn count_stale_refs(mem_conn: &Connection, index_conn: &Connection, root: &Path) -> (usize, usize) {
     let filter = db::MemFilter {
         kind: None,
-        scope: None,
         now: db::unix_now(),
-        include_superseded: false,
-        window: crate::memory::TimeWindow {
-            since: None,
-            until: None,
-        },
     };
     let Ok(rows) = db::memory_current_rows_with_refs(mem_conn, &filter, None, true) else {
         return (0, 0);
     };
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let refs_map = db::memory_refs_for_ids(mem_conn, &ids).unwrap_or_default();
     let canon_root = std::fs::canonicalize(root).ok();
-    let mut cache = std::collections::HashMap::new();
     let (mut broken, mut modified) = (0usize, 0usize);
     for row in &rows {
-        let anchor = row.anchor();
         let mut has_modified = false;
         let mut is_broken = false;
-        for r in row.refs.split_whitespace() {
-            let resolved = cache
-                .entry(r.to_string())
-                .or_insert_with(|| {
-                    db::resolve_ref_detail_with_canon(
-                        Some(index_conn),
-                        Some(root),
-                        canon_root.as_deref(),
-                        r,
-                        anchor,
-                    )
-                })
-                .with_anchor(anchor);
-            match resolved.status {
-                db::RefStatus::Broken => {
-                    is_broken = true;
-                    break;
+        let records = refs_map.get(&row.id).map(Vec::as_slice).unwrap_or(&[]);
+        if !records.is_empty() {
+            for rec in records {
+                match db::resolve_ref_v6(
+                    Some(index_conn),
+                    Some(root),
+                    canon_root.as_deref(),
+                    rec,
+                    false,
+                ) {
+                    db::RefStatus::Broken => {
+                        is_broken = true;
+                        break;
+                    }
+                    db::RefStatus::Modified => has_modified = true,
+                    db::RefStatus::Valid | db::RefStatus::Unverified => {}
                 }
-                db::RefStatus::Modified => has_modified = true,
-                db::RefStatus::Valid | db::RefStatus::Unverified => {}
+            }
+        } else {
+            for r in row.refs.split_whitespace() {
+                let rec = db::MemoryRefRecord {
+                    ref_raw: r.to_string(),
+                    file_path: String::new(),
+                    symbol_name: String::new(),
+                    anchor_hash: 0,
+                };
+                match db::resolve_ref_v6(
+                    Some(index_conn),
+                    Some(root),
+                    canon_root.as_deref(),
+                    &rec,
+                    false,
+                ) {
+                    db::RefStatus::Broken => {
+                        is_broken = true;
+                        break;
+                    }
+                    db::RefStatus::Modified => has_modified = true,
+                    db::RefStatus::Valid | db::RefStatus::Unverified => {}
+                }
             }
         }
         if is_broken {
@@ -244,24 +258,12 @@ fn memory_report_line(root: &Path, index_conn: &Connection) -> String {
             ));
         }
         let notes: i64 = db::durable_note_count(&conn).unwrap_or(0);
-        let expired: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM memories WHERE expires_at > 0 AND expires_at <= ?1",
-                [db::unix_now()],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
         let (broken, modified) = count_stale_refs(&conn, index_conn, root);
         let stale = broken + modified;
         let mut out = format!("  memory: integrity ok, {notes} notes, {size} bytes");
-        if expired > 0 {
-            out.push_str(&format!(
-                "; {expired} expired notes pending gc (run eg mem gc)"
-            ));
-        }
         if stale > 0 {
             out.push_str(&format!(
-                "; {stale} stale refs ({broken} broken, {modified} modified — run eg mem query --stale)"
+                "; {stale} stale refs ({broken} broken, {modified} modified)"
             ));
         }
         Ok(out)

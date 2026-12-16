@@ -232,3 +232,44 @@ test('the capsule band shows adoption, saved tokens and the last call', async ($
   expect(await desktop.find({ key: 'hide' })).toBeDefined()
   await desktop.unmount()
 })
+
+test('prompt.compose appends cached directives when engram is offered', async ($, on) => {
+  on('state.get', stub({ directives: { shape: 'directives-1', value: 'key=d1 [directive] (always) DO: stay concise' } }))
+  on('prompt.compose', () => ({ sections: [] }))
+
+  const withEngram = await $.prompt.compose({ tools: ['Bash', 'mcp__engram__search'] })
+  expect(withEngram.sections.some(s => s.id === 'engram-sidebar:directives' && s.text.includes('Active user directives:\nkey=d1'))).toBe(true)
+
+  const withoutEngram = await $.prompt.compose({ tools: ['Bash', 'Read'] })
+  expect(withoutEngram.sections.some(s => s.id === 'engram-sidebar:directives')).toBe(false)
+})
+
+test('session.start and mem_write refresh directives and eg:reuse emits WRITE_HINT once after 3 edits', async ($, on) => {
+  const processCalls: string[][] = []
+  on('clock.every', () => ({ value: {} }))
+  on('command.register', () => ({ value: { command: 'engram' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', () => ({ result: {} }))
+  on('process.run', (_, e: { argv: string[] }) => {
+    processCalls.push(e.argv)
+    if (e.argv.includes('directive')) {
+      return { exitCode: 0, stdout: 'eg: memory caveat\nkey=d1 [directive] (always) DO: stay concise\n', stderr: '' }
+    }
+    return { exitCode: 0, stdout: DOC, stderr: '' }
+  })
+
+  await $.session.start({ cwd: '/work/repo', surface: 'desktop', isInteractive: true })
+  expect(processCalls.some(argv => argv.includes('--kind') && argv.includes('directive'))).toBe(true)
+
+  const beforeCalls = processCalls.length
+  await $.tool.call({ tool: 'mcp__engram__mem_write', key: 'd2', body: 'DO: test', kind: 'directive' })
+  expect(processCalls.slice(beforeCalls).some(argv => argv.includes('--kind') && argv.includes('directive'))).toBe(true)
+
+  for (let i = 0; i < 3; i++) await $.tool.call({ tool: 'Edit' })
+  const reuse1 = await $.tool.call({ tool: 'mcp__engram__reuse' })
+  expect(reuse1.context?.[0]).toMatch(/mem_write/)
+
+  const reuse2 = await $.tool.call({ tool: 'mcp__engram__reuse' })
+  expect(reuse2.context).toBeUndefined()
+})

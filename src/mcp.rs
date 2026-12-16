@@ -103,6 +103,7 @@ struct McpState {
     client_supports_roots: bool,
     roots_queried: bool,
     judge: Option<crate::query::reuse::judge::JudgeSession>,
+    directives_sent: std::collections::HashSet<PathBuf>,
 }
 
 /// Serve until stdin closes. All protocol output goes to stdout; the only
@@ -116,6 +117,7 @@ pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate:
         client_supports_roots: false,
         roots_queried: false,
         judge: None,
+        directives_sent: std::collections::HashSet::new(),
     };
     if no_journal {
         // Amendment 6 opt-out must hold on the MCP surface too (R6d A7).
@@ -377,7 +379,21 @@ fn handle_tools_call(
     };
     let (text, is_error, latency_ms, shown) =
         run_tool_journaled(active_root, &tool_name, &arguments, &mut state.judge);
-    let text = format_mcp_output(&tool_name, text, is_error, shown, latency_ms);
+    let session_dirs = crate::service::mcp_first_call_directives(
+        &mut state.directives_sent,
+        active_root,
+        &tool_name,
+        &arguments,
+        is_error,
+    );
+    let text = format_mcp_output(
+        &tool_name,
+        text,
+        is_error,
+        shown,
+        latency_ms,
+        (!session_dirs.is_empty()).then_some(session_dirs.as_str()),
+    );
     write_result(
         out,
         id,
@@ -419,42 +435,6 @@ fn run_tool_journaled(
     // armed); non-panic paths were finalized in the service.
     crate::journal::finalize(Some(root), exit_code, latency_us);
     (text, is_error, latency_ms, shown)
-}
-
-/// Required-argument check rendered from the shared specs (protocol-level
-/// validation mirrors inputSchema `required`).
-fn missing_required_arg(tool: &str, args: &Value) -> Option<String> {
-    let spec = TOOL_SPECS.iter().find(|t| t.name == tool)?;
-    for param in spec.params {
-        if !param.required {
-            continue;
-        }
-        let absent = match &param.kind {
-            ParamKind::StrArray => args
-                .get(param.name)
-                .and_then(|v| v.as_array())
-                .map(|a| a.is_empty())
-                .unwrap_or(true),
-            ParamKind::Str => args
-                .get(param.name)
-                .and_then(|v| v.as_str())
-                .map(|v| v.trim().is_empty())
-                .unwrap_or(true),
-            _ => args.get(param.name).is_none(),
-        };
-        if absent {
-            let hint = if param.name == "terms" && args.get("query").is_some() {
-                " (did you mean 'terms' instead of 'query'?)"
-            } else {
-                ""
-            };
-            return Some(format!(
-                "missing required argument '{}' for tool '{tool}'{hint}",
-                param.name
-            ));
-        }
-    }
-    None
 }
 
 /// Render one tool result: (text, is_error, exit_code, shown items). Success
