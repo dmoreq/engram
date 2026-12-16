@@ -186,7 +186,7 @@ pub(super) fn resolve_rust_keyword_path(ctx: &CallCtx<'_>, chain: &[String]) -> 
 /// Propagate receiver types across Rust chained calls (`Command::new().arg()`,
 /// `make_foo().bar()`, `mod::make_foo().a().b()`), bounded by `ctx.depth`.
 pub(super) fn resolve_rust_chained_call(ctx: &CallCtx<'_>, chain: &[String]) -> Option<Outcome> {
-    if ctx.depth >= 2 || chain.len() < 2 {
+    if ctx.depth >= 4 || chain.len() < 2 {
         return None;
     }
     for split in 1..chain.len() {
@@ -292,25 +292,75 @@ pub(super) const UBIQUITOUS_METHODS: &[&str] = &[
     "main",
 ];
 
+fn in_rust_import_or_crate_scope(t: &Tables, fctx: &FileCtx, qualname: &str) -> bool {
+    if let Some(lroot) = fctx.lib_root.as_deref() {
+        if !lroot.is_empty() && qualname.starts_with(&format!("{lroot}.")) {
+            return true;
+        }
+    }
+    for (star_mod, _) in &fctx.bindings.stars {
+        if qualname.starts_with(&format!("{star_mod}.")) {
+            return true;
+        }
+    }
+    for entries in fctx.bindings.aliases.values() {
+        for (_, target) in entries {
+            let hit = match target {
+                ImportTarget::Module { path } | ImportTarget::ModuleRoot { path } => {
+                    qualname.starts_with(&format!("{path}."))
+                }
+                ImportTarget::Symbol { module, name } => {
+                    qualname.starts_with(&format!("{module}.{name}."))
+                }
+            };
+            if hit {
+                return true;
+            }
+        }
+    }
+    let _ = t;
+    false
+}
+
+fn unique_candidate(iter: impl Iterator<Item = usize>) -> Option<usize> {
+    let mut found: Option<usize> = None;
+    for idx in iter {
+        if found.is_some_and(|f| f != idx) {
+            return None;
+        }
+        found = Some(idx);
+    }
+    found
+}
+
 /// Conservatively resolve `receiver.method()` when the receiver type is
-/// unknown: exactly one same-file method with that name wins. Common stdlib
-/// and trait method names are excluded so they cannot manufacture edges.
+/// unknown: same-file unique -> import/crate-scoped unique -> workspace-unique
+/// (`AmbiguousTarget` with `dst_id` populated).
 pub(super) fn rust_unknown_receiver_outcome(t: &Tables, fi: usize, method: &str) -> Outcome {
     if UBIQUITOUS_METHODS.contains(&method) {
         return Outcome::Unresolved;
     }
-    let mut found: Option<usize> = None;
     let Some(idxs) = t.methods_by_name.get(method) else {
         return Outcome::Unresolved;
     };
-    for &idx in idxs {
-        if t.symbols[idx].file_idx != fi {
-            continue;
-        }
-        if found.is_some_and(|f| f != idx) {
-            return Outcome::Unresolved;
-        }
-        found = Some(idx);
+    if let Some(idx) = unique_candidate(
+        idxs.iter()
+            .copied()
+            .filter(|&i| t.symbols[i].file_idx == fi),
+    ) {
+        return Outcome::Extracted(idx);
     }
-    found.map(Outcome::Extracted).unwrap_or(Outcome::Unresolved)
+    let fctx = &t.file_ctx[fi];
+    let caller_is_test = t.symbols[fctx.module_sym_idx].is_test;
+    let non_test_match = |&i: &usize| caller_is_test || !t.symbols[i].is_test;
+
+    if let Some(idx) = unique_candidate(idxs.iter().copied().filter(|i| {
+        non_test_match(i) && in_rust_import_or_crate_scope(t, fctx, &t.symbols[*i].qualname)
+    })) {
+        return Outcome::Extracted(idx);
+    }
+    if let Some(idx) = unique_candidate(idxs.iter().copied().filter(non_test_match)) {
+        return Outcome::AmbiguousTarget(idx, t.symbols[idx].qualname.clone());
+    }
+    Outcome::Unresolved
 }

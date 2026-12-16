@@ -49,43 +49,56 @@ pub(super) fn resolve_attr_with_type_ref(
             return (Outcome::Dropped, None);
         }
     }
-    // A local binding shadows a module even in longer attribute chains.
-    if is_local_binding(ctx.fctx, ctx.site, &chain[0]) {
-        return (Outcome::Unresolved, None);
-    }
-    // Class-attribute call: Class.m(...) or pkg.Class.m(...).
-    if let Some(out) = class_path_lookup(ctx, chain, method) {
-        return (out, None);
-    }
-    // Rust path keywords. `Self::assoc()` resolves through the
-    // enclosing impl target; `self::f()`/`super::f()` walk the module
-    // tree from the current or parent module.
-    if let Some(out) = resolve_rust_keyword_path(ctx, chain) {
-        return (out, None);
-    }
-    // Module-qualified call through the alias map / module tree. An external
-    // origin module arrives as Dropped; the same-file fallback below stays
-    // reachable for both outcomes so untyped Rust receivers keep their
-    // EXTRACTED edges.
-    let out = module_chain_outcome(ctx.t, ctx.fi, chain, &ctx.site.scope_func);
-    if !matches!(out, Outcome::Unresolved | Outcome::Dropped) {
-        return (out, None);
-    }
-    if ctx.fctx.lang == Lang::Rust && matches!(out, Outcome::Unresolved) {
-        if let Some(chained) = resolve_rust_chained_call(ctx, chain) {
-            return (chained, None);
+    // A local binding shadows a module/class name; still allow unknown-receiver
+    // method fallback unless the local also shadows a same-file symbol.
+    let local_shadows_module = is_local_binding(ctx.fctx, ctx.site, &chain[0]);
+    let mut out = Outcome::Unresolved;
+    if !local_shadows_module && chain[0] != "__macro__" {
+        // Class-attribute call: Class.m(...) or pkg.Class.m(...).
+        if let Some(cls_out) = class_path_lookup(ctx, chain, method) {
+            return (cls_out, None);
         }
-    }
-    // Unknown Rust receiver: fall back to a same-file method name only
-    // when it is unique. Ubiquitous trait/stdlib names never fall
-    // back, and several matches stay unresolved instead of emitting
-    // a noisy AMBIGUOUS fan-out across unrelated impls.
-    if ctx.fctx.lang == Lang::Rust && chain.len() == 2 {
-        if let extracted @ Outcome::Extracted(_) =
-            rust_unknown_receiver_outcome(ctx.t, ctx.fi, &chain[1])
+        // Rust path keywords. `Self::assoc()` resolves through the
+        // enclosing impl target; `self::f()`/`super::f()` walk the module
+        // tree from the current or parent module.
+        if let Some(kw_out) = resolve_rust_keyword_path(ctx, chain) {
+            return (kw_out, None);
+        }
+        // Module-qualified call through the alias map / module tree. An external
+        // origin module arrives as Dropped; the same-file fallback below stays
+        // reachable for both outcomes so untyped Rust receivers keep their
+        // EXTRACTED edges.
+        out = module_chain_outcome(ctx.t, ctx.fi, chain, &ctx.site.scope_func);
+        if matches!(out, Outcome::Dropped) {
+            return (Outcome::Dropped, None);
+        }
+        if !matches!(out, Outcome::Unresolved) {
+            return (out, None);
+        }
+        if matches!(ctx.fctx.lang, Lang::Rust | Lang::Python) && matches!(out, Outcome::Unresolved)
         {
-            return (extracted, None);
+            if let Some(chained) = resolve_rust_chained_call(ctx, chain) {
+                return (chained, None);
+            }
         }
+    }
+    if ctx.fctx.bindings.external_roots.contains(&chain[0]) {
+        return (Outcome::Dropped, None);
+    }
+    // Unknown Rust receiver: fall back to unique method resolution when
+    // ubiquitous trait/stdlib names are excluded and local does not shadow a
+    // same-file callable/type.
+    let shadows_local_sym =
+        local_shadows_module && ctx.t.mod_child(&ctx.fctx.module, &chain[0]).is_some();
+    if ctx.fctx.lang == Lang::Rust && chain.len() >= 2 && !shadows_local_sym {
+        let method_name = chain.last().unwrap();
+        let recv_out = rust_unknown_receiver_outcome(ctx.t, ctx.fi, method_name);
+        if !matches!(recv_out, Outcome::Unresolved) {
+            return (recv_out, None);
+        }
+    }
+    if chain[0] == "__macro__" {
+        return (Outcome::Dropped, None);
     }
     // Attribute calls on a language builtin/global receiver (`Math.floor`,
     // `document.getElementById`, `localStorage.getItem`, `console.log`,

@@ -72,8 +72,8 @@ pub fn insert_symbols(
 ) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(symbols.len());
     let mut stmt = conn.prepare(
-        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, doc_summary, is_test, return_type, ast_minhash, stmt_hashes, ast_nodes, ast_flags)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, doc_summary, is_test, return_type, ast_minhash, stmt_hashes, ast_nodes, ast_flags, pagerank)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
     )?;
     for (idx, s) in symbols.iter().enumerate() {
         let id = (idx + 1) as i64;
@@ -94,6 +94,7 @@ pub fn insert_symbols(
             s.stmt_hashes.as_slice(),
             i64::from(s.ast_nodes),
             i64::from(s.ast_flags),
+            s.pagerank,
         ])?;
         ids.push(id);
     }

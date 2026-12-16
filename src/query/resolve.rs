@@ -172,10 +172,28 @@ fn suffix_candidates(conn: &Connection, name: &str) -> Result<Vec<CandidateRow>>
     ))?;
     let rows = stmt.query_map(rusqlite::params![&pattern, tail], candidate_row)?;
     let suffix = &pattern[1..];
-    Ok(rows
+    let exact_suffix: Vec<CandidateRow> = rows
         .collect::<std::result::Result<Vec<_>, _>>()?
         .into_iter()
         .filter(|r| r.1.ends_with(suffix))
+        .collect();
+    if !exact_suffix.is_empty() || !name.contains('.') {
+        return Ok(exact_suffix);
+    }
+    // Rust crate-boundary suffix: `crate_name::mod::Item` -> `crate_name.src.mod.Item`.
+    let mut stmt2 = conn.prepare(&format!(
+        "{CANDIDATE_SELECT}
+         WHERE s.name = ?1
+         ORDER BY s.qualname, s.file_path, s.line_start",
+    ))?;
+    let rows2 = stmt2.query_map(rusqlite::params![tail], candidate_row)?;
+    Ok(rows2
+        .collect::<std::result::Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter(|r| {
+            let norm = r.1.replacen(".src.", ".", 1);
+            norm == name || norm.ends_with(suffix)
+        })
         .collect())
 }
 

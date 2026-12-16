@@ -1,4 +1,4 @@
--- eg schema v18 — code index, FTS5 symbols, and opt-in `symbol_embeddings` for D5 semantic clone detection.
+-- eg schema v19 — code index, FTS5 symbols, and opt-in `symbol_embeddings` for D5 semantic clone detection.
 -- The binary opens a DB only when PRAGMA user_version equals its own
 -- compiled schema version; older AND newer both exit 5. The DB is never
 -- migrated in place.
@@ -52,7 +52,9 @@ CREATE TABLE symbols(
     -- Non-trivia AST node count (v17).
     ast_nodes INTEGER NOT NULL DEFAULT 0,
     -- Structural AST flags bitmask (v17).
-    ast_flags INTEGER NOT NULL DEFAULT 0
+    ast_flags INTEGER NOT NULL DEFAULT 0,
+    -- Precomputed static PageRank normalized by N (v19).
+    pagerank REAL NOT NULL DEFAULT 0.0
 );
 CREATE TABLE class_fields(
     file_id INTEGER NOT NULL REFERENCES files(id),

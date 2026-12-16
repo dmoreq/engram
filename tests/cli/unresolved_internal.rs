@@ -53,3 +53,35 @@ fn unresolved_internal_filters_to_indexed_names() {
     assert!(stdout.contains("known n=1 [internal]"), "{stdout}");
     assert!(!stdout.contains("ghost"), "{stdout}");
 }
+
+#[test]
+fn callers_recovery_hints_did_you_mean_and_unresolved_count() {
+    let repo = temp_repo("callers-recovery");
+    write(
+        &repo,
+        "src/lib.rs",
+        "pub struct Command;\nimpl Command {\n    pub fn no_binary_name(self) -> Self { self }\n}\npub fn go(x: Unknown) {\n    x.mystery_missing();\n}\n",
+    );
+    build(&repo);
+
+    // Missing symbol triggers FTS5 'did you mean' suggestion.
+    let out = eg(&repo)
+        .args(["callers", "no_binary_typo"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("did you mean:") && stderr.contains("no_binary_name"),
+        "{stderr}"
+    );
+
+    // Crate-boundary suffix 'src::Command::no_binary_name' resolves and reports 0 callers.
+    let out = eg(&repo)
+        .args(["callers", "src::Command::no_binary_name"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("0 callers found"), "{stderr}");
+}
