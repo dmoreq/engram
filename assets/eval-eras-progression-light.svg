@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="engram seven measurement eras progression">
+  <title>engram — Seven Measurement Eras Progression</title>
+  <rect x="1" y="1" width="1198" height="338" rx="16" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.5"/>
+  <text x="36" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="21" font-weight="700" fill="#0F172A">Seven-Era Benchmark Progression (v1.1 – v1.4.1)</text>
+  <text x="36" y="65" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#475569">From static navigation recall to routed multi-turn memory and D5 semantic clone detection</text>
+  <rect x="944" y="24" width="220" height="28" rx="14" fill="#E0F2FE"/>
+  <text x="1054" y="42.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="600" fill="#0369A1">2,368+ benchmark runs</text>
+  <text x="36" y="113" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A">Era 1 · Nav Recall</text>
+  <text x="36" y="131" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#64748B">Query-first routing -27.3% tokens</text>
+  <rect x="290" y="100" width="520" height="20" rx="5" fill="#E2E8F0"/>
+  <rect x="290" y="100" width="512.7" height="20" rx="5" fill="#0EA5E9"/>
+  <text x="826" y="115" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#0EA5E9">98.6% vs 81.9%</text>
+  <text x="36" y="169" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A">Era 2–4 · Multi-Turn</text>
+  <text x="36" y="187" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#64748B">v2.1 routed memory on cattrs (840 runs)</text>
+  <rect x="290" y="156" width="520" height="20" rx="5" fill="#E2E8F0"/>
+  <rect x="290" y="156" width="400.4" height="20" rx="5" fill="#0EA5E9"/>
+  <text x="826" y="171" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#0EA5E9">-77% tokens · +30pp</text>
+  <text x="36" y="225" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A">Era 5 · Rust Scale</text>
+  <text x="36" y="243" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#64748B">clap 345-file workspace (720 runs)</text>
+  <rect x="290" y="212" width="520" height="20" rx="5" fill="#E2E8F0"/>
+  <rect x="290" y="212" width="338.0" height="20" rx="5" fill="#0EA5E9"/>
+  <text x="826" y="227" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#0EA5E9">+10..+30 pp memory</text>
+  <text x="36" y="281" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F172A">Era 7 · Hybrid Judge</text>
+  <text x="36" y="299" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#64748B">408 episodes (+8.1pp); D5 16/20 Py, 8/8 Rs</text>
+  <rect x="290" y="268" width="520" height="20" rx="5" fill="#E2E8F0"/>
+  <rect x="290" y="268" width="442.0" height="20" rx="5" fill="#0EA5E9"/>
+  <text x="826" y="283" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" fill="#0EA5E9">20.6% -&gt; 28.7% EM</text>
+</svg>

@@ -33,6 +33,13 @@ All measurements below are **historical results reported from private evidence**
 
 ## Executive matrix: seven eras
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/eval-eras-progression-dark.svg" />
+    <img src="../assets/eval-eras-progression-light.svg" width="100%" alt="engram seven-era benchmark progression" />
+  </picture>
+</p>
+
 Each era answers a different question on a different protocol. Numbers are never pooled across rows.
 
 | Era | Date | Version | Corpus | Models | Protocol | Verified win | Verified limit |
@@ -349,7 +356,7 @@ Eras 1–2 above are historical private evidence. Eras 3–7 are public, re-runn
 
 - `4,873` lifetime parsed records across `24` repositories; `717` calls in the 14-day `>= 1.3.0` window.
 - Verified: navigation, search, and memory tools clear `KEEP`; `context --body` (`66` calls) and `mem_query --max-bytes` (`74` calls) are used.
-- Limit: `6` non-operator subcommands and `48` logged flags fall below the `5`-call sunset threshold. Report: [`docs/reports/2026-12-14_feature-value-audit.md`](reports/2026-12-14_feature-value-audit.md).
+- Limit: `6` non-operator subcommands and `48` logged flags fall below the `5`-call sunset threshold. Report: [`docs/reports/feature-value-audit.md`](reports/feature-value-audit.md).
 
 ### Era 7 — engram v1.4.0 + `eg-judge` v1.1.5 (2026-12-14)
 

@@ -7,6 +7,15 @@ interpret and easier to question.
 
 ## The index, not the runtime
 
+```mermaid
+flowchart LR
+    Src[Source Files] --> TS[Tree-sitter AST]
+    TS --> Res{Static Resolver}
+    Res -->|Unique target| Unamb[unambiguous edge]
+    Res -->|Multiple targets| Amb["[ambiguous] candidates"]
+    Res -->|Dynamic/external| Unres[unresolved count]
+```
+
 A build walks the repository, parses supported source files, and writes
 `.engram/index.db`. Queries read that index. If source changes after a build, the
 index is stale until you run `eg build` again. `eg` never rebuilds in the

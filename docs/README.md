@@ -38,8 +38,8 @@ Current, maintained specifications of the shipping system:
 | **[Kaggle Benchmarks](https://github.com/dmoreq/engram/tree/main/bench/kaggle-eval)** | Harness, task definitions, and reports for the v1.1 / v2 / v3 public Kaggle runs. |
 | **[Feature Value Evaluation](feature-value-evaluation.md)** | Post-release evaluation rubric, harvesting commands, and sunset criteria for agent-facing features. |
 | **[Pointer Benchmark](../bench/README.md)** | Reproducible regression benchmark suite for static code navigation pointers. |
-| **[Feature Value Audit (2026-12-14)](reports/2026-12-14_feature-value-audit.md)** | Empirical audit of `engram` v1.4.0 feature value. |
-| **[Kaggle Campaign Execution (2026-12-14)](reports/2026-12-14_kaggle-campaign-execution.md)** | Execution record for Track A and Track B campaigns. |
+| **[Feature Value Audit (2026-12-14)](reports/feature-value-audit.md)** | Empirical audit of `engram` v1.4.0 feature value. |
+| **[Kaggle Campaign Execution (2026-12-14)](reports/kaggle-campaign-report.md)** | Execution record for Track A and Track B campaigns. |
 
 ---
 
