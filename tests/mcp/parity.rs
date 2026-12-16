@@ -375,6 +375,12 @@ fn compact_mcp_exposes_ten_essential_tools() {
     for k in ["ref", "kind", "local", "stale"] {
         assert!(!props.contains_key(k), "should hide {k}");
     }
+    let mem_write = tools.iter().find(|t| t["name"] == "mem_write").unwrap();
+    let write_props = mem_write["inputSchema"]["properties"].as_object().unwrap();
+    assert!(
+        write_props.contains_key("confirm"),
+        "confirm must be exposed in --compact"
+    );
     let hidden_ok = rpc(
         &mut srv,
         4,

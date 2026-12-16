@@ -31,7 +31,7 @@ use index::CorpusIndex;
 
 pub(crate) use detectors::is_raw_client;
 pub use detectors::DetectorId;
-pub(crate) use guards::{language_family, language_family_for, LangFamily};
+pub(crate) use guards::{language_family_for, LangFamily};
 use tokens::{build_name_stoplist, build_stoplist};
 pub(crate) use types::ReuseOpts;
 pub use types::{ReasonCode, ReuseConfidence, ReuseCounts, ReuseRunArgs};
@@ -209,6 +209,13 @@ pub fn detect_hints(ctx: &QueryCtx<'_>, new_names: &HashSet<String>) -> Result<V
 
 pub(crate) use finalize::reuse_hints_for_paths;
 
+pub(crate) fn load_allowlist(ctx: &QueryCtx<'_>) -> HashSet<(String, String)> {
+    allowlist::load(ctx)
+}
+pub(crate) fn is_allowlisted(pairs: &HashSet<(String, String)>, c: &ReuseCandidate) -> bool {
+    allowlist::is_allowed(pairs, c)
+}
+
 /// Run `eg reuse` across the whole repository or specified paths.
 pub fn run_reuse(ctx: &QueryCtx<'_>, args: ReuseRunArgs) -> Result<crate::query::LineQuery> {
     let mut session = None;
@@ -225,6 +232,12 @@ pub fn run_reuse_with_session(
     if opts.paths.is_empty() && !opts.all {
         let diff = yagni::resolve_diff_scope(ctx)?;
         if diff.scope.files.is_empty() {
+            if !diff.unindexed_sources.is_empty() && crate::autobuild::enabled() {
+                return Err(EgError::NoResults(format!(
+                    "path '{}' not indexed",
+                    diff.unindexed_sources[0]
+                )));
+            }
             crate::journal::set_mode("scan");
             crate::journal::set_reuse_counts(crate::journal::ReuseJournalCounts::default());
             return Ok(crate::query::LineQuery::new(
@@ -234,13 +247,48 @@ pub fn run_reuse_with_session(
                 0,
             ));
         }
-        let mut report = analyze_corpus_with(ctx, &opts, &diff.scope, session)?;
-        yagni::collect_yagni_diff_candidates(ctx, &opts, &diff, &mut report)?;
+        let report = analyze_corpus_with_diff(ctx, &opts, &diff.scope, Some(&diff), session)?;
         return finalize::finalize(report, &opts);
     }
     let scope = target::resolve_scope(ctx, &opts.paths)?;
-    let report = analyze_corpus_with(ctx, &opts, &scope, session)?;
+    let mut diff = if !opts.paths.is_empty() && !opts.all {
+        yagni::resolve_diff_scope_for_files(ctx, &scope.files)?
+    } else {
+        None
+    };
+    if let Some(ref mut d) = diff {
+        if !scope.symbols.is_empty() {
+            d.scope.symbols = scope.symbols.clone();
+        }
+    }
+    let report = analyze_corpus_with_diff(ctx, &opts, &scope, diff.as_ref(), session)?;
     finalize::finalize(report, &opts)
+}
+
+fn filter_allowlisted(
+    pool: &mut Vec<ReuseCandidate>,
+    allowed: &HashSet<(String, String)>,
+    show_suppressed: bool,
+) -> usize {
+    if allowed.is_empty() {
+        return 0;
+    }
+    if show_suppressed {
+        return pool
+            .iter()
+            .filter(|c| allowlist::is_allowed(allowed, c))
+            .count();
+    }
+    let mut suppressed = 0usize;
+    pool.retain(|candidate| {
+        if allowlist::is_allowed(allowed, candidate) {
+            suppressed += 1;
+            false
+        } else {
+            true
+        }
+    });
+    suppressed
 }
 
 /// Analysis entry point: load the corpus, run guards/detectors, and attach
@@ -251,6 +299,16 @@ pub(super) fn analyze_corpus_with(
     scope: &target::ResolvedScope,
     session: &mut Option<judge::JudgeSession>,
 ) -> Result<ReuseReport> {
+    analyze_corpus_with_diff(ctx, opts, scope, None, session)
+}
+
+pub(super) fn analyze_corpus_with_diff(
+    ctx: &QueryCtx<'_>,
+    opts: &ReuseOpts,
+    scope: &target::ResolvedScope,
+    diff: Option<&yagni::DiffScope>,
+    session: &mut Option<judge::JudgeSession>,
+) -> Result<ReuseReport> {
     let (mut pool, _total, guarded_out) = analyze_corpus(
         ctx.root,
         ctx.conn,
@@ -258,6 +316,9 @@ pub(super) fn analyze_corpus_with(
         scope.target_names(),
         crate::query::MAX_LIMIT,
     )?;
+    if let Some(d) = diff {
+        yagni::collect_yagni_diff_candidates_into(ctx, &mut pool, d)?;
+    }
     let allowed = if pool.is_empty() && !opts.deep {
         HashSet::new()
     } else {
@@ -281,24 +342,7 @@ pub(super) fn analyze_corpus_with(
         session,
         &mut freshness,
     )?;
-    let mut suppressed = 0usize;
-    if !allowed.is_empty() {
-        if opts.show_suppressed {
-            suppressed = pool
-                .iter()
-                .filter(|c| allowlist::is_allowed(&allowed, c))
-                .count();
-        } else {
-            pool.retain(|candidate| {
-                if allowlist::is_allowed(&allowed, candidate) {
-                    suppressed += 1;
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-    }
+    let suppressed = filter_allowlisted(&mut pool, &allowed, opts.show_suppressed);
     let below_threshold = pool
         .iter()
         .filter(|c| c.confidence.rank() < opts.min_confidence.rank())

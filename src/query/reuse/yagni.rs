@@ -10,6 +10,7 @@ pub(crate) struct DiffScope {
     pub(super) scope: ResolvedScope,
     pub(super) untracked_files: HashSet<String>,
     pub(super) added_lines: HashMap<String, Vec<(i64, i64)>>,
+    pub(super) unindexed_sources: Vec<String>,
 }
 
 impl DiffScope {
@@ -25,14 +26,10 @@ impl DiffScope {
     }
 }
 
-pub(crate) fn resolve_diff_scope(ctx: &QueryCtx<'_>) -> Result<DiffScope> {
-    let entries = crate::repo::git_status_source_entries(ctx.root);
-    if entries.is_empty() {
-        return Ok(empty_diff_scope());
-    }
+fn collect_status_candidates(root: &Path) -> (Vec<String>, HashSet<String>) {
     let mut candidate_paths = Vec::new();
     let mut untracked_raw = HashSet::new();
-    for entry in entries {
+    for entry in crate::repo::git_status_source_entries(root) {
         if entry.deleted
             || entry.path.starts_with("bench/corpus/")
             || entry.path.starts_with("tests/fixtures/")
@@ -47,12 +44,22 @@ pub(crate) fn resolve_diff_scope(ctx: &QueryCtx<'_>) -> Result<DiffScope> {
     }
     candidate_paths.sort();
     candidate_paths.dedup();
+    (candidate_paths, untracked_raw)
+}
+
+pub(crate) fn resolve_diff_scope(ctx: &QueryCtx<'_>) -> Result<DiffScope> {
+    let (candidate_paths, untracked_raw) = collect_status_candidates(ctx.root);
+    if candidate_paths.is_empty() {
+        return Ok(empty_diff_scope());
+    }
     let indexed_set = load_indexed_paths(ctx.conn, &candidate_paths)?;
     let mut indexed_files = Vec::new();
+    let mut unindexed_sources = Vec::new();
     let mut tracked = Vec::new();
     let mut untracked = HashSet::new();
     for path in candidate_paths {
         if !indexed_set.contains(&path) {
+            unindexed_sources.push(path);
             continue;
         }
         if untracked_raw.contains(&path) {
@@ -77,7 +84,28 @@ pub(crate) fn resolve_diff_scope(ctx: &QueryCtx<'_>) -> Result<DiffScope> {
         },
         untracked_files: untracked,
         added_lines,
+        unindexed_sources,
     })
+}
+
+pub(crate) fn resolve_diff_scope_for_files(
+    ctx: &QueryCtx<'_>,
+    files: &[String],
+) -> Result<Option<DiffScope>> {
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let allowed: HashSet<&str> = files.iter().map(String::as_str).collect();
+    let mut diff = resolve_diff_scope(ctx)?;
+    diff.scope.paths.retain(|p| allowed.contains(p.as_str()));
+    diff.scope.files.retain(|p| allowed.contains(p.as_str()));
+    diff.scope.path_matches = diff.scope.files.len();
+    diff.untracked_files
+        .retain(|p| allowed.contains(p.as_str()));
+    diff.added_lines.retain(|p, _| allowed.contains(p.as_str()));
+    diff.unindexed_sources
+        .retain(|p| allowed.contains(p.as_str()));
+    Ok((!diff.scope.files.is_empty()).then_some(diff))
 }
 
 fn load_indexed_paths(conn: &Connection, paths: &[String]) -> Result<HashSet<String>> {
@@ -104,6 +132,7 @@ fn empty_diff_scope() -> DiffScope {
         },
         untracked_files: HashSet::new(),
         added_lines: HashMap::new(),
+        unindexed_sources: Vec::new(),
     }
 }
 
@@ -224,6 +253,12 @@ fn load_diff_yagni_symbols(
             {
                 continue;
             }
+            if !diff.scope.symbols.is_empty()
+                && !diff.scope.symbols.contains(&row.qualname)
+                && !diff.scope.symbols.contains(&row.name)
+            {
+                continue;
+            }
             if row.kind == "function" && row.name != "main" {
                 fn_rows.push(row);
             } else if matches!(row.kind.as_str(), "trait" | "interface") {
@@ -267,23 +302,21 @@ fn load_edge_counts(
     Ok(counts)
 }
 
-pub(super) fn collect_yagni_diff_candidates(
+pub(super) fn collect_yagni_diff_candidates_into(
     ctx: &QueryCtx<'_>,
-    opts: &ReuseOpts,
+    pool: &mut Vec<ReuseCandidate>,
     diff: &DiffScope,
-    report: &mut ReuseReport,
 ) -> Result<()> {
-    if opts.min_confidence.rank() > ReuseConfidence::Medium.rank() || diff.scope.files.is_empty() {
+    if diff.scope.files.is_empty() {
         return Ok(());
     }
     let (fn_rows, trait_rows) = load_diff_yagni_symbols(ctx, diff)?;
-    let mut yagni = Vec::new();
     if !fn_rows.is_empty() {
         let fn_ids: Vec<i64> = fn_rows.iter().map(|r| r.id).collect();
         let caller_counts = load_edge_counts(ctx.conn, &fn_ids, "calls", true)?;
         for row in fn_rows {
             if caller_counts.get(&row.id).copied().unwrap_or(0) == 0 {
-                yagni.push(make_yagni_candidate(DetectorId::YagniOrphan, row, 0));
+                pool.push(make_yagni_candidate(DetectorId::YagniOrphan, row, 0));
             }
         }
     }
@@ -293,7 +326,7 @@ pub(super) fn collect_yagni_diff_candidates(
         for row in trait_rows {
             let impls = impl_counts.get(&row.id).copied().unwrap_or(0);
             if impls <= 1 {
-                yagni.push(make_yagni_candidate(
+                pool.push(make_yagni_candidate(
                     DetectorId::YagniSingleImpl,
                     row,
                     impls,
@@ -301,8 +334,6 @@ pub(super) fn collect_yagni_diff_candidates(
             }
         }
     }
-    report.counts.total += yagni.len();
-    report.pool.extend(yagni);
     Ok(())
 }
 

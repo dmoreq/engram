@@ -9,7 +9,8 @@ pub(super) fn judge_report_line(root: &Path, index_conn: &Connection) -> String 
         return "  judge: absent (eg-judge not found on PATH or ~/.cargo/bin)".to_string();
     };
     let version = probe_judge_version(&bin);
-    let reg_part = match crate::query::reuse::judge::registry::Registry::discover() {
+    let reg = crate::query::reuse::judge::registry::Registry::discover();
+    let reg_part = match &reg {
         Ok(reg) => {
             let langs: Vec<String> = reg
                 .languages
@@ -20,10 +21,13 @@ pub(super) fn judge_report_line(root: &Path, index_conn: &Connection) -> String 
         }
         Err(err) => format!("registry missing ({err})"),
     };
-    let embedded: i64 = index_conn
-        .query_row("SELECT COUNT(*) FROM symbol_embeddings", [], |r| r.get(0))
-        .unwrap_or(0);
+    let (active, stale) = count_embedding_stamps(index_conn, reg.as_ref().ok());
     let eligible = count_eligible_symbols(index_conn);
+    let stale_part = if stale > 0 {
+        format!(", stale={stale}")
+    } else {
+        String::new()
+    };
     let cache_path = crate::journal::judge_cache_path(root);
     let cache_part = if cache_path.is_file() {
         format!(", cache {} bytes", db::file_size(&cache_path))
@@ -31,14 +35,39 @@ pub(super) fn judge_report_line(root: &Path, index_conn: &Connection) -> String 
         String::new()
     };
     format!(
-        "  judge: {} ({version}), {reg_part}, embedded={embedded}/{eligible}{cache_part}",
+        "  judge: {} ({version}), {reg_part}, embedded={active}/{eligible}{stale_part}{cache_part}",
         bin.display()
     )
 }
 
+fn count_embedding_stamps(
+    conn: &Connection,
+    reg: Option<&crate::query::reuse::judge::registry::Registry>,
+) -> (i64, i64) {
+    let Ok(mut stmt) = conn.prepare("SELECT lang, model_stamp FROM symbol_embeddings") else {
+        return (0, 0);
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+    else {
+        return (0, 0);
+    };
+    let (mut active, mut stale) = (0i64, 0i64);
+    for (lang, stamp) in rows.flatten() {
+        let matches = reg
+            .and_then(|r| r.languages.get(&lang))
+            .is_some_and(|spec| spec.model_stamp == stamp);
+        if matches {
+            active += 1;
+        } else {
+            stale += 1;
+        }
+    }
+    (active, stale)
+}
+
 fn count_eligible_symbols(conn: &Connection) -> i64 {
     let Ok(mut stmt) = conn.prepare(
-        "SELECT file_path, line_start, line_end FROM symbols
+        "SELECT file_path, line_start, line_end, ast_flags FROM symbols
          WHERE is_test = 0 AND kind IN ('function', 'method')",
     ) else {
         return 0;
@@ -48,14 +77,15 @@ fn count_eligible_symbols(conn: &Connection) -> i64 {
             r.get::<_, String>(0)?,
             r.get::<_, i64>(1)?,
             r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?.max(0) as u32,
         ))
     }) else {
         return 0;
     };
     rows.flatten()
-        .filter(|(path, start, end)| {
+        .filter(|(path, start, end, flags)| {
             crate::query::reuse::judge::registry::language_name(
-                crate::query::reuse::language_family(path),
+                crate::query::reuse::language_family_for(path, *flags),
             )
             .is_some()
                 && crate::query::reuse::judge::is_embeddable_span(*start, *end)

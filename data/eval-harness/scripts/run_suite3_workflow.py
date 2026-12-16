@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run Suite 3 (4 arms x 6 5-turn chains = 24 sandboxes, 120 turns) via run_workflow."""
+"""Run Suite 3 (5 arms x 6 5-turn chains = 30 sandboxes, 150 turns) via run_workflow.
+
+Executes inside Antigravity's `run_workflow` environment, which provides the
+`WORKSPACES`, `agent`, `parallel`, `pipeline`, `phase`, and `log` runtime globals.
+"""
 
 import json
 import time
@@ -8,7 +12,7 @@ from pathlib import Path
 ROOT = Path(WORKSPACES[0])
 HARNESS = ROOT / "data" / "eval-harness"
 SPEC = json.loads((HARNESS / "specs" / "suite3_spec.json").read_text(encoding="utf-8"))
-ARMS = ["baseline", "opt-a", "opt-b", "opt-c"]
+ARMS = ["baseline", "opt-a", "opt-b", "opt-c", "opt-d3"]
 
 TURN_SCHEMA = {
     "type": "object",
@@ -26,11 +30,12 @@ async def run_chain(item):
     chain_id = chain["chain_id"]
     sandbox = HARNESS / "sandboxes" / arm / chain_id
     test_cmd = chain["test_cmd"]
-    reuse_hint = (
-        "./.engram-sandbox/bin/eg reuse --gate"
-        if arm == "opt-c"
-        else "./.engram-sandbox/bin/eg reuse"
-    )
+    if arm == "opt-c":
+        reuse_hint = "./.engram-sandbox/bin/eg reuse --gate"
+    elif arm in ("opt-b", "opt-d3"):
+        reuse_hint = "./.engram-sandbox/bin/eg reuse --deep"
+    else:
+        reuse_hint = "./.engram-sandbox/bin/eg reuse"
     standing = (
         f"You are an engineer working STRICTLY inside `{sandbox}`.\n"
         "Never read, edit, or run commands outside that sandbox directory, and NEVER run `git commit`.\n"

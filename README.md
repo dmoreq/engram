@@ -109,7 +109,7 @@ Reproduce locally with `python3 -I bench/run.py target/release/eg` and `python3 
 
 ```bash
 # Install binary and configure active MCP hosts
-git clone https://github.com/dmoreq/engram.git && cd engram && ./install.sh
+git clone https://github.com/dmoreq/engram.git && cd engram && bash scripts/install.sh
 # Or binary only: cargo install --path . --locked
 
 # Build index & run the core workflow

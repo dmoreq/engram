@@ -31,7 +31,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 | File imports | `eg imports <file>` | Outbound resolved imports (CLI fallback on `--compact` MCP). |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
 
-- **Bootstrap & Worktrees**: A missing-index answer (exit `1`, "run eg build") means run `eg build` once, then repeat the query. Agent shells (or `EG_AUTO_BUILD=1`) automatically build missing indexes and refresh stale ones once per query (`EG_AUTO_BUILD=0` to disable). In linked git worktrees, always pass `root=<worktree_path>` to `engram` MCP tools; `.engram/memory.db` is shared automatically with the main repository.
+- **Bootstrap & Worktrees**: A missing-index answer (exit `1`, "run eg build") means run `eg build` once, then repeat the query. Agent shells (or `EG_AUTO_BUILD=1`) automatically build missing indexes and refresh stale ones once per query (`EG_AUTO_BUILD=0` to disable). In linked git worktrees, always pass `root=<worktree_path>` to `engram` MCP tools; `.engram/memory.db` is shared automatically with the main repository. Background embedding (`bg_embed`) runs in-process inside `eg mcp` ONLY for the main git repository (`is_main_git_repo`); linked git worktrees stay on pure-Rust Layer 1 (unless `--deep` is explicitly passed).
 
 **Command Boundaries (do not cross):**
 - `search` / `mem_query`: pass `terms` (never `query`). `search '<terms>'` is fuzzy/keyword discovery only.
@@ -46,7 +46,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 
 ## Pillar 2: Anti-Reinvention
 - **Pre-Write**: Run `eg search '<terms>' [--max-bytes 2048]` before authoring helpers; reuse high-`[callers=N]` canonicals.
-- **Post-Edit**: Run `eg reuse <edited_files> [--deep]` (scoped to changed files, not whole repo; `--deep` lazily populates `symbol_embeddings` and runs Layer 2 `D5` + gray-zone arbitration). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
+- **Post-Edit**: Run `eg reuse [edited_files] [--deep]` (`eg reuse` runs diff-scoped YAGNI + structural checks automatically whether `paths` are omitted or scoped to edited files; `--deep` lazily populates `symbol_embeddings` and runs Layer 2 `D5` + gray-zone arbitration). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle
 - **Pre-Task**: Run `eg mem query "<terms>" --limit 5 --max-bytes 2048 [--compact]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation), including before claiming missing auth, env vars, or tool setup. Cite matching decisions/gotchas/directives. `mem_get`, `compact`, and `max_bytes` are all available in `eg mcp --compact`; for `mem_touch` on `--compact` MCP hosts, use CLI `eg mem touch <key>`.

@@ -8,9 +8,9 @@ import type { Entry } from './ledger.ts'
 /** System-prompt section: where engram fits, in a few lines. */
 export const ROUTING = [
   'engram is available for code navigation in this session (tools named mcp__engram__*; when their schemas are deferred, load them with ToolSearch).',
-  '- Before writing a helper: `search`. For callers, callees, impact or symbol body: `callers`, `callees`, `impact`, `context`, `symbols`.',
-  '- After editing code: `reuse`. At task start or before claiming missing auth/env/tool setup: `mem_query`; after a non-obvious fix: `mem_write`.',
-  '- When the user corrects behavior, states a preference, or reminds where env/config lives, persist via `mem_write` (`kind: "directive"` or `"gotcha"`, `global: true`, never raw secret values).',
+  '- Before writing a helper: `search`. For callers, blast radius, or symbol body: `callers`, `impact`, `context`, `symbols`.',
+  '- After editing code: `reuse` (`deep: true` for semantic/gray-zone arbitration). At task start or before claiming missing auth/env/tool setup: `mem_query`; refresh `[stale-ref]` via `mem_touch` (or CLI `eg mem touch`).',
+  '- After a non-obvious fix, user correction, preference, or env/config reminder, persist via `mem_write` (`kind: "directive"` or `"gotcha"`, `global: true`, never secrets; `confirm: true` for `reuse-allow/`).',
   '- Use rg or sed when engram returns nothing, reports the index as stale, or the target is not source code.',
 ].join('\n')
 
@@ -148,7 +148,7 @@ export const DIRECTIVE_CAPTURE_HINT = [
 ].join('\n')
 
 export const WRITE_HINT =
-  'engram: you have made multiple code edits and checked `reuse` without recording a project note — if you learned a non-obvious invariant or fix, persist it with `mem_write`.'
+  'engram: you have made multiple code edits and checked `reuse` without recording a project note — if you learned a non-obvious invariant or fix, persist it with `mem_write` (`confirm: true` for `reuse-allow/`), or refresh `[stale-ref]` notes with `mem_touch`.'
 
 /** Fire once per session after >= 3 code edits and >= 1 `eg:reuse` when no `eg:mem_write` occurred. */
 export function writeHintAfter(ledger: Entry[], lastWriteHint: number): string | null {

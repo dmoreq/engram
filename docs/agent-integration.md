@@ -155,6 +155,7 @@ By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinv
 | `context` | `name?`, `names?`, `limit?`, `body?`, `max_lines?`, `max_bytes?` | 1-call definition, optional bounded body, callers, and callees (`names[]` batches up to 20 symbols) |
 | `impact` | `file?`, `diff?`, `staged?`, `base?`, `symbol?`, `sites?`, `depth?`, `edges?`, `co_change?`, `split_tests?`, `limit?` | Reverse dependency analysis; `symbol` narrows to one definition, `split_tests` separates `production:`/`tests:` rows |
 | `imports` | `file`, `limit?` | Outbound resolved imports |
+| `unresolved` | `names?`, `internal?`, `path?`, `limit?` | Unresolved edge sites (`[internal]` flags index-known resolver gaps; excluded from `--compact`) |
 | `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
 | `search` | `terms`, `limit?`, `max_bytes?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
 | `reuse` | `paths?`, `all?`, `limit?`, `min_confidence?`, `explain?`, `show_suppressed?`, `deep?` | Anti-reinvention scan, allowlist visibility, and optional `--deep` Layer 2 arbitration + D5 |
@@ -163,7 +164,7 @@ By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinv
 | `mem_touch` | `key`, `global?` | Refresh `anchored_at` (last verified) without revision churn |
 | `mem_get` | `key`, `global?` | Show note and `rev` count for one exact key |
 
-*Note*: `doctor`, `usage`, `stats`, `unresolved`, and memory maintenance subcommands (`mem delete`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, `mem_get`, `compact`, and `max_bytes` are built in; use CLI `eg callees`, `eg imports`, and `eg mem touch` as fallbacks when needed.
+*Note*: `doctor`, `usage`, `stats`, and memory maintenance subcommands (`mem delete`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, `mem_get`, `compact`, `max_bytes`, and `mem_write.confirm` are built in; `callees`, `imports`, `unresolved`, and `mem_touch` are excluded from `--compact` (use CLI `eg callees`, `eg imports`, `eg unresolved`, and `eg mem touch` as fallbacks when needed).
 
 Compact schemas advertise the core call knobs only (about 35% smaller payload, including `co_change` on `impact`). Optional niche parameters remain accepted if a host already passes them. Memory row headers print `key=<bare-key>`; copy that value verbatim into `mem_write`, `mem_touch`, and `mem_get`.
 

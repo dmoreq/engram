@@ -103,6 +103,8 @@ pub(crate) struct UsageEntry {
     #[serde(default)]
     pub(crate) output_bytes: Option<usize>,
     #[serde(default)]
+    pub(crate) resolved_candidates: usize,
+    #[serde(default)]
     pub(crate) index_snapshot: Option<String>,
 }
 

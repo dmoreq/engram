@@ -54,6 +54,7 @@ struct ToolAgg {
     judge_reviewed: usize,
     judge_rejected: usize,
     judge_failed: usize,
+    resolved_candidates: usize,
 }
 
 /// Summarize `usage.log` (+ `.1`); `quality` adds the empty split and cap count.
@@ -141,6 +142,7 @@ fn fold_tool(entry: &UsageEntry, agg: &mut ToolAgg) {
     if let Some(us) = entry.latency_us.filter(|&us| us >= 0.0) {
         agg.latencies_ms.push(us / 1000.0);
     }
+    agg.resolved_candidates += entry.resolved_candidates;
     if entry.tool == "reuse" {
         agg.reuse_modes += 1;
         if entry.truncated {
@@ -269,7 +271,7 @@ fn resolution_line(aggs: &BTreeMap<String, ToolAgg>) -> String {
 
 fn kpi_section(aggs: &BTreeMap<String, ToolAgg>, errors_note: &str) -> Vec<String> {
     let (mut total, mut total_errors, mut total_misses, mut total_stale) = (0, 0, 0, 0);
-    let (mut saved_tokens, mut reuse_hits) = (0usize, 0usize);
+    let (mut saved_tokens, mut reuse_hits, mut resolved_candidates) = (0usize, 0usize, 0usize);
     let mut all_lat = Vec::new();
     for (tool, a) in aggs {
         total += a.calls;
@@ -277,6 +279,7 @@ fn kpi_section(aggs: &BTreeMap<String, ToolAgg>, errors_note: &str) -> Vec<Strin
         total_misses += a.exit1 + a.exit2;
         total_stale += a.stale;
         saved_tokens += a.saved_tokens;
+        resolved_candidates += a.resolved_candidates;
         if tool == "reuse" {
             reuse_hits += a.reuse_scan_results.max(a.reuse_scan_shown);
         }
@@ -314,8 +317,13 @@ fn kpi_section(aggs: &BTreeMap<String, ToolAgg>, errors_note: &str) -> Vec<Strin
     if !basis.is_empty() {
         out.push(format!("  ├─ Savings basis: {basis}"));
     }
+    let resolved_note = if resolved_candidates > 0 {
+        format!(", {resolved_candidates} resolved")
+    } else {
+        String::new()
+    };
     out.push(format!(
-        "  ├─ Anti-Reinvention: {reuse_hits} duplicate candidates surfaced"
+        "  ├─ Anti-Reinvention: {reuse_hits} duplicate candidates surfaced{resolved_note}"
     ));
     out
 }
