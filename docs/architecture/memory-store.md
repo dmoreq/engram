@@ -11,7 +11,58 @@ SQLite performance.
 This page describes the storage shape, the retrieval scoring, the reference-currency
 model, and the confinement rules.
 
+```mermaid
+erDiagram
+    memories {
+        int id PK
+        string key
+        int rev
+        string kind
+        string scope
+        string content_hash
+        string refs
+        int is_current
+    }
+    memories ||--|| memories_fts : "indexed by FTS5"
+```
+
+```mermaid
+sequenceDiagram
+    participant Agent
+    participant Mem as memory.db
+    participant Idx as index.db
+
+    Agent->>Mem: eg mem write k --refs "src/walk.rs#read_bounded"
+    Mem-->>Agent: stored (is_current=1, rev=N)
+    Agent->>Mem: eg mem query "read bounded"
+    Mem->>Idx: verify AST refs exist & unchanged
+    alt ref missing or modified
+        Idx-->>Mem: stale anchor
+        Mem-->>Agent: note + [stale-ref] alert
+    else ref intact
+        Idx-->>Mem: anchor valid
+        Mem-->>Agent: ranked note
+    end
+```
+
 ## Data Management Model & Two Stores
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: eg mem write
+    Active --> Active: --touch (refresh created_at/TTL)
+    Active --> Superseded: --supersedes key
+    Active --> StaleRef: AST ref changed/missing
+    Superseded --> Pruned: eg mem gc
+```
+
+```mermaid
+flowchart LR
+    Q[eg mem query] --> L[SQLite FTS5 BM25<br/>w=0.50]
+    Q --> R[AST Ref Overlap<br/>w=0.30]
+    Q --> T[Recency Decay<br/>w=0.20]
+    L & R & T --> F[Rank Fusion + Citation Lock Check]
+```
 
 Under the formal agent-native memory system framework $\mathcal{M}_{sys} = \langle \mathcal{R}, \mathcal{S}, \mathcal{Q}, \mathcal{U} \rangle$ ([arXiv:2606.24775](https://arxiv.org/abs/2606.24775)), `eg` implements representation $\mathcal{R}$ as raw interaction notes, extraction $\mathcal{S}$ through caller-provided schemas, retrieval $\mathcal{Q}$ via FTS5 BM25 + reference/recency ranking, and update $\mathcal{U}$ through content-hashed revision chains and TTL-based GC:
 

@@ -11,6 +11,25 @@ Execution contract: Execute Phases 0 through 6 sequentially without stopping bet
 
 ## 1. Complete Finding Traceability Matrix
 
+```mermaid
+stateDiagram-v2
+    [*] --> Cold: JudgeSession::new
+    Cold --> Warm: ServeProcess::spawn + first verdict
+    Warm --> Warm: request() within timeout
+    Warm --> DesyncOrTimeout: unsolicited stdout / deadline
+    DesyncOrTimeout --> ForceKill: close channel + kill_group
+    ForceKill --> Respawn: retry once
+    Respawn --> Warm: healthy
+    Respawn --> Failed: double death degrades gracefully
+    Warm --> [*]: EOF clean shutdown
+```
+
+```mermaid
+flowchart LR
+    J[engram-judge v1.1.3] -->|serve + Metal INT8| E[engram v1.4.0]
+    E -->|D5 + veto + client hardening| G[6 Repo Verification Gates]
+```
+
 | Finding | Repo | Severity | Location | Target Phase |
 |---|---|---|---|---|
 | `C1` | `engram` | Critical | `src/query/reuse/judge/f16.rs#L23-L26` | Phase 2 |

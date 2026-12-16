@@ -11,6 +11,34 @@ Result: a newly created project gets zero graph benefit until a human runs `eg b
 
 ## Goal
 
+```mermaid
+sequenceDiagram
+    participant Caller as CLI / MCP
+    participant Gate as autobuild::ensure_index
+    participant Lock as .engram/build.lock
+    participant Build as eg build
+    participant Query as QueryCtx
+
+    Caller->>Gate: invoke query
+    Gate->>Gate: check .engram/index.db
+    alt index missing & EG_AUTO_BUILD=on
+        Gate->>Lock: acquire flock
+        Gate->>Build: run bounded build (EG_AUTO_BUILD_MAX_FILES)
+        Build-->>Gate: index.db ready
+    end
+    Gate->>Query: execute query
+    Query-->>Caller: deterministic result
+```
+
+```mermaid
+flowchart LR
+    Q[Query / MCP call] --> Check{.engram/index.db exists?}
+    Check -->|Yes| Run[Execute query]
+    Check -->|No| Gate{EG_AUTO_BUILD=on?}
+    Gate -->|No| Err[Exit 1: run eg build]
+    Gate -->|Yes| Build[Lazy eg build] --> Run
+```
+
 A fresh repository answers graph queries on the first call, with no new daemon, no file
 watcher, and no git hook. Opt-in through one environment variable so builds never surprise a
 human shell.

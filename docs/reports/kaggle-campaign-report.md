@@ -4,6 +4,14 @@ Plan: [`docs/designs/2026-12-14-kaggle-judge-engram-benchmark-handoff.md`](../de
 
 Outcome: phases 0–6 executed. Two planned scope items were not met and are recorded with evidence rather than substituted: the `60`-positives-per-language `S1` target and the sixth proxy model. Nothing was labelled or inferred without a measurement.
 
+```mermaid
+flowchart LR
+    P0[Phase 0: Baseline & Doctor] --> TA[Track A: 408 Pairs vs 5 LLMs]
+    P0 --> TB1[Track B1: Seeded D5 & Field Scan]
+    P0 --> TB2[Track B2: 408 Agentic Episodes]
+    TA & TB1 & TB2 --> R[Consolidated Campaign Verdict]
+```
+
 ## Phase 0 — baseline and suspect audit
 
 | Check | Result |
