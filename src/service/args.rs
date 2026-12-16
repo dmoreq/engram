@@ -310,6 +310,20 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
     }
 }
 
+fn suggest_param(key: &str, params: &[ParamSpec]) -> Option<&'static str> {
+    let candidates: &[&str] = match key {
+        "query" | "q" | "pattern" | "text" | "term" => &["terms"],
+        "file" | "dir" | "target" => &["path", "file"],
+        "symbol" | "sym" => &["name", "names"],
+        "reference" => &["ref"],
+        _ => return None,
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|cand| params.iter().any(|p| p.name == *cand))
+}
+
 fn reject_unknown_mem_keys(tool: &str, args: &serde_json::Value) -> Result<()> {
     let Some(obj) = args.as_object() else {
         return Ok(());
@@ -322,7 +336,18 @@ fn reject_unknown_mem_keys(tool: &str, args: &serde_json::Value) -> Result<()> {
             continue;
         }
         if !spec.params.iter().any(|p| p.name == key) {
-            return Err(EgError::Usage(format!("{tool}: unknown argument '{key}'")));
+            let valid = spec
+                .params
+                .iter()
+                .map(|p| p.name)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let hint = suggest_param(key, spec.params)
+                .map(|h| format!(" — did you mean '{h}'?"))
+                .unwrap_or_default();
+            return Err(EgError::Usage(format!(
+                "{tool}: unknown argument '{key}'{hint} (valid: {valid})"
+            )));
         }
     }
     Ok(())

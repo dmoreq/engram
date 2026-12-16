@@ -46,6 +46,7 @@ fn row(e: &UsageEntry) -> Value {
         "latency_ms": e.latency_us.map(|us| (us / 10.0).round() / 100.0),
         "items": shown,
         "saved_tokens": saved,
+        "output_bytes": e.output_bytes,
         "stale": e.stale,
     })
 }

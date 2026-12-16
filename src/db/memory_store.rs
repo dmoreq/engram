@@ -9,8 +9,18 @@ const MEMORY_BUSY_TIMEOUT_MS: u64 = 5000;
 const MEMORY_RESTORE_HINT: &str =
     "restore from an eg mem export backup or remove .engram/memory.db";
 
+/// Resolve which repository root owns `.engram/memory.db`: a linked git
+/// worktree shares the main repository's memory store unless the worktree
+/// already carries an isolated `.engram/memory.db` of its own.
+pub fn memory_store_root(root: &Path) -> PathBuf {
+    if eg_dir(root).join("memory.db").exists() {
+        return root.to_path_buf();
+    }
+    crate::repo::worktree_main_root(root).unwrap_or_else(|| root.to_path_buf())
+}
+
 pub fn memory_db_path(root: &Path) -> PathBuf {
-    eg_dir(root).join("memory.db")
+    eg_dir(&memory_store_root(root)).join("memory.db")
 }
 
 /// Map a rusqlite failure to the memory error contract: corruption -> exit 3,
@@ -147,19 +157,19 @@ pub fn open_memory(loc: StoreLocation<'_>, mode: StoreMode) -> Result<Connection
     match loc {
         StoreLocation::Local(root) => match mode {
             StoreMode::Query => {
-                let path = memory_store_path(root)?;
-                open_memory_query_path(&path, || no_memory_error(root))
+                let (store_root, path) = memory_store_path(root)?;
+                open_memory_query_path(&path, || no_memory_error(&store_root))
             }
             StoreMode::Mutation => {
-                let path = memory_store_path(root)?;
-                open_memory_conn_path(&path, false, || no_memory_error(root))
+                let (store_root, path) = memory_store_path(root)?;
+                open_memory_conn_path(&path, false, || no_memory_error(&store_root))
             }
             StoreMode::Store => {
-                let path = memory_store_path(root)?;
+                let (store_root, path) = memory_store_path(root)?;
                 if !path.exists() {
-                    ensure_eg_gitignore(root)?;
+                    ensure_eg_gitignore(&store_root)?;
                 }
-                open_memory_conn_path(&path, true, || no_memory_error(root))
+                open_memory_conn_path(&path, true, || no_memory_error(&store_root))
             }
         },
         StoreLocation::Global => match mode {
@@ -191,16 +201,17 @@ pub fn open_global_memory_store() -> Result<Connection> {
     open_memory(StoreLocation::Global, StoreMode::Store)
 }
 
-fn memory_store_path(root: &Path) -> Result<PathBuf> {
-    reject_symlink(&eg_dir(root), ".engram directory")?;
-    let path = memory_db_path(root);
+fn memory_store_path(root: &Path) -> Result<(PathBuf, PathBuf)> {
+    let store_root = memory_store_root(root);
+    reject_symlink(&eg_dir(&store_root), ".engram directory")?;
+    let path = eg_dir(&store_root).join("memory.db");
     reject_symlink(&path, "memory.db")?;
     // Only an existing store can carry planted notes, and the provenance probe
     // costs a `git` spawn: an absent store is created fresh by the write path.
     if path.exists() {
-        crate::db::reject_tracked_eg_dir(root)?;
+        crate::db::reject_tracked_eg_dir(&store_root)?;
     }
-    Ok(path)
+    Ok((store_root, path))
 }
 
 pub fn no_memory_error(root: &Path) -> EgError {

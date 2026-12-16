@@ -324,6 +324,13 @@ compact_mcp = mcp_entry({"command": eg_bin, "args": ["mcp", "--compact"]})
 
 gemini_cfg = os.path.expanduser("~/.gemini/config/mcp_config.json")
 upsert_json_mcp(gemini_cfg, ("mcpServers",), default_mcp)
+anti_plugins_dir = os.path.expanduser("~/.gemini/config/plugins")
+anti_sidebar_src = os.path.join(repo_root, "integrations", "antigravity", "engram-sidebar")
+if os.path.exists(os.path.dirname(gemini_cfg)) and os.path.isdir(anti_sidebar_src):
+    os.makedirs(anti_plugins_dir, exist_ok=True)
+    anti_sidebar_dst = os.path.join(anti_plugins_dir, "engram-sidebar")
+    if not os.path.lexists(anti_sidebar_dst):
+        os.symlink(anti_sidebar_src, anti_sidebar_dst)
 anti_mcp = os.path.expanduser("~/.gemini/antigravity/mcp_config.json")
 if os.path.exists(os.path.dirname(anti_mcp)):
     upsert_json_mcp(anti_mcp, ("mcpServers",), default_mcp)

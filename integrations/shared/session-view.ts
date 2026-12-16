@@ -7,10 +7,10 @@
 import type { Hue, Level } from './tokens.ts'
 import { formatTokens } from './format.ts'
 import { proofOf } from './evidence.ts'
-import type { Proof } from './evidence.ts'
+import type { EgMeasured, Proof } from './evidence.ts'
 import { ageShort, liveOf } from './feed.ts'
 import type { Live, Recent } from './feed.ts'
-import { discoveryCalls, workflowCoverage } from './ledger.ts'
+import { discoveryCalls, impactCoverage, workflowCoverage } from './ledger.ts'
 import type { Entry, Share } from './ledger.ts'
 
 export type { Level }
@@ -79,6 +79,8 @@ export type SessionDoc = {
   anomalies?: { severity: string; signal: string; action: string }[]
   elsewhere?: { calls: number; repos: { name: string; calls: number }[] }
   outdated_servers?: number
+  index?: { symbols?: number; stale_files?: number | null } | null
+  measured?: EgMeasured | null
   scope?: { repo?: string; agent?: string | null; since?: number | null }
   /** Newest calls first; absent from an older `eg`. */
   recent?: Recent[]
@@ -123,6 +125,9 @@ export type ViewModel = {
   pillars: Pillar[]
   /** The loop around edits; null while no edit has happened in the window. */
   workflow: Step[] | null
+  /** Impact-before-edit coverage when edits exist; null otherwise. */
+  impactStep?: Step | null
+  index?: { symbols: number; staleFiles: number | null } | null
   baseline: string
   tiles: Tile[]
   live: Live
@@ -141,6 +146,8 @@ export type ViewOptions = {
   ledger?: Entry[]
   now?: number
   maxTools?: number
+  /** Omit stale-index warnings/breaches when the host runs with EG_AUTO_BUILD=1. */
+  suppressStaleAttention?: boolean
 }
 
 /** Parse `eg session --json` stdout; null when it is not this schema. */
@@ -214,7 +221,7 @@ function toolDetail(t: ToolStat): { label: string; value: string }[] {
 export function diagnostics(doc: SessionDoc): Attention[] {
   const out: Attention[] = []
   const el = doc.elsewhere
-  if (el && el.calls > 0) {
+  if (doc.calls === 0 && el && el.calls > 0) {
     const names = el.repos.map(r => r.name).join(', ')
     out.push({ level: 'warn', signal: `${el.calls} calls in other repos: ${names}`, action: 'Any session of this agent counts. Pass root on engram calls.' })
   }
@@ -348,12 +355,15 @@ function toolRows(doc: SessionDoc, max: number): ToolRow[] {
 }
 
 function capsuleOf(doc: SessionDoc, ad: Adoption, live: Live, fresh: boolean): Slot[] {
+  const staleFiles = doc.index?.stale_files ?? null
+  const idxOk = fresh && (staleFiles === null || staleFiles === 0)
+  const idxLabel = idxOk ? 'ok' : `stale ${staleFiles && staleFiles > 0 ? staleFiles : (doc.stale ?? 0)}`
   const slots: Slot[] = [
     { label: 'engram', value: ad.pct === null ? '-' : `${ad.pct.toFixed(0)}%`, level: ad.pct === null ? 'idle' : ad.pct >= TARGET_PCT ? 'ok' : 'warn' },
     { label: 'saved', value: formatTokens(doc.saved_tokens), level: 'ok' },
   ]
   if (live.lastEngramAgo !== null) slots.push({ label: 'last', value: ageShort(live.lastEngramAgo), level: live.status.level })
-  slots.push({ label: 'idx', value: fresh ? 'ok' : `stale ${doc.stale ?? 0}`, level: fresh ? 'ok' : 'warn' })
+  slots.push({ label: 'idx', value: idxLabel, level: idxOk ? 'ok' : 'warn' })
   return slots
 }
 
@@ -374,16 +384,26 @@ export function toViewModel(doc: SessionDoc, opts: ViewOptions = {}): ViewModel 
   const ledger = opts.ledger ?? []
   const discovery = discoveryCalls(ledger, since)
   const reliable = doc.calls === 0 || doc.reliability_pct >= THRESHOLDS.reliabilityPct
-  const fresh = (doc.stale_rate_pct ?? 0) <= THRESHOLDS.stalePct
+  const fresh = opts.suppressStaleAttention ? true : (doc.stale_rate_pct ?? 0) <= THRESHOLDS.stalePct
   const fast = doc.p95_ms == null || doc.p95_ms <= THRESHOLDS.p95Ms
-  const breaches = doc.calls === 0 ? 0 : [reliable, fresh, fast].filter(ok => !ok).length
+  const anomalies = opts.suppressStaleAttention
+    ? (doc.anomalies ?? []).filter(a => !/stale/i.test(a.signal))
+    : (doc.anomalies ?? [])
   const attention: Attention[] = [
-    ...(doc.anomalies ?? []).map(a => ({
+    ...anomalies.map(a => ({
       level: (a.severity === 'ERR' ? 'bad' : 'warn') as Level, signal: a.signal, action: a.action,
     })),
     ...diagnostics(doc),
   ]
-  const count = attention.length + breaches
+  const staleCovered = attention.some(a => /stale/i.test(a.signal))
+  const relCovered = attention.some(a => /error|reliab/i.test(a.signal))
+  const latCovered = attention.some(a => /p95|latency|slow/i.test(a.signal))
+  const unrepresentedBreaches = doc.calls === 0 ? 0 : [
+    !reliable && !relCovered,
+    !fresh && !staleCovered,
+    !fast && !latCovered,
+  ].filter(Boolean).length
+  const count = attention.length + unrepresentedBreaches
   const level: Level = attention.some(a => a.level === 'bad') ? 'bad' : count > 0 ? 'warn' : doc.calls === 0 ? 'idle' : 'ok'
   const label = level === 'idle' ? '' : count === 0 ? 'OK' : `Check ${count}`
   const prev = doc.previous ?? undefined
@@ -391,6 +411,11 @@ export function toViewModel(doc: SessionDoc, opts: ViewOptions = {}): ViewModel 
   const live = liveOf(doc.recent, ledger, now)
   const status = { level, count, label, pill: [live.status.level === 'ok' ? 'Live' : 'Idle', label].filter(Boolean).join(' \u00B7 ') }
   const kind: Kind = doc.calls > 0 ? 'ready' : (doc.elsewhere?.calls ?? 0) > 0 ? 'elsewhere' : 'waiting'
+  const workflow = workflowOf(ledger, since)
+  const impact = workflow === null ? null : share('Impact before edit', impactCoverage(ledger, since))
+  const index = doc.index && typeof doc.index.symbols === 'number'
+    ? { symbols: doc.index.symbols, staleFiles: doc.index.stale_files ?? null }
+    : null
   return {
     kind, status, attention, baseline: BASELINE, updated: updatedOf(doc, now),
     saved: {
@@ -403,10 +428,12 @@ export function toViewModel(doc: SessionDoc, opts: ViewOptions = {}): ViewModel 
       pct: ad.pct ?? 0,
     },
     pillars: pillarsOf(doc),
-    workflow: workflowOf(ledger, since),
+    workflow,
+    impactStep: impact,
+    index,
     tiles: tilesOf(doc, { reliable, fresh, fast }),
     live,
-    proof: proofOf(ledger, since),
+    proof: proofOf(ledger, since, doc.measured),
     capsule: capsuleOf(doc, ad, live, fresh),
     activity: activity(doc),
     outcomes: funnelSegments(doc),

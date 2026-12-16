@@ -150,6 +150,16 @@ const AGENT_MARKERS: &[(&str, &str)] = &[
 /// every terminal the editor opens.
 const ZED_WORKTREE_SHELL: &str = "worktree-shell";
 
+/// True when an agent launcher marker is present in the process environment.
+pub fn has_agent_env_marker() -> bool {
+    has_agent_env_marker_with(|key| std::env::var(key).ok())
+}
+
+fn has_agent_env_marker_with(lookup: impl Fn(&str) -> Option<String>) -> bool {
+    AGENT_MARKERS.iter().any(|(key, _)| lookup(key).is_some())
+        || lookup("ZED_ENVIRONMENT").as_deref() == Some(ZED_WORKTREE_SHELL)
+}
+
 /// Detect the calling agent identity from explicit context, environment markers,
 /// or fall back to `"user"`.
 pub fn detect_agent() -> String {

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { annotate, classifyShell, classifyTool, discoveryCalls, isCodeLookup, record, workflowCoverage, LEDGER_MAX, type Entry } from './ledger.ts'
+import { annotate, classifyShell, classifyTool, discoveryCalls, impactCoverage, isCodeLookup, isCodePath, isPureEgShell, isRepoDiscovery, record, workflowCoverage, LEDGER_MAX, type Entry } from './ledger.ts'
 
 test('shell discovery is the first stage of a pipeline, not a filter', () => {
   assert.equal(classifyShell('rg -n foo src | head -20'), 'discover')
@@ -86,4 +86,36 @@ test('record keeps measured fields and code lookups exclude docs and logs', () =
   assert.equal(isCodeLookup('rg foo src/'), true)
   assert.equal(isCodeLookup('rg foo README.md'), false)
   assert.equal(isCodeLookup(undefined), true)
+})
+
+test('antigravity tools and impactCoverage map cleanly', () => {
+  assert.equal(classifyTool({ tool: 'grep_search' }), 'discover')
+  assert.equal(classifyTool({ tool: 'find_by_name' }), 'discover')
+  assert.equal(classifyTool({ tool: 'read_file' }), 'read')
+  assert.equal(classifyTool({ tool: 'view_file' }), 'read')
+  assert.equal(classifyTool({ tool: 'replace_file_content' }), 'edit')
+  assert.equal(classifyTool({ tool: 'run_command', command: 'rg foo src/' }), 'discover')
+  assert.equal(classifyTool({ tool: 'call_mcp_tool', server: 'engram', toolName: 'impact' }), 'eg:impact')
+  assert.equal(classifyTool({ tool: 'call_mcp_tool', server: 'other', toolName: 'impact' }), null)
+  const list = seq(['eg:impact', 'edit', ...Array(15).fill('discover'), 'eg:search', 'edit'])
+  assert.deepEqual(impactCoverage(list, 0), { covered: 1, total: 2 })
+  assert.equal(isPureEgShell('eg search foo'), true)
+  assert.equal(isPureEgShell('unzip -l a.zip && eg mem query x'), false)
+  assert.equal(isPureEgShell('rg foo src/'), false)
+  assert.equal(isCodePath('/repo/src/main.rs'), true)
+  assert.equal(isCodePath('/repo/plugin.json'), false)
+  assert.equal(isCodePath('/repo/docs/guide.md'), false)
+  assert.equal(isRepoDiscovery('rg foo ~/.gemini/config/'), false)
+  assert.equal(isRepoDiscovery('rg foo /other/path', '/repo'), false)
+  assert.equal(isRepoDiscovery('rg foo /repo/src', '/repo'), true)
+  assert.equal(isRepoDiscovery('fd . docs/'), false)
+  assert.equal(isRepoDiscovery("fd -HI '\\.(jsonl|md)$' bench/kaggle-eval/results docs/baselines"), false)
+  assert.equal(isRepoDiscovery('fd . tests/cli'), true)
+  const mixed: Entry[] = [
+    { t: 10, k: 'discover', code: false },
+    { t: 11, k: 'discover', code: true },
+    { t: 12, k: 'edit', code: false },
+  ]
+  assert.equal(discoveryCalls(mixed, 0), 1)
+  assert.equal(workflowCoverage(mixed, 0).memory, null)
 })

@@ -24,9 +24,10 @@ export function offersEngram(tools: readonly string[]): boolean {
 
 const RECENT_ENTRIES = 12
 const QUIET_SECS = 120
+const NAV_EG = new Set(['eg:search', 'eg:callers', 'eg:callees', 'eg:context', 'eg:symbols', 'eg:impact', 'eg:imports'])
 
 export const HINT =
-  'engram: `mcp__engram__search`, `callers` and `context` answer this kind of lookup with path:line and caller counts in one call (load them with ToolSearch if deferred). Fall back to the shell only when engram has no answer.'
+  'engram: `mcp__engram__search` (pass `terms`, not `query`), `callers` and `context` answer this lookup with path:line and caller counts in one call (load them with ToolSearch if deferred). Fall back to the shell only when engram has no answer.'
 
 /** The reminder to attach to a discovery command's result, or null when it would only be noise. */
 export function hintAfter(
@@ -34,6 +35,6 @@ export function hintAfter(
 ): string | null {
   if (!isCodeLookup(command)) return null
   if (now - lastHint < QUIET_SECS) return null
-  if (ledger.slice(-RECENT_ENTRIES).some(x => x.k.startsWith('eg:'))) return null
+  if (ledger.slice(-RECENT_ENTRIES).some(x => NAV_EG.has(x.k))) return null
   return HINT
 }

@@ -90,14 +90,28 @@ pub(crate) fn write(repo: &Path, rel: &str, content: &str) {
     fs::write(path, content).unwrap();
 }
 
+const AGENT_ENV_VARS: &[&str] = &[
+    "EG_AUTO_BUILD",
+    "EG_AUTO_BUILD_MAX_FILES",
+    "CLAUDECODE",
+    "CODEX_TOOL_CALL_ID",
+    "ZCODE_MANAGED_PACKAGE",
+    "ZCODE_APP_VERSION",
+    "ZCODE_PROCESS_LABEL",
+    "OPENCODE_CLIENT",
+    "ANTIGRAVITY_AGENT",
+    "ZED_ENVIRONMENT",
+];
+
 pub(crate) fn eg(repo: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_eg"));
     c.arg("--root").arg(repo);
     c.env("ENGRAM_GLOBAL_DIR", repo.join(".test_global"));
-    // A developer shell may export the lazy-build gate; every test states it
-    // explicitly, so inherited values must not leak into the negatives.
-    c.env_remove("EG_AUTO_BUILD");
-    c.env_remove("EG_AUTO_BUILD_MAX_FILES");
+    // A developer or agent shell may export the lazy-build gate or agent
+    // markers; every test states them explicitly so negatives stay deterministic.
+    for key in AGENT_ENV_VARS {
+        c.env_remove(key);
+    }
     c
 }
 

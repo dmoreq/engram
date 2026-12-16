@@ -272,6 +272,29 @@ fn memory_report_line(root: &Path, index_conn: &Connection) -> String {
     }
 }
 
+/// Bounded index health snapshot for `eg session --json`.
+pub(crate) struct IndexHealth {
+    pub symbols: usize,
+    pub stale_files: Option<usize>,
+}
+
+/// Count indexed symbols and, when `files` does not exceed `max_files`,
+/// count files whose on-disk mtime/size/hash differs from the index.
+pub(crate) fn index_health_bounded(
+    conn: &Connection,
+    root: &Path,
+    max_files: usize,
+) -> Result<IndexHealth> {
+    let symbols: usize = conn
+        .query_row("SELECT COUNT(*) FROM symbols", [], |r| r.get::<_, i64>(0))?
+        .max(0) as usize;
+    let stale_files = stale_counts_bounded(conn, root, Some(max_files))?.map(|(c, _)| c);
+    Ok(IndexHealth {
+        symbols,
+        stale_files,
+    })
+}
+
 /// Compute the fraction of indexed files that changed on disk using a single
 /// `files` scan. Returns `Ok(None)` when `max_files` is exceeded.
 pub(crate) fn stale_ratio_bounded(
@@ -279,6 +302,22 @@ pub(crate) fn stale_ratio_bounded(
     root: &Path,
     max_files: Option<usize>,
 ) -> Result<Option<f64>> {
+    Ok(
+        stale_counts_bounded(conn, root, max_files)?.map(|(changed, total)| {
+            if total == 0 {
+                0.0
+            } else {
+                changed as f64 / total as f64
+            }
+        }),
+    )
+}
+
+fn stale_counts_bounded(
+    conn: &Connection,
+    root: &Path,
+    max_files: Option<usize>,
+) -> Result<Option<(usize, usize)>> {
     let mut stmt = conn.prepare("SELECT path, mtime, size, content_hash FROM files")?;
     let rows = stmt
         .query_map(rusqlite::params![], |r| {
@@ -291,7 +330,7 @@ pub(crate) fn stale_ratio_bounded(
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     if rows.is_empty() {
-        return Ok(Some(0.0));
+        return Ok(Some((0, 0)));
     }
     if max_files.is_some_and(|cap| rows.len() > cap) {
         return Ok(None);
@@ -302,7 +341,7 @@ pub(crate) fn stale_ratio_bounded(
             row_changed(root, rel, *stored_mtime, *stored_size, *stored_hash)
         })
         .count();
-    Ok(Some(changed as f64 / rows.len() as f64))
+    Ok(Some((changed, rows.len())))
 }
 
 fn row_changed(

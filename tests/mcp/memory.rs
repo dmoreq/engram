@@ -322,3 +322,83 @@ fn global_memory_mcp_protocol_parity() {
     let _ = fs::remove_dir_all(&repo);
     let _ = fs::remove_dir_all(&global_dir);
 }
+
+#[test]
+fn linked_worktree_shares_main_repo_memory_db_read_and_write() {
+    let repo = mem_fixture("wt-main");
+    let wt = std::env::temp_dir().join(format!(
+        "engram-wt-child-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::remove_dir_all(&wt);
+
+    // Commit one file so `git worktree add` can check out a linked branch.
+    fs::write(repo.join("README.md"), "init\n").unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec!["config", "user.email", "test@example.com"],
+        vec!["config", "user.name", "Test"],
+        vec!["add", "README.md"],
+        vec!["commit", "-m", "init"],
+        vec!["worktree", "add", "-b", "wt-branch", wt.to_str().unwrap()],
+    ] {
+        let ok = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(&args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?} failed");
+    }
+
+    // 1. Write note in main repo -> readable from linked worktree.
+    let (code, out, err) = cli_mem(
+        &repo,
+        &[
+            "write",
+            "main-decision",
+            "--body",
+            "shared across linked worktrees",
+            "--kind",
+            "decision",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+
+    let (code, out, err) = cli_mem(&wt, &["query", "shared across"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("main-decision"), "worktree query: {out}");
+
+    // 2. Write note from linked worktree -> lands in main repo and is visible there.
+    let (code, out, err) = cli_mem(
+        &wt,
+        &[
+            "write",
+            "wt-gotcha",
+            "--body",
+            "worktree learning persists",
+            "--kind",
+            "gotcha",
+        ],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        !wt.join(".engram/memory.db").exists(),
+        "linked worktree must write to main .engram/memory.db, not its own"
+    );
+
+    let (code, out, err) = cli_mem(&repo, &["query", "worktree learning"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("wt-gotcha"), "main query: {out}");
+
+    let _ = std::process::Command::new("git")
+        .current_dir(&repo)
+        .args(["worktree", "remove", "--force", wt.to_str().unwrap()])
+        .status();
+    let _ = fs::remove_dir_all(&wt);
+    let _ = fs::remove_dir_all(&repo);
+}

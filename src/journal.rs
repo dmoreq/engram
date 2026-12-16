@@ -16,7 +16,9 @@ mod tokens;
 
 pub(crate) use agent::canonical_agent;
 use agent::env_tag;
-pub use agent::{detect_agent, session_tag, set_agent_context, set_mcp_session};
+pub use agent::{
+    detect_agent, has_agent_env_marker, session_tag, set_agent_context, set_mcp_session,
+};
 pub(crate) use entry::{read_usage_log, record_result, repo_is_ephemeral, UsageEntry};
 pub use entry::{
     set_candidate_ids, set_freshness, set_judge_counts, set_judged, set_mode, set_outcome,
@@ -107,6 +109,7 @@ pub(super) struct Pending {
     pub(super) truncated: bool,
     pub(super) reuse_counts: Option<ReuseJournalCounts>,
     pub(super) freshness: Option<ReuseFreshness>,
+    pub(super) output_bytes: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -119,6 +122,8 @@ struct PendingRecord<'a> {
     truncated: bool,
     reuse: Option<ReuseJournalCounts>,
     freshness: Option<ReuseFreshness>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_bytes: Option<usize>,
     outcome: &'static str,
     result_count: usize,
     shown: usize,
@@ -191,8 +196,14 @@ pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
             truncated: false,
             reuse_counts: None,
             freshness: None,
+            output_bytes: None,
         });
     });
+}
+
+/// Record rendered stdout byte length on the pending journal entry.
+pub fn set_output_bytes(bytes: usize) {
+    with_pending(|p| p.output_bytes = Some(bytes));
 }
 
 pub fn finalize(root: Option<&Path>, exit_code: i32, latency_us: u64) {
@@ -228,6 +239,7 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
         truncated: pending.truncated,
         reuse: pending.reuse_counts,
         freshness: pending.freshness,
+        output_bytes: pending.output_bytes,
         outcome: pending
             .outcome
             .unwrap_or_else(|| derive_outcome(exit_code, pending.result_count)),

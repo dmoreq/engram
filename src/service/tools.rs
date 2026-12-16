@@ -251,7 +251,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "search",
-        description: "Symbol search: bm25 + caller-ranked cards",
+        description: "Symbol search (pass 'terms', not 'query'; pass 'root' in worktrees)",
         params: &[
             p_str!("terms", true, "Terms (splits camel/snake_case)"),
             LIMIT_PARAM,
@@ -279,7 +279,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "mem_query",
-        description: "Rank memory notes for terms (not with all=true)",
+        description: "Rank memory notes (pass 'terms', not 'query'; not with all=true)",
         params: &[
             p_str!("terms", false, "Terms (not with all)"),
             p_bool!("all", "List by recency, not rank"),

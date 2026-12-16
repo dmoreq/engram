@@ -25,10 +25,10 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 | File imports | `eg imports <file>` | Outbound resolved imports (CLI fallback on `--compact` MCP). |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
 
-- **Bootstrap**: A missing-index answer (exit `1`, "run eg build") means run `eg build` once, then repeat the query. When the host sets `EG_AUTO_BUILD=1`, the first query already builds the index, so no manual step is needed. The same gate refreshes a stale index (changed files, a new file, a new symbol) and retries once, so a `not indexed` answer on a file that exists on disk means the gate is off or the build failed: run `eg build` once before falling back to `rg`.
+- **Bootstrap & Worktrees**: A missing-index answer (exit `1`, "run eg build") means run `eg build` once, then repeat the query. Agent shells (or `EG_AUTO_BUILD=1`) automatically build missing indexes and refresh stale ones once per query (`EG_AUTO_BUILD=0` to disable). In linked git worktrees, always pass `root=<worktree_path>` to `engram` MCP tools; `.engram/memory.db` is shared automatically with the main repository.
 
 **Command Boundaries (do not cross):**
-- `search '<terms>'`: fuzzy/keyword discovery only.
+- `search` / `mem_query`: pass `terms` (never `query`). `search '<terms>'` is fuzzy/keyword discovery only.
 - `context` / `callers` / `callees <name>`: exact symbol/qualname (or `path:line` pointer) — never a file path or sentence.
 - `symbols <path>`: file or directory path — never a symbol name.
 - `impact <file>`: a file path; add `--symbol <name>` when only one definition matters.

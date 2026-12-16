@@ -319,8 +319,26 @@ fn handle_tools_call(
     };
     // Protocol-level invalid params (R7 L4): a missing required string must
     // be -32602, not a downstream "symbol '' not in index" tool result that
-    // masks client bugs.
+    // masks client bugs. Still journal the usage error so parity and error
+    // telemetry stay accurate.
     if let Some(reason) = missing_required_arg(&tool_name, &arguments) {
+        let opt_root = arguments
+            .get("root")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                let p = Path::new(s);
+                root_from_path(p).unwrap_or_else(|| p.to_path_buf())
+            })
+            .or_else(|| state.root.clone());
+        if let Some(r) = opt_root.as_deref() {
+            crate::journal::begin("mcp", &tool_name, &Vec::new());
+            crate::journal::set_outcome("error");
+            crate::journal::finalize(Some(r), 2, 0);
+        } else {
+            crate::journal::record_global_error("mcp", &tool_name, 2);
+        }
         return write_error(out, id, -32602, &reason);
     }
     let override_root = match arguments.get("root") {
@@ -425,8 +443,13 @@ fn missing_required_arg(tool: &str, args: &Value) -> Option<String> {
             _ => args.get(param.name).is_none(),
         };
         if absent {
+            let hint = if param.name == "terms" && args.get("query").is_some() {
+                " (did you mean 'terms' instead of 'query'?)"
+            } else {
+                ""
+            };
             return Some(format!(
-                "missing required argument '{}' for tool '{tool}'",
+                "missing required argument '{}' for tool '{tool}'{hint}",
                 param.name
             ));
         }
@@ -464,6 +487,12 @@ fn call_tool(
             text.push_str(&stderr);
             (text, true, code, None)
         }
-        Err(e) => (format!("{e}\n"), true, e.exit_code(), None),
+        Err(e) => {
+            if !no_journal {
+                crate::journal::begin("mcp", tool, &Vec::new());
+                crate::journal::set_outcome("error");
+            }
+            (format!("{e}\n"), true, e.exit_code(), None)
+        }
     }
 }
