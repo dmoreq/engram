@@ -2,6 +2,27 @@
 
 ## 1. Mục tiêu & Phạm vi đã chốt
 
+```mermaid
+flowchart LR
+    HTML[HTML / SVG] -->|inline script| JS[tree-sitter-javascript]
+    HTML -->|inline style| CSS[tree-sitter-css]
+    JS -->|DOM queries & CSS vars| Edges[Cross-Language Edges]
+    HTML -->|"#id / .class"| CSS
+```
+
+```mermaid
+sequenceDiagram
+    participant Walk as extract_one
+    participant HTML as HTML/SVG Parser
+    participant Sub as JS/CSS Sub-parsers
+    participant Res as Cross-Lang Resolver
+
+    Walk->>HTML: parse document
+    HTML->>Sub: extract inline script/style with line_offset
+    Sub-->>Walk: SymbolKind (Element, Selector, StyleVar, Function)
+    Walk->>Res: wire DOM queries -> Element -> Selector -> StyleVar
+```
+
 Nâng cấp `engram` (`eg`, hiện ở v1.3.7, `SCHEMA_VERSION = 13`) để index và resolve chính xác tech stack sau trong cùng một `.engram/index.db`:
 - **Browser Client**: Vanilla JavaScript (ES Modules, zero framework), HTML5, CSS3, SVG / HTML5 Canvas, WebAudio API, `localStorage`, pure deterministic JS simulation core (Mulberry32 PRNG).
 - **Build & QA Harness**: Node.js >= 20.10, Playwright + Chromium (`*.spec.js`, `e2e/`, `playwright/`), specs JSON (`requirements.json`, `knowledge.json`, `ga.json`) & Markdown.

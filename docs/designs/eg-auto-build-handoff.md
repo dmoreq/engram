@@ -12,6 +12,25 @@ Result: a newly created project gets zero graph benefit until a human runs `eg b
 ## Goal
 
 ```mermaid
+sequenceDiagram
+    participant Caller as CLI / MCP
+    participant Gate as autobuild::ensure_index
+    participant Lock as .engram/build.lock
+    participant Build as eg build
+    participant Query as QueryCtx
+
+    Caller->>Gate: invoke query
+    Gate->>Gate: check .engram/index.db
+    alt index missing & EG_AUTO_BUILD=on
+        Gate->>Lock: acquire flock
+        Gate->>Build: run bounded build (EG_AUTO_BUILD_MAX_FILES)
+        Build-->>Gate: index.db ready
+    end
+    Gate->>Query: execute query
+    Query-->>Caller: deterministic result
+```
+
+```mermaid
 flowchart LR
     Q[Query / MCP call] --> Check{.engram/index.db exists?}
     Check -->|Yes| Run[Execute query]

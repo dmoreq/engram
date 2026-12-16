@@ -11,6 +11,40 @@ SQLite performance.
 This page describes the storage shape, the retrieval scoring, the reference-currency
 model, and the confinement rules.
 
+```mermaid
+erDiagram
+    memories {
+        int id PK
+        string key
+        int rev
+        string kind
+        string scope
+        string content_hash
+        string refs
+        int is_current
+    }
+    memories ||--|| memories_fts : "indexed by FTS5"
+```
+
+```mermaid
+sequenceDiagram
+    participant Agent
+    participant Mem as memory.db
+    participant Idx as index.db
+
+    Agent->>Mem: eg mem write k --refs "src/walk.rs#read_bounded"
+    Mem-->>Agent: stored (is_current=1, rev=N)
+    Agent->>Mem: eg mem query "read bounded"
+    Mem->>Idx: verify AST refs exist & unchanged
+    alt ref missing or modified
+        Idx-->>Mem: stale anchor
+        Mem-->>Agent: note + [stale-ref] alert
+    else ref intact
+        Idx-->>Mem: anchor valid
+        Mem-->>Agent: ranked note
+    end
+```
+
 ## Data Management Model & Two Stores
 
 ```mermaid
