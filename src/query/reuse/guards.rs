@@ -42,6 +42,14 @@ pub(crate) fn language_family(file: &str) -> LangFamily {
     }
 }
 
+pub(crate) fn language_family_for(file: &str, ast_flags: u32) -> LangFamily {
+    if (ast_flags & crate::extract::fingerprint::AST_FLAG_INLINE_SCRIPT) != 0 {
+        LangFamily::TsJs
+    } else {
+        language_family(file)
+    }
+}
+
 pub(super) fn cross_language(a: &SymbolData, b: &SymbolData) -> bool {
     a.lang_family != b.lang_family
 }

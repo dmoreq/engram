@@ -3,6 +3,7 @@
 //! Deterministic structural duplicate detectors.
 
 mod allowlist;
+mod ast_veto;
 mod corpus;
 mod detectors;
 mod finalize;
@@ -13,6 +14,7 @@ pub mod judge;
 mod target;
 mod tokens;
 mod types;
+mod yagni;
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -29,48 +31,10 @@ use index::CorpusIndex;
 
 pub(crate) use detectors::is_raw_client;
 pub use detectors::DetectorId;
-pub(crate) use guards::{language_family, LangFamily};
+pub(crate) use guards::{language_family, language_family_for, LangFamily};
 use tokens::{build_name_stoplist, build_stoplist};
-pub use types::{ReasonCode, ReuseConfidence, ReuseCounts};
-
-pub(crate) struct ReuseOpts {
-    pub(super) paths: Vec<String>,
-    pub(super) limit: usize,
-    pub(super) min_confidence: ReuseConfidence,
-    pub(super) explain: bool,
-    pub(super) show_suppressed: bool,
-    pub(super) judge: bool,
-    pub(super) check_freshness: bool,
-}
-
-impl ReuseOpts {
-    pub(super) fn from_run_args(args: ReuseRunArgs) -> Result<Self> {
-        if args.limit > 100 {
-            return Err(EgError::Usage("limit must be 0..=100".to_string()));
-        }
-        Ok(Self {
-            paths: args.paths,
-            limit: args.limit,
-            min_confidence: args.min_confidence,
-            explain: args.explain,
-            show_suppressed: args.show_suppressed,
-            judge: args.judge,
-            check_freshness: true,
-        })
-    }
-
-    pub(super) fn for_hints() -> Self {
-        Self {
-            paths: Vec::new(),
-            limit: 3,
-            min_confidence: ReuseConfidence::Low,
-            explain: false,
-            show_suppressed: false,
-            judge: false,
-            check_freshness: false,
-        }
-    }
-}
+pub(crate) use types::ReuseOpts;
+pub use types::{ReasonCode, ReuseConfidence, ReuseCounts, ReuseRunArgs};
 
 /// Analysis output before confidence filtering and display truncation.
 pub(super) struct ReuseReport {
@@ -142,6 +106,25 @@ impl ReuseCandidate {
                 "symbol '{}' is semantically similar to existing '{}' {}",
                 symbol, canonical, tail
             ),
+            DetectorId::DAst => format!(
+                "symbol '{}' shares {}% AST structure with existing '{}' {}",
+                symbol,
+                self.overlap_pct.unwrap_or(0),
+                canonical,
+                tail
+            ),
+            DetectorId::YagniOrphan => format!(
+                "symbol '{}' is a newly added 0-caller helper (in {}:{})",
+                symbol,
+                sanitize(&self.file),
+                self.line
+            ),
+            DetectorId::YagniSingleImpl => format!(
+                "symbol '{}' is a newly added trait/interface with <=1 implementation (in {}:{})",
+                symbol,
+                sanitize(&self.file),
+                self.line
+            ),
         }
     }
 
@@ -168,7 +151,11 @@ impl ReuseCandidate {
                 DetectorId::D1 => "shared callees",
                 DetectorId::D2 => "shared tokens",
                 DetectorId::D3 => "client bypass",
-                DetectorId::D4 | DetectorId::D5 => "details",
+                DetectorId::D4
+                | DetectorId::D5
+                | DetectorId::DAst
+                | DetectorId::YagniOrphan
+                | DetectorId::YagniSingleImpl => "details",
             };
             let items: Vec<String> = self
                 .shared_items
@@ -187,6 +174,8 @@ impl ReuseCandidate {
         self.overlap_pct.unwrap_or(match self.detector {
             DetectorId::D3 => 90,
             DetectorId::D4 => 100,
+            DetectorId::DAst => 85,
+            DetectorId::YagniOrphan | DetectorId::YagniSingleImpl => 80,
             DetectorId::D5 => self
                 .judge_similarity
                 .map(|s| (s * 100.0).round() as u64)
@@ -218,15 +207,6 @@ pub fn detect_hints(ctx: &QueryCtx<'_>, new_names: &HashSet<String>) -> Result<V
         .collect())
 }
 
-pub struct ReuseRunArgs {
-    pub paths: Vec<String>,
-    pub limit: usize,
-    pub min_confidence: ReuseConfidence,
-    pub explain: bool,
-    pub show_suppressed: bool,
-    pub judge: bool,
-}
-
 pub(crate) use finalize::reuse_hints_for_paths;
 
 /// Run `eg reuse` across the whole repository or specified paths.
@@ -242,6 +222,22 @@ pub fn run_reuse_with_session(
     session: &mut Option<judge::JudgeSession>,
 ) -> Result<crate::query::LineQuery> {
     let opts = ReuseOpts::from_run_args(args)?;
+    if opts.paths.is_empty() && !opts.all {
+        let diff = yagni::resolve_diff_scope(ctx)?;
+        if diff.scope.files.is_empty() {
+            crate::journal::set_mode("scan");
+            crate::journal::set_reuse_counts(crate::journal::ReuseJournalCounts::default());
+            return Ok(crate::query::LineQuery::new(
+                Vec::new(),
+                "eg: no changed indexed files in git diff; pass --all to scan the entire repository\n"
+                    .to_string(),
+                0,
+            ));
+        }
+        let mut report = analyze_corpus_with(ctx, &opts, &diff.scope, session)?;
+        yagni::collect_yagni_diff_candidates(ctx, &opts, &diff, &mut report)?;
+        return finalize::finalize(report, &opts);
+    }
     let scope = target::resolve_scope(ctx, &opts.paths)?;
     let report = analyze_corpus_with(ctx, &opts, &scope, session)?;
     finalize::finalize(report, &opts)
@@ -256,12 +252,13 @@ pub(super) fn analyze_corpus_with(
     session: &mut Option<judge::JudgeSession>,
 ) -> Result<ReuseReport> {
     let (mut pool, _total, guarded_out) = analyze_corpus(
+        ctx.root,
         ctx.conn,
         scope.path_filter(),
         scope.target_names(),
         crate::query::MAX_LIMIT,
     )?;
-    let allowed = if pool.is_empty() && !opts.judge {
+    let allowed = if pool.is_empty() && !opts.deep {
         HashSet::new()
     } else {
         allowlist::load(ctx)
@@ -275,7 +272,7 @@ pub(super) fn analyze_corpus_with(
     };
     // Judge BEFORE allowlist filtering and the confidence gate so D5 semantic
     // clones are arbitrated, freshness-checked, and suppressed uniformly.
-    let judge_note = judge::apply(
+    let (judge_note, d5_truncated) = judge::apply(
         ctx,
         scope,
         &mut pool,
@@ -313,6 +310,7 @@ pub(super) fn analyze_corpus_with(
         below_threshold,
         total,
         suppressed,
+        truncated: d5_truncated,
         ..ReuseCounts::default()
     };
     Ok(ReuseReport {
@@ -325,6 +323,7 @@ pub(super) fn analyze_corpus_with(
 }
 
 pub(crate) fn analyze_corpus(
+    root: &std::path::Path,
     conn: &Connection,
     path_filter: Option<&[String]>,
     target_names: Option<&HashSet<String>>,
@@ -371,11 +370,13 @@ pub(crate) fn analyze_corpus(
     });
     let index = CorpusIndex::build(&symbols);
     let corpus = Corpus {
+        root,
         symbols: &symbols,
         index: &index,
         df_all_excl: &df_all_excl,
         guarded_out: Cell::new(0),
         scoped: path_filter.is_some() || target_names.is_some(),
+        veto_cache: ast_veto::VetoCache::default(),
     };
     let mut candidates = Vec::new();
     let mut seen_pairs: HashSet<String> = HashSet::new();

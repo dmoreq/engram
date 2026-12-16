@@ -1,4 +1,4 @@
--- eg schema v16 secondary indexes.
+-- eg schema v18 secondary indexes.
 -- A fresh build creates these after the bulk insert, so each index is sorted
 -- once instead of maintained per row.
 -- Covering reverse-edge index: BFS reads src/site/confidence without table lookups.

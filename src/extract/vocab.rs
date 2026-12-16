@@ -222,7 +222,7 @@ impl EdgeSiteKind {
 }
 
 /// Symbols loaded from the previous index's fast-path files.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CarriedSymbol {
     pub row_id: i64,
     pub kind: SymbolKind,
@@ -230,6 +230,10 @@ pub struct CarriedSymbol {
     pub qualname: String,
     pub module: String,
     pub return_type: String,
+    pub ast_minhash: Vec<u8>,
+    pub stmt_hashes: Vec<u8>,
+    pub ast_nodes: u32,
+    pub ast_flags: u32,
 }
 
 /// Inheritance pairs read from the previous index (subclass qualname, base qualname).

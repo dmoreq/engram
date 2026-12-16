@@ -1,0 +1,360 @@
+//! Diff-scoped target resolution and diff-only YAGNI bloat detectors.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use super::target::ResolvedScope;
+use super::*;
+
+pub(crate) struct DiffScope {
+    pub(super) scope: ResolvedScope,
+    pub(super) untracked_files: HashSet<String>,
+    pub(super) added_lines: HashMap<String, Vec<(i64, i64)>>,
+}
+
+impl DiffScope {
+    pub(super) fn is_newly_added(&self, file: &str, line_start: i64) -> bool {
+        if self.untracked_files.contains(file) {
+            return true;
+        }
+        self.added_lines.get(file).is_some_and(|ranges| {
+            ranges
+                .iter()
+                .any(|&(s, e)| line_start >= s && line_start <= e)
+        })
+    }
+}
+
+pub(crate) fn resolve_diff_scope(ctx: &QueryCtx<'_>) -> Result<DiffScope> {
+    let entries = crate::repo::git_status_source_entries(ctx.root);
+    if entries.is_empty() {
+        return Ok(empty_diff_scope());
+    }
+    let mut candidate_paths = Vec::new();
+    let mut untracked_raw = HashSet::new();
+    for entry in entries {
+        if entry.deleted
+            || entry.path.starts_with("bench/corpus/")
+            || entry.path.starts_with("tests/fixtures/")
+            || crate::parse::Lang::from_rel(&entry.path).is_none()
+        {
+            continue;
+        }
+        if entry.untracked {
+            untracked_raw.insert(entry.path.clone());
+        }
+        candidate_paths.push(entry.path);
+    }
+    candidate_paths.sort();
+    candidate_paths.dedup();
+    let indexed_set = load_indexed_paths(ctx.conn, &candidate_paths)?;
+    let mut indexed_files = Vec::new();
+    let mut tracked = Vec::new();
+    let mut untracked = HashSet::new();
+    for path in candidate_paths {
+        if !indexed_set.contains(&path) {
+            continue;
+        }
+        if untracked_raw.contains(&path) {
+            untracked.insert(path.clone());
+        } else {
+            tracked.push(path.clone());
+        }
+        indexed_files.push(path);
+    }
+    let added_lines = if tracked.is_empty() {
+        HashMap::new()
+    } else {
+        parse_git_diff_added_lines(ctx.root, &tracked)
+    };
+    let path_matches = indexed_files.len();
+    Ok(DiffScope {
+        scope: ResolvedScope {
+            paths: indexed_files.clone(),
+            symbols: HashSet::new(),
+            files: indexed_files,
+            path_matches,
+        },
+        untracked_files: untracked,
+        added_lines,
+    })
+}
+
+fn load_indexed_paths(conn: &Connection, paths: &[String]) -> Result<HashSet<String>> {
+    let mut indexed = HashSet::new();
+    crate::db::for_each_chunk(conn, paths, |conn, placeholders, chunk| {
+        let sql = format!("SELECT path FROM files WHERE path IN ({placeholders})");
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(chunk.iter()))?;
+        while let Some(r) = rows.next()? {
+            indexed.insert(r.get::<_, String>(0)?);
+        }
+        Ok(())
+    })?;
+    Ok(indexed)
+}
+
+fn empty_diff_scope() -> DiffScope {
+    DiffScope {
+        scope: ResolvedScope {
+            paths: Vec::new(),
+            symbols: HashSet::new(),
+            files: Vec::new(),
+            path_matches: 0,
+        },
+        untracked_files: HashSet::new(),
+        added_lines: HashMap::new(),
+    }
+}
+
+pub(crate) fn parse_git_diff_added_lines(
+    root: &Path,
+    files: &[String],
+) -> HashMap<String, Vec<(i64, i64)>> {
+    let mut map: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+    let has_head = crate::db::git_cmd(root, &["rev-parse", "--verify", "HEAD"])
+        .is_some_and(|o| o.status.success());
+    let diff_args: &[&str] = if has_head {
+        &["diff", "-U0", "HEAD", "--"]
+    } else {
+        &["diff", "-U0", "--cached", "--"]
+    };
+    for chunk in files.chunks(200) {
+        let mut cmd = crate::db::clean_git_command(Some(root), diff_args);
+        cmd.args(chunk);
+        let Ok(out) = cmd.output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut current_file: Option<String> = None;
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("+++ b/") {
+                current_file = Some(rest.to_string());
+            } else if let Some(hunk) = line.strip_prefix("@@ ") {
+                if let Some(ref file) = current_file {
+                    if let Some((start, count)) = parse_hunk_plus(hunk) {
+                        if count > 0 {
+                            map.entry(file.clone())
+                                .or_default()
+                                .push((start, start + count - 1));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    map
+}
+
+fn parse_hunk_plus(hunk: &str) -> Option<(i64, i64)> {
+    let plus = hunk.split_whitespace().find(|p| p.starts_with('+'))?;
+    let body = plus.strip_prefix('+')?;
+    match body.split_once(',') {
+        Some((s, c)) => Some((s.parse().ok()?, c.parse().ok()?)),
+        None => Some((body.parse().ok()?, 1)),
+    }
+}
+
+fn make_yagni_candidate(detector: DetectorId, row: DiffSymbolRow, callers: i64) -> ReuseCandidate {
+    let lang = guards::language_family_for(&row.file, row.flags);
+    ReuseCandidate {
+        detector,
+        symbol: row.qualname.clone(),
+        file: row.file.clone(),
+        line: row.line,
+        line_end: row.line_end,
+        canonical: row.qualname,
+        canonical_file: row.file,
+        canonical_line: row.line,
+        canonical_line_end: row.line_end,
+        canonical_callers: callers,
+        overlap_pct: None,
+        shared_items: Vec::new(),
+        raw_client: None,
+        confidence: ReuseConfidence::Medium,
+        reasons: Vec::new(),
+        lang,
+        judge_similarity: None,
+    }
+}
+
+struct DiffSymbolRow {
+    id: i64,
+    kind: String,
+    name: String,
+    qualname: String,
+    file: String,
+    line: i64,
+    line_end: i64,
+    flags: u32,
+}
+
+fn load_diff_yagni_symbols(
+    ctx: &QueryCtx<'_>,
+    diff: &DiffScope,
+) -> Result<(Vec<DiffSymbolRow>, Vec<DiffSymbolRow>)> {
+    let mut fn_rows = Vec::new();
+    let mut trait_rows = Vec::new();
+    crate::db::for_each_chunk(ctx.conn, &diff.scope.files, |conn, placeholders, chunk| {
+        let sql = format!(
+            "SELECT s.id, s.kind, s.name, s.qualname, s.file_path, s.line_start, s.line_end, s.ast_flags
+             FROM symbols s
+             WHERE s.file_path IN ({placeholders}) AND s.is_test = 0
+               AND s.kind IN ('function', 'trait', 'interface')
+             ORDER BY s.file_path, s.line_start, s.qualname"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(chunk.iter()))?;
+        while let Some(r) = rows.next()? {
+            let row = DiffSymbolRow {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                name: r.get(2)?,
+                qualname: r.get(3)?,
+                file: r.get(4)?,
+                line: r.get(5)?,
+                line_end: r.get(6)?,
+                flags: r.get::<_, i64>(7)? as u32,
+            };
+            if (row.flags & crate::extract::fingerprint::AST_FLAG_ROOT_PUBLIC_EXPORT) != 0
+                || !diff.is_newly_added(&row.file, row.line)
+            {
+                continue;
+            }
+            if row.kind == "function" && row.name != "main" {
+                fn_rows.push(row);
+            } else if matches!(row.kind.as_str(), "trait" | "interface") {
+                trait_rows.push(row);
+            }
+        }
+        Ok(())
+    })?;
+    Ok((fn_rows, trait_rows))
+}
+
+fn load_edge_counts(
+    conn: &Connection,
+    ids: &[i64],
+    kind: &str,
+    exclude_self: bool,
+) -> Result<HashMap<i64, i64>> {
+    let mut counts = HashMap::new();
+    let self_clause = if exclude_self {
+        " AND src_id != dst_id"
+    } else {
+        ""
+    };
+    crate::db::for_each_chunk(conn, ids, |conn, placeholders, chunk| {
+        let sql = format!(
+            "SELECT dst_id, COUNT(DISTINCT src_id)
+             FROM edges
+             WHERE dst_id IN ({placeholders}) AND kind = ?{self_clause}
+             GROUP BY dst_id"
+        );
+        let mut params = Vec::with_capacity(chunk.len() + 1);
+        params.extend(chunk.iter().map(|&id| rusqlite::types::Value::from(id)));
+        params.push(rusqlite::types::Value::from(kind.to_string()));
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(params.iter()))?;
+        while let Some(r) = rows.next()? {
+            counts.insert(r.get::<_, i64>(0)?, r.get::<_, i64>(1)?);
+        }
+        Ok(())
+    })?;
+    Ok(counts)
+}
+
+pub(super) fn collect_yagni_diff_candidates(
+    ctx: &QueryCtx<'_>,
+    opts: &ReuseOpts,
+    diff: &DiffScope,
+    report: &mut ReuseReport,
+) -> Result<()> {
+    if opts.min_confidence.rank() > ReuseConfidence::Medium.rank() || diff.scope.files.is_empty() {
+        return Ok(());
+    }
+    let (fn_rows, trait_rows) = load_diff_yagni_symbols(ctx, diff)?;
+    let mut yagni = Vec::new();
+    if !fn_rows.is_empty() {
+        let fn_ids: Vec<i64> = fn_rows.iter().map(|r| r.id).collect();
+        let caller_counts = load_edge_counts(ctx.conn, &fn_ids, "calls", true)?;
+        for row in fn_rows {
+            if caller_counts.get(&row.id).copied().unwrap_or(0) == 0 {
+                yagni.push(make_yagni_candidate(DetectorId::YagniOrphan, row, 0));
+            }
+        }
+    }
+    if !trait_rows.is_empty() {
+        let trait_ids: Vec<i64> = trait_rows.iter().map(|r| r.id).collect();
+        let impl_counts = load_edge_counts(ctx.conn, &trait_ids, "inherits", false)?;
+        for row in trait_rows {
+            let impls = impl_counts.get(&row.id).copied().unwrap_or(0);
+            if impls <= 1 {
+                yagni.push(make_yagni_candidate(
+                    DetectorId::YagniSingleImpl,
+                    row,
+                    impls,
+                ));
+            }
+        }
+    }
+    report.counts.total += yagni.len();
+    report.pool.extend(yagni);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_git_diff_added_lines;
+    use crate::db::test_support::{remove_tree, stripped_git, temp_root, write_file};
+
+    #[test]
+    fn parse_git_diff_added_lines_chunks_over_200_files() {
+        let root = temp_root("yagni-diff-chunk");
+        assert!(stripped_git()
+            .current_dir(&root)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+        let mut files = Vec::with_capacity(215);
+        for i in 0..215usize {
+            let rel = format!("f_{i:03}.py");
+            write_file(root.join(&rel), b"def f():\n    return 1\n").unwrap();
+            files.push(rel);
+        }
+        assert!(stripped_git()
+            .current_dir(&root)
+            .args(["add", "."])
+            .status()
+            .unwrap()
+            .success());
+        assert!(stripped_git()
+            .current_dir(&root)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@e",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ])
+            .status()
+            .unwrap()
+            .success());
+
+        write_file(
+            root.join("f_210.py"),
+            b"def f():\n    return 1\n\ndef extra():\n    return 2\n",
+        )
+        .unwrap();
+        let added = parse_git_diff_added_lines(&root, &files);
+        assert!(added.contains_key("f_210.py"), "{added:?}");
+        remove_tree(&root);
+    }
+}

@@ -15,7 +15,7 @@ const INDEX_HTML: &str = "<!DOCTYPE html>
   <div class=\"panel\"></div>
   <script type=\"module\">
     import { step } from './src/sim.js'
-    function inlineBoot() { step() }
+    function inlineBoot() { const x = step(); return x + 1 }
     inlineBoot()
   </script>
 </body>
@@ -137,7 +137,10 @@ fn web_game_repo_is_clean_for_stats_and_reuse() {
 
     // HTML/CSS/SVG symbols never enter the duplicate detector: the scan is
     // empty, not a false-positive pair of look-alike markup rows.
-    let out = eg(&repo).args(["reuse"]).output().unwrap();
+    let out = eg(&repo)
+        .args(["reuse", "--all", "--min-confidence", "low"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(

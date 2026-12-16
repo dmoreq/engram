@@ -180,6 +180,9 @@ impl NewSymbol {
         sig_node: Node<'_>,
         is_test: bool,
     ) -> Self {
+        let fp = crate::extract::fingerprint::compute_fingerprint(
+            w.fx.lang, &w.fx.rel, kind, &name, line_node, w.src,
+        );
         NewSymbol {
             kind,
             name,
@@ -191,6 +194,10 @@ impl NewSymbol {
             line_end: line_node.end_position().row + 1,
             is_test,
             return_type: String::new(),
+            ast_minhash: fp.ast_minhash,
+            stmt_hashes: fp.stmt_hashes,
+            ast_nodes: fp.ast_nodes,
+            ast_flags: fp.ast_flags,
         }
     }
 }

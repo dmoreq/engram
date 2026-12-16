@@ -1,4 +1,4 @@
--- eg schema v16 — code index, FTS5 symbols, and opt-in `symbol_embeddings` for D5 semantic clone detection.
+-- eg schema v18 — code index, FTS5 symbols, and opt-in `symbol_embeddings` for D5 semantic clone detection.
 -- The binary opens a DB only when PRAGMA user_version equals its own
 -- compiled schema version; older AND newer both exit 5. The DB is never
 -- migrated in place.
@@ -44,7 +44,15 @@ CREATE TABLE symbols(
     -- column is authoritative for anti-reinvention test filtering.
     is_test INTEGER NOT NULL DEFAULT 0,
     -- Resolved return-type class qualname (v11), empty when absent/unresolved.
-    return_type TEXT NOT NULL DEFAULT ''
+    return_type TEXT NOT NULL DEFAULT '',
+    -- Structural AST MinHash (16 x u32 LE, v17), empty when ast_nodes < 6.
+    ast_minhash BLOB NOT NULL DEFAULT X'',
+    -- Winnowed 6-statement body hashes (<= 16 x u64 LE, v17).
+    stmt_hashes BLOB NOT NULL DEFAULT X'',
+    -- Non-trivia AST node count (v17).
+    ast_nodes INTEGER NOT NULL DEFAULT 0,
+    -- Structural AST flags bitmask (v17).
+    ast_flags INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE class_fields(
     file_id INTEGER NOT NULL REFERENCES files(id),

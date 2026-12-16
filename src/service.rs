@@ -115,8 +115,16 @@ pub fn execute_with_judge(
     };
     let latency_us = started.elapsed().as_micros() as u64;
     let (stdout, stderr, exit_code, shown) = match outcome {
-        Ok(arm) => {
+        Ok(mut arm) => {
             if journal {
+                if let Some(root) = resolved_root.as_deref() {
+                    if let Some(note) = crate::journal::duplicate_query_note(root) {
+                        if !arm.stderr.is_empty() && !arm.stderr.ends_with('\n') {
+                            arm.stderr.push('\n');
+                        }
+                        arm.stderr.push_str(note);
+                    }
+                }
                 crate::journal::set_output_bytes(arm.stdout.len());
                 crate::journal::finalize_repo(resolved_repo.as_ref(), 0, latency_us);
             }
@@ -252,9 +260,8 @@ pub(crate) fn tool_name(cmd: &Cmd) -> &'static str {
 fn journal_args(cmd: &Cmd) -> JournalArgs {
     let mut out = Vec::new();
     match cmd {
-        Cmd::Build { force, embed, .. } => {
+        Cmd::Build { force, .. } => {
             out.push(("force", force.to_string()));
-            out.push(("embed", embed.to_string()));
         }
         Cmd::Callers { name, limit, depth } | Cmd::Callees { name, limit, depth } => {
             out.push(("name", name.clone()));
@@ -334,18 +341,20 @@ fn journal_args(cmd: &Cmd) -> JournalArgs {
         }
         Cmd::Reuse {
             paths,
+            all,
             limit,
             min_confidence,
             explain,
             show_suppressed,
-            judge,
+            deep,
         } => {
             out.push(("paths", paths.join(",")));
+            out.push(("all", all.to_string()));
             out.push(("limit", limit.to_string()));
             out.push(("min_confidence", min_confidence.clone()));
             out.push(("explain", explain.to_string()));
             out.push(("show_suppressed", show_suppressed.to_string()));
-            out.push(("judge", judge.to_string()));
+            out.push(("deep", deep.to_string()));
         }
         Cmd::Search {
             terms,

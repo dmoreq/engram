@@ -4,6 +4,7 @@
 //! tool call must journal with surface "mcp".
 
 mod autobuild;
+mod bg_embed;
 mod build_telemetry;
 mod common;
 mod impact_diff;

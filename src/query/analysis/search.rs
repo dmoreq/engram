@@ -228,31 +228,10 @@ pub fn search(
     limit: usize,
     max_bytes: Option<usize>,
 ) -> Result<LineQuery> {
-    let mut sess = None;
-    search_with_session(ctx, terms, limit, max_bytes, &mut sess)
-}
-
-/// Symbol-level search with a caller-owned warm `JudgeSession` for hybrid
-/// fallback (used by MCP to reuse `eg-judge` across calls).
-pub fn search_with_session(
-    ctx: &QueryCtx<'_>,
-    terms: &str,
-    limit: usize,
-    max_bytes: Option<usize>,
-    judge_session: &mut Option<crate::query::reuse::judge::JudgeSession>,
-) -> Result<LineQuery> {
     let QueryCtx { conn, .. } = *ctx;
     let limit = clamp_limit(limit)?;
     let (_, expr, terms_cap) = search_expr(conn, terms)?;
-    let (mut fts_ptrs, mut total) = search_fts_page(conn, &expr, limit)?;
-    if total == 0 {
-        if let Some(fused) =
-            super::search_hybrid::hybrid_fuse(conn, terms, &fts_ptrs, limit, judge_session)
-        {
-            total = fused.len();
-            fts_ptrs = fused;
-        }
-    }
+    let (fts_ptrs, total) = search_fts_page(conn, &expr, limit)?;
     // Exact-identity tier: match the user's original spelling instead of the
     // lowercased token stream — CamelCase and snake_case names only equal
     // `s.name`/`s.qualname` in their original form, whatever the token count.

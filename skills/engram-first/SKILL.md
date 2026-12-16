@@ -21,7 +21,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 
 | Intent | Command / Tool | Notes |
 |---|---|---|
-| Index currency | `eg build [--embed]` | Rebuild after source edits; `--embed` populates `symbol_embeddings` for D5 semantic clones. |
+| Index currency | `eg build` | Rebuild after source edits (carries forward existing `symbol_embeddings`). |
 | Inbound callers | `eg callers <name> [--depth N]` | `path:line qualname`; `--depth N` for transitive callers. |
 | Outbound calls | `eg callees <name> --depth N` | Outgoing resolved call closure (CLI fallback on `--compact` MCP). |
 | Traceback / stack frame | `eg context <path:line...> --body --max-lines 60` | Batch every traceback frame in one call; returns def, signature, bounded body, callers/callees. |
@@ -46,7 +46,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 
 ## Pillar 2: Anti-Reinvention
 - **Pre-Write**: Run `eg search '<terms>' [--max-bytes 2048]` before authoring helpers; reuse high-`[callers=N]` canonicals.
-- **Post-Edit**: Run `eg reuse <edited_files> [--judge]` (scoped to changed files, not whole repo; requires `eg build --embed` for D5 semantic clones). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
+- **Post-Edit**: Run `eg reuse <edited_files> [--deep]` (scoped to changed files, not whole repo; `--deep` lazily populates `symbol_embeddings` and runs Layer 2 `D5` + gray-zone arbitration). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle
 - **Pre-Task**: Run `eg mem query "<terms>" --limit 5 --max-bytes 2048 [--compact]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation), including before claiming missing auth, env vars, or tool setup. Cite matching decisions/gotchas/directives. `mem_get`, `compact`, and `max_bytes` are all available in `eg mcp --compact`; for `mem_touch` on `--compact` MCP hosts, use CLI `eg mem touch <key>`.

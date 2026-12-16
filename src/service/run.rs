@@ -15,16 +15,10 @@ pub(super) fn run_with_judge(
         Cmd::Build {
             force,
             max_parse_error_rate,
-            embed,
         } => {
             crate::db::evict_mcp_cache(root_arg);
-            let (line, stderr, shown) = crate::build::run_build_with_session(
-                root_arg,
-                *force,
-                *max_parse_error_rate,
-                *embed,
-                judge,
-            )?;
+            let (line, stderr, shown) =
+                crate::build::run_build(root_arg, *force, *max_parse_error_rate)?;
             Ok(ArmOut {
                 stdout: format!("{line}\n"),
                 stderr,
@@ -239,14 +233,15 @@ fn run_query(
         )?)),
         Cmd::Reuse {
             paths,
+            all,
             limit,
             min_confidence,
             explain,
             show_suppressed,
-            judge,
+            deep,
         } => {
             let min_conf = if min_confidence.is_empty() {
-                crate::query::reuse::ReuseConfidence::Low
+                crate::query::reuse::ReuseConfidence::Medium
             } else {
                 crate::query::reuse::ReuseConfidence::parse(min_confidence).ok_or_else(|| {
                     EgError::Usage("min-confidence must be low|provisional|medium|high".to_string())
@@ -257,11 +252,12 @@ fn run_query(
                     &ctx,
                     crate::query::reuse::ReuseRunArgs {
                         paths: paths.clone(),
+                        all: *all,
                         limit: *limit,
                         min_confidence: min_conf,
                         explain: *explain,
                         show_suppressed: *show_suppressed,
-                        judge: *judge,
+                        deep: *deep,
                     },
                     judge_session,
                 )?,
@@ -271,12 +267,8 @@ fn run_query(
             terms,
             limit,
             max_bytes,
-        } => Ok(ArmOut::from_line_query(crate::query::search_with_session(
-            &ctx,
-            terms,
-            *limit,
-            *max_bytes,
-            judge_session,
+        } => Ok(ArmOut::from_line_query(crate::query::search(
+            &ctx, terms, *limit, *max_bytes,
         )?)),
         Cmd::Stats { path } => {
             let line = crate::insights::stats(&ctx, path.as_deref())?;

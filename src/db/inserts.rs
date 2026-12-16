@@ -72,8 +72,8 @@ pub fn insert_symbols(
 ) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(symbols.len());
     let mut stmt = conn.prepare(
-        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, doc_summary, is_test, return_type)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, doc_summary, is_test, return_type, ast_minhash, stmt_hashes, ast_nodes, ast_flags)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?;
     for (idx, s) in symbols.iter().enumerate() {
         let id = (idx + 1) as i64;
@@ -89,7 +89,11 @@ pub fn insert_symbols(
             s.signature,
             s.doc_summary,
             i64::from(s.is_test),
-            s.return_type
+            s.return_type,
+            s.ast_minhash.as_slice(),
+            s.stmt_hashes.as_slice(),
+            i64::from(s.ast_nodes),
+            i64::from(s.ast_flags),
         ])?;
         ids.push(id);
     }
@@ -301,7 +305,7 @@ pub fn insert_symbol_embeddings(conn: &Connection, rows: &[SymbolEmbeddingRow]) 
         return Ok(());
     }
     let mut stmt = conn.prepare(
-        "INSERT INTO symbol_embeddings(symbol_id, lang, model_stamp, body_hash, dim, vec)
+        "INSERT OR REPLACE INTO symbol_embeddings(symbol_id, lang, model_stamp, body_hash, dim, vec)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
     for r in rows {

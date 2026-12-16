@@ -281,6 +281,7 @@ fn ts_export_star_and_carried_barrel_parity() {
                 qualname: "pkg.sub".into(),
                 module: "pkg.sub".into(),
                 return_type: String::new(),
+                ..Default::default()
             },
             engram::extract::CarriedSymbol {
                 row_id: 2,
@@ -289,6 +290,7 @@ fn ts_export_star_and_carried_barrel_parity() {
                 qualname: "pkg.sub.Service".into(),
                 module: "pkg.sub".into(),
                 return_type: String::new(),
+                ..Default::default()
             },
             engram::extract::CarriedSymbol {
                 row_id: 3,
@@ -297,6 +299,7 @@ fn ts_export_star_and_carried_barrel_parity() {
                 qualname: "pkg.sub.Service.ping".into(),
                 module: "pkg.sub".into(),
                 return_type: String::new(),
+                ..Default::default()
             },
             engram::extract::CarriedSymbol {
                 row_id: 4,
@@ -305,6 +308,7 @@ fn ts_export_star_and_carried_barrel_parity() {
                 qualname: "pkg".into(),
                 module: "pkg".into(),
                 return_type: String::new(),
+                ..Default::default()
             },
         ],
         inherits: vec![],

@@ -1,6 +1,6 @@
 # Architecture: Semantic Judge Integration (`eg-judge`)
 
-`engram` delegates gray-zone code similarity and symbol embedding (`eg build --embed`) to a local `eg-judge` binary over newline-delimited JSON-RPC (`eg-judge serve`). All inference stays 100% offline with zero network calls and zero writes outside `.engram/`.
+`engram` delegates gray-zone code similarity and on-demand symbol embedding (`eg reuse --deep`) to a local `eg-judge` binary over newline-delimited JSON-RPC (`eg-judge serve`). All inference stays 100% offline with zero network calls and zero writes outside `.engram/`.
 
 ---
 
@@ -8,7 +8,7 @@
 
 ```mermaid
 sequenceDiagram
-    participant Reuse as eg reuse --judge
+    participant Reuse as eg reuse --deep
     participant Cache as .engram/judge-cache.jsonl
     participant Pipe as ServeProcess (eg-judge serve)
     participant Veto as veto::is_single_site_veto
@@ -52,5 +52,6 @@ stateDiagram-v2
 |---|---|
 | Transport | Persistent NDJSON stdio pipe (`256 KiB` line cap, `20 s` cold / `5 s` warm deadline) |
 | Cache | `.engram/judge-cache.jsonl` keyed by `model_stamp` + normalized source texts |
-| D5 Prefilter | `f16` cosine over `symbol_embeddings` (`SCHEMA_VERSION = 16`), `TOP_K_VERIFY = 6`, `PREFILTER_MARGIN = 0.02` |
-| Graceful Degradation | Missing binary, missing registry, timeout, or double respawn failure logs `eg: judge unavailable:` and preserves static D1–D4 results |
+| D5 Prefilter | `f16` cosine over lazily populated `symbol_embeddings` (`SCHEMA_VERSION = 18`), `TOP_K_VERIFY = 6`, `PREFILTER_MARGIN = 0.02` |
+| Graceful Degradation | Missing binary, missing registry, timeout, or double respawn failure logs `eg: judge unavailable:` and preserves static D1–D4, D_AST, and YAGNI results |
+| MCP Background Worker | Main git repo only (`is_main_git_repo`) streams missing embeddings in 32-symbol batches under `BuildLock` + `BUILT_AT` snapshot guard; linked worktrees stay Layer 1 unless `--deep` is requested |

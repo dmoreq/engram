@@ -45,6 +45,7 @@ fn emit_selectors(rule: Node<'_>, src: &[u8], fx: &mut FileExtraction, seen: &mu
                 doc_summary: String::new(),
                 is_test: fx.is_test_file,
                 return_type: String::new(),
+                ..Default::default()
             });
         }
     }
@@ -106,6 +107,7 @@ fn emit_keyframes(node: Node<'_>, src: &[u8], fx: &mut FileExtraction, seen: &mu
             doc_summary: String::new(),
             is_test: fx.is_test_file,
             return_type: String::new(),
+            ..Default::default()
         });
     }
 }
@@ -136,6 +138,7 @@ fn emit_declaration(
                 doc_summary: String::new(),
                 is_test: fx.is_test_file,
                 return_type: String::new(),
+                ..Default::default()
             });
         }
     }

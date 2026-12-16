@@ -31,7 +31,7 @@ stateDiagram-v2
     Fresh --> Stale: source file edited
     Stale --> Rebuilding: eg build / EG_AUTO_BUILD
     Rebuilding --> Fresh: atomic rename swap
-    Fresh --> CorruptOrSkew: PRAGMA user_version != 16
+    Fresh --> CorruptOrSkew: PRAGMA user_version != 18
     CorruptOrSkew --> Fresh: eg build (clean replace)
 ```
 
@@ -45,7 +45,7 @@ sequenceDiagram
     participant DB as .engram/index.db
 
     CLI->>Lock: acquire exclusive flock
-    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=16)
+    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=18)
     CLI->>Tmp: create secondary indexes + fsync
     CLI->>DB: atomic rename swap
     CLI->>Lock: release flock
@@ -221,7 +221,7 @@ sequenceDiagram
 | `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with `--diff [--staged]` test/caller separation and optional `--co-change` git history augmentation |
 | `imports`, `symbols`, `unresolved` | `src/query/analysis/` | Direct table scans with deterministic ordering (`symbols` emits `[NL]` line counts) |
 | `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, and caller-count ranking |
-| `reuse` | `src/query/reuse/` | Four static duplicate detectors (D1–D4) plus opt-in `--judge` arbitration and D5 semantic clone recall |
+| `reuse` | `src/query/reuse/` | Layer 1 deterministic detectors (D1–D4, D_AST, diff-scoped YAGNI) plus opt-in `--deep` arbitration and D5 semantic clone recall |
 | `stats`, `doctor` | `src/insights.rs`, `src/doctor.rs` | Meta counters and integrity/staleness probes |
 
 Every ordering ends with deterministic tie-breakers (`qualname`, `file_path`,
@@ -237,7 +237,7 @@ Grounded in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*) an
 | D2 | Interface & signature overlap | $\ge 60\%$ Jaccard overlap on parameter names, types, and return tokens |
 | D3 | Raw client / abstraction bypass | Callers invoke uncurated driver/raw primitives instead of established wrappers |
 | D4 | Guarded pass-through wrapper | Single-caller forwarder adding trivial checks over a canonical function |
-| D5 | Semantic clone (`--judge` + `eg build --embed`) | `f16` cosine prefilter over `symbol_embeddings` (schema v16, carried forward on default `eg build` when `model_stamp` matches; warns if dropped on judge model update) verified via `eg-judge serve` |
+| D5 | Semantic clone (`--deep`) | `f16` cosine prefilter over lazily populated `symbol_embeddings` (schema v18, carried forward on `eg build` when `body_hash` matches) verified via `eg-judge serve` |
 
 For corpora larger than 1,000 symbols, `analyze_corpus` builds an in-memory **Inverted Posting Index** (`by_callee`, `by_token_pair`, `by_raw_client`), reducing pairwise detection from $O(N \times M)$ to a sparse posting lookup while preserving 100% byte parity with the linear scan.
 

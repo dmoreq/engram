@@ -29,7 +29,7 @@ Type "eg context read_bounded"
 Enter
 Sleep 2.5s
 
-Type "eg reuse --judge src/query/reuse/judge/veto.rs"
+Type "eg reuse --deep src/query/reuse/judge/veto.rs"
 Enter
 Sleep 2s
 

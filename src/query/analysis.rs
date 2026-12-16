@@ -3,11 +3,10 @@
 use super::*;
 
 mod search;
-mod search_hybrid;
 mod symbols;
 mod unresolved;
 
-pub use self::search::{search, search_with_session};
+pub use self::search::search;
 pub use self::symbols::{symbols, SymbolsOpts};
 pub use unresolved::{unresolved, unresolved_names};
 

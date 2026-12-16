@@ -9,10 +9,13 @@ use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+mod bg_embed;
+use bg_embed::BgEmbedWorker;
+
 use serde_json::{json, Value};
 
 use crate::service::{
-    from_tool_args, ParamKind, ParamSpec, Surface, ToolSpec, MAX_STR_ARRAY_ITEMS, TOOL_SPECS,
+    from_tool_args, ParamKind, ParamSpec, ToolSpec, MAX_STR_ARRAY_ITEMS, TOOL_SPECS,
 };
 
 mod format;
@@ -102,7 +105,7 @@ struct McpState {
     root_explicit: bool,
     client_supports_roots: bool,
     roots_queried: bool,
-    judge: Option<crate::query::reuse::judge::JudgeSession>,
+    bg_embed: BgEmbedWorker,
     directives_sent: std::collections::HashSet<PathBuf>,
 }
 
@@ -111,12 +114,16 @@ struct McpState {
 /// the protocol state; tool dispatch is the only extraction boundary.
 pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate::error::Result<()> {
     let launch_root = crate::walk::discover_root(root_arg).ok();
+    let bg_embed = BgEmbedWorker::new();
+    if let Some(ref root) = launch_root {
+        bg_embed.notify(root);
+    }
     let mut state = McpState {
         root_explicit: launch_root.is_some(),
         root: launch_root,
         client_supports_roots: false,
         roots_queried: false,
-        judge: None,
+        bg_embed,
         directives_sent: std::collections::HashSet::new(),
     };
     if no_journal {
@@ -259,9 +266,7 @@ fn handle_message(
     reader: &mut impl BufRead,
     out: &mut impl Write,
 ) -> std::io::Result<()> {
-    if let Some(j) = state.judge.as_mut() {
-        j.reap_if_idle(std::time::Duration::from_secs(300));
-    }
+    state.bg_embed.reap_idle_judge();
     let Some((id, method)) = validate_envelope(&msg, out)? else {
         return Ok(());
     };
@@ -270,6 +275,9 @@ fn handle_message(
             state.client_supports_roots =
                 handle_initialize(msg.get("params"), &mut state.root, id, out)?;
             state.root_explicit |= state.root.is_some();
+            if let Some(ref root) = state.root {
+                state.bg_embed.notify(root);
+            }
         }
         "initialized" | "notifications/initialized" => {}
         "ping" => {
@@ -378,7 +386,10 @@ fn handle_tools_call(
         active_root
     };
     let (text, is_error, latency_ms, shown) =
-        run_tool_journaled(active_root, &tool_name, &arguments, &mut state.judge);
+        run_tool_journaled(active_root, &tool_name, &arguments, &state.bg_embed);
+    if !is_error {
+        state.bg_embed.notify(active_root);
+    }
     let session_dirs = crate::service::mcp_first_call_directives(
         &mut state.directives_sent,
         active_root,
@@ -410,17 +421,17 @@ fn run_tool_journaled(
     root: &Path,
     tool_name: &str,
     arguments: &Value,
-    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
+    bg_embed: &BgEmbedWorker,
 ) -> (String, bool, f64, Option<usize>) {
     let started = Instant::now();
     // Panic isolation (R6d A7): one tool must not kill the server.
     let (text, is_error, exit_code, shown) =
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            call_tool(root, tool_name, arguments, false, judge)
+            call_tool(root, tool_name, arguments, false, bg_embed)
         })) {
             Ok(v) => v,
             Err(_) => {
-                *judge = None;
+                bg_embed.reset_judge();
                 (
                     "eg: internal: tool panicked — server still running\n".to_string(),
                     true,
@@ -445,11 +456,12 @@ fn call_tool(
     tool: &str,
     args: &Value,
     no_journal: bool,
-    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
+    bg_embed: &BgEmbedWorker,
 ) -> (String, bool, i32, Option<usize>) {
+    let is_deep_reuse =
+        tool == "reuse" && args.get("deep").and_then(|v| v.as_bool()).unwrap_or(false);
     let outcome = from_tool_args(tool, args).map(|cmd| {
-        let exec =
-            crate::service::execute_with_judge(&cmd, Some(root), Surface::Mcp, !no_journal, judge);
+        let exec = bg_embed.execute_tool(&cmd, root, no_journal, is_deep_reuse);
         (exec.stdout, exec.stderr, exec.exit_code, exec.shown)
     });
     match outcome {

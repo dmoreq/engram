@@ -182,6 +182,7 @@ pub(super) fn push_scope_symbol(
         line_end: node.end_position().row + 1,
         is_test,
         return_type: String::new(),
+        ..Default::default()
     });
 }
 

@@ -35,9 +35,6 @@ pub enum Cmd {
         /// Abort when this fraction of files fails to parse (default 5%)
         #[arg(long, default_value_t = crate::query::DEFAULT_MAX_PARSE_ERROR_RATE)]
         max_parse_error_rate: f64,
-        /// Compute and store semantic embeddings for Python/Rust functions (for D5 clone detection)
-        #[arg(long)]
-        embed: bool,
     },
     /// Who calls this symbol
     Callers {
@@ -160,13 +157,16 @@ pub enum Cmd {
         /// Target file paths or symbol names to inspect for reuse candidates
         #[arg(required = false)]
         paths: Vec<String>,
+        /// Scan the entire repository instead of scoping to git diff
+        #[arg(long)]
+        all: bool,
         /// Maximum candidates shown (default 10, range 0..=100)
         #[arg(long, default_value_t = crate::query::DEFAULT_REUSE_LIMIT)]
         limit: usize,
         /// Minimum confidence to show: low, provisional, medium, or high
         #[arg(
             long,
-            default_value = "low",
+            default_value = "medium",
             value_parser = ["low", "provisional", "medium", "high"]
         )]
         min_confidence: String,
@@ -176,9 +176,9 @@ pub enum Cmd {
         /// Include allowlisted candidates and report the suppressed count
         #[arg(long)]
         show_suppressed: bool,
-        /// Ask a local eg-judge binary to arbitrate gray-zone candidates
+        /// Run Layer 2 semantic clone detection and gray-zone arbitration via local eg-judge
         #[arg(long)]
-        judge: bool,
+        deep: bool,
     },
     /// Symbol-level search: bm25-ranked FTS5 over identifier tokens with interface cards
     Search {

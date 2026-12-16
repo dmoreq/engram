@@ -16,7 +16,7 @@ sequenceDiagram
     Agent->>MCP: tools/call (eg_context / eg_search)
     MCP->>DB: query (< 2 ms; auto-build if EG_AUTO_BUILD=on)
     DB-->>Agent: path:line pointers + [callers=N]
-    Agent->>MCP: tools/call (eg_reuse --judge)
+    Agent->>MCP: tools/call (eg_reuse --deep)
     MCP->>Judge: warm pipe similarity / D5 check
     Judge-->>Agent: verdict + deterministic veto
 ```
@@ -149,7 +149,7 @@ By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinv
 
 | Tool Name | Parameters | Responsibility |
 |---|---|---|
-| `build` | `force?`, `embed?`, `max_parse_error_rate?` | Rebuild local AST index (~0.02s incremental; `embed` populates `symbol_embeddings` for D5) |
+| `build` | `force?`, `max_parse_error_rate?` | Rebuild local AST index (~0.02s incremental; carries forward unchanged `symbol_embeddings`) |
 | `callers` | `name`, `depth?`, `limit?` | Find incoming caller sites |
 | `callees` | `name`, `depth?`, `limit?` | Trace outgoing function calls |
 | `context` | `name?`, `names?`, `limit?`, `body?`, `max_lines?`, `max_bytes?` | 1-call definition, optional bounded body, callers, and callees (`names[]` batches up to 20 symbols) |
@@ -157,7 +157,7 @@ By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinv
 | `imports` | `file`, `limit?` | Outbound resolved imports |
 | `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
 | `search` | `terms`, `limit?`, `max_bytes?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
-| `reuse` | `paths?`, `limit?`, `min_confidence?`, `explain?`, `show_suppressed?`, `judge?` | Anti-reinvention scan, allowlist visibility, and optional judge |
+| `reuse` | `paths?`, `all?`, `limit?`, `min_confidence?`, `explain?`, `show_suppressed?`, `deep?` | Anti-reinvention scan, allowlist visibility, and optional `--deep` Layer 2 arbitration + D5 |
 | `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `global?`, `confirm?` | Persist architectural decisions, gotchas, facts, procedures, and contrastive directives (`kind`: `decision\|gotcha\|fact\|procedure\|directive`); `--refs` enforce write-time path hygiene unless `confirm=true`; `confirm=true` is required for `reuse-allow/` over MCP |
 | `mem_query` | `terms?`, `all?`, `kind?`, `limit?`, `global?`, `ref?`, `local?`, `max_bytes?`, `compact?`, `stale?` | Zero-token layered memory search; Unicode-aware with adaptive `--max-bytes` budget, `--compact` cards, and `--stale` ref filter |
 | `mem_touch` | `key`, `global?` | Refresh `anchored_at` (last verified) without revision churn |

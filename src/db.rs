@@ -287,6 +287,85 @@ pub fn publish_new_index(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Outcome of `upsert_symbol_embeddings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpsertEmbeddingsOutcome {
+    Written(usize),
+    LockBusy,
+    StaleSnapshot,
+}
+
+/// Embedding row paired with its symbol span for in-transaction identity verification.
+#[derive(Debug, Clone)]
+pub struct VerifiedEmbeddingRow {
+    pub row: SymbolEmbeddingRow,
+    pub file_path: String,
+    pub line_start: i64,
+    pub line_end: i64,
+}
+
+/// Lazily persist symbol embeddings into an existing `.engram/index.db` under
+/// `BuildLock` and snapshot verification (`BUILT_AT`).
+pub fn upsert_symbol_embeddings(
+    root: &Path,
+    expected_built_at: Option<&str>,
+    rows: &[VerifiedEmbeddingRow],
+) -> Result<UpsertEmbeddingsOutcome> {
+    if rows.is_empty() {
+        return Ok(UpsertEmbeddingsOutcome::Written(0));
+    }
+    reject_tracked_eg_dir(root)?;
+    reject_symlink(&eg_dir(root), ".engram directory")?;
+    let path = db_path(root);
+    reject_symlink(&path, "index.db")?;
+    let _lock = match BuildLock::acquire(root) {
+        Ok(lock) => lock,
+        Err(EgError::Locked(_)) => return Ok(UpsertEmbeddingsOutcome::LockBusy),
+        Err(err) => return Err(err),
+    };
+    let mut conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    check_schema_version(&conn)?;
+    if let Some(expected) = expected_built_at {
+        if meta_get(&conn, meta_keys::BUILT_AT).as_deref() != Some(expected) {
+            return Ok(UpsertEmbeddingsOutcome::StaleSnapshot);
+        }
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let valid_rows = filter_matching_symbol_rows(&tx, rows)?;
+    let count = valid_rows.len();
+    inserts::insert_symbol_embeddings(&tx, &valid_rows)?;
+    tx.commit()?;
+    Ok(UpsertEmbeddingsOutcome::Written(count))
+}
+
+fn filter_matching_symbol_rows(
+    tx: &rusqlite::Transaction<'_>,
+    rows: &[VerifiedEmbeddingRow],
+) -> Result<Vec<SymbolEmbeddingRow>> {
+    let mut check = tx.prepare_cached(
+        "SELECT 1 FROM symbols WHERE id = ?1 AND file_path = ?2 AND line_start = ?3 AND line_end = ?4",
+    )?;
+    let mut valid = Vec::with_capacity(rows.len());
+    for item in rows {
+        let ok = check
+            .query_row(
+                rusqlite::params![
+                    item.row.symbol_id,
+                    item.file_path,
+                    item.line_start,
+                    item.line_end
+                ],
+                |_| Ok(()),
+            )
+            .is_ok();
+        if ok {
+            valid.push(item.row.clone());
+        }
+    }
+    Ok(valid)
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     //! Filesystem mutation helpers for db tests: every fs write performed by
@@ -354,6 +433,7 @@ pub use open::{
     CachedConnection, IndexOpenError,
 };
 
+pub use inserts::SymbolEmbeddingRow;
 pub(crate) use inserts::*;
 pub(crate) use memory_query::*;
 pub(crate) use memory_store::map_memory_err;

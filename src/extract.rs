@@ -18,12 +18,13 @@ use tree_sitter::Node;
 
 use crate::parse::{Lang, ParsedFile};
 
+pub mod fingerprint;
 mod paths;
 pub use paths::module_path_for;
 pub(crate) use paths::{is_test_name, is_test_path};
 use paths::{rust_crate_root, rust_lib_root};
 
-pub const SCHEMA_VERSION: i32 = 16;
+pub const SCHEMA_VERSION: i32 = 18;
 
 #[derive(Debug, Clone, Default)]
 pub struct NewSymbol {
@@ -45,6 +46,14 @@ pub struct NewSymbol {
     pub is_test: bool,
     /// Resolved return-type class qualname (schema v11), empty when absent.
     pub return_type: String,
+    /// Structural AST MinHash (16 x u32 LE, schema v17).
+    pub ast_minhash: Vec<u8>,
+    /// Winnowed 6-statement body hashes (<= 16 x u64 LE, schema v17).
+    pub stmt_hashes: Vec<u8>,
+    /// Non-trivia AST node count (schema v17).
+    pub ast_nodes: u32,
+    /// Structural AST flags bitmask (schema v17).
+    pub ast_flags: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -323,6 +332,7 @@ impl FileExtraction {
 
                 is_test: is_test_file,
                 return_type: String::new(),
+                ..Default::default()
             }],
             symbol_index: HashMap::from([(module, 0usize)]),
             inherits: Vec::new(),

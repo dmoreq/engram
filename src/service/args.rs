@@ -163,7 +163,6 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
                 "max_parse_error_rate",
                 crate::query::DEFAULT_MAX_PARSE_ERROR_RATE,
             )?,
-            embed: a.b_spec(tool, "embed")?,
         }),
         "callers" | "callees" => {
             let name = a.req("name")?;
@@ -292,13 +291,14 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
             }
             Ok(Cmd::Reuse {
                 paths: a.str_array("paths")?,
+                all: a.b_spec(tool, "all")?,
                 limit: a.n_spec(tool, "limit", crate::query::DEFAULT_REUSE_LIMIT)?,
                 min_confidence: a
                     .s_opt_spec(tool, "min_confidence")?
-                    .unwrap_or_else(|| "low".to_string()),
+                    .unwrap_or_else(|| "medium".to_string()),
                 explain: a.b_spec(tool, "explain")?,
                 show_suppressed: a.b_spec(tool, "show_suppressed")?,
-                judge: a.b_spec(tool, "judge")?,
+                deep: a.b_spec(tool, "deep")?,
             })
         }
         "search" => Ok(Cmd::Search {

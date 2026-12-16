@@ -44,7 +44,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 ## 3. Storage, SQL & Output Contracts
 
 - **Dual-Database Schema Evolution**:
-  - **Code Index (`.engram/index.db`, `SCHEMA_VERSION = 16`)**: Evolve [`schema/index.sql`](schema/index.sql) and [`schema/indexes.sql`](schema/indexes.sql) additively. Never migrate `.engram/index.db` in place. Any schema mismatch (`PRAGMA user_version != SCHEMA_VERSION`) must exit `5`; `eg build` replaces the database atomically after `fsync`. Keep secondary indexes in [`schema/indexes.sql`](schema/indexes.sql) so fresh builds create them after bulk inserts.
+  - **Code Index (`.engram/index.db`, `SCHEMA_VERSION = 18`)**: Evolve [`schema/index.sql`](schema/index.sql) and [`schema/indexes.sql`](schema/indexes.sql) additively. Never migrate `.engram/index.db` in place. Any schema mismatch (`PRAGMA user_version != SCHEMA_VERSION`) must exit `5`; `eg build` replaces the database atomically after `fsync`. Keep secondary indexes in [`schema/indexes.sql`](schema/indexes.sql) so fresh builds create them after bulk inserts.
   - **Memory Store (`.engram/memory.db` & `~/.engram/memory.db`, `MEMORY_SCHEMA_VERSION = 6`)**: Defined in [`schema/memory.sql`](schema/memory.sql). Preserves primary agent-authored notes across index rebuilds with Unicode FTS5 indexing (`memories_fts`), revision chains, content-hash deduplication, and JSONL backup (`eg mem export`). Enforces strict version gating: `PRAGMA user_version != MEMORY_SCHEMA_VERSION` exits `5` (never migrate in place; reset `.engram/memory.db` or restore from `eg mem export`).
 - **CLI & MCP Parity**:
   - Route all shared query, analysis, and memory operations through [`src/service.rs`](src/service.rs) so CLI and MCP outputs remain byte-identical.
