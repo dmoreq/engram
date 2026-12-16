@@ -1,5 +1,8 @@
-//! Bidirectional AST graph -> memory surfacing: appends up to 2 valid
-//! anchored gotcha/decision notes to `context`, `impact`, and `impact --diff`.
+//! Bidirectional AST graph -> memory surfacing: appends up to 2 direct
+//! 0-hop and up to 1 high-centrality 1-hop valid anchored gotcha/decision
+//! notes to `context`, `impact`, `impact --diff`, `callers`, and `symbols --ranked`.
+
+use std::collections::HashSet;
 
 use crate::db::{
     memory_anchored_for_targets, open_memory, resolve_ref_v6, MemRow, RefStatus, StoreLocation,
@@ -8,7 +11,9 @@ use crate::db::{
 
 use super::QueryCtx;
 
-const MAX_SURFACED_MEMORIES: usize = 2;
+const MAX_DIRECT_MEMORIES: usize = 2;
+const MAX_SURFACED_MEMORIES: usize = 3;
+const MAX_ONE_HOP_NEIGHBORS: usize = 5;
 
 fn first_line_100(body: &str) -> String {
     let raw = body
@@ -48,7 +53,7 @@ fn query_whole_file_symbols(conn: &rusqlite::Connection, files: &[String]) -> Ve
     }
     let placeholders: Vec<String> = (1..=files.len()).map(|i| format!("?{i}")).collect();
     let sql = format!(
-        "SELECT DISTINCT name, qualname FROM symbols WHERE file_path IN ({}) LIMIT 256",
+        "SELECT DISTINCT name, qualname FROM symbols WHERE file_path IN ({}) ORDER BY qualname ASC, file_path ASC, line_start ASC LIMIT 256",
         placeholders.join(",")
     );
     let Ok(mut stmt) = conn.prepare(&sql) else {
@@ -73,7 +78,162 @@ fn query_whole_file_symbols(conn: &rusqlite::Connection, files: &[String]) -> Ve
     out
 }
 
-/// Append up to 2 valid anchored `gotcha` / `decision` notes matching
+fn resolve_seed_symbol_ids(
+    conn: &rusqlite::Connection,
+    files: &[String],
+    expanded_syms: &[String],
+) -> Vec<i64> {
+    let mut values: Vec<rusqlite::types::Value> = Vec::new();
+    let sql = if !expanded_syms.is_empty() {
+        let sym_in: Vec<String> = expanded_syms
+            .iter()
+            .map(|s| {
+                values.push(s.clone().into());
+                format!("?{}", values.len())
+            })
+            .collect();
+        let sym_list = sym_in.join(",");
+        if files.is_empty() {
+            format!("SELECT id FROM symbols WHERE qualname IN ({sym_list}) OR name IN ({sym_list}) ORDER BY qualname ASC, file_path ASC, line_start ASC LIMIT 64")
+        } else {
+            let file_in: Vec<String> = files
+                .iter()
+                .map(|f| {
+                    values.push(f.clone().into());
+                    format!("?{}", values.len())
+                })
+                .collect();
+            format!(
+                "SELECT id FROM symbols WHERE (qualname IN ({sym_list}) OR name IN ({sym_list})) AND file_path IN ({}) ORDER BY qualname ASC, file_path ASC, line_start ASC LIMIT 64",
+                file_in.join(",")
+            )
+        }
+    } else if !files.is_empty() {
+        let file_in: Vec<String> = files
+            .iter()
+            .map(|f| {
+                values.push(f.clone().into());
+                format!("?{}", values.len())
+            })
+            .collect();
+        format!(
+            "SELECT id FROM symbols WHERE file_path IN ({}) ORDER BY qualname ASC, file_path ASC, line_start ASC LIMIT 64",
+            file_in.join(",")
+        )
+    } else {
+        return Vec::new();
+    };
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(values.iter()), |r| {
+        r.get::<_, i64>(0)
+    }) else {
+        return Vec::new();
+    };
+    rows.flatten().collect()
+}
+
+fn high_centrality_one_hop_neighbors(
+    conn: &rusqlite::Connection,
+    seed_ids: &[i64],
+) -> Vec<(String, String, String)> {
+    if seed_ids.is_empty() {
+        return Vec::new();
+    }
+    let ph = (1..=seed_ids.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT n.qualname, n.name,
+                CASE WHEN MAX(CASE WHEN e.src_id IN ({ph}) THEN 1 ELSE 0 END) = 1
+                     THEN 'callee' ELSE 'caller' END AS rel
+         FROM edges e
+         JOIN symbols n ON n.id = CASE WHEN e.src_id IN ({ph}) THEN e.dst_id ELSE e.src_id END
+         WHERE e.kind = 'calls' AND e.dst_id IS NOT NULL
+           AND (e.src_id IN ({ph}) OR e.dst_id IN ({ph}))
+           AND n.id NOT IN ({ph})
+         GROUP BY n.id
+         ORDER BY n.pagerank DESC, n.qualname ASC
+         LIMIT {MAX_ONE_HOP_NEIGHBORS}"
+    );
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return Vec::new();
+    };
+    let params: Vec<rusqlite::types::Value> = seed_ids
+        .iter()
+        .copied()
+        .map(rusqlite::types::Value::Integer)
+        .collect();
+    let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    }) else {
+        return Vec::new();
+    };
+    rows.flatten().collect()
+}
+
+fn has_broken_ref(
+    ctx: &QueryCtx<'_>,
+    canon_root: Option<&std::path::Path>,
+    recs: &[crate::db::MemoryRefRecord],
+) -> bool {
+    recs.iter().any(|rec| {
+        resolve_ref_v6(Some(ctx.conn), Some(ctx.root), canon_root, rec, false) == RefStatus::Broken
+    })
+}
+
+fn collect_one_hop_memories(
+    ctx: &QueryCtx<'_>,
+    mem_conn: &rusqlite::Connection,
+    canon_root: Option<&std::path::Path>,
+    files: &[String],
+    expanded_syms: &[String],
+    seen_keys: &mut HashSet<String>,
+    kept: &mut Vec<(MemRow, Option<(&'static str, String)>)>,
+) {
+    if kept.len() >= MAX_SURFACED_MEMORIES {
+        return;
+    }
+    let seed_ids = resolve_seed_symbol_ids(ctx.conn, files, expanded_syms);
+    if seed_ids.is_empty() {
+        return;
+    }
+    let neighbors = high_centrality_one_hop_neighbors(ctx.conn, &seed_ids);
+    for (nqn, nname, rel) in neighbors {
+        if kept.len() >= MAX_SURFACED_MEMORIES {
+            break;
+        }
+        let syms = if nname.is_empty() || nname == nqn {
+            vec![nqn.clone()]
+        } else {
+            vec![nqn.clone(), nname]
+        };
+        let remaining = MAX_SURFACED_MEMORIES - kept.len();
+        let Ok(cands) = memory_anchored_for_targets(mem_conn, &[], &syms, &[], remaining) else {
+            continue;
+        };
+        let role = if rel == "callee" { "callee" } else { "caller" };
+        for (row, recs, sym_hit) in cands {
+            if !sym_hit || seen_keys.contains(&row.key) || has_broken_ref(ctx, canon_root, &recs) {
+                continue;
+            }
+            seen_keys.insert(row.key.clone());
+            kept.push((row, Some((role, nqn.clone()))));
+            if kept.len() >= MAX_SURFACED_MEMORIES {
+                break;
+            }
+        }
+    }
+}
+
+/// Append up to 2 direct (0-hop) and up to 3 total (including 1-hop
+/// high-centrality) valid anchored `gotcha` / `decision` notes matching
 /// `files` or `symbols` to `lines`. When no valid notes match (or the local
 /// memory DB is absent/unreadable), leaves `lines` untouched (0 extra bytes).
 pub fn append_anchored_memories(
@@ -94,45 +254,50 @@ pub fn append_anchored_memories(
     } else {
         Vec::new()
     };
-    let Ok(candidates) = memory_anchored_for_targets(
+    let canon_root = std::fs::canonicalize(ctx.root).ok();
+    let mut seen_keys = HashSet::new();
+    let mut kept: Vec<(MemRow, Option<(&'static str, String)>)> =
+        Vec::with_capacity(MAX_SURFACED_MEMORIES);
+
+    if let Ok(candidates) = memory_anchored_for_targets(
         &mem_conn,
         files,
         &expanded_syms,
         &whole_file_syms,
-        MAX_SURFACED_MEMORIES,
-    ) else {
-        return;
-    };
-    if candidates.is_empty() {
-        return;
-    }
-    let canon_root = std::fs::canonicalize(ctx.root).ok();
-    let mut kept: Vec<MemRow> = Vec::with_capacity(MAX_SURFACED_MEMORIES);
-    for (row, recs, _) in candidates {
-        let any_broken = recs.iter().any(|rec| {
-            resolve_ref_v6(
-                Some(ctx.conn),
-                Some(ctx.root),
-                canon_root.as_deref(),
-                rec,
-                false,
-            ) == RefStatus::Broken
-        });
-        if any_broken {
-            continue;
-        }
-        kept.push(row);
-        if kept.len() >= MAX_SURFACED_MEMORIES {
-            break;
+        MAX_DIRECT_MEMORIES,
+    ) {
+        for (row, recs, _) in candidates {
+            if has_broken_ref(ctx, canon_root.as_deref(), &recs) {
+                continue;
+            }
+            if seen_keys.insert(row.key.clone()) {
+                kept.push((row, None));
+            }
+            if kept.len() >= MAX_DIRECT_MEMORIES {
+                break;
+            }
         }
     }
+    collect_one_hop_memories(
+        ctx,
+        &mem_conn,
+        canon_root.as_deref(),
+        files,
+        &expanded_syms,
+        &mut seen_keys,
+        &mut kept,
+    );
     if kept.is_empty() {
         return;
     }
     lines.push(format!("memory ({}):", kept.len()));
-    for row in kept {
+    for (row, via) in kept {
+        let provenance = match via {
+            Some((role, target)) => format!(" (via {role} {})", crate::query::sanitize(&target)),
+            None => String::new(),
+        };
         lines.push(format!(
-            "  key={} [{}] ({}B): {} (eg mem get {})",
+            "  key={} [{}]{provenance} ({}B): {} (eg mem get {})",
             row.key,
             row.kind,
             row.body.len(),

@@ -28,6 +28,7 @@ pub(super) struct SymbolData {
     /// family whose names survived the stoplist.
     pub(super) d1_callee_ids: HashSet<i64>,
     pub(super) inbound_callers: i64,
+    pub(super) pagerank_q: i64,
     pub(super) prod_callers: i64,
     pub(super) test_callers: i64,
     pub(super) ast_minhash: Vec<u8>,
@@ -46,7 +47,7 @@ pub(super) fn load_symbols(conn: &Connection) -> Result<HashMap<i64, SymbolData>
     // 5,000 correlated counts on large corpora.
     let mut stmt = conn.prepare(
         "SELECT s.id, s.name, s.qualname, s.file_id, f.path, s.line_start, s.line_end, s.signature,
-                s.ast_minhash, s.stmt_hashes, s.ast_nodes, s.ast_flags
+                s.ast_minhash, s.stmt_hashes, s.ast_nodes, s.ast_flags, s.pagerank
          FROM symbols s
          JOIN files f ON f.id = s.file_id
          WHERE s.is_test = 0 AND s.kind IN ('function', 'method')",
@@ -60,6 +61,7 @@ pub(super) fn load_symbols(conn: &Connection) -> Result<HashMap<i64, SymbolData>
         let stmt_hashes: Vec<u8> = r.get(9)?;
         let ast_nodes: u32 = r.get::<_, i64>(10)?.max(0) as u32;
         let ast_flags: u32 = r.get::<_, i64>(11)?.max(0) as u32;
+        let pagerank: f64 = r.get(12)?;
         let lang_family = language_family_for(&file_path, ast_flags);
         let signature: String = r.get(7)?;
         let (type_tokens, name_tokens) = tokenize_name_sig(&name, &signature);
@@ -78,6 +80,7 @@ pub(super) fn load_symbols(conn: &Connection) -> Result<HashMap<i64, SymbolData>
             callee_ids: HashSet::new(),
             d1_callee_ids: HashSet::new(),
             inbound_callers: 0,
+            pagerank_q: (pagerank * 1000.0).round() as i64,
             prod_callers: 0,
             test_callers: 0,
             ast_minhash,

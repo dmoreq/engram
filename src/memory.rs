@@ -174,6 +174,7 @@ mod tests {
             },
             lex_raw: Some(lex),
             ref_cov,
+            graph_boost: 0.0,
             age_days: age,
             score: 0.0,
             is_global: false,

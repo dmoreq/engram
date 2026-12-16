@@ -43,7 +43,7 @@ pub(super) fn load_embedded(
     lang_stamps.dedup();
     let mut stmt = conn.prepare(
         "SELECT s.id, s.qualname, s.file_id, s.file_path, s.line_start, s.line_end,
-                s.signature, se.lang, se.model_stamp, se.body_hash, se.vec
+                s.signature, s.pagerank, se.lang, se.model_stamp, se.body_hash, se.vec
          FROM symbol_embeddings se
          JOIN symbols s ON s.id = se.symbol_id
          WHERE s.is_test = 0 AND se.lang = ?1 AND se.model_stamp = ?2
@@ -53,6 +53,7 @@ pub(super) fn load_embedded(
     for (lang, stamp) in lang_stamps {
         let rows = stmt.query_map([lang, stamp], |r| {
             let id: i64 = r.get(0)?;
+            let pagerank: f64 = r.get(7)?;
             Ok(EmbeddedSymbol {
                 id,
                 qualname: r.get(1)?,
@@ -62,10 +63,11 @@ pub(super) fn load_embedded(
                 line_end: r.get(5)?,
                 signature: r.get(6)?,
                 inbound_callers: caller_counts.get(&id).copied().unwrap_or(0),
-                lang: r.get(7)?,
-                model_stamp: r.get(8)?,
-                body_hash: r.get(9)?,
-                vec: r.get(10)?,
+                pagerank_q: (pagerank * 1000.0).round() as i64,
+                lang: r.get(8)?,
+                model_stamp: r.get(9)?,
+                body_hash: r.get(10)?,
+                vec: r.get(11)?,
             })
         })?;
         for row in rows {
@@ -118,6 +120,7 @@ struct RawTargetRow {
     line_end: i64,
     signature: String,
     ast_flags: u32,
+    pagerank: f64,
 }
 
 pub(super) fn load_targets(
@@ -129,7 +132,7 @@ pub(super) fn load_targets(
 ) -> (Vec<TargetSymbol>, Option<(usize, usize)>) {
     let Ok(mut stmt) = conn.prepare(
         "SELECT s.id, s.name, s.qualname, s.file_id, s.file_path, s.line_start, s.line_end,
-                s.signature, s.ast_flags
+                s.signature, s.ast_flags, s.pagerank
          FROM symbols s
          WHERE s.is_test = 0 AND s.kind IN ('function', 'method')",
     ) else {
@@ -146,6 +149,7 @@ pub(super) fn load_targets(
             line_end: r.get(6)?,
             signature: r.get(7)?,
             ast_flags: r.get(8)?,
+            pagerank: r.get(9)?,
         })
     }) else {
         return (Vec::new(), None);
@@ -193,6 +197,7 @@ fn build_target_symbol(
         line_end: row.line_end,
         signature: row.signature,
         inbound_callers: caller_counts.get(&row.id).copied().unwrap_or(0),
+        pagerank_q: (row.pagerank * 1000.0).round() as i64,
         lang_family: lf,
         lang_name: lang_name.to_string(),
         model_stamp: spec.model_stamp.clone(),
@@ -219,4 +224,21 @@ fn sort_and_cap_targets(
         None
     };
     (std::mem::take(out), truncated)
+}
+
+pub(super) fn load_direct_callers_map(conn: &Connection) -> HashMap<i64, HashSet<i64>> {
+    let mut map: HashMap<i64, HashSet<i64>> = HashMap::new();
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT src_id, dst_id FROM edges
+         WHERE kind = 'calls' AND dst_id IS NOT NULL AND src_id != dst_id",
+    ) else {
+        return map;
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))) else {
+        return map;
+    };
+    for (src_id, dst_id) in rows.flatten() {
+        map.entry(dst_id).or_default().insert(src_id);
+    }
+    map
 }

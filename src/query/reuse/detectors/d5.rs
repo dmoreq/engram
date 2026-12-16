@@ -14,8 +14,13 @@ use super::super::*;
 
 #[path = "d5/load.rs"]
 mod load;
+#[path = "d5/sibling_veto.rs"]
+mod sibling_veto;
 
-use load::{load_caller_counts, load_embedded, load_target_call_pairs, load_targets};
+use load::{
+    load_caller_counts, load_direct_callers_map, load_embedded, load_target_call_pairs,
+    load_targets,
+};
 
 const MAX_D5_TARGETS: usize = 40;
 const TOP_K_VERIFY: usize = 6;
@@ -40,6 +45,7 @@ struct EmbeddedSymbol {
     line_end: i64,
     signature: String,
     inbound_callers: i64,
+    pagerank_q: i64,
     lang: String,
     model_stamp: String,
     body_hash: i64,
@@ -55,6 +61,7 @@ struct TargetSymbol {
     line_end: i64,
     signature: String,
     inbound_callers: i64,
+    pagerank_q: i64,
     lang_family: LangFamily,
     lang_name: String,
     model_stamp: String,
@@ -68,6 +75,7 @@ struct VerifyCtx<'a> {
     sess: &'a mut JudgeSession,
     cache: &'a HashMap<String, String>,
     newly_cached: &'a mut Vec<(String, String)>,
+    direct_callers: &'a HashMap<i64, HashSet<i64>>,
 }
 
 pub(crate) fn detect(
@@ -105,6 +113,7 @@ pub(crate) fn detect(
         return stats;
     };
     let call_edges = load_target_call_pairs(ctx.conn, &targets);
+    let direct_callers = load_direct_callers_map(ctx.conn);
     let mut file_cache = HashMap::new();
     let mut vctx = VerifyCtx {
         root: ctx.root,
@@ -113,6 +122,7 @@ pub(crate) fn detect(
         sess,
         cache,
         newly_cached,
+        direct_callers: &direct_callers,
     };
     scan_targets(
         &targets,
@@ -186,6 +196,7 @@ fn prefilter_top_k<'a>(
 ) -> Vec<(f32, &'a EmbeddedSymbol)> {
     let target_key = CanonicalKey {
         callers: target.inbound_callers,
+        pagerank_q: target.pagerank_q,
         file: &target.file_path,
         line: target.line_start,
         qualname: &target.qualname,
@@ -214,6 +225,7 @@ fn prefilter_top_k<'a>(
         }
         let cand_key = CanonicalKey {
             callers: cand.inbound_callers,
+            pagerank_q: cand.pagerank_q,
             file: &cand.file_path,
             line: cand.line_start,
             qualname: &cand.qualname,
@@ -253,6 +265,9 @@ fn verify_top_k<'a>(
         ) else {
             continue;
         };
+        if sibling_veto::veto_d5_pair(target, cand, target_body, &cand_body, vctx.direct_callers) {
+            continue;
+        }
         let (raw, is_err) = judge_pair_cached(
             vctx.sess,
             vctx.cache,
