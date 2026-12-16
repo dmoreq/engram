@@ -19,6 +19,8 @@ struct FileCtx {
     lang: Lang,
     /// Crate-root dir segment for Rust files (e.g. "src") — maps crate:: paths.
     crate_root: Option<String>,
+    /// Lib root for Rust files (covers tests/examples/benches -> "src").
+    lib_root: Option<String>,
     module_sym_idx: usize,
     bindings: ResolvedBindings,
     unresolved_inherits: Vec<(String, usize)>,
@@ -48,6 +50,8 @@ struct ResolvedBindings {
     star_scopes: HashMap<(String, usize), String>,
     maybe_external_stars: HashSet<(String, usize)>,
     maybe_external_aliases: HashSet<(String, String)>,
+    /// External crate/module root names pruned from Rust `use` declarations.
+    external_roots: HashSet<String>,
     from_import_parents: HashSet<(usize, String)>,
     /// scope_func -> (var -> ordered (site_line, constructor target chain)).
     assignments: BindingEvents,
@@ -94,6 +98,10 @@ struct Tables {
     carried_reexports: HashMap<String, HashMap<String, Vec<usize>>>,
     /// Carried star re-exports: `module_qn -> [star_module]`
     carried_stars: HashMap<String, Vec<String>>,
+    /// Rust workspace crate name -> unambiguous lib_root (e.g. "clap_builder" -> "clap_builder.src").
+    rust_crates: HashMap<String, String>,
+    /// Rust trait qualname -> implementing struct/enum qualnames.
+    trait_impls: HashMap<String, Vec<String>>,
     module_paths: HashSet<String>,
     file_ctx: Vec<FileCtx>,
     /// module -> file_ctx index (first fresh file wins, matching the linear
@@ -117,6 +125,7 @@ impl Tables {
 enum Outcome {
     Extracted(usize),
     Ambiguous(String),
+    AmbiguousTarget(usize, String),
     Dropped,
     Unresolved,
 }
@@ -156,12 +165,15 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
         impl_targets: HashMap::new(),
         carried_reexports: HashMap::new(),
         carried_stars: HashMap::new(),
+        rust_crates: HashMap::new(),
+        trait_impls: HashMap::new(),
         module_paths: HashSet::new(),
         file_ctx: Vec::new(),
         file_by_module: HashMap::new(),
     };
     merge_fresh(&mut t, &mut files);
-    merge_carried(&mut t, carried);
+    carried::merge_carried(&mut t, carried);
+    rust_workspace::rewrite_workspace_rust_imports(&mut t);
     prune_external_rust_imports(&mut t);
     resolve_rust_impl_targets(&mut t);
     rewrite_rust_self_return_types(&mut t);
@@ -189,7 +201,8 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
         &mut unresolved_per_file,
         &mut stats,
     );
-    let (module_exports, module_stars) = collect_module_exports(&t);
+    let (module_exports, module_stars) = exports::collect_module_exports(&t);
+    pagerank::compute_symbol_pagerank(&mut t.symbols, &t.edges);
     Resolution {
         symbols: t.symbols,
         existing_ids: t.existing_ids,
@@ -206,7 +219,21 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
 /// Merge fresh extractions: register symbols and build each file's
 /// resolution context in one pass.
 fn merge_fresh(t: &mut Tables, files: &mut Vec<FileExtraction>) {
+    let mut crate_candidates: HashMap<String, Option<String>> = HashMap::new();
     for mut fx in files.drain(..) {
+        if fx.lang == Lang::Rust {
+            if let (Some(cname), Some(lroot)) = (fx.crate_name.as_ref(), fx.lib_root.as_ref()) {
+                match crate_candidates.get(cname) {
+                    None => {
+                        crate_candidates.insert(cname.clone(), Some(lroot.clone()));
+                    }
+                    Some(Some(prev)) if prev != lroot => {
+                        crate_candidates.insert(cname.clone(), None);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let base = t.symbols.len();
         let module = fx.module.clone();
         t.module_paths.insert(module.clone());
@@ -242,6 +269,7 @@ fn merge_fresh(t: &mut Tables, files: &mut Vec<FileExtraction>) {
             rel,
             lang: fx.lang,
             crate_root: fx.crate_root,
+            lib_root: fx.lib_root,
             module_sym_idx: base,
             bindings,
             unresolved_inherits: fx.unresolved_inherits,
@@ -251,6 +279,11 @@ fn merge_fresh(t: &mut Tables, files: &mut Vec<FileExtraction>) {
             inherits,
             impl_inherits,
         });
+    }
+    for (cname, maybe_root) in crate_candidates {
+        if let Some(root) = maybe_root {
+            t.rust_crates.insert(cname, root);
+        }
     }
 }
 
@@ -296,6 +329,7 @@ fn fold_binding_maps(fx: &mut FileBindings) -> ResolvedBindings {
         star_scopes: bindings.star_scopes,
         maybe_external_stars: bindings.maybe_external_stars,
         maybe_external_aliases: bindings.maybe_external_aliases,
+        external_roots: HashSet::new(),
         from_import_parents: bindings.from_import_parents,
         assignments,
         params,
@@ -333,84 +367,18 @@ fn prune_external_rust_imports(t: &mut Tables) {
         if !ext_aliases.is_empty() {
             for (alias, entries) in &mut fctx.bindings.aliases {
                 entries.retain(|(scope, target)| {
-                    !ext_aliases.contains(&(scope.clone(), alias.clone()))
-                        || is_indexed_rust_import(&t.module_paths, target)
+                    let keep = !ext_aliases.contains(&(scope.clone(), alias.clone()))
+                        || is_indexed_rust_import(&t.module_paths, target);
+                    if !keep {
+                        fctx.bindings.external_roots.insert(alias.clone());
+                    }
+                    keep
                 });
             }
             fctx.bindings
                 .aliases
                 .retain(|_, entries| !entries.is_empty());
         }
-    }
-}
-
-/// Merge carried symbols (fast path): join the resolution tables; their rows
-/// are already stored and are never re-inserted.
-fn merge_carried(t: &mut Tables, carried: CarriedIndex) {
-    let CarriedIndex {
-        symbols: carried_syms,
-        inherits: carried_inherits,
-        class_fields: carried_fields,
-        reexports: carried_reexports,
-        module_stars: carried_stars,
-    } = carried;
-    let mut row_to_idx: HashMap<i64, usize> = HashMap::with_capacity(carried_syms.len());
-    for c in carried_syms {
-        t.module_paths.insert(c.module.clone());
-        // Carried rows are never re-extracted, so they have no fresh file:
-        // usize::MAX marks them. The only read is the `file_idx != fi` skip
-        // in `rust_unknown_receiver_outcome`; it is never used as a `file_ctx`
-        // index, and the assert keeps it distinct from any real file index.
-        debug_assert!(
-            t.file_ctx.len() < usize::MAX,
-            "carried file_idx sentinel collided with a real file index"
-        );
-        if !c.return_type.is_empty() {
-            t.return_types
-                .insert(c.qualname.clone(), c.return_type.clone());
-        }
-        let sym_idx = t.symbols.len();
-        row_to_idx.insert(c.row_id, sym_idx);
-        let sym = NewSymbol {
-            kind: c.kind,
-            name: c.name.clone(),
-            qualname: c.qualname.clone(),
-            file_idx: usize::MAX,
-            line_start: 0,
-            line_end: 0,
-            signature: String::new(),
-            doc_summary: String::new(),
-            return_type: c.return_type,
-            ast_minhash: c.ast_minhash,
-            stmt_hashes: c.stmt_hashes,
-            ast_nodes: c.ast_nodes,
-            ast_flags: c.ast_flags,
-
-            ..Default::default()
-        };
-        register_symbol(t, sym, &c.module, Some(c.row_id));
-    }
-    for (sub_qn, base_qn) in carried_inherits {
-        t.class_bases.entry(sub_qn).or_default().push(base_qn);
-    }
-    for (class_qn, field, target_qn) in carried_fields {
-        t.class_fields
-            .entry(class_qn)
-            .or_default()
-            .insert(field, target_qn);
-    }
-    for (mod_qn, exported_name, dst_row_id) in carried_reexports {
-        if let Some(&sym_idx) = row_to_idx.get(&dst_row_id) {
-            t.carried_reexports
-                .entry(mod_qn)
-                .or_default()
-                .entry(exported_name)
-                .or_default()
-                .push(sym_idx);
-        }
-    }
-    for (mod_qn, star_mod) in carried_stars {
-        t.carried_stars.entry(mod_qn).or_default().push(star_mod);
     }
 }
 
@@ -455,9 +423,15 @@ fn emit_inherit_phase(mut ctx: EmitCtx<'_>) {
             }
         }
         for (src_idx, chain, line) in &impls {
-            // Interface implements lists resolve edges but stay out of the MRO
-            // table.
-            emit_inherit_edge(&mut ctx, *src_idx, chain, *line);
+            // Interface implements lists resolve edges and record concrete
+            // trait -> implementor links for single-implementor dispatch.
+            if let Some(trait_qn) = emit_inherit_edge(&mut ctx, *src_idx, chain, *line) {
+                let impl_qn = ctx.t.symbols[*src_idx].qualname.clone();
+                let list = ctx.t.trait_impls.entry(trait_qn).or_default();
+                if !list.contains(&impl_qn) {
+                    list.push(impl_qn);
+                }
+            }
         }
     }
 }
@@ -466,14 +440,19 @@ fn emit_inherit_phase(mut ctx: EmitCtx<'_>) {
 mod attr;
 mod bindings;
 mod calls;
+mod carried;
 mod emit;
+mod exports;
 mod imports;
+mod pagerank;
 mod rust;
+mod rust_workspace;
 mod web;
 
 use attr::*;
 use bindings::*;
 use calls::*;
 use emit::*;
+use exports::*;
 use imports::*;
 use rust::*;

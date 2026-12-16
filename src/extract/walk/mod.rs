@@ -205,6 +205,7 @@ impl NewSymbol {
             stmt_hashes: fp.stmt_hashes,
             ast_nodes: fp.ast_nodes,
             ast_flags: fp.ast_flags,
+            pagerank: 0.0,
         }
     }
 }

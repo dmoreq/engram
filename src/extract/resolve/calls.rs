@@ -308,7 +308,7 @@ pub(super) fn resolve_name_callee(ctx: &CallCtx<'_>, name: &str) -> Outcome {
             match out {
                 Outcome::Extracted(idx) if !star_hits.contains(&idx) => star_hits.push(idx),
                 Outcome::Extracted(_) | Outcome::Dropped | Outcome::Unresolved => {}
-                Outcome::Ambiguous(_) => return out,
+                Outcome::Ambiguous(_) | Outcome::AmbiguousTarget(_, _) => return out,
             }
         }
     }
@@ -398,7 +398,7 @@ pub(super) fn resolve_target_class(
     if let Some(qn) = resolve_class_of_chain(t, fi, chain, scope) {
         return Some(qn);
     }
-    if depth >= 2 || chain.is_empty() {
+    if depth >= 4 || chain.is_empty() {
         return None;
     }
     let fctx = &t.file_ctx[fi];

@@ -115,7 +115,7 @@ fn star_follow<'a>(
             match out {
                 Outcome::Extracted(idx) if !hits.contains(&idx) => hits.push(idx),
                 Outcome::Extracted(_) | Outcome::Dropped | Outcome::Unresolved => {}
-                Outcome::Ambiguous(_) => return Some(out),
+                Outcome::Ambiguous(_) | Outcome::AmbiguousTarget(_, _) => return Some(out),
             }
         }
     }
@@ -197,6 +197,13 @@ pub(super) fn resolve_class_of_chain(
     if chain[0] == "crate" {
         if let Some(qn) = crate_class(t, fctx.crate_root.as_deref(), chain) {
             return Some(qn);
+        }
+    }
+    if fctx.lang == Lang::Rust {
+        if let Some(lib_root) = t.rust_crates.get(&chain[0]) {
+            if let Some(qn) = crate_class(t, Some(lib_root.as_str()), chain) {
+                return Some(qn);
+            }
         }
     }
     // 1. Local module class (possibly nested: a.B.C).
@@ -317,42 +324,6 @@ pub(super) fn class_exists(t: &Tables, qualname: &str) -> bool {
         .is_some_and(|v| v.iter().any(|&i| is_class_kind(t.symbols[i].kind)))
 }
 
-/// Walk the module tree: consume chain segments while the prefix names an
-/// indexed module; return (module, remaining segments).
-pub(super) fn longest_module_prefix(
-    t: &Tables,
-    start: &str,
-    rest: &[String],
-) -> Option<(String, Vec<String>)> {
-    if !t.module_paths.contains(start) {
-        // PEP 420 namespace root (R6d I13): the package itself has no
-        // __init__.py module symbol, but a deeper module may be indexed
-        // (pkg -> pkg.mod). Resolve against the longest indexed prefix.
-        let mut probe = start.to_string();
-        let mut best: Option<(String, usize)> = None;
-        for (i, seg) in rest.iter().enumerate() {
-            probe = format!("{probe}.{seg}");
-            if t.module_paths.contains(&probe) {
-                best = Some((probe.clone(), i + 1));
-            }
-        }
-        let (m, k) = best?;
-        return Some((m, rest[k..].to_vec()));
-    }
-    let mut cur = start.to_string();
-    let mut consumed = 0usize;
-    for seg in rest {
-        let next = format!("{cur}.{seg}");
-        if t.module_paths.contains(&next) {
-            cur = next;
-            consumed += 1;
-        } else {
-            break;
-        }
-    }
-    Some((cur, rest[consumed..].to_vec()))
-}
-
 /// `module.func(...)`, `pkg.mod.Class.m(...)` — resolve through the module tree.
 pub(super) fn module_chain_outcome(
     t: &Tables,
@@ -398,6 +369,8 @@ pub(super) fn module_chain_outcome(
             None => {
                 if t.module_paths.contains(&chain[0]) {
                     Some(chain[0].clone())
+                } else if lang == Lang::Rust {
+                    t.rust_crates.get(&chain[0]).cloned()
                 } else {
                     None
                 }

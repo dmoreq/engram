@@ -66,6 +66,13 @@ fn resolve_targets(
         return Err(EgError::NoResults(symbol_not_found_for(ctx, name)));
     }
     if cands.len() > 1 {
+        let is_qualified = name.contains('.') || name.contains("::");
+        let same_file_and_qn = cands
+            .first()
+            .is_some_and(|first| cands.iter().all(|c| c.0 == first.0 && c.2 == first.2));
+        if is_qualified && same_file_and_qn {
+            return Ok((ids, cands));
+        }
         // CUJ4: no merged-silent result; name the Class.method form. The
         // candidate list travels IN the error so non-CLI surfaces render it.
         return Err(EgError::Ambiguous {
@@ -100,7 +107,50 @@ fn symbol_not_found_for(ctx: &QueryCtx<'_>, name: &str) -> String {
             }
         }
     }
-    symbol_not_found_msg(name)
+    let mut msg = symbol_not_found_msg(name);
+    if !trimmed.contains('/') && !trimmed.contains(' ') {
+        if let Some(hint) = fts_did_you_mean(ctx.conn, trimmed) {
+            msg.push_str(&hint);
+        }
+    }
+    msg
+}
+
+fn fts_did_you_mean(conn: &Connection, name: &str) -> Option<String> {
+    let toks: Vec<String> = crate::extract::split_ident(name)
+        .split_whitespace()
+        .take(8)
+        .map(|t| format!("\"{}\"*", t.replace('"', "")))
+        .collect();
+    if toks.is_empty() {
+        return None;
+    }
+    let expr = toks.join(" OR ");
+    let sql = format!(
+        "SELECT s.qualname, {} AS callers
+         FROM symbols_fts ft
+         JOIN symbols s ON s.id = ft.rowid
+         WHERE symbols_fts MATCH ?1 AND s.kind != '{}'
+         ORDER BY bm25(symbols_fts), s.qualname
+         LIMIT 3",
+        db::CALLER_COUNT_SQL,
+        SymbolKind::Module.as_str(),
+    );
+    let mut stmt = conn.prepare(&sql).ok()?;
+    let rows: Vec<String> = stmt
+        .query_map([expr], |r| {
+            let qn: String = r.get(0)?;
+            let callers: i64 = r.get(1)?;
+            Ok(format!("{} [callers={callers}]", sanitize(&qn)))
+        })
+        .ok()?
+        .flatten()
+        .collect();
+    if rows.is_empty() {
+        None
+    } else {
+        Some(format!(" (did you mean: {}?)", rows.join(", ")))
+    }
 }
 
 fn has_indexed_type(conn: &Connection, root: &Path, parent: &str) -> bool {

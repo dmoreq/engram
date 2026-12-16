@@ -24,7 +24,7 @@ pub use paths::module_path_for;
 pub(crate) use paths::{is_test_name, is_test_path};
 use paths::{rust_crate_root, rust_lib_root};
 
-pub const SCHEMA_VERSION: i32 = 18;
+pub const SCHEMA_VERSION: i32 = 19;
 
 #[derive(Debug, Clone, Default)]
 pub struct NewSymbol {
@@ -54,6 +54,8 @@ pub struct NewSymbol {
     pub ast_nodes: u32,
     /// Structural AST flags bitmask (schema v17).
     pub ast_flags: u32,
+    /// Precomputed static PageRank normalized by N (schema v19).
+    pub pagerank: f64,
 }
 
 #[derive(Debug, Clone)]
