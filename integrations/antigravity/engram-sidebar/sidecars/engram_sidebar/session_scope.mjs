@@ -70,7 +70,14 @@ function matchEntriesToConv(entries, convEgCalls) {
   const used = new Set();
   const matched = [];
   for (const call of convEgCalls) {
-    const bestIdx = nearestUnusedIndex(entries, used, call.t, (e) => e.ts, (e) => e.tool === call.tool);
+    const start = typeof call.ms === 'number' && call.ms > 0 ? call.t - call.ms / 1000 : call.t;
+    const bestIdx = nearestUnusedIndex(
+      entries,
+      used,
+      { start, end: call.t },
+      (e) => e.ts,
+      (e) => e.tool === call.tool,
+    );
     if (bestIdx >= 0) {
       used.add(bestIdx);
       matched.push(entries[bestIdx]);

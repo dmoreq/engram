@@ -154,6 +154,46 @@ test('scopeSessionDocToConversation matches nested worktree entries from global 
   }
 });
 
+test('scopeSessionDocToConversation matches long-running eg calls using ms execution window', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-s1-long-ms-'));
+  try {
+    const now = 1_797_458_200;
+    const logPath = join(tmp, 'usage.log');
+    writeFileSync(
+      logPath,
+      JSON.stringify({
+        ts: now - 60,
+        tool: 'reuse',
+        repo: tmp,
+        agent: 'antigravity',
+        exit_code: 0,
+        result_count: 1,
+        shown: 1,
+        latency_us: 26_700_000,
+        output_bytes: 512,
+      }) + '\n',
+    );
+    const repoDoc = {
+      schema: 'engram.session/1',
+      engram_version: '1.5.0',
+      generated_at: now,
+      scope: { repo: tmp, agent: 'antigravity', since: now - 200 },
+      calls: 1,
+      index: { symbols: 100, stale_files: 0 },
+      elsewhere: { calls: 0, repos: [] },
+      outdated_servers: 0,
+      tools: [],
+      pillars: [],
+    };
+    const convCalls = convEgCallsFromLedger([{ t: now - 33, k: 'eg:reuse', ms: 27_000 }], now - 200);
+    const scoped = scopeSessionDocToConversation(repoDoc, logPath, convCalls, now - 200, now);
+    assert.equal(scoped.calls, 1);
+    assert.equal(scoped.measured.calls, 1);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('readTranscriptInfo tails incrementally and readConversationState merges hook + transcript', () => {
   clearStateCache();
   const tmp = mkdtempSync(join(tmpdir(), 'eg-sidecar-state-'));

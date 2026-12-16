@@ -68,14 +68,17 @@ export function firstTranscriptTs(transcriptPath) {
 
 /**
  * Index of the closest unused item within `maxDiff` seconds that satisfies `accept`, else -1.
- * Ties go to the later index; a diff <= 1 stops the scan.
+ * `target` may be a timestamp or `{ start, end }` execution window; ties go to the later index.
  */
-export function nearestUnusedIndex(items, used, t, getT, accept, maxDiff = 20) {
+export function nearestUnusedIndex(items, used, target, getT, accept, maxDiff = 20) {
+  const end = typeof target === 'object' && target !== null ? target.end : target;
+  const start = typeof target === 'object' && target !== null ? target.start : target;
   let bestIdx = -1;
   let bestDiff = maxDiff;
   for (let i = 0; i < items.length; i++) {
     if (used.has(i) || !accept(items[i])) continue;
-    const diff = Math.abs(getT(items[i]) - t);
+    const itemT = getT(items[i]);
+    const diff = itemT < start ? start - itemT : itemT > end ? itemT - end : 0;
     if (diff <= bestDiff) {
       bestDiff = diff;
       bestIdx = i;

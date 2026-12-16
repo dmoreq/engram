@@ -353,5 +353,5 @@ export function readConversationState(convId, appDataDirs = findAppDataDirs()) {
 export function convEgCallsFromLedger(ledger, since) {
   return ledger
     .filter((e) => e.t >= since && e.k.startsWith('eg:') && !DIAG_EG.has(e.k.slice(3)))
-    .map((e) => ({ t: e.t, tool: e.k.slice(3) }));
+    .map((e) => ({ t: e.t, tool: e.k.slice(3), ...(typeof e.ms === 'number' ? { ms: e.ms } : {}) }));
 }
