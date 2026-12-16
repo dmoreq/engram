@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/hero.svg" width="100%" alt="engram (eg) — Deterministic Code Graph, Anti-Reinvention & Zero-Token Memory" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg" />
+    <img src="assets/hero.svg" width="100%" alt="engram (eg) — Deterministic Code Graph, Anti-Reinvention & Zero-Token Memory" />
+  </picture>
 </p>
 
 <p align="center">
