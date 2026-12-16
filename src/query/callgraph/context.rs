@@ -10,6 +10,7 @@ pub struct ContextOpts {
     pub body: bool,
     pub max_lines: usize,
     pub max_bytes: Option<usize>,
+    pub hops: usize,
 }
 
 impl Default for ContextOpts {
@@ -18,6 +19,7 @@ impl Default for ContextOpts {
             body: false,
             max_lines: DEFAULT_BODY_MAX_LINES,
             max_bytes: None,
+            hops: 1,
         }
     }
 }
@@ -80,6 +82,12 @@ pub fn context_many(
     opts: ContextOpts,
 ) -> Result<LineQuery> {
     check_batch_size(names)?;
+    if !(1..=2).contains(&opts.hops) {
+        return Err(EgError::Usage(format!(
+            "context: hops must be 1 or 2 (got {})",
+            opts.hops
+        )));
+    }
     let limit = clamp_limit(limit)?.min(50);
     let batch = resolve_batch(ctx, &unique_names(names)?, limit)?;
 
@@ -152,30 +160,38 @@ fn resolve_batch(ctx: &QueryCtx<'_>, names: &[String], limit: usize) -> Result<C
         shown: 0,
         ambiguous: 0,
     };
+    let mut seen_ids = HashSet::new();
     for name in names {
         let (ids, _) = resolve_targets(ctx, name, None)?;
-        let id = ids[0];
-        let def = load_definition(conn, id)?;
-        let (callers, callers_total) = direct_callers(conn, &[id], limit)?;
-        let (callees, callees_total) = direct_callees(conn, &[id], limit)?;
-        batch.files.insert(def.path.clone());
-        batch.files.extend(callers.iter().map(|p| p.file.clone()));
-        batch.files.extend(callees.iter().map(|p| p.file.clone()));
-        batch.total += callers_total + callees_total;
-        batch.shown += callers.len() + callees.len();
-        batch.ambiguous += callers
-            .iter()
-            .chain(callees.iter())
-            .filter(|p| !p.tag.is_empty())
-            .count();
-        batch.items.push(ResolvedContext {
-            id,
-            def,
-            callers,
-            callers_total,
-            callees,
-            callees_total,
-        });
+        for id in ids {
+            if !seen_ids.insert(id) {
+                continue;
+            }
+            if batch.items.len() >= MAX_CONTEXT_BATCH {
+                break;
+            }
+            let def = load_definition(conn, id)?;
+            let (callers, callers_total) = direct_callers(conn, &[id], limit)?;
+            let (callees, callees_total) = direct_callees(conn, &[id], limit)?;
+            batch.files.insert(def.path.clone());
+            batch.files.extend(callers.iter().map(|p| p.file.clone()));
+            batch.files.extend(callees.iter().map(|p| p.file.clone()));
+            batch.total += callers_total + callees_total;
+            batch.shown += callers.len() + callees.len();
+            batch.ambiguous += callers
+                .iter()
+                .chain(callees.iter())
+                .filter(|p| !p.tag.is_empty())
+                .count();
+            batch.items.push(ResolvedContext {
+                id,
+                def,
+                callers,
+                callers_total,
+                callees,
+                callees_total,
+            });
+        }
     }
     Ok(batch)
 }
@@ -194,6 +210,30 @@ fn render_bodies(
     }
     let target_files: Vec<String> = items.iter().map(|i| i.def.path.clone()).collect();
     let target_syms: Vec<String> = items.iter().map(|i| i.def.qualname.clone()).collect();
+    if items.len() >= 2 {
+        let seed_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+        let bridges = super::ego::find_seed_bridges(ctx.conn, &seed_ids)?;
+        if !bridges.is_empty() {
+            body_lines.push(format!("bridges ({}):", bridges.len()));
+            body_lines.extend(bridges);
+        }
+    }
+    if opts.hops == 2 {
+        let seed_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+        let mut exclude: HashSet<String> = target_syms.iter().cloned().collect();
+        for item in items {
+            for p in item.callers.iter().chain(item.callees.iter()) {
+                if let Some(qn) = p.detail.split_whitespace().next() {
+                    exclude.insert(qn.to_string());
+                }
+            }
+        }
+        let hubs = super::ego::find_two_hop_hubs(ctx.conn, &seed_ids, &exclude, 10)?;
+        if !hubs.is_empty() {
+            body_lines.push(format!("2-hop hubs ({}):", hubs.len()));
+            body_lines.extend(hubs);
+        }
+    }
     crate::query::mem_surface::append_anchored_memories(
         ctx,
         &target_files,

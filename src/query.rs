@@ -105,7 +105,8 @@ pub(crate) use staleness::{file_changed, file_meta_changed};
 mod analysis;
 mod callgraph;
 mod impact;
-mod mem_surface;
+pub(crate) mod mem_surface;
+mod ppr;
 pub mod reuse;
 
 pub use analysis::{search, symbols, unresolved, unresolved_names, SymbolsOpts};
@@ -116,6 +117,7 @@ pub use callgraph::{
 /// request is built, not at query time.
 pub(crate) use impact::parse_edge_kinds;
 pub use impact::{impact, impact_cochange, impact_diff, impact_with_memory, ImpactOpts};
+pub use ppr::{ranked_symbols_map, PprMapOpts, DEFAULT_MAP_TOKENS, MAX_MAP_TOKENS, MIN_MAP_TOKENS};
 pub use reuse::{run_reuse, run_reuse_with_session};
 
 /// One resolved name candidate: (path, line, qualname). Defined in `error`

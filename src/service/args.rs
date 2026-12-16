@@ -189,6 +189,10 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
         "symbols" => Ok(Cmd::Symbols {
             file: a.req("file")?,
             outline: a.b_spec(tool, "outline")?,
+            ranked: a.b_spec(tool, "ranked")?,
+            diff: a.b_spec(tool, "diff")?,
+            seed: a.s_opt_spec(tool, "seed")?,
+            max_tokens: a.n_opt_spec(tool, "max_tokens")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
         }),
         "reuse" => from_reuse(tool, a),
@@ -244,6 +248,7 @@ fn from_context(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
         body: a.b_spec(tool, "body")?,
         max_lines: a.n_spec(tool, "max_lines", crate::query::DEFAULT_BODY_MAX_LINES)?,
         max_bytes: a.n_opt_spec(tool, "max_bytes")?,
+        hops: a.n_spec(tool, "hops", 1)?,
     })
 }
 

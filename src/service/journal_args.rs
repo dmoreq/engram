@@ -35,6 +35,7 @@ fn nav_args(cmd: &Cmd, out: &mut JournalArgs) {
             body,
             max_lines,
             max_bytes,
+            hops,
         } => {
             out.push(("name", names.join(",")));
             out.push(("limit", limit.to_string()));
@@ -42,6 +43,9 @@ fn nav_args(cmd: &Cmd, out: &mut JournalArgs) {
             out.push(("max_lines", max_lines.to_string()));
             if let Some(b) = max_bytes {
                 out.push(("max_bytes", b.to_string()));
+            }
+            if *hops != 1 {
+                out.push(("hops", hops.to_string()));
             }
         }
         Cmd::Imports { file, limit } => {
@@ -51,10 +55,26 @@ fn nav_args(cmd: &Cmd, out: &mut JournalArgs) {
         Cmd::Symbols {
             file,
             outline,
+            ranked,
+            diff,
+            seed,
+            max_tokens,
             limit,
         } => {
             out.push(("file", file.clone()));
             out.push(("outline", outline.to_string()));
+            if *ranked {
+                out.push(("ranked", "true".to_string()));
+            }
+            if *diff {
+                out.push(("diff", "true".to_string()));
+            }
+            if let Some(s) = seed {
+                out.push(("seed", s.clone()));
+            }
+            if let Some(mt) = max_tokens {
+                out.push(("max_tokens", mt.to_string()));
+            }
             out.push(("limit", limit.to_string()));
         }
         _ => {}

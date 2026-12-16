@@ -4,6 +4,7 @@ use super::*;
 use crate::db::EDGE_SRC_FILE_JOIN;
 
 mod context;
+mod ego;
 mod frame;
 mod graph;
 
