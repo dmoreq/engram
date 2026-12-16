@@ -1,6 +1,6 @@
 # Kaggle judge campaign: execution record (2026-12-14)
 
-Plan: [`docs/designs/2026-12-14-kaggle-judge-engram-benchmark-handoff.md`](../designs/2026-12-14-kaggle-judge-engram-benchmark-handoff.md).
+Scope: Track A (`408` pairs) + Track B1 (`cattrs`, `clap`) + Track B2 (`408` agentic episodes), phases 0–6.
 
 Outcome: phases 0–6 executed. Two planned scope items were not met and are recorded with evidence rather than substituted: the `60`-positives-per-language `S1` target and the sixth proxy model. Nothing was labelled or inferred without a measurement.
 
