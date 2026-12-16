@@ -15,6 +15,27 @@
 
 ## 1. Execution Contract & Safe Defaults
 
+```mermaid
+sequenceDiagram
+    participant Reuse as eg reuse --judge
+    participant Cache as .engram/judge-cache.jsonl
+    participant Veto as veto::is_single_site_veto
+    participant Pipe as ServeProcess (eg-judge serve)
+
+    Reuse->>Cache: lookup (model_stamp, text_a, text_b)
+    alt cache miss
+        Reuse->>Pipe: NDJSON similarity request
+        Pipe-->>Reuse: raw similarity score
+        Reuse->>Cache: append verdict
+    end
+    Reuse->>Veto: check 1..=3 operator/literal/negation edits
+    alt single-site behavioral change
+        Veto-->>Reuse: distinct (vetoed)
+    else semantic match preserved
+        Veto-->>Reuse: surface candidate
+    end
+```
+
 Read `AGENTS.md` in `engram` before the first edit. Maintain all binding invariants: MSRV `1.90` (`edition = "2021"`), zero `unsafe`, hard `<= 500` LOC per `.rs` file, zero new crates (`allowlist_check.sh`), write confinement (`write_path_check.sh`), zero personal paths/emojis (`hygiene_check.sh`), and zero runtime Python dependencies.
 
 Execute Tracks `P1` -> `P2` -> `P3` sequentially without stopping between phases unless blocked by a failing build/test or a required branch-protection decision.

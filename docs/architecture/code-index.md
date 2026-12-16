@@ -5,6 +5,36 @@ call, which files depend on this file — without running the program, a languag
 server, or a network call. This page describes how the index is built, stored,
 queried, and invalidated.
 
+```mermaid
+flowchart LR
+    W[walk.rs] --> P[parse.rs: Tree-sitter]
+    P --> E[extract/: Symbols & Imports]
+    E --> R[resolve.rs: Static Edges]
+    R --> B[build.rs: Atomic Swap]
+    B --> DB[(index.db)]
+    DB --> S[service.rs: CLI & MCP]
+```
+
+```mermaid
+erDiagram
+    files ||--o{ symbols : contains
+    files ||--o{ unresolved_calls : records
+    symbols ||--o{ edges : src_or_dst
+    symbols ||--o| symbol_embeddings : embeds
+    files ||--o{ co_changes : pairs_with
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Missing
+    Missing --> Fresh: eg build
+    Fresh --> Stale: source file edited
+    Stale --> Rebuilding: eg build / EG_AUTO_BUILD
+    Rebuilding --> Fresh: atomic rename swap
+    Fresh --> CorruptOrSkew: PRAGMA user_version != 16
+    CorruptOrSkew --> Fresh: eg build (clean replace)
+```
+
 ## Storage
 
 ```mermaid
