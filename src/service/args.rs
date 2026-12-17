@@ -201,6 +201,7 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
             terms: a.req("terms")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
             max_bytes: a.n_opt_spec(tool, "max_bytes")?,
+            semantic: a.b_spec(tool, "semantic")?,
         }),
         _ => Err(unknown_tool(tool)),
     }

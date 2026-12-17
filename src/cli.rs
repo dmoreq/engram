@@ -208,6 +208,9 @@ pub enum Cmd {
         /// Maximum output bytes (clamped to 128..=32768)
         #[arg(long)]
         max_bytes: Option<usize>,
+        /// Force hybrid semantic+FTS5 RRF search (auto-activates on 0 lexical hits)
+        #[arg(long)]
+        semantic: bool,
     },
     /// Index totals: files, symbols, edges, parse errors, sizes
     Stats {

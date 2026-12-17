@@ -174,8 +174,9 @@ fn run_query(
             terms,
             limit,
             max_bytes,
-        } => Ok(ArmOut::from_line_query(crate::query::search(
-            &ctx, terms, *limit, *max_bytes,
+            semantic,
+        } => Ok(ArmOut::from_line_query(crate::query::search_with_opts(
+            &ctx, terms, *limit, *max_bytes, *semantic,
         )?)),
         Cmd::Stats { path } => {
             let line = crate::insights::stats(&ctx, path.as_deref())?;

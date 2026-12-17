@@ -15,6 +15,7 @@ fn deleted_on_disk_file_marks_memory_ref_broken_even_with_stale_index() {
 
     let bin = env!("CARGO_BIN_EXE_eg");
     let write_out = Command::new(bin)
+        .env("HOME", &root)
         .args([
             "mem",
             "write",
@@ -40,6 +41,7 @@ fn deleted_on_disk_file_marks_memory_ref_broken_even_with_stale_index() {
     std::fs::remove_file(&file).unwrap();
 
     let query_out = Command::new(bin)
+        .env("HOME", &root)
         .args(["mem", "query", "compute_total", "--root"])
         .arg(&root)
         .output()

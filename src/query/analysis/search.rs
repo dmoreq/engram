@@ -93,39 +93,71 @@ fn search_expr(conn: &Connection, terms: &str) -> Result<(Vec<String>, String, O
 /// line_end, kind, qualname, stored one-line signature, callers count. The
 /// callers subquery is `db::CALLER_COUNT_SQL` so the "number of callers"
 /// definition has one home (search ranking and reuse calibration share it).
-fn search_page_columns() -> String {
+pub(super) fn search_page_columns() -> String {
     format!(
         "s.file_path, s.line_start, s.line_end, s.kind, s.qualname, s.signature, {} AS callers",
         db::CALLER_COUNT_SQL
     )
 }
 
-/// Map a search row to the interface card pointer shape:
-/// `path:line kind qualname [signature] [NL] [callers=N]`.
-fn search_pointer(r: &rusqlite::Row<'_>) -> rusqlite::Result<Pointer> {
-    let line: i64 = r.get(1)?;
-    let line_end: i64 = r.get(2)?;
-    let kind: String = r.get(3)?;
-    let qualname: String = r.get(4)?;
-    let signature: String = r.get(5)?;
-    let callers: i64 = r.get(6)?;
+/// Build an interface card pointer from unpacked search columns.
+pub(super) fn search_pointer(
+    file: &str,
+    line: i64,
+    line_end: i64,
+    kind: &str,
+    qualname: &str,
+    signature: &str,
+    callers: i64,
+) -> Pointer {
     let lines = (line_end - line + 1).max(1);
     let detail = if signature.is_empty() {
         format!("{kind} {qualname} [{lines}L] [callers={callers}]")
     } else {
         format!("{kind} {qualname} {signature} [{lines}L] [callers={callers}]")
     };
-    Ok(Pointer {
-        file: r.get::<_, String>(0)?,
+    Pointer {
+        file: file.to_string(),
         line,
         tag: "",
         detail,
         section: "",
-    })
+    }
 }
 
-/// FTS page and total.
-fn search_fts_page(conn: &Connection, expr: &str, limit: usize) -> Result<(Vec<Pointer>, usize)> {
+fn row_to_search_pointer(r: &rusqlite::Row<'_>) -> rusqlite::Result<Pointer> {
+    let file: String = r.get(0)?;
+    let line: i64 = r.get(1)?;
+    let line_end: i64 = r.get(2)?;
+    let kind: String = r.get(3)?;
+    let qualname: String = r.get(4)?;
+    let signature: String = r.get(5)?;
+    let callers: i64 = r.get(6)?;
+    Ok(search_pointer(
+        &file, line, line_end, &kind, &qualname, &signature, callers,
+    ))
+}
+
+pub(super) struct FtsCandidate {
+    #[cfg(feature = "judge")]
+    pub(super) symbol_id: i64,
+    pub(super) pointer: Pointer,
+    pub(super) lex_score: f64,
+    pub(super) qualname: String,
+    pub(super) file_path: String,
+    pub(super) line_start: i64,
+    #[cfg(feature = "judge")]
+    pub(super) callers: i64,
+    #[cfg(feature = "judge")]
+    pub(super) pagerank: f64,
+}
+
+/// FTS candidate page and total.
+fn search_fts_candidates(
+    conn: &Connection,
+    expr: &str,
+    limit: usize,
+) -> Result<(Vec<FtsCandidate>, usize)> {
     let total: usize = conn.query_row(
         "SELECT COUNT(*) FROM symbols_fts WHERE symbols_fts MATCH ?1",
         [expr],
@@ -136,7 +168,7 @@ fn search_fts_page(conn: &Connection, expr: &str, limit: usize) -> Result<(Vec<P
     }
     let fetch_limit = (limit * 2).clamp(50, crate::query::MAX_LIMIT);
     let mut stmt = conn.prepare(&format!(
-        "SELECT {}, sub.bm25_score, s.pagerank
+        "SELECT {}, sub.bm25_score, s.pagerank, s.id
          FROM (
              SELECT ft.rowid AS id, bm25(symbols_fts) AS bm25_score
              FROM symbols_fts ft
@@ -147,31 +179,56 @@ fn search_fts_page(conn: &Connection, expr: &str, limit: usize) -> Result<(Vec<P
          JOIN symbols s ON s.id = sub.id",
         search_page_columns()
     ))?;
-    let mut candidates = stmt
+    let candidates = stmt
         .query_map(rusqlite::params![expr, fetch_limit as i64], |r| {
-            let pointer = search_pointer(r)?;
+            let pointer = row_to_search_pointer(r)?;
             let bm25_score: f64 = r.get(7)?;
             let pagerank: f64 = r.get(8)?;
+            #[cfg(feature = "judge")]
+            let symbol_id: i64 = r.get(9)?;
             let callers: i64 = r.get(6)?;
-            let score = bm25_score
+            let lex_score = bm25_score
                 - 0.25 * (1.0 + callers as f64).ln()
                 - 0.15 * (1.0 + pagerank.max(0.0)).ln();
-            let path: String = r.get(0)?;
-            let line: i64 = r.get(1)?;
+            let file_path: String = r.get(0)?;
+            let line_start: i64 = r.get(1)?;
             let qualname: String = r.get(4)?;
-            Ok((pointer, score, qualname, path, line))
+            Ok(FtsCandidate {
+                #[cfg(feature = "judge")]
+                symbol_id,
+                pointer,
+                lex_score,
+                qualname,
+                file_path,
+                line_start,
+                #[cfg(feature = "judge")]
+                callers,
+                #[cfg(feature = "judge")]
+                pagerank,
+            })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((candidates, total))
+}
+
+pub(super) fn sort_fts_refs(candidates: &mut [&FtsCandidate]) {
     candidates.sort_by(|a, b| {
-        a.1.partial_cmp(&b.1)
+        a.lex_score
+            .partial_cmp(&b.lex_score)
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.2.cmp(&b.2))
-            .then_with(|| a.3.cmp(&b.3))
-            .then_with(|| a.4.cmp(&b.4))
+            .then_with(|| a.qualname.cmp(&b.qualname))
+            .then_with(|| a.file_path.cmp(&b.file_path))
+            .then_with(|| a.line_start.cmp(&b.line_start))
     });
-    candidates.truncate(limit);
-    let ptrs = candidates.into_iter().map(|c| c.0).collect();
-    Ok((ptrs, total))
+}
+
+fn rank_fts_only(candidates: Vec<FtsCandidate>, limit: usize) -> Vec<Pointer> {
+    let mut refs: Vec<&FtsCandidate> = candidates.iter().collect();
+    sort_fts_refs(&mut refs);
+    refs.into_iter()
+        .take(limit)
+        .map(|c| c.pointer.clone())
+        .collect()
 }
 
 /// Exact-identity page and total, empty when the exact set has no rows.
@@ -199,7 +256,10 @@ fn search_exact_page(
         search_page_columns(),
     ))?;
     let ptrs = stmt
-        .query_map(rusqlite::params![exact_name, limit as i64], search_pointer)?
+        .query_map(
+            rusqlite::params![exact_name, limit as i64],
+            row_to_search_pointer,
+        )?
         .collect::<std::result::Result<_, _>>()?;
     Ok((ptrs, exact_total))
 }
@@ -231,28 +291,42 @@ pub fn search(
     limit: usize,
     max_bytes: Option<usize>,
 ) -> Result<LineQuery> {
+    search_with_opts(ctx, terms, limit, max_bytes, false)
+}
+
+pub fn search_with_opts(
+    ctx: &QueryCtx<'_>,
+    terms: &str,
+    limit: usize,
+    max_bytes: Option<usize>,
+    semantic: bool,
+) -> Result<LineQuery> {
     let QueryCtx { conn, .. } = *ctx;
     let limit = clamp_limit(limit)?;
     let (_, expr, terms_cap) = search_expr(conn, terms)?;
-    let (fts_ptrs, total) = search_fts_page(conn, &expr, limit)?;
-    // Exact-identity tier: match the user's original spelling instead of the
-    // lowercased token stream — CamelCase and snake_case names only equal
-    // `s.name`/`s.qualname` in their original form, whatever the token count.
+    let (fts_candidates, fts_total) = search_fts_candidates(conn, &expr, limit)?;
     let exact_name = terms.trim();
-    let (pointers, total) = if exact_name.is_empty() {
-        (fts_ptrs, total)
+    let (exact_ptrs, exact_total) = if exact_name.is_empty() {
+        (Vec::new(), 0)
     } else {
-        let (exact_ptrs, exact_total) = search_exact_page(conn, exact_name, limit)?;
-        if exact_total > 0 {
-            // The capped page overlap is not the full overlap: count the
-            // union of exact and FTS identities.
-            (
-                merge_search_pointers(exact_ptrs, fts_ptrs),
-                search_union_total(conn, exact_name, &expr, total, exact_total)?,
-            )
-        } else {
-            (fts_ptrs, total)
-        }
+        search_exact_page(conn, exact_name, limit)?
+    };
+    let use_hybrid = semantic || (exact_total == 0 && fts_total == 0);
+    let fts_ptrs = if use_hybrid {
+        super::search_semantic::hybrid_rrf_pointers(conn, terms, &fts_candidates, limit)?
+    } else {
+        rank_fts_only(fts_candidates, limit)
+    };
+    let (pointers, total) = if exact_total > 0 {
+        let union = search_union_total(conn, exact_name, &expr, fts_total, exact_total)?;
+        let merged = merge_search_pointers(exact_ptrs, fts_ptrs);
+        let count = union.max(merged.len());
+        (merged, count)
+    } else if use_hybrid {
+        let count = fts_total.max(fts_ptrs.len());
+        (fts_ptrs, count)
+    } else {
+        (fts_ptrs, fts_total)
     };
     if total == 0 {
         return Err(EgError::NoResults(format!(

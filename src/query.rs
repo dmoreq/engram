@@ -109,7 +109,7 @@ pub(crate) mod mem_surface;
 mod ppr;
 pub mod reuse;
 
-pub use analysis::{search, symbols, unresolved, unresolved_names, SymbolsOpts};
+pub use analysis::{search, search_with_opts, symbols, unresolved, unresolved_names, SymbolsOpts};
 pub use callgraph::{
     callees, callers, context, context_many, imports, ContextOpts, GraphQueryOpts,
 };
@@ -147,6 +147,7 @@ pub fn confidence_tag(confidence: &str) -> &'static str {
     }
 }
 
+#[derive(Clone)]
 pub struct Pointer {
     pub file: String,
     pub line: i64,

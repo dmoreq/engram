@@ -269,6 +269,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_str!("terms", true, "Terms (splits camel/snake_case)"),
             LIMIT_PARAM,
             hidden(p_int!("max_bytes", 128, Some(32768), false, "Byte cap (128..=32768)")),
+            p_bool!("semantic", "Force hybrid semantic+FTS5 RRF search"),
         ],
         compact: true,
     },

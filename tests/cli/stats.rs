@@ -192,7 +192,7 @@ fn old_version_database_rebuilds_to_current() {
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "20",
-        "build did not stamp v20"
+        "21",
+        "build did not stamp v21"
     );
 }

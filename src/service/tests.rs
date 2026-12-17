@@ -70,6 +70,7 @@ fn all_commands() -> Vec<Cmd> {
             terms: "x".into(),
             limit: 50,
             max_bytes: None,
+            semantic: false,
         },
         Cmd::Stats { path: None },
         Cmd::Usage {

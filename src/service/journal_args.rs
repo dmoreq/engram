@@ -104,11 +104,15 @@ fn admin_args(cmd: &Cmd, out: &mut JournalArgs) {
             terms,
             limit,
             max_bytes,
+            semantic,
         } => {
             out.push(("terms", terms.clone()));
             out.push(("limit", limit.to_string()));
             if let Some(b) = max_bytes {
                 out.push(("max_bytes", b.to_string()));
+            }
+            if *semantic {
+                out.push(("semantic", "true".to_string()));
             }
         }
         Cmd::Stats { path } => out.push(("path", path.clone().unwrap_or_default())),

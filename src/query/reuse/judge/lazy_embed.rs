@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::client::EmbedTaskKind;
 use super::f16::encode_f16_le;
 use super::{is_embeddable_span, read_safe_lines, slice_lines, JudgeSession};
 use crate::db::{
@@ -24,6 +25,8 @@ pub(crate) enum LazyEmbedStatus {
     JudgeFailed,
 }
 
+const SEARCH_VEC_DIM: usize = 128;
+
 struct PendingEmbed {
     symbol_id: i64,
     file_path: String,
@@ -32,6 +35,7 @@ struct PendingEmbed {
     lang: String,
     model_stamp: String,
     body: String,
+    card: String,
     body_hash: i64,
 }
 
@@ -41,6 +45,8 @@ pub(crate) struct DbSymbolRow {
     line_start: i64,
     line_end: i64,
     ast_flags: u32,
+    qualname: String,
+    signature: String,
     se_lang: Option<String>,
     se_stamp: Option<String>,
     se_hash: Option<i64>,
@@ -273,7 +279,7 @@ fn flush_remaining_batches(
 fn load_candidate_rows(conn: &rusqlite::Connection) -> Vec<DbSymbolRow> {
     let Ok(mut stmt) = conn.prepare(
         "SELECT s.id, s.file_path, s.line_start, s.line_end, s.ast_flags,
-                se.lang, se.model_stamp, se.body_hash
+                s.qualname, s.signature, se.lang, se.model_stamp, se.body_hash
          FROM symbols s
          LEFT JOIN symbol_embeddings se ON se.symbol_id = s.id
          WHERE s.is_test = 0 AND s.kind IN ('function', 'method')
@@ -294,9 +300,11 @@ fn map_db_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbSymbolRow> {
         line_start: r.get(2)?,
         line_end: r.get(3)?,
         ast_flags: r.get::<_, i64>(4)?.max(0) as u32,
-        se_lang: r.get(5)?,
-        se_stamp: r.get(6)?,
-        se_hash: r.get(7)?,
+        qualname: r.get(5)?,
+        signature: r.get(6)?,
+        se_lang: r.get(7)?,
+        se_stamp: r.get(8)?,
+        se_hash: r.get(9)?,
     })
 }
 
@@ -324,7 +332,15 @@ fn prepare_pending(
     let up_to_date = row.se_lang.as_deref() == Some(spec.name.as_str())
         && row.se_stamp.as_deref() == Some(spec.model_stamp.as_str())
         && row.se_hash == Some(body_hash);
-    (!up_to_date).then(|| PendingEmbed {
+    if up_to_date {
+        return None;
+    }
+    let card = if row.signature.is_empty() {
+        format!("{}\n{}", row.qualname, body)
+    } else {
+        format!("{} {}\n{}", row.qualname, row.signature, body)
+    };
+    Some(PendingEmbed {
         symbol_id: row.id,
         file_path: row.file_path,
         line_start: row.line_start,
@@ -332,6 +348,7 @@ fn prepare_pending(
         lang: spec.name.clone(),
         model_stamp: spec.model_stamp.clone(),
         body,
+        card,
         body_hash,
     })
 }
@@ -364,11 +381,17 @@ fn flush_batch(
     if batch.is_empty() {
         return LazyEmbedStatus::Completed;
     }
-    let refs: Vec<&str> = batch.iter().map(|p| p.body.as_str()).collect();
+    let body_refs: Vec<&str> = batch.iter().map(|p| p.body.as_str()).collect();
+    let card_refs: Vec<&str> = batch.iter().map(|p| p.card.as_str()).collect();
     let mut rows = Vec::with_capacity(batch.len());
-    if let Some(vecs) = sess.embed_batch(lang, &refs) {
-        for (item, vec) in batch.iter().zip(vecs) {
-            rows.push(build_verified_row(item, &vec));
+    if let Some(vecs) = sess.embed_batch(lang, &body_refs) {
+        let card_vecs = sess.embed_batch_with_task(lang, EmbedTaskKind::Code, &card_refs);
+        for (idx, (item, vec)) in batch.iter().zip(vecs).enumerate() {
+            let card_vec = card_vecs
+                .as_ref()
+                .and_then(|all| all.get(idx))
+                .map(Vec::as_slice);
+            rows.push(build_verified_row(item, &vec, card_vec));
         }
     } else {
         for item in batch {
@@ -376,7 +399,8 @@ fn flush_batch(
                 return LazyEmbedStatus::StoppedOrPaused;
             }
             if let Some(vec) = sess.embed(lang, &item.body) {
-                rows.push(build_verified_row(item, &vec));
+                let card_vec = sess.embed_with_task(lang, EmbedTaskKind::Code, &item.card);
+                rows.push(build_verified_row(item, &vec, card_vec.as_deref()));
             }
         }
     }
@@ -404,7 +428,15 @@ fn flush_batch(
     }
 }
 
-fn build_verified_row(item: &PendingEmbed, vec: &[f32]) -> VerifiedEmbeddingRow {
+fn build_verified_row(
+    item: &PendingEmbed,
+    vec: &[f32],
+    card_vec: Option<&[f32]>,
+) -> VerifiedEmbeddingRow {
+    let search_vec = card_vec
+        .and_then(|v| engram_judge_core::f16::truncate_and_renorm(v, SEARCH_VEC_DIM.min(v.len())))
+        .map(|v| encode_f16_le(&v))
+        .unwrap_or_default();
     VerifiedEmbeddingRow {
         row: SymbolEmbeddingRow {
             symbol_id: item.symbol_id,
@@ -413,8 +445,7 @@ fn build_verified_row(item: &PendingEmbed, vec: &[f32]) -> VerifiedEmbeddingRow 
             body_hash: item.body_hash,
             dim: vec.len() as i64,
             vec: encode_f16_le(vec),
-            // The lazy path embeds bodies only; the schema default is an empty search vector.
-            search_vec: Vec::new(),
+            search_vec,
         },
         file_path: item.file_path.clone(),
         line_start: item.line_start,
