@@ -25,11 +25,12 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 | Inbound callers | `eg callers <name> [--depth N]` | `path:line qualname`; `--depth N` for transitive callers. |
 | Outbound calls | `eg callees <name> --depth N` | Outgoing resolved call closure (CLI fallback on `--compact` MCP). |
 | Traceback / stack frame | `eg context <path:line...> --body --max-lines 60` | Batch every traceback frame in one call; returns def, signature, bounded body, callers/callees. |
-| Symbol context | `eg context <name...> [--body] [--max-lines N] [--max-bytes N]` | Definition, signature, optional bounded body, callers/callees, and guarding notes (batch up to 20 symbols). |
+| Symbol context | `eg context <name...> [--body] [--hops 1\|2] [--max-lines N] [--max-bytes N]` | Definition, signature, optional bounded body, callers/callees (`--hops 2` for 2-hop hubs), inter-seed `bridges:`, and 0/1-hop anchored `gotcha`/`decision` notes (batch up to 20 symbols). |
 | Symbol blast radius | `eg impact <file> --symbol <name> --split-tests` | Callers of one symbol, split into `production:` and `tests:` rows. |
 | File blast radius / diff | `eg impact <file> [--co-change]` / `eg impact --diff [--staged \| --base <ref>] [--co-change]` | Caller files; `--diff` classifies modified/added symbols and lists affected tests; `--co-change` (`co_change: true` in `mcp --compact`) appends git co-change pairs. |
 | File imports | `eg imports <file>` | Outbound resolved imports (CLI fallback on `--compact` MCP). |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
+| Architectural map (Turn 1) | `eg symbols <dir> --ranked [--diff] [--seed "<terms>"] [--max-tokens 1200]` | Token-budgeted Personalized PageRank (PPR) outline of key symbols and anchored notes (`ranked: true` in MCP). |
 
 - **Bootstrap & Worktrees**: A missing-index answer (exit `1`, "run eg build") means run `eg build` once, then repeat the query. Agent shells (or `EG_AUTO_BUILD=1`) automatically build missing indexes and refresh stale ones once per query (`EG_AUTO_BUILD=0` to disable). In linked git worktrees, always pass `root=<worktree_path>` to `engram` MCP tools; `.engram/memory.db` is shared automatically with the main repository. Background embedding (`bg_embed`) runs in-process inside `eg mcp` ONLY for the main git repository (`is_main_git_repo`); linked git worktrees stay on pure-Rust Layer 1 (unless `--deep` is explicitly passed).
 
@@ -46,10 +47,10 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 
 ## Pillar 2: Anti-Reinvention
 - **Pre-Write**: Run `eg search '<terms>' [--max-bytes 2048]` before authoring helpers; reuse high-`[callers=N]` canonicals.
-- **Post-Edit**: Run `eg reuse [edited_files] [--deep]` (`eg reuse` runs diff-scoped YAGNI + structural checks automatically whether `paths` are omitted or scoped to edited files; `--deep` lazily populates `symbol_embeddings` and runs Layer 2 `D5` + gray-zone arbitration). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
+- **Post-Edit**: Run `eg reuse [edited_files] [--deep]` (`eg reuse` runs diff-scoped YAGNI + structural checks automatically whether `paths` are omitted or scoped to edited files; `--deep` lazily populates `symbol_embeddings`, runs Layer 2 `D5` + gray-zone arbitration with co-branch/domain-role vetoes, and surfaces anchored `decisions (N):`). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle
-- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 --max-bytes 2048 [--compact]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation), including before claiming missing auth, env vars, or tool setup. Cite matching decisions/gotchas/directives. `mem_get`, `compact`, and `max_bytes` are all available in `eg mcp --compact`; for `mem_touch` on `--compact` MCP hosts, use CLI `eg mem touch <key>`.
+- **Pre-Task**: Run `eg mem query "<terms>" --limit 5 --max-bytes 2048 [--compact]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation), including before claiming missing auth, env vars, or tool setup; local queries automatically expand 1 hop across `index.db` call/import/inherit/co-change neighbors. Cite matching decisions/gotchas/directives. `mem_get`, `compact`, and `max_bytes` are all available in `eg mcp --compact`; for `mem_touch` on `--compact` MCP hosts, use CLI `eg mem touch <key>`.
 - **`[stale-ref]` Refresh**: Verify `[stale-ref]` (`[modified-ref]` / `[broken-ref]`) against source. If still accurate, run `eg mem touch <key>` (`mem_touch`) to clear `[stale-ref]` without revision churn; if outdated, update in place with `eg mem write <key> ...` (`mem_write`) using the exact `key=` value.
 - **Memory Key verbatim**: row headers print `key=<bare-key> r<rev> ...`. Copy the exact `key=` value into `mem_write`, `mem_touch`, or `mem_get`; never retype or rephrase it.
 - **Post-Fix**: Capture non-obvious bugs/decisions/directives via `eg mem write <key> --kind decision|gotcha|fact|procedure|directive --body <prose> [--tags ...] [--refs ...] [--global]`. Bounded JIT self-heal: `<= 1` stale-note repair per turn.
