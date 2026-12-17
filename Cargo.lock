@@ -649,6 +649,7 @@ dependencies = [
 [[package]]
 name = "engram-judge"
 version = "1.2.0"
+source = "git+https://github.com/dmoreq/engram-judge.git?tag=v1.2.0#662b39bb41b031cdb79e1a21314a7441222cc081"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -661,6 +662,7 @@ dependencies = [
 [[package]]
 name = "engram-judge-core"
 version = "1.2.0"
+source = "git+https://github.com/dmoreq/engram-judge.git?tag=v1.2.0#662b39bb41b031cdb79e1a21314a7441222cc081"
 dependencies = [
  "serde",
  "serde_json",
