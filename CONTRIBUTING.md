@@ -92,9 +92,10 @@ independent review. Give the reviewer the changed files and checkable acceptance
 criteria, without the author's reasoning. Reviewers assess the deliverable itself.
 
 Record the verdict in the pull request: `APPROVE` or `NEEDS FIXES`, with severity
-and readable evidence for each finding. Resolve Critical and Important findings
-before acceptance. Allow at most two fix-and-review cycles; then escalate unresolved
-findings to the maintainer. Public contributors do not need a private review archive.
+and readable evidence for each finding. Do not change a finding's severity while
+contesting it. Resolve Critical and Important findings before acceptance. Allow
+at most two fix-and-review cycles; then escalate unresolved findings to the
+maintainer. Public contributors do not need a private review archive.
 
 ## Security
 
