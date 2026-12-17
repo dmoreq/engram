@@ -13,6 +13,7 @@ pub enum LangFamily {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CanonicalKey<'a> {
     pub(crate) callers: i64,
+    pub(crate) pagerank_q: i64,
     pub(crate) file: &'a str,
     pub(crate) line: i64,
     pub(crate) qualname: &'a str,
@@ -21,6 +22,8 @@ pub(crate) struct CanonicalKey<'a> {
 pub(crate) fn beats_canonical(candidate: CanonicalKey<'_>, target: CanonicalKey<'_>) -> bool {
     if candidate.callers != target.callers {
         candidate.callers > target.callers
+    } else if candidate.pagerank_q != target.pagerank_q {
+        candidate.pagerank_q > target.pagerank_q
     } else {
         (candidate.file, candidate.line, candidate.qualname)
             < (target.file, target.line, target.qualname)
@@ -60,12 +63,14 @@ pub(super) fn is_more_canonical(candidate: &SymbolData, target: &SymbolData) -> 
     beats_canonical(
         CanonicalKey {
             callers: candidate.inbound_callers,
+            pagerank_q: candidate.pagerank_q,
             file: &candidate.file_path,
             line: candidate.line_start,
             qualname: &candidate.qualname,
         },
         CanonicalKey {
             callers: target.inbound_callers,
+            pagerank_q: target.pagerank_q,
             file: &target.file_path,
             line: target.line_start,
             qualname: &target.qualname,

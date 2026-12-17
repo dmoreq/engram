@@ -49,6 +49,7 @@ pub(crate) fn reuse_hints_for_paths(
 }
 
 pub(super) fn finalize(
+    ctx: &QueryCtx<'_>,
     mut report: ReuseReport,
     opts: &ReuseOpts,
 ) -> Result<crate::query::LineQuery> {
@@ -107,7 +108,8 @@ pub(super) fn finalize(
     };
     record_journal(&report, &emitted);
 
-    let out = build_output_lines(&report, opts, &freshness_headers, &emitted);
+    let mut out = build_output_lines(&report, opts, &freshness_headers, &emitted);
+    append_reuse_decisions(ctx, &emitted, &mut out);
     if opts.paths.is_empty() && omitted > 0 {
         report.stderr.push_str(
             "eg: tip: scope scans to edited files ('eg reuse <file>') for focused verdicts\n",
@@ -245,4 +247,89 @@ fn build_output_lines(
         out.push("eg: output capped at 30 KiB; narrow the path or raise the limit".to_string());
     }
     out
+}
+
+fn append_reuse_decisions(
+    ctx: &QueryCtx<'_>,
+    emitted: &[(&ReuseCandidate, String)],
+    out: &mut Vec<String>,
+) {
+    if emitted.is_empty() {
+        return;
+    }
+    let Ok(mem_conn) = crate::db::open_memory(
+        crate::db::StoreLocation::Local(ctx.root),
+        crate::db::StoreMode::Query,
+    ) else {
+        return;
+    };
+    let mut files = Vec::new();
+    let mut syms = Vec::new();
+    let mut seen_f = HashSet::new();
+    let mut seen_s = HashSet::new();
+    for (c, _) in emitted {
+        for f in [&c.file, &c.canonical_file] {
+            if !f.is_empty() && seen_f.insert(f.clone()) {
+                files.push(f.clone());
+            }
+        }
+        for s in [&c.symbol, &c.canonical] {
+            if !s.is_empty() && seen_s.insert(s.clone()) {
+                syms.push(s.clone());
+            }
+            if let Some((_, short)) = s.rsplit_once('.') {
+                if !short.is_empty() && seen_s.insert(short.to_string()) {
+                    syms.push(short.to_string());
+                }
+            }
+        }
+    }
+    let Ok(cands) = crate::db::memory_decisions_for_targets(&mem_conn, &files, &syms, 2) else {
+        return;
+    };
+    if cands.is_empty() {
+        return;
+    }
+    let canon_root = std::fs::canonicalize(ctx.root).ok();
+    let mut kept = Vec::new();
+    for (row, recs, _) in cands {
+        let broken = recs.iter().any(|rec| {
+            crate::db::resolve_ref_v6(
+                Some(ctx.conn),
+                Some(ctx.root),
+                canon_root.as_deref(),
+                rec,
+                false,
+            ) == crate::db::RefStatus::Broken
+        });
+        if !broken {
+            kept.push(row);
+            if kept.len() >= 2 {
+                break;
+            }
+        }
+    }
+    if kept.is_empty() {
+        return;
+    }
+    out.push(format!("decisions ({}):", kept.len()));
+    for row in kept {
+        let body_line = row
+            .body
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
+        let snippet: String = if body_line.chars().count() > 100 {
+            let mut s: String = body_line.chars().take(97).collect();
+            s.push_str("...");
+            s
+        } else {
+            body_line.to_string()
+        };
+        out.push(format!(
+            "  [{}:{}] {} (eg mem get {})",
+            row.kind, row.key, snippet, row.key
+        ));
+    }
 }

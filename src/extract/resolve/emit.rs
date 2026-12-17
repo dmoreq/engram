@@ -193,6 +193,28 @@ pub(super) fn mro_bfs<T>(
     Vec::new()
 }
 
+fn trait_impl_outcome(t: &Tables, trait_qn: &str, method: &str) -> Outcome {
+    let Some(impls) = t.trait_impls.get(trait_qn) else {
+        return Outcome::Unresolved;
+    };
+    let mut hits: Vec<usize> = Vec::new();
+    for imp in impls {
+        let Some(idxs) = t.class_methods.get(imp).and_then(|m| m.get(method)) else {
+            continue;
+        };
+        for &idx in idxs {
+            if !hits.contains(&idx) {
+                hits.push(idx);
+            }
+        }
+    }
+    if hits.len() == 1 {
+        Outcome::Extracted(hits[0])
+    } else {
+        Outcome::Unresolved
+    }
+}
+
 pub(super) fn mro_outcome(t: &Tables, class_qn: &str, method: &str) -> Outcome {
     let found = mro_bfs(t, class_qn, |qn| {
         t.class_methods
@@ -202,7 +224,7 @@ pub(super) fn mro_outcome(t: &Tables, class_qn: &str, method: &str) -> Outcome {
             .unwrap_or_default()
     });
     match found.len() {
-        0 => Outcome::Unresolved,
+        0 => trait_impl_outcome(t, class_qn, method),
         1 => Outcome::Extracted(found[0]),
         _ => Outcome::Ambiguous(format!("{class_qn}.{method}")),
     }
@@ -386,6 +408,16 @@ pub(super) fn emit_call_outcome(
         Outcome::Ambiguous(name) => {
             ctx.t.edges.push(ambiguous_edge(src_idx, name, site.line));
         }
+        Outcome::AmbiguousTarget(dst, name) => {
+            ctx.t.edges.push(NewEdge {
+                src_idx,
+                dst_idx: Some(dst),
+                dst_name: name,
+                kind: EdgeKind::Calls,
+                confidence: Confidence::Ambiguous,
+                site_line: site.line,
+            });
+        }
         Outcome::Dropped => stats.builtin_dropped += 1,
         Outcome::Unresolved => {
             stats.unresolved_callees += 1;
@@ -429,55 +461,4 @@ pub(super) fn follow_reexport(t: &Tables, module: &str, name: &str) -> Option<St
         }
         _ => None,
     }
-}
-
-fn collect_file_exports(
-    t: &Tables,
-    fctx: &FileCtx,
-    exports: &mut Vec<ResolvedModuleExport>,
-    stars: &mut Vec<ResolvedModuleStar>,
-) {
-    let file_idx = t.symbols[fctx.module_sym_idx].file_idx;
-    for (star_mod, line) in &fctx.bindings.stars {
-        let scope = fctx.bindings.star_scope(star_mod, *line);
-        if (scope.is_empty() || scope == fctx.module) && star_mod != &fctx.module {
-            stars.push(ResolvedModuleStar {
-                file_idx,
-                module_qualname: fctx.module.clone(),
-                star_module: star_mod.clone(),
-            });
-        }
-    }
-    for (alias, entries) in &fctx.bindings.aliases {
-        for (scope, target) in entries {
-            if !scope.is_empty() && scope != &fctx.module {
-                continue;
-            }
-            let ImportTarget::Symbol { module, name } = target else {
-                continue;
-            };
-            let mut seen: HashSet<(&str, &str)> = HashSet::new();
-            if let Some(Outcome::Extracted(dst_idx)) =
-                follow_binding(t, (module, name), 0, &mut seen, alias)
-            {
-                exports.push(ResolvedModuleExport {
-                    file_idx,
-                    module_qualname: fctx.module.clone(),
-                    exported_name: alias.clone(),
-                    target_sym_idx: dst_idx,
-                });
-            }
-        }
-    }
-}
-
-pub(super) fn collect_module_exports(
-    t: &Tables,
-) -> (Vec<ResolvedModuleExport>, Vec<ResolvedModuleStar>) {
-    let mut exports = Vec::new();
-    let mut stars = Vec::new();
-    for fctx in &t.file_ctx {
-        collect_file_exports(t, fctx, &mut exports, &mut stars);
-    }
-    (exports, stars)
 }

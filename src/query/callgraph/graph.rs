@@ -41,10 +41,62 @@ pub fn callers(ctx: &QueryCtx<'_>, name: &str, opts: GraphQueryOpts) -> Result<Q
     collect_output(ctx, callers.into_iter().map(Ok), limit, total)
 }
 
+fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn unresolved_call_hint(conn: &Connection, ids: &[i64]) -> Option<String> {
+    let bare: String = conn
+        .query_row("SELECT name FROM symbols WHERE id = ?1", [ids[0]], |r| {
+            r.get(0)
+        })
+        .ok()?;
+    if bare.is_empty() {
+        return None;
+    }
+    let pat = format!("%.{}", escape_like(&bare));
+    let (sites, files): (i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(*), COUNT(DISTINCT file_id)
+             FROM unresolved_calls
+             WHERE kind = 'call' AND (dst_name = ?1 OR dst_name LIKE ?2 ESCAPE '\\')",
+            rusqlite::params![bare, pat],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok()?;
+    if sites > 0 {
+        Some(format!(
+            "{sites} unresolved '.{}' site(s) in {files} file(s)",
+            sanitize(&bare)
+        ))
+    } else {
+        None
+    }
+}
+
 fn callers_empty_reason(conn: &Connection, ids: &[i64], name: &str) -> String {
-    let base = "0 callers found (dynamic dispatch possible — grep fallback recommended)";
+    let unres = if !ids.is_empty() {
+        unresolved_call_hint(conn, ids)
+    } else {
+        None
+    };
+    let base = match &unres {
+        Some(u) => {
+            format!("0 callers found (dynamic dispatch possible; {u} — grep fallback recommended)")
+        }
+        None => {
+            "0 callers found (dynamic dispatch possible — grep fallback recommended)".to_string()
+        }
+    };
     if ids.is_empty() {
-        return base.to_string();
+        return base;
     }
     let placeholders = crate::db::sql_placeholders(ids.len());
     let params = id_params(ids);

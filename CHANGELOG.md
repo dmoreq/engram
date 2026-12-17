@@ -17,6 +17,13 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 
 ## [Unreleased]
 
+## [1.5.0-rc] - 2026-12-17
+
+### Added
+- **Precomputed Static PageRank & Cargo Workspace Resolution (`SCHEMA_VERSION = 19`)**: Added `symbols.pagerank` (15-iteration damped power iteration), Cargo workspace sibling-crate import mapping (`src/extract/resolve/rust_workspace.rs`), chained return-type propagation (`depth <= 4`) across Rust/TS/JS/Python, single-implementor trait dispatch, import-scoped/workspace-unique Rust receiver resolution, and query-time `did you mean:` + unresolved `.method` recovery hints on `eg callers`.
+- **Personalized PageRank Architectural Map & Multi-Seed Ego-Graph**: Added `eg symbols <dir> --ranked [--diff] [--seed "<terms>"] [--max-tokens 1200]` (`src/query/ppr.rs`), `eg context --hops 1|2` with inter-seed `bridges:` and qualified same-file overload expansion, and PageRank-blended `eg search` ranking.
+- **Bidirectional Graph <-> Memory <-> Reuse Synergy**: Extended anchored memory surfacing (`src/query/mem_surface.rs`) to 1-hop high-PageRank `calls` neighbors and `eg callers`; added 1-hop `index.db` associative retrieval (`src/service/mem_assoc.rs`) to `eg mem query`; added `pagerank_q` canonical tie-breaking, D5 co-branch/composition/domain-role vetoes (`src/query/reuse/detectors/d5/sibling_veto.rs`), f-string/docstring normalization in `veto`, and anchored `decisions (N):` surfacing in `eg reuse`.
+
 ## [1.5.0] - 2026-12-17
 
 Minor release: breaking CLI, MCP, and memory-store contracts. `eg build --embed`,

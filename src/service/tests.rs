@@ -22,6 +22,7 @@ fn all_commands() -> Vec<Cmd> {
             body: false,
             max_lines: 80,
             max_bytes: None,
+            hops: 1,
         },
         Cmd::Imports {
             file: "f".into(),
@@ -49,6 +50,10 @@ fn all_commands() -> Vec<Cmd> {
         Cmd::Symbols {
             file: "f".into(),
             outline: false,
+            ranked: false,
+            diff: false,
+            seed: None,
+            max_tokens: None,
             limit: 50,
         },
         Cmd::Reuse {

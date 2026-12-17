@@ -86,3 +86,58 @@ fn impact_symbol_and_split_tests_mcp_parity() {
 
     let _ = fs::remove_dir_all(&repo);
 }
+
+#[test]
+fn symbols_ranked_and_context_hops_mcp_parity() {
+    let repo = fixture("ppr-mcp-parity");
+    fs::write(
+        repo.join("mod.py"),
+        "def leaf():\n    return 1\n\ndef mid():\n    return leaf()\n\ndef top():\n    return mid()\n",
+    )
+    .unwrap();
+    assert_eq!(
+        eg_cmd(&repo).arg("build").output().unwrap().status.code(),
+        Some(0)
+    );
+
+    let cli_ranked = eg_cmd(&repo)
+        .args(["symbols", ".", "--ranked", "--max-tokens", "200"])
+        .output()
+        .unwrap();
+    assert_eq!(cli_ranked.status.code(), Some(0));
+
+    let cli_ego = eg_cmd(&repo)
+        .args(["context", "top", "leaf", "--hops", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(cli_ego.status.code(), Some(0));
+
+    let mut srv = spawn(&repo);
+    init_and_list_tools(&mut srv);
+
+    let mcp_ranked = rpc(
+        &mut srv,
+        20,
+        "tools/call",
+        json!({"name": "symbols", "arguments": {"file": ".", "ranked": true, "max_tokens": 200}}),
+    );
+    assert_eq!(mcp_ranked["result"]["isError"], false, "{mcp_ranked}");
+    assert_eq!(
+        strip_footer(&result_text(&mcp_ranked)),
+        String::from_utf8_lossy(&cli_ranked.stdout)
+    );
+
+    let mcp_ego = rpc(
+        &mut srv,
+        21,
+        "tools/call",
+        json!({"name": "context", "arguments": {"names": ["top", "leaf"], "hops": 2}}),
+    );
+    assert_eq!(mcp_ego["result"]["isError"], false, "{mcp_ego}");
+    assert_eq!(
+        strip_footer(&result_text(&mcp_ego)),
+        String::from_utf8_lossy(&cli_ego.stdout)
+    );
+
+    let _ = fs::remove_dir_all(&repo);
+}

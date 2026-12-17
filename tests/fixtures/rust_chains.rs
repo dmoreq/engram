@@ -217,3 +217,104 @@ export function run(arr: number[]) {
         res.unresolved_calls
     );
 }
+
+#[test]
+fn rust_four_hop_builder_chain_and_pagerank_hub_rank_higher() {
+    let src = "\
+pub struct Builder;
+impl Builder {
+    pub fn new() -> Self { Builder }
+    pub fn step_a(self) -> Self { self }
+    pub fn step_b(self) -> Self { self }
+    pub fn step_c(self) -> Self { self }
+    pub fn finish(self) -> i32 { 1 }
+}
+pub fn leaf_unused() -> i32 { 0 }
+pub fn run() -> i32 {
+    Builder::new().step_a().step_b().step_c().finish()
+}
+";
+    let parsed = parse_source(src.as_bytes(), Lang::Rust).unwrap();
+    let fx = extract_file(0, "src/lib.rs", src.as_bytes(), &parsed);
+    let res = resolve(vec![fx], Default::default());
+    for expected in [
+        "src.Builder.step_a",
+        "src.Builder.step_b",
+        "src.Builder.step_c",
+        "src.Builder.finish",
+    ] {
+        assert!(
+            res.edges
+                .iter()
+                .any(|e| e.confidence == engram::extract::Confidence::Extracted
+                    && e.dst_name == expected),
+            "4-hop chain must resolve {expected}"
+        );
+    }
+    let finish_pr = res
+        .symbols
+        .iter()
+        .find(|s| s.qualname == "src.Builder.finish")
+        .unwrap()
+        .pagerank;
+    let leaf_pr = res
+        .symbols
+        .iter()
+        .find(|s| s.qualname == "src.leaf_unused")
+        .unwrap()
+        .pagerank;
+    assert!(
+        finish_pr > leaf_pr && finish_pr > 0.0,
+        "called hub finish ({finish_pr}) must outrank uncalled leaf ({leaf_pr})"
+    );
+}
+
+#[test]
+fn rust_trait_single_implementor_resolves_and_unknown_factory_stays_unresolved() {
+    let src = "\
+pub trait Codec {
+    fn encode_frame(&self) -> i32;
+}
+pub struct JsonCodec;
+impl Codec for JsonCodec {
+    fn encode_frame(&self) -> i32 { 42 }
+}
+pub fn make_codec() -> JsonCodec { JsonCodec }
+pub fn use_trait(c: &dyn Codec) -> i32 {
+    let _ = unknown_factory().mystery_step();
+    c.encode_frame()
+}
+";
+    let edges = rust_call_edges(&[("src/lib.rs", src)]);
+    assert!(
+        edges
+            .iter()
+            .any(|(c, n)| c == "EXTRACTED" && n == "src.Codec.encode_frame"),
+        "dyn Trait method should resolve to trait method: {edges:?}"
+    );
+    assert!(
+        !edges.iter().any(|(_, n)| n.contains("mystery_step")),
+        "unknown factory without return type must not invent edges: {edges:?}"
+    );
+}
+
+#[test]
+fn rust_external_crate_call_stays_dropped_even_when_repo_has_unique_same_name_method() {
+    let repo_type = "\
+pub struct Serializer;
+impl Serializer {
+    pub fn from_str(_s: &str) -> i32 { 1 }
+}
+";
+    let caller = "\
+use serde_json;
+pub fn parse(raw: &str) -> i32 {
+    serde_json::from_str(raw)
+}
+";
+    let edges = rust_call_edges(&[("src/ser.rs", repo_type), ("src/parse.rs", caller)]);
+    assert!(
+        !edges.iter().any(|(_, n)| n.contains("from_str")),
+        "external crate call must stay Dropped and never bind to repo method: {edges:?}"
+    );
+}

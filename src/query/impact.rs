@@ -3,7 +3,7 @@
 mod cochange;
 mod deep;
 mod diff;
-mod diff_parse;
+pub(crate) mod diff_parse;
 mod direct;
 
 use super::*;

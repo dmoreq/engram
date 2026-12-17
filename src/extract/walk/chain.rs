@@ -188,6 +188,10 @@ fn dotted_chain_inner(
         "call_expression" if node.language().name() == Some("rust") => node
             .child_by_field_name("function")
             .and_then(|func| dotted_chain_inner(func, src, false, depth + 1)),
+        // Rust macro-call receiver: `arg!(...).default_value_if(...)`.
+        "macro_invocation" if node.language().name() == Some("rust") => {
+            Some(vec!["__macro__".to_string()])
+        }
         _ => None,
     }
 }
@@ -218,14 +222,17 @@ fn unwrapped_chain(node: Node<'_>, src: &[u8], depth: usize) -> Option<Vec<Strin
     inner.and_then(|ch| dotted_chain_inner(ch, src, true, depth))
 }
 
-/// The constructor-call arm: only `super`-led or uppercase-last receivers
-/// produce a chain (handles both `Cls().m()` and `pkg.Cls().m()`).
+/// The constructor-call arm: `super`-led, uppercase-last, or attribute-call
+/// receivers (`Cls().m()`, `pkg.Cls().m()`, `self.builder().m()`).
 fn call_chain(node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
     let func = node.child_by_field_name("function")?;
     let chain = dotted_chain(func, src)?;
     let first = chain.first()?;
     let last = chain.last()?;
-    if first == "super" || last.chars().next().is_some_and(|c| c.is_uppercase()) {
+    if first == "super"
+        || last.chars().next().is_some_and(|c| c.is_uppercase())
+        || func.kind() == "attribute"
+    {
         Some(chain)
     } else {
         None
@@ -428,11 +435,18 @@ fn generic_base(node: Node<'_>, src: &[u8]) -> Option<Vec<String>> {
     None
 }
 
-/// Strip `&`, `&mut`, and raw-pointer wrappers from a Rust type node.
+/// Strip `&`, `&mut`, raw-pointer, `dyn`, and `impl` wrappers from a Rust type node.
 pub(super) fn unwrap_ref_type(mut node: Node<'_>) -> Node<'_> {
-    while matches!(node.kind(), "reference_type" | "pointer_type") {
-        match node.child_by_field_name("type") {
-            Some(inner) => node = inner,
+    while matches!(
+        node.kind(),
+        "reference_type" | "pointer_type" | "dynamic_type" | "abstract_type"
+    ) {
+        let inner = node
+            .child_by_field_name("type")
+            .or_else(|| node.child_by_field_name("trait"))
+            .or_else(|| node.named_child(0));
+        match inner {
+            Some(i) => node = i,
             None => break,
         }
     }

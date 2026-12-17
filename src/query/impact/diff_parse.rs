@@ -4,17 +4,17 @@ use crate::error::{EgError, Result};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct HunkRange {
-    pub(super) start: i64,
-    pub(super) end: i64,
+pub(crate) struct HunkRange {
+    pub(crate) start: i64,
+    pub(crate) end: i64,
 }
 
 #[derive(Debug)]
-pub(super) struct DiffFileHunks {
-    pub(super) rel_path: String,
-    pub(super) deleted: bool,
-    pub(super) old_ranges: Vec<HunkRange>,
-    pub(super) new_ranges: Vec<HunkRange>,
+pub(crate) struct DiffFileHunks {
+    pub(crate) rel_path: String,
+    pub(crate) deleted: bool,
+    pub(crate) old_ranges: Vec<HunkRange>,
+    pub(crate) new_ranges: Vec<HunkRange>,
 }
 
 pub(super) fn validate_git_ref(raw: &str) -> Result<&str> {
@@ -61,7 +61,7 @@ pub(super) fn read_git_file_at_ref(root: &Path, rev: &str, rel_path: &str) -> Op
     Some(out.stdout)
 }
 
-pub(super) fn run_git_diff(root: &Path, staged: bool, merge_base: Option<&str>) -> Result<String> {
+pub(crate) fn run_git_diff(root: &Path, staged: bool, merge_base: Option<&str>) -> Result<String> {
     let range = merge_base.map(|b| format!("{b}..HEAD"));
     let mut args = vec![
         "diff",
@@ -96,7 +96,7 @@ fn strip_diff_prefix(raw: &str, prefix: &str) -> Option<String> {
     trimmed.strip_prefix(prefix).map(|s| s.replace('\\', "/"))
 }
 
-pub(super) fn parse_diff_hunks(diff_text: &str) -> Vec<DiffFileHunks> {
+pub(crate) fn parse_diff_hunks(diff_text: &str) -> Vec<DiffFileHunks> {
     let mut files: Vec<DiffFileHunks> = Vec::new();
     let mut pending_old: Option<String> = None;
     let mut current: Option<DiffFileHunks> = None;

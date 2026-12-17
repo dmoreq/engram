@@ -124,11 +124,13 @@ def load_v2_memory(workdir: Path, env: dict[str, str]) -> None:
             ]
             if note.get("refs"):
                 cmd += ["--refs", *str(note["refs"]).split()]
-            if sup:
-                cmd += ["--supersedes", sup]
             code, out = run(cmd, workdir, env)
             if code != 0:
                 raise SystemExit(f"mem write failed for {note['key']}: {out[-300:]}")
+            if sup:
+                del_code, del_out = run([EG_BIN, "--no-journal", "mem", "delete", sup], workdir, env)
+                if del_code != 0:
+                    raise SystemExit(f"mem delete failed for {sup}: {del_out[-300:]}")
             done.add(note["key"])
             pending.remove(note)
             progressed = True
@@ -206,6 +208,15 @@ def main() -> int:
             if (base / rel).exists():
                 tf.add(base / rel, arcname=rel, filter=skip_noise)
 
+    prev_questions: dict[str, str] = {}
+    if (BUNDLE / "v2_tasks.json").is_file():
+        prev_doc = json.loads((BUNDLE / "v2_tasks.json").read_text(encoding="utf-8"))
+        prev_questions = {
+            s["sample_id"]: s["question"]
+            for s in prev_doc.get("samples", [])
+            if isinstance(s, dict) and "sample_id" in s and "question" in s
+        }
+
     samples: list[dict] = []
     for cat in CATEGORIES:
         payload = json.loads((PARTS / f"{cat}.json").read_text(encoding="utf-8"))
@@ -218,9 +229,13 @@ def main() -> int:
             }
             if cat == "rootcause":
                 row["mutation"] = s["mutation"]
-                tb = capture_pytest_excerpt(s)
-                row["question"] = f"{s['question']}\n\nPytest failure excerpt:\n```\n{tb}\n```"
-                print(f"captured traceback for {s['sample_id']} ({len(tb)} chars)", flush=True)
+                prev_q = prev_questions.get(s["sample_id"], "")
+                if "Pytest failure excerpt:" in prev_q:
+                    row["question"] = prev_q
+                else:
+                    tb = capture_pytest_excerpt(s)
+                    row["question"] = f"{s['question']}\n\nPytest failure excerpt:\n```\n{tb}\n```"
+                    print(f"captured traceback for {s['sample_id']} ({len(tb)} chars)", flush=True)
             samples.append(row)
 
     shutil.copy2(LINUX_EG, BUNDLE / "eg-linux-x86_64")

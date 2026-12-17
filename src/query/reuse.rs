@@ -248,7 +248,7 @@ pub fn run_reuse_with_session(
             ));
         }
         let report = analyze_corpus_with_diff(ctx, &opts, &diff.scope, Some(&diff), session)?;
-        return finalize::finalize(report, &opts);
+        return finalize::finalize(ctx, report, &opts);
     }
     let scope = target::resolve_scope(ctx, &opts.paths)?;
     let mut diff = if !opts.paths.is_empty() && !opts.all {
@@ -262,7 +262,7 @@ pub fn run_reuse_with_session(
         }
     }
     let report = analyze_corpus_with_diff(ctx, &opts, &scope, diff.as_ref(), session)?;
-    finalize::finalize(report, &opts)
+    finalize::finalize(ctx, report, &opts)
 }
 
 fn filter_allowlisted(

@@ -81,11 +81,15 @@ pub(super) fn rust_lib_root(rel: &str) -> Option<String> {
     if let Some(root) = rust_crate_root(rel) {
         return Some(root);
     }
-    if let Some(i) = rel.rfind("/tests/") {
-        return Some(format!("{}.src", rel[..i].replace('/', ".")));
-    }
-    if rel.starts_with("tests/") {
-        return Some("src".to_string());
+    for marker in ["tests", "examples", "benches"] {
+        let mid = format!("/{marker}/");
+        if let Some(i) = rel.rfind(&mid) {
+            return Some(format!("{}.src", rel[..i].replace('/', ".")));
+        }
+        let head = format!("{marker}/");
+        if rel.starts_with(&head) {
+            return Some("src".to_string());
+        }
     }
     None
 }

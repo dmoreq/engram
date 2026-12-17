@@ -184,6 +184,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
                 "Body lines, body=true (80)"
             ),
             hidden(p_int!("max_bytes", 128, Some(32768), false, "Byte cap (128..=32768)")),
+            hidden(p_int!("hops", 1, Some(2), false, "Ego-graph hops (1..=2)")),
         ],
         compact: true,
     },
@@ -224,10 +225,20 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "symbols",
-        description: "Symbols in a file/directory by line; outline=sigs",
+        description: "Symbols in a file/directory by line; ranked=PPR architectural map",
         params: &[
             p_str!("file", true, "File or directory path"),
             p_bool!("outline", "Add signatures"),
+            p_bool!("ranked", "Rank by PageRank/PPR map"),
+            hidden(p_bool!("diff", "Seed PPR from git diff")),
+            hidden(p_str!("seed", false, "Seed terms/paths for PPR")),
+            hidden(p_int!(
+                "max_tokens",
+                128,
+                Some(crate::query::MAX_MAP_TOKENS as i64),
+                false,
+                "Token budget (1200)"
+            )),
             LIMIT_PARAM,
         ],
         compact: true,

@@ -115,13 +115,14 @@ writes are single-row transactions with no bulk-insert phase to post-index.
 
 ## Retrieval & Ranking
 
-Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. Candidate notes are admitted when `lex_raw.is_some() || ref_cov > 0.0` and scored across local and global stores using saturating cross-store fusion:
+Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. Candidate notes are admitted when `lex_raw.is_some() || ref_cov > 0.0 || graph_boost > 0.0` and scored across local and global stores using saturating cross-store fusion:
 
 | Signal | Weight / Adjustment | Formula / Meaning |
 |---|---|---|
 | Lexical | `0.50` | Saturating FTS5 BM25: `|bm25| / (|bm25| + 4.0)` over `key`, `tags`, and `body` |
 | Reference | `0.30` | Token overlap (`ref_cov`) between `--ref` / query terms and `refs` |
 | Recency | `0.20` | 14-day half-life decay: `1.0 / (1.0 + age_days / 14.0)` |
+| Graph association | `<= 0.20` | 1-hop `index.db` neighbor boost (`0.20` `calls`, `0.16` `inherits`, `0.12` `imports`, `0.16 * prob` `co_changes`) |
 | Local prior | `+0.12` | Added to local repository notes so project context outranks global notes at equal relevance |
 | Broken penalty | `-0.15` | Applied to local notes whose `memory_refs` resolve as `[broken-ref]` |
 
@@ -157,7 +158,7 @@ Directives are delivered across three channels:
 
 1. **Channel 1 (`mem query`)**: Pinned matching directives (`always` or domain-matched from query terms) are appended under a `768`-byte default budget, preserving `exit 0` on domain-only hits even when FTS/ref search returns 0 notes.
 2. **Channel 2 (MCP session-first delivery)**: The first qualifying MCP call in a session surfaces matching directives inline once.
-3. **Channel 3 (AST Graph -> Memory Surfacing)**: `eg context`, `eg impact`, and `eg impact --diff` query `memory_refs` for targeted files/symbols and append up to `2` valid anchored `gotcha` or `decision` notes (skipping `[broken-ref]` notes) as compact pointers (`eg mem get <key>`).
+3. **Channel 3 (Bidirectional Graph <-> Memory <-> Reuse Surfacing)**: `eg context`, `eg callers`, `eg impact`, `eg impact --diff`, and `eg symbols --ranked` query `memory_refs` for targeted files/symbols (up to `2` direct 0-hop notes) plus up to `5` highest-PageRank 1-hop `calls` neighbors (`(via callee/caller ...)`), capping at `3` valid non-broken `gotcha`/`decision` notes. `eg reuse` also appends up to `2` valid anchored `decision`/`directive` notes (`decisions (N):`) for surfaced candidates.
 
 ## Lifecycle & Adaptive Output Budget
 

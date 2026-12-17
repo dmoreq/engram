@@ -279,5 +279,7 @@ pub fn durable_note_count(conn: &Connection) -> rusqlite::Result<i64> {
 
 mod anchored;
 mod refs;
-pub use anchored::{memory_anchored_for_targets, memory_directive_rows};
+pub use anchored::{
+    memory_anchored_for_targets, memory_decisions_for_targets, memory_directive_rows,
+};
 pub use refs::{memory_ref_candidate_rows, memory_refs_for_ids};

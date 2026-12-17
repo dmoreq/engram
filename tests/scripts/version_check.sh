@@ -42,7 +42,7 @@ if locked.group(1) != cargo_version:
     )
 
 changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-released = re.findall(r"(?m)^##\s*\[(\d+\.\d+\.\d+)\]", changelog)
+released = re.findall(r"(?m)^##\s*\[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]", changelog)
 if not released:
     sys.exit("version_check: CHANGELOG.md has no released [x.y.z] section")
 if released[0] != cargo_version:

@@ -36,11 +36,11 @@ pub fn symbols(
     symbols_file(ctx, &rel, limit, outline)
 }
 
-fn dir_range_bounds(dir: &str) -> (String, String) {
+pub(crate) fn dir_range_bounds(dir: &str) -> (String, String) {
     (format!("{dir}/"), format!("{dir}0"))
 }
 
-fn dir_has_files(conn: &Connection, dir: &str) -> Result<bool> {
+pub(crate) fn dir_has_files(conn: &Connection, dir: &str) -> Result<bool> {
     if dir.is_empty() {
         return Ok(true);
     }
