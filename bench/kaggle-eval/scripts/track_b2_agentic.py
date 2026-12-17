@@ -161,7 +161,7 @@ class Sandbox:
                 paths = [str(p) for p in (args.get("paths") or [])][:3]
                 cmd = ["reuse", *paths, "--explain", "--limit", str(min(20, int(args.get("limit", 10))))]
                 if self.judge:
-                    cmd.append("--judge")
+                    cmd.append("--deep")
                 return self._eg(cmd)
             return f"error: unknown tool {name}"
         except Exception as exc:  # noqa: BLE001 - tool errors go back to the agent
@@ -216,7 +216,7 @@ def prepare(language: str, arm: str, tasks: list[dict]) -> Path:
     (dest / "global").mkdir()
     for task in tasks:
         (repo / task["proposal"]).write_text(task["code"] + "\n", encoding="utf-8")
-    eg_bin = str(REPO / "target" / "release" / "eg")
+    eg_bin = os.environ.get("EG_BIN", str(REPO / "target" / "release" / "eg"))
     env = {
         "PATH": str(Path(eg_bin).parent) + ":/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
         "HOME": str(dest / "home"),
@@ -225,14 +225,13 @@ def prepare(language: str, arm: str, tasks: list[dict]) -> Path:
         "EG_AUTO_BUILD": "0",
     }
     args = [eg_bin, "--root", str(repo), "--no-journal", "build", "--force"]
-    if arm == "engram-judge":
-        args.append("--embed")
     subprocess.run(args, capture_output=True, text=True, env=env, cwd=str(repo), check=False)
     return repo
 
 
 def run_episode(proxy, model: str, language: str, arm: str, task: dict, repo: Path) -> dict:
-    sandbox = Sandbox(repo, str(REPO / "target" / "release" / "eg"), allow_eg=arm != "baseline-fs", judge=arm == "engram-judge")
+    eg_bin = os.environ.get("EG_BIN", str(REPO / "target" / "release" / "eg"))
+    sandbox = Sandbox(repo, eg_bin, allow_eg=arm != "baseline-fs", judge=arm == "engram-judge")
     tools = FS_TOOLS + (EG_TOOLS if arm != "baseline-fs" else "")
     routing = (
         f"MANDATORY TURN 1: Call eg_reuse(paths=[\"{task['proposal']}\"]) first before any grep_search or read_file. Then confirm with eg_context or read_file."
