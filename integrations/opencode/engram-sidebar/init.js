@@ -15,7 +15,7 @@ const REFRESH_MS = 1500
 export default define((setup) => {
   setup.storageKey("snapshot")
 
-  setup.command({ name: "engram.sidebar", title: "Engram sidebar", palette: true }, (host) => {
+  setup.command({ name: "engram.sidebar", title: "Engram sidebar", slash: "engram", palette: true }, (host) => {
     host.openPanel({ surface: PANEL })
   })
 
@@ -32,6 +32,13 @@ export default define((setup) => {
   setup.onEvent(["session.tool.success", "session.tool.failed", "session.execution.succeeded"], (host) => refresh(host))
 
   spawn(refresh, setup.host)
+
+  // Open beside the session when the plugin activates, the way an IDE restores
+  // its side panel. `autoOpen: false` in the plugin options keeps it closed.
+  if (setup.options?.autoOpen !== false) {
+    const route = setup.host.route?.()
+    if (route?.type === "session") setup.host.openPanel({ surface: PANEL, session: route.sessionID })
+  }
   every(REFRESH_MS, (host) => {
     refresh(host)
   })

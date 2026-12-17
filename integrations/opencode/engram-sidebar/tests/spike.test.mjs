@@ -76,11 +76,17 @@ test("setup registers two commands, the panel, the slot and one event group", as
   ])
 })
 
-test("the sidebar command opens the engram panel", async () => {
+test("the plugin opens beside the session when it activates", async () => {
+  const registry = await loadPlugin(entry)
+  assert.deepEqual(registry.panels, [{ surface: "engram", session: "ses_test" }])
+})
+
+test("the sidebar command opens the engram panel and carries a slash", async () => {
   const registry = await loadPlugin(entry)
   const command = registry.commands.find((candidate) => candidate.spec.name === "engram.sidebar")
+  assert.equal(command.spec.slash, "engram")
   await command.run(registry.host)
-  assert.deepEqual(registry.panels, [{ surface: "engram" }])
+  assert.deepEqual(registry.panels.at(-1), { surface: "engram" })
 })
 
 test("the panel waits for the first snapshot, then draws it", async () => {

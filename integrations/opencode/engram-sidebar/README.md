@@ -48,8 +48,12 @@ init.js  client.file.read ─────► compactSnapshot() ─► plugin sto
 
 | Command | Effect |
 |---|---|
-| `engram.sidebar` | Opens the Engram panel |
+| `engram.sidebar` (`/engram`) | Opens the Engram panel |
 | `engram.refresh` | Reads the snapshot now and warns when none exists |
+
+The plugin also opens the panel beside the session when it activates, the way an
+IDE restores its side panel. Set `autoOpen: false` in the plugin options to keep
+it closed.
 
 ## Develop
 

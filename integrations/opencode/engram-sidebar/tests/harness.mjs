@@ -68,6 +68,7 @@ export const define = (setup) => {
     dialog: () => {},
     dispatch: () => {},
     info: () => ({ version: "test", size: [80, 24], location: { directory: "/repo" } }),
+    route: () => ({ type: "session", sessionID: "ses_test" }),
     attention: () => {},
     navigate: () => {},
     openRoute: () => {},
