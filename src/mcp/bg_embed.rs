@@ -20,6 +20,9 @@ const MAX_RETRIES: usize = 3;
 struct WorkerShared {
     stop: AtomicBool,
     pause: AtomicBool,
+    /// Set while `run_embed_pass` is executing so `pause_guard` waits for any
+    /// in-flight `upsert_symbol_embeddings` (`BuildLock`) to finish before foreground `build`.
+    pass_active: AtomicBool,
     /// Set when a tool panic could not take the judge lock without blocking; the
     /// worker drops the (possibly corrupt) session at the start of its next pass.
     reset_requested: AtomicBool,
@@ -51,6 +54,7 @@ impl BgEmbedWorker {
         let shared = Arc::new(WorkerShared {
             stop: AtomicBool::new(false),
             pause: AtomicBool::new(false),
+            pass_active: AtomicBool::new(false),
             reset_requested: AtomicBool::new(false),
             pending_root: Mutex::new(None),
             cvar: Condvar::new(),
@@ -148,6 +152,19 @@ impl BgEmbedWorker {
     pub(super) fn pause_guard(&self) -> PauseGuard<'_> {
         self.shared.pause.store(true, Ordering::Release);
         self.shared.cvar.notify_all();
+        let mut pending = self
+            .shared
+            .pending_root
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        while self.shared.pass_active.load(Ordering::Acquire) {
+            let (guard, _) = self
+                .shared
+                .cvar
+                .wait_timeout(pending, PAUSE_POLL_INTERVAL)
+                .unwrap_or_else(|e| e.into_inner());
+            pending = guard;
+        }
         PauseGuard {
             shared: &self.shared,
         }
@@ -242,7 +259,10 @@ fn worker_loop(shared: &WorkerShared) {
             retry_counts.remove(&root);
             continue;
         }
+        shared.pass_active.store(true, Ordering::Release);
         let res = run_embed_pass(shared, &root);
+        shared.pass_active.store(false, Ordering::Release);
+        shared.cvar.notify_all();
         if res.status == LazyEmbedStatus::Completed {
             // Cache a finished pass even when some symbols could not be embedded:
             // a symbol that fails once fails again, and an uncached pass would
@@ -272,7 +292,7 @@ fn run_embed_pass(shared: &WorkerShared, root: &Path) -> EmbedPassResult {
     }
     let Ok(sess) = judge::ensure_session(&mut guard) else {
         return EmbedPassResult {
-            status: LazyEmbedStatus::Completed,
+            status: LazyEmbedStatus::JudgeFailed,
             built_at: None,
             reg_stamp: String::new(),
         };
