@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { THEME, W, clip, column, doc, measure, rect, text, track, wrap } from './panel-kit.ts'
+import { THEME, W, clip, shares, column, doc, measure, rect, text, track, wrap } from './panel-kit.ts'
 import { toViewModel } from './session-view.ts'
 import type { SessionDoc } from './session-view.ts'
 import { overviewBlocks } from './panel-overview.ts'
@@ -70,7 +70,9 @@ test('every panel is a well-formed static Svg inside the host size limit', () =>
   ]
   for (const svg of all) {
     assert.ok(svg.length < 131072)
-    assert.match(svg, /^<svg [^>]*width="\d+/)
+    // Scales with its slot: a viewBox on the design grid, no fixed pixel size.
+    assert.match(svg, /^<svg [^>]*viewBox="0 0 \d+/)
+    assert.doesNotMatch(svg.slice(0, svg.indexOf('>')), /\s(width|height)="/)
     assert.match(svg, /<\/svg>$/)
     assert.doesNotMatch(svg, /<animate|<set |<title|onclick|href=|<image|@font-face|<script/)
     assert.equal((svg.match(/<svg/g) ?? []).length, (svg.match(/<\/svg>/g) ?? []).length, 'balanced')
@@ -93,4 +95,12 @@ test('the header never names a project or branch and shows the status pill', () 
   assert.match(svg, />ngram</)
   assert.match(svg, /Live|Idle/)
   assert.doesNotMatch(svg, /\(main\)|engram \(/)
+})
+
+test('shares gives whole percentages that always sum to 100', () => {
+  for (const boxes of [[104, 98, 92, 106], [344, 56], [210, 44, 40, 40, 40, 26]]) {
+    const out = shares(boxes)
+    assert.equal(out.reduce((a, b) => a + b, 0), 100)
+    assert.ok(out.every(v => Number.isInteger(v) && v > 0))
+  }
 })

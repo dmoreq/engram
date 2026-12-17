@@ -33,7 +33,7 @@ export function header(p: ChromeProps, status: ViewModel['status'] | null) {
 export function tabs(p: ChromeProps, toolCount: number) {
   const { Box, Button } = p.els
   return (
-    <Box flexDirection="row" gap={1}>
+    <Box flexDirection="row" gap={1} flexWrap="wrap">
       {TABS.map(t => (
         <Button
           key={`tab-${t.id}`}
@@ -51,8 +51,8 @@ export function tabs(p: ChromeProps, toolCount: number) {
 export function windowSwitch(p: ChromeProps, updated: string) {
   const { Box, Text, Button } = p.els
   return (
-    <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-      <Box flexDirection="row" gap={1}>
+    <Box flexDirection="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
+      <Box flexDirection="row" gap={1} flexWrap="wrap">
         {WINDOWS.map(w => (
           <Button
             key={`w-${w.id}`}
@@ -63,7 +63,7 @@ export function windowSwitch(p: ChromeProps, updated: string) {
           />
         ))}
       </Box>
-      {updated !== '' && <Text dimColor size="caption" mono tabular>{updated}</Text>}
+      {updated !== '' && <Text dimColor size="caption" mono tabular wrap="truncate">{updated}</Text>}
     </Box>
   )
 }

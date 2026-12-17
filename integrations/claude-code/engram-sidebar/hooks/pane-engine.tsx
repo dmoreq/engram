@@ -32,8 +32,8 @@ export function engineTab({ els, vm, building, onBuild }: Pick<PaneProps, 'els' 
           { title: sec.title },
           sec.rows.map(([label, value, tone]) => (
             <Box key={`${sec.title}-${label}`} flexDirection="row" justifyContent="space-between">
-              <Text size="caption" dimColor>{label}</Text>
-              <Text size="caption" mono tabular color={TEXT_KEY[tone]} dimColor={tone === 'sub' || tone === 'idle'}>{value}</Text>
+              <Box flexShrink={1}><Text size="caption" dimColor wrap="truncate">{label}</Text></Box>
+              <Text size="caption" mono tabular wrap="truncate" color={TEXT_KEY[tone]} dimColor={tone === 'sub' || tone === 'idle'}>{value}</Text>
             </Box>
           )),
         )}

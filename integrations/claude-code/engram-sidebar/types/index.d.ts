@@ -7,7 +7,7 @@ declare module 'claude-code' {
       error: Shaped<string>
       // Host-only signal: kind and Unix seconds of discovery, read, edit and engram calls (last 7 days), with the measured
       // result length `n`, duration `ms`, and the `sym` and `h` flags; never command or result text.
-      ledger: Shaped<{ t: number; k: string; n?: number; ms?: number; sym?: boolean; h?: boolean }[]>
+      ledger: Shaped<{ t: number; ts_ms?: number; k: string; repo?: string; sub?: boolean; n?: number; ms?: number; sym?: boolean; h?: boolean }[]>
       // Unix seconds of the last reminder attached to a discovery result.
       lastHint: Shaped<number>
       // Session start (Unix seconds) and working directory for `eg session`.
@@ -26,6 +26,8 @@ declare module 'claude-code' {
       directives: Shaped<string>
       // Unix seconds when the post-reuse mem_write hint was last emitted (0 until emitted).
       lastWriteHint: Shaped<number>
+      // True while a Rebuild Index `eg build` runs, so a second press is ignored.
+      building: Shaped<boolean>
     }
   }
 }

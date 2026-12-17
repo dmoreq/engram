@@ -1,13 +1,13 @@
 import type { TabId } from './session-view'
 import type { Base, PaneProps } from './pane-types'
 import type { SvgFn } from './ui'
-import { column } from './panel-kit'
+import { column, shares } from './panel-kit'
 import { overviewBlocks, attention, footer } from './panel-overview'
 import { evidenceBlocks } from './panel-evidence'
 import { engineBlocks, progressBlock } from './panel-engine'
 import { activity, toolRow, toolsFoot, toolsHead } from './panel-tools'
-import { errorSvg, headerSvg, retrySvg, tabParts, waitingSvg, windowParts } from './panel-chrome'
-import { bandSvg } from './panel-band'
+import { TAB_BOX, errorSvg, headerSvg, retrySvg, tabParts, waitingSvg, windowParts } from './panel-chrome'
+import { BAND_BOXES, bandSvg } from './panel-band'
 import type { Slot } from './session-view'
 import type { ViewModel } from './session-view'
 
@@ -25,15 +25,19 @@ function chrome(p: Base, Svg: SvgFn, vm: ViewModel | null, updated: string, tabs
   const win = windowParts(updated, p.active)
   return [
     <Button plain key="refresh" label="Refresh" onPress={p.onRefresh}><Svg source={headerSvg(vm?.status ?? null)} alt="engram" /></Button>,
-    tabs && vm !== null && rowOf(Box, 'tabs', ...tabParts(vm, p.tab).map(t => (
-      <Button plain key={`tab-${t.id}`} label={t.id === 'tools' && vm.tools.length > 0 ? `${t.label} ${vm.tools.length}` : t.label} onPress={() => p.onTab(t.id as TabId)}>
-        <Svg source={t.svg} alt={t.label} />
-      </Button>
+    tabs && vm !== null && rowOf(Box, 'tabs', ...tabParts(vm, p.tab).map((t, i) => (
+      <Box key={`tabw-${t.id}`} width={`${shares(TAB_BOX)[i]}%`}>
+        <Button plain key={`tab-${t.id}`} label={t.id === 'tools' && vm.tools.length > 0 ? `${t.label} ${vm.tools.length}` : t.label} onPress={() => p.onTab(t.id as TabId)}>
+          <Svg source={t.svg} alt={t.label} />
+        </Button>
+      </Box>
     ))),
     (tabs ? p.tab === 'overview' : true) && rowOf(Box, 'windows',
-      <Svg key="updated" source={win.leftSvg} alt={updated} />,
-      ...win.pills.map(w => (
-        <Button plain key={`w-${w.id}`} label={w.label} onPress={() => p.onWindow(w.id)}><Svg source={w.svg} alt={w.label} /></Button>
+      <Box key="updated" width={`${shares(win.boxes)[0]}%`}><Svg source={win.leftSvg} alt={updated} /></Box>,
+      ...win.pills.map((w, i) => (
+        <Box key={`ww-${w.id}`} width={`${shares(win.boxes)[i + 1]}%`}>
+          <Button plain key={`w-${w.id}`} label={w.label} onPress={() => p.onWindow(w.id)}><Svg source={w.svg} alt={w.label} /></Button>
+        </Box>
       ))),
   ]
 }
@@ -86,5 +90,6 @@ export function svgErrorPane(p: Base, Svg: SvgFn) {
 export function svgBand(els: Els, Svg: SvgFn, o: { slots: Slot[]; onHide: () => Promise<void> }) {
   const { Box, Button } = els
   const band = bandSvg(o.slots)
-  return rowOf(Box, 'band', <Svg key="slots" source={band.left} alt="engram" />, <Button plain key="hide" label="Hide" onPress={o.onHide}><Svg source={band.right} alt="Hide" /></Button>)
+  const [leftPct, rightPct] = shares(BAND_BOXES)
+  return rowOf(Box, 'band', <Box key="slots" width={`${leftPct}%`}><Svg source={band.left} alt="engram" /></Box>, <Box key="hidew" width={`${rightPct}%`}><Button plain key="hide" label="Hide" onPress={o.onHide}><Svg source={band.right} alt="Hide" /></Button></Box>)
 }

@@ -173,7 +173,16 @@ export function column(blocks: (Block | null | false)[], alt: string, bottom = X
 
 /** Svg document: the pane width, the theme style and a body. */
 export function doc(w: number, h: number, body: string, alt = ''): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${esc(alt)}">${STYLE}${body}</svg>`
+  // No width or height: the viewBox is the design grid and the host scales the Svg to its slot, keeping the aspect.
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMinYMin meet" role="img" aria-label="${esc(alt)}">${STYLE}${body}</svg>`
+}
+
+/** Whole-percent shares of a row of design boxes; they sum to 100 (the last takes the rounding remainder). */
+export function shares(boxes: number[]): number[] {
+  const total = boxes.reduce((s, b) => s + b, 0)
+  const out = boxes.map(b => Math.floor((100 * b) / total))
+  out[out.length - 1] = 100 - out.slice(0, -1).reduce((s, v) => s + v, 0)
+  return out
 }
 
 /** Colour class of a level for text and fills. */

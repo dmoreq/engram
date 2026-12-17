@@ -68,7 +68,7 @@ export function loop({ els, vm }: P) {
   const rows = vm.workflow.map(step => (
     <Box flexDirection="column" key={`w-${step.label}`}>
       <Box flexDirection="row" justifyContent="space-between">
-        <Text size="caption" weight="medium">{step.label}</Text>
+        <Text size="caption" weight="medium" wrap="truncate">{step.label}</Text>
         <Text size="caption" mono tabular color={TEXT_KEY[step.level]}>{step.value}</Text>
       </Box>
       {bar(els, step.pct ?? 0, TONE[step.level])}
@@ -82,9 +82,9 @@ export function live({ els, vm }: P) {
   const { Box, Text } = els
   const rows = vm.live.rows.map(r => (
     <Box flexDirection="row" key={`f-${r.t}-${r.label}-${r.age}`} gap={1}>
-      <Box width="10%"><Text dimColor size="caption" mono tabular>{r.age}</Text></Box>
-      <Box width="20%"><Text size="caption" mono weight={r.engram ? 'semibold' : undefined} dimColor={!r.engram} color={TEXT_KEY[r.level]}>{r.label}</Text></Box>
-      <Box flexGrow={1}><Text dimColor size="caption" mono tabular>{r.detail}</Text></Box>
+      <Box width="10%"><Text dimColor size="caption" mono tabular wrap="truncate">{r.age}</Text></Box>
+      <Box width="20%"><Text size="caption" mono wrap="truncate" weight={r.engram ? 'semibold' : undefined} dimColor={!r.engram} color={TEXT_KEY[r.level]}>{r.label}</Text></Box>
+      <Box flexGrow={1}><Text dimColor size="caption" mono tabular wrap="truncate">{r.detail}</Text></Box>
     </Box>
   ))
   return card(els, { title: 'live', subheader: vm.live.status.text }, rows.length === 0 ? <Text dimColor size="caption" mono>{'> waiting for calls_'}</Text> : rows)

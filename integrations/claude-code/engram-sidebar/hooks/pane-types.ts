@@ -16,6 +16,9 @@ export type Base = {
   onRefresh: () => Promise<void>
   onBuild: () => Promise<void>
   building: boolean
+  /** Where the host seated the pane: a `widget` gets the compact summary only. */
+  placement?: string
+  onHide: () => Promise<void>
 }
 export type PaneProps = Base & {
   vm: ViewModel

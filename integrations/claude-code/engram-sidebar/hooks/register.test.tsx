@@ -15,7 +15,7 @@ const PANE = {
 } as const
 
 const DOC = JSON.stringify({
-  schema: 'engram.session/1', calls: 10, errors: 0, misses: 1, stale: 0,
+  schema: 'engram.session/2', calls: 10, errors: 0, misses: 1, stale: 0,
   reliability_pct: 100, miss_rate_pct: 10, stale_rate_pct: 0, p50_ms: 20, p95_ms: 120,
   saved_tokens: 12345, saved_dollars: { low: 0.04, high: 0.12 }, generated_at: 1000,
   scope: { repo: '/w/engram', agent: 'claude-code', since: 0 },
@@ -92,6 +92,15 @@ for (const id of ['overview', 'evidence', 'tools']) {
     }
   })
 }
+
+test('a widget seat shows the compact capsule, not the tabbed body', async ($, on) => {
+  on('state.get', stub({ doc: { shape: 'doc-1', value: DOC }, ledger: LEDGER }))
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, placement: 'widget' } })
+    expect(await ui.find({ key: 'tab-overview' })).toBeUndefined()
+    await ui.unmount()
+  }
+})
 
 test('the tab row names three tabs and counts the tools', async ($, on) => {
   on('state.get', stub({ doc: { shape: 'doc-1', value: DOC }, ledger: LEDGER }))
@@ -237,16 +246,17 @@ test('prompt.compose appends cached directives when engram is offered', async ($
   on('state.get', stub({ directives: { shape: 'directives-1', value: 'key=d1 [directive] (always) DO: stay concise' } }))
   on('prompt.compose', () => ({ sections: [] }))
 
-  const withEngram = await $.prompt.compose({ tools: ['Bash', 'mcp__engram__search'] })
+  const withEngram = await $.prompt.compose({ promptModel: 'claude-opus-5-5', outputStyle: null, traits: [], surfaces: [], tools: ['Bash', 'mcp__engram__search'] })
   expect(withEngram.sections.some(s => s.id === 'engram-sidebar:directives' && s.text.includes('Active user directives:\nkey=d1'))).toBe(true)
 
-  const withoutEngram = await $.prompt.compose({ tools: ['Bash', 'Read'] })
+  const withoutEngram = await $.prompt.compose({ promptModel: 'claude-opus-5-5', outputStyle: null, traits: [], surfaces: [], tools: ['Bash', 'Read'] })
   expect(withoutEngram.sections.some(s => s.id === 'engram-sidebar:directives')).toBe(false)
 })
 
 test('session.start and mem_write refresh directives and eg:reuse emits WRITE_HINT once after 3 edits', async ($, on) => {
   const processCalls: string[][] = []
   on('clock.every', () => ({ value: {} }))
+  on('session.info', () => ({ value: { state: 'idle' } }))
   on('command.register', () => ({ value: { command: 'engram' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -254,9 +264,9 @@ test('session.start and mem_write refresh directives and eg:reuse emits WRITE_HI
   on('process.run', (_, e: { argv: string[] }) => {
     processCalls.push(e.argv)
     if (e.argv.includes('directive')) {
-      return { exitCode: 0, stdout: 'eg: memory caveat\nkey=d1 [directive] (always) DO: stay concise\n', stderr: '' }
+      return { value: { exitCode: 0, stdout: 'eg: memory caveat\nkey=d1 [directive] (always) DO: stay concise\n', stderr: '' } }
     }
-    return { exitCode: 0, stdout: DOC, stderr: '' }
+    return { value: { exitCode: 0, stdout: DOC, stderr: '' } }
   })
 
   await $.session.start({ cwd: '/work/repo', surface: 'desktop', isInteractive: true })

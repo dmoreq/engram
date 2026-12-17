@@ -10,6 +10,8 @@ import { mark } from './panel-chrome.ts'
 const H = 44
 const HIDE_W = 56
 const BAND_W = 400
+/** Design widths of the band's two pieces (bar, Hide), for proportional sizing. */
+export const BAND_BOXES = [BAND_W - HIDE_W, HIDE_W]
 
 const slotTone = (s: Slot): Tone => (s.level === 'warn' ? 'warn' : s.level === 'bad' ? 'bad' : s.label === 'engram' ? 'accent' : 'text')
 

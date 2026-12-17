@@ -35,7 +35,7 @@ export function headerSvg(status: ViewModel['status'] | null): string {
 }
 
 /** Box widths of the four tabs; they add up to the pane width. */
-const TAB_BOX = [104, 98, 92, 106]
+export const TAB_BOX = [104, 98, 92, 106]
 const TAB_X = [14, 1, 1, 1]
 
 /** One tab: a raised pill when active, its label centred, the row count in mono beside Tools. */
@@ -67,7 +67,7 @@ export function windowParts(updated: string, active: WindowId) {
     return { id: w.id, label: w.label, box, svg }
   })
   const left = W - pills.reduce((s, p) => s + p.box, 0)
-  return { left, leftSvg: doc(left, 34, eyebrow(X + 4, 18, clip(updated, left - X - 8, 11, 'mono')), updated), pills }
+  return { left, boxes: [left, ...pills.map(p => p.box)], leftSvg: doc(left, 34, eyebrow(X + 4, 18, clip(updated, left - X - 8, 11, 'mono')), updated), pills }
 }
 
 /** Waiting or elsewhere: the prompt line in a card. */

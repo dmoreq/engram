@@ -178,7 +178,9 @@ export const register: Register = on => {
       void refresh($).catch(() => undefined)
     }
     if (hint === null || denied) return result
-    await update($, usedWriteHint ? lastWriteHint : lastHint, () => now)
+    // The scan needs a literal atom reference, so no ternary inside update().
+    if (usedWriteHint) await update($, lastWriteHint, () => now)
+    else await update($, lastHint, () => now)
     return { ...result, context: [...(result.context ?? []), hint] }
   })
 
@@ -223,6 +225,8 @@ export const register: Register = on => {
       onRefresh: async () => refresh($).catch(() => undefined),
       onBuild: async () => rebuild($),
       building: await read($, building),
+      placement: (e.props as { placement?: string }).placement,
+      onHide: async () => update($, bandHidden, () => true),
     }
     const parsed = parseSessionDoc(await read($, doc))
     if (parsed === null) return errorPane(base)
