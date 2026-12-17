@@ -334,19 +334,19 @@ FS_TOOLS_DOC = (
 # must stay <= 750 chars so tool-schema prose does not dominate input tokens.
 EG_TOOLS_DOC = (
     "- eg_search(terms, limit=10): FTS5 symbol search with [callers=N].\n"
-    "- eg_context(names, body=false, hops=1): def/callers/callees/bridges.\n"
+    "- eg_context(names, body=false, hops=1): batch [sym|path:line] -> def/body/callers/callees/bridges.\n"
     "- eg_callers(name, depth=1, limit=30): inbound call sites.\n"
     "- eg_impact(file=\"\", symbol=\"\", split_tests=false, depth=1): callers of file or symbol.\n"
     "- eg_symbols(path, outline=false, ranked=false, seed=\"\"): file/dir symbols or PPR map.\n"
-    "- eg_mem_query(terms, limit=5): active project memory rules (not superseded).\n"
+    "- eg_mem_query(terms, limit=5): active project rules (not superseded).\n"
 )
 
 ROUTING_DOC = (
     "Route by task:\n"
-    "- Impact: eg_impact(symbol, split_tests=true, depth=2) first.\n"
-    "- Root cause: eg_context(names, body=true, hops=2) or eg_symbols(path, ranked=true, seed=...) first.\n"
-    "- Reuse: eg_search first (prefer [callers=N]).\n"
-    "- Rules/memory: eg_mem_query first.\n"
+    "- Impact: eg_impact(symbol, split_tests=true, depth=1) first.\n"
+    "- Root cause: eg_context([\"file:line\" or \"sym\"], body=true, hops=2) first.\n"
+    "- Reuse: eg_search(concept terms) first; call the helper.\n"
+    "- Memory: eg_mem_query(API identifiers) first.\n"
 )
 
 
@@ -554,7 +554,13 @@ def engram_eval_v2(llm, sample_id: str, arm: str) -> float:
                         parse_ok = True
                         break
                     if "tool" in obj:
-                        tool_out = sandbox.dispatch(str(obj["tool"]), obj.get("args") or {})
+                        raw_args = obj.get("args")
+                        tool_args = (
+                            raw_args
+                            if isinstance(raw_args, dict)
+                            else {k: v for k, v in obj.items() if k != "tool"}
+                        )
+                        tool_out = sandbox.dispatch(str(obj["tool"]), tool_args)
                         next_msg = f"Tool result ({obj['tool']}):\n{tool_out}\n\nContinue with next tool call or return {{\"final\": ...}}."
                         continue
                     # Model returned the answer schema directly without {"final": ...}
