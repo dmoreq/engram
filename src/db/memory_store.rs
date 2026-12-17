@@ -3,8 +3,8 @@
 
 use super::*;
 
-/// Compiled memory schema version; gates `.engram/memory.db` (strict v6).
-pub const MEMORY_SCHEMA_VERSION: i32 = 6;
+/// Compiled memory schema version; gates `.engram/memory.db` (strict v7).
+pub const MEMORY_SCHEMA_VERSION: i32 = 7;
 const MEMORY_BUSY_TIMEOUT_MS: u64 = 5000;
 const MEMORY_RESTORE_HINT: &str =
     "restore from an eg mem export backup or remove .engram/memory.db";

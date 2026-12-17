@@ -122,17 +122,17 @@ eg context <NAME>... [--limit <N>] [--body [--max-lines <N>]] [--hops <1|2>] [--
 Reverse dependency analysis: identify files that depend on or call into a specified target file, or analyze a git diff for modified symbols, signature changes, and affected tests.
 
 ```bash
-eg impact <FILE> [--symbol <NAME>] [--split-tests] [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
+eg impact [<FILE>] [--symbol <NAME>] [--split-tests] [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
 eg impact --diff [--staged | --base <REF>] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
-| `<FILE>` | Required unless `--diff` | Repository-relative path of the indexed file. |
+| `<FILE>` | Required unless `--diff` or `--symbol` | Repository-relative path of the indexed file. |
 | `--diff` | `false` | Analyze git diff instead of a single file; classifies `[body-only]`, `[signature-changed]`, and `[added]` symbols and separates affected tests (`is_test = 1`), production callers, memory guards, and scoped reuse hints. |
 | `--staged` | `false` | Analyze staged git diff (requires `--diff`, conflicts with `--base`). |
 | `--base <REF>` | None | Compare `<REF>...HEAD` for branch/PR impact (requires `--diff`, conflicts with `--staged`). |
-| `--symbol <NAME>` | None | Restrict impact to one symbol resolved inside `<FILE>` (conflicts with `--diff`); sibling-symbol callers in the same file are excluded. Unknown symbol exits `1`; an ambiguous name inside the file exits `2`. |
+| `--symbol <NAME>` | None | Restrict impact to one resolved symbol (optional `<FILE>` narrows lookup; conflicts with `--diff`); sibling-symbol callers in the same file are excluded. Unknown symbol exits `1`; an ambiguous name exits `2`. |
 | `--split-tests` | `false` | Partition rows into `production:` and `tests:` sections using `symbols.is_test` (a file with both kinds appears in both sections). |
 | `--sites` | `false` | Display individual call-site pointers instead of grouping by file. |
 | `--depth <N>` | `1` (`3` for `--diff`) | Reverse traversal depth (1 to 10; capped at 3 for `--diff`). |
@@ -334,11 +334,13 @@ eg usage [--global] [--quality]
 Export session-scoped telemetry from the repository journal for host sidebars and status lines. Numbers come from the same aggregation as `eg usage` and `eg dashboard`, so the three never disagree.
 
 ```bash
-eg session [--json] [--since <UNIX_SECONDS>] [--compare] [--agent <NAME>] [--session <ID>]
+eg session [--json] [--since <UNIX_SECONDS>] [--window <session|1h|24h|7d|30d>] [--engine-only] [--compare] [--agent <NAME>] [--session <ID>]
 ```
 
-- `--json`: Emits the `engram.session/1` document: `calls`, `errors`, `misses`, `stale`, `reliability_pct`, `miss_rate_pct`, `stale_rate_pct`, `p50_ms`, `p95_ms`, `saved_tokens`, `saved_dollars{low,high}`, per-tool `tools[]` (with `p50_ms`, `p95_ms`, `miss_rate_pct`, and `items`, the sum of items returned by successful calls), per-pillar `pillars[]`, a 24-bucket `timeline[]`, `recent[]` (the newest 12 calls in scope, newest first, each with `t`, `tool`, `outcome`, `latency_ms`, `items`, `saved_tokens`, and `stale`), the outcome `funnel`, `anomalies[]` with an action each, and the applied `scope`. Without `--json`, prints one summary line.
+- `--json`: Emits the `engram.session/2` document: `calls`, `errors`, `misses`, `stale`, `reliability_pct`, `miss_rate_pct`, `stale_rate_pct`, `p50_ms`, `p95_ms`, `saved_tokens`, `net_saved_tokens`, `src_bytes`, `saved_dollars{low,high}`, `engine{index,judge,memory}`, per-tool `tools[]` (with `p50_ms`, `p95_ms`, `miss_rate_pct`, and `items`, the sum of items returned by successful calls), per-pillar `pillars[]`, a 24-bucket `timeline[]`, `recent[]` (the newest 12 calls in scope, newest first, each with `t`, `tool`, `outcome`, `latency_ms`, `items`, `saved_tokens`, `net_saved_tokens`, `src_bytes`, `dup`, `autobuild_ms`, `mem_keys`, and `stale`), the outcome `funnel`, `anomalies[]` with an action each, and the applied `scope`. Without `--json`, prints one summary line.
 - `--since`: Keeps journal lines at or after the timestamp. A host passes its session start time.
+- `--window`: Selects a preset window (`session`, `1h`, `24h`, `7d`, `30d`) and merges 1-hour / 1-day rollups (`usage.rollup.jsonl`) for `7d` and `30d` windows.
+- `--engine-only`: Emits `{ schema, generated_at, engine }` without scanning the usage journal.
 - `--compare`: Adds `previous`, the same metrics for the window of equal length that ends at `--since`. Requires `--since`.
 - `--agent`: Keeps one canonical agent slug, for example `claude-code`.
 - `--session`: Keeps lines tagged with the id (set through `ENGRAM_SESSION` or the MCP session).

@@ -160,38 +160,50 @@ fn has_deleted(
 }
 
 pub(super) fn record_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Connection) {
-    if let Some(resolved) = count_resolved_reuse_outcomes(root, conn) {
-        crate::journal::set_resolved_candidates(resolved);
+    let resolved_pairs = collect_resolved_reuse_pairs(root, conn);
+    if !resolved_pairs.is_empty() {
+        crate::journal::set_resolved_pairs(resolved_pairs);
     }
 }
 
+#[cfg(test)]
 fn count_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Connection) -> Option<usize> {
     let pairs = crate::journal::recent_surfaced_reuse_pairs(root);
     if pairs.is_empty() {
         return None;
     }
-    let mut exists_stmt = conn
-        .prepare("SELECT EXISTS(SELECT 1 FROM symbols WHERE qualname = ?1)")
-        .ok()?;
-    let mut calls_stmt = conn
-        .prepare(
-            "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s1 ON s1.id = e.src_id \
-             JOIN symbols s2 ON s2.id = e.dst_id WHERE s1.qualname = ?1 AND s2.qualname = ?2 AND e.kind = 'calls')",
-        )
-        .ok()?;
-    let mut inbound_stmt = conn
-        .prepare(
-            "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s ON s.id = e.dst_id \
-             WHERE s.qualname = ?1 AND e.src_id != e.dst_id AND e.kind IN ('calls', 'inherits'))",
-        )
-        .ok()?;
-    let mut resolved = 0usize;
+    Some(collect_resolved_reuse_pairs(root, conn).len())
+}
+
+fn collect_resolved_reuse_pairs(root: &Path, conn: &rusqlite::Connection) -> Vec<(String, String)> {
+    let pairs = crate::journal::recent_surfaced_reuse_pairs(root);
+    if pairs.is_empty() {
+        return Vec::new();
+    }
+    let Ok(mut exists_stmt) =
+        conn.prepare("SELECT EXISTS(SELECT 1 FROM symbols WHERE qualname = ?1)")
+    else {
+        return Vec::new();
+    };
+    let Ok(mut calls_stmt) = conn.prepare(
+        "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s1 ON s1.id = e.src_id \
+         JOIN symbols s2 ON s2.id = e.dst_id WHERE s1.qualname = ?1 AND s2.qualname = ?2 AND e.kind = 'calls')",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(mut inbound_stmt) = conn.prepare(
+        "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s ON s.id = e.dst_id \
+         WHERE s.qualname = ?1 AND e.src_id != e.dst_id AND e.kind IN ('calls', 'inherits'))",
+    ) else {
+        return Vec::new();
+    };
+    let mut resolved = Vec::new();
     for (sym, canon) in pairs {
         let sym_exists: bool = exists_stmt
             .query_row([sym.as_str()], |r| r.get(0))
             .unwrap_or(true);
         if !sym_exists {
-            resolved += 1;
+            resolved.push((sym, canon));
             continue;
         }
         let ok: bool = if sym == canon {
@@ -206,10 +218,10 @@ fn count_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Connection) -> Op
                 .unwrap_or(false)
         };
         if ok {
-            resolved += 1;
+            resolved.push((sym, canon));
         }
     }
-    Some(resolved)
+    resolved
 }
 
 pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
@@ -232,6 +244,7 @@ pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
         }
         prep.carried_count = prep.stats.files.len();
         let totals = old_meta_totals(c)?;
+        crate::journal::set_mode("noop");
         crate::journal::record_result(
             crate::journal::OutcomeCounts::uniform(prep.stats.files.len()),
             false,

@@ -53,7 +53,16 @@ test('SessionStart, PreToolUse, PostToolUse, and PreInvocation track ledger with
     assert.equal(ledgerRaw.includes('secret_token'), false);
     const entries = ledgerRaw.trim().split('\n').map((l) => JSON.parse(l));
     assert.equal(entries.length, 1);
-    assert.deepEqual(entries[0], { t: 1_700_000_005, k: 'discover', ms: 42, code: true, sym: true, h: true });
+    assert.deepEqual(entries[0], {
+      t: 1_700_000_005,
+      ts_ms: 1_700_000_005_042,
+      k: 'discover',
+      repo: '/tmp/demo-repo',
+      ms: 42,
+      code: true,
+      sym: true,
+      h: true,
+    });
 
     // PreInvocation injects hint once and clears pendingHint.
     const preInv1 = handleHook({ ...base, hookEventName: 'PreInvocation', invocationNum: 1 }, t0 + 5_050);

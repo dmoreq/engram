@@ -312,6 +312,8 @@ fn append_reuse_decisions(
     if kept.is_empty() {
         return;
     }
+    let keys: Vec<String> = kept.iter().map(|r| r.key.clone()).collect();
+    crate::journal::set_mem_keys(keys, "reuse_decision");
     out.push(format!("decisions ({}):", kept.len()));
     for row in kept {
         let body_line = row

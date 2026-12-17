@@ -201,6 +201,29 @@ function applyEgSizeFallback(rows: SizeRow[], breakdown: SizeRow[], fb: EgMeasur
   return true
 }
 
+export function secondLookByTool(list: Entry[]): Record<string, { total: number; followed: number; pct: number }> {
+  const out: Record<string, { total: number; followed: number; pct: number }> = {}
+  list.forEach((x, i) => {
+    if (!x.k.startsWith('eg:')) return
+    const tool = x.k.slice(3)
+    if (!NAVIGATION.has(tool)) return
+    const after = list.slice(i + 1, i + 1 + FOLLOW_UP)
+    const hit = after.some(y => y.k === 'discover')
+    if (!hit && after.length < FOLLOW_UP) return
+    const slot = out[tool] ?? { total: 0, followed: 0, pct: 0 }
+    slot.total++
+    if (hit) slot.followed++
+    slot.pct = Math.round((100 * slot.followed) / slot.total)
+    out[tool] = slot
+  })
+  return out
+}
+
+export function compressionRatio(srcBytes: number, outBytes: number): number | null {
+  if (srcBytes <= 0 || outBytes <= 0) return null
+  return Math.round((srcBytes / outBytes) * 10) / 10
+}
+
 /** Null until the host measured at least one call, so the pane shows nothing it cannot back. */
 export function proofOf(all: Entry[], since: number, fallback?: EgMeasured | null): Proof | null {
   const list = all.filter(x => x.t >= since)

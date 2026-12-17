@@ -12,21 +12,21 @@ export const GAP = 8
 
 // Class, light value, dark value. Each class exists as fill (`f-`) and stroke (`s-`).
 export const THEME: [string, string, string][] = [
-  ['card', '#FFFFFF', '#1D1C19'],
-  ['raised', '#EFEDE8', '#262420'],
-  ['bg', '#F6F5F2', '#151412'],
-  ['track', '#E6E3DC', '#302E29'],
-  ['line', '#E6E3DC', '#302E29'],
-  ['text', '#1B1B1A', '#EDEAE4'],
-  ['sub', '#6B6A66', '#9C978E'],
-  ['accent', '#0369A1', '#62B0E0'],
-  ['accents', '#0369A11A', '#62B0E026'],
-  ['a2', '#0369A199', '#62B0E0A0'],
-  ['a3', '#0369A14D', '#62B0E055'],
-  ['warn', '#A16207', '#D9B26A'],
-  ['warns', '#A162071A', '#D9B26A22'],
-  ['bad', '#B91C1C', '#E5736B'],
-  ['logo', '#0284C7', '#38BDF8'],
+  ['card', '#FFFFFF', '#282C34'],
+  ['raised', '#EFEDE8', '#2F343E'],
+  ['bg', '#F6F5F2', '#21252B'],
+  ['track', '#E6E3DC', '#3A404B'],
+  ['line', '#E6E3DC', '#3A404B'],
+  ['text', '#1B1B1A', '#ABB2BF'],
+  ['sub', '#6B6A66', '#8B93A1'],
+  ['accent', '#0369A1', '#98C379'],
+  ['accents', '#0369A11A', '#98C37926'],
+  ['a2', '#0369A199', '#98C379A0'],
+  ['a3', '#0369A14D', '#98C37955'],
+  ['warn', '#A16207', '#E5C07B'],
+  ['warns', '#A162071A', '#E5C07B22'],
+  ['bad', '#B91C1C', '#E67A83'],
+  ['logo', '#0284C7', '#61AFEF'],
 ]
 
 export type Tone = (typeof THEME)[number][0]

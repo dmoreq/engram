@@ -4,6 +4,7 @@ import type { SvgFn } from './ui'
 import { column } from './panel-kit'
 import { overviewBlocks, attention, footer } from './panel-overview'
 import { evidenceBlocks } from './panel-evidence'
+import { engineBlocks, progressBlock } from './panel-engine'
 import { activity, toolRow, toolsFoot, toolsHead } from './panel-tools'
 import { errorSvg, headerSvg, retrySvg, tabParts, waitingSvg, windowParts } from './panel-chrome'
 import { bandSvg } from './panel-band'
@@ -53,6 +54,7 @@ function toolsBody(p: PaneProps, Svg: SvgFn) {
 
 function body(p: PaneProps, Svg: SvgFn) {
   if (p.tab === 'evidence') return [<Svg key="evidence" source={column(evidenceBlocks(p.vm), 'Evidence')} alt="Evidence" />]
+  if (p.tab === 'engine') return [<Svg key="engine" source={column(engineBlocks(p.vm), 'Engine')} alt="Engine" />]
   if (p.tab === 'tools') return toolsBody(p, Svg)
   return [<Svg key="overview" source={column(overviewBlocks(p.vm, p.error), 'Overview')} alt="Overview" />]
 }
@@ -65,7 +67,10 @@ export function svgReadyPane(p: PaneProps, Svg: SvgFn) {
       <Svg key="state" source={waitingSvg(waiting)} alt={waiting ? 'Waiting for the first call' : 'No calls in this repo yet'} />,
       <Svg key="rest" source={column([attention(p.vm), footer(p.vm.footer, p.error)], 'engram')} alt="engram" />)
   }
-  return colOf(Box, ...chrome(p, Svg, p.vm, p.vm.updated, true), ...body(p, Svg))
+  const strip = progressBlock(p.vm, p.building)
+  return colOf(Box, ...chrome(p, Svg, p.vm, p.vm.updated, true),
+    strip !== null && <Svg key="progress" source={column([strip], 'Live progress')} alt="Live progress" />,
+    ...body(p, Svg))
 }
 
 /** Before any document exists: eg missing, too old, or the first poll. */

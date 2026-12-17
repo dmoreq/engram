@@ -118,6 +118,19 @@ fn resolve_impact_target(
     file: &str,
     symbol: Option<&str>,
 ) -> Result<ImpactTarget> {
+    if file.trim().is_empty() {
+        let Some(name) = symbol.filter(|s| !s.trim().is_empty()) else {
+            return Err(EgError::not_indexed(file));
+        };
+        let Some((rel, matched, ids)) = symbol_defining_file(qctx, name)? else {
+            return Err(EgError::NoResults(format!("symbol '{name}' not in index")));
+        };
+        return Ok(ImpactTarget {
+            rel,
+            symbol_origin: Some(matched),
+            target_ids: ids,
+        });
+    }
     let norm = normalize_repo_path(qctx.root, file);
     if let Some(rel) = indexed_file_opt(qctx.conn, &norm)? {
         let Some(name) = symbol else {
@@ -265,11 +278,16 @@ pub fn impact(
         out.pointers.sort_by_key(|p| p.section == TESTS_SECTION);
     }
     if let Some(matched) = target.symbol_origin {
+        let origin_label = if file.trim().is_empty() {
+            symbol.as_deref().unwrap_or("")
+        } else {
+            file
+        };
         prepend_header(
             &mut out,
             &format!(
                 "symbol resolved: '{}' -> {}",
-                sanitize(file),
+                sanitize(origin_label),
                 sanitize(&matched)
             ),
         );

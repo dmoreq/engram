@@ -26,7 +26,11 @@ export function activity(vm: ViewModel): string {
         const hc = Math.max(2, b.hCalls * 72)
         const he = b.errors > 0 ? Math.max(2, b.hErrors * 72) : 0
         const x = X + PAD + i * (bw + 3)
-        return rect(x, base - hc, bw, hc, i === peak ? 'accent' : 'a3', 2) + (he > 0 ? rect(x, base - he, bw, he, 'bad', 2) : '')
+        const isOpen = i === n - 1
+        const bar = isOpen
+          ? `<rect x="${x}" y="${base - hc}" width="${bw}" height="${hc}" rx="2" fill="none" class="s-accent" stroke-dasharray="2 2"/>`
+          : rect(x, base - hc, bw, hc, i === peak ? 'accent' : 'a3', 2)
+        return bar + (he > 0 ? rect(x, base - he, bw, he, 'bad', 2) : '')
       }).join('')
       const ly = base + 10 + 10
       return card(y, h) + eyebrow(X + PAD, y + PAD + 10, 'activity') +

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { describeEgFailure, inferLatestRepoFromGlobalLog, runEgSession } from './eg_runner.mjs';
 import { scopeSessionDocToConversation } from './session_scope.mjs';
+import { TailCache } from './tail_cache.mjs';
 import {
   brainPath,
   clearStateCache,
@@ -306,6 +307,100 @@ test('eg_runner maps errors, handles missing workspace dir, and reads fallback r
     const p = join(tmp, 'usage.log');
     writeFileSync(p, `${JSON.stringify({ repo: '/tmp/repo-one' })}\n${JSON.stringify({ repo: '/tmp/repo-two' })}\n`);
     assert.equal(inferLatestRepoFromGlobalLog(p), '/tmp/repo-two');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TailCache detects changes and resets offset on file truncation/rotation', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-tailcache-'));
+  try {
+    const logPath = join(tmp, 'usage.log');
+    writeFileSync(logPath, 'line1\nline2\n');
+    const tc = new TailCache();
+    const p1 = tc.probeFiles([logPath]);
+    assert.equal(p1.changed, true);
+    assert.deepEqual(p1.rotated, []);
+
+    const p2 = tc.probeFiles([logPath]);
+    assert.equal(p2.changed, false);
+
+    // Truncate file to trigger size < offset reset.
+    writeFileSync(logPath, 'x\n');
+    const p3 = tc.probeFiles([logPath]);
+    assert.equal(p3.changed, true);
+    assert.deepEqual(p3.rotated, [logPath]);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('readConversationState merges pending items and subagent ledger entries', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-sub-'));
+  try {
+    const appData = join(tmp, 'app');
+    const parentId = '11111111-1111-4111-8111-111111111111';
+    const childId = '22222222-2222-4222-8222-222222222222';
+    const pDir = join(appData, 'brain', parentId);
+    const cDir = join(appData, 'brain', childId);
+    mkdirSync(join(pDir, 'scratch', '.engram_sidebar', 'pending'), { recursive: true });
+    mkdirSync(join(pDir, '.system_generated', 'logs'), { recursive: true });
+    mkdirSync(join(cDir, 'scratch', '.engram_sidebar'), { recursive: true });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const nowMs = Date.now();
+    writeFileSync(join(pDir, 'scratch', '.engram_sidebar', 'meta.json'), JSON.stringify({ repo: '/tmp/r', startedAt: nowSec - 10 }));
+    writeFileSync(join(pDir, 'scratch', '.engram_sidebar', 'pending', 'tc-live.json'), JSON.stringify({ startedMs: nowMs - 200, k: 'eg:search' }));
+    writeFileSync(
+      join(pDir, '.system_generated', 'logs', 'transcript.jsonl'),
+      `${JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: new Date(nowMs - 5000).toISOString(), tool_calls: [{ name: 'invoke_subagent', args: {} }] })}\n` +
+        `${JSON.stringify({ type: 'GENERIC', created_at: new Date(nowMs - 4000).toISOString(), content: JSON.stringify({ conversationId: childId }) })}\n`,
+    );
+    writeFileSync(
+      join(cDir, 'scratch', '.engram_sidebar', 'ledger.jsonl'),
+      `${JSON.stringify({ t: nowSec - 2, ts_ms: nowMs - 2000, k: 'eg:callers', repo: '/tmp/r', ms: 15 })}\n`,
+    );
+
+    clearStateCache();
+    const stAll = readConversationState(parentId, [appData], { subagents: 'all' });
+    assert.equal(stAll.subagentCount, 1);
+    assert.equal(stAll.pending.length, 1);
+    assert.equal(stAll.pending[0].k, 'eg:search');
+    assert.equal(stAll.ledger.some((e) => e.k === 'eg:callers' && e.sub === true), true);
+
+    const stParent = readConversationState(parentId, [appData], { subagents: 'parent' });
+    assert.equal(stParent.ledger.some((e) => e.k === 'eg:callers'), false);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('scopeSessionDocToConversation matches by (ts_ms, repo, tool) and preserves anomalies', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-scope-ms-'));
+  try {
+    const usagePath = join(tmp, 'usage.log');
+    const nowSec = Math.floor(Date.now() / 1000);
+    const tsMs = nowSec * 1000 + 250;
+    writeFileSync(
+      usagePath,
+      `${JSON.stringify({ ts: nowSec, ts_ms: tsMs, agent: 'antigravity', repo: '/tmp/other', tool: 'search', exit_code: 0, result_count: 5, latency_us: 1000 })}\n` +
+        `${JSON.stringify({ ts: nowSec, ts_ms: tsMs, agent: 'antigravity', repo: '/tmp/target', tool: 'search', exit_code: 0, result_count: 2, latency_us: 2000 })}\n`,
+    );
+    const baseDoc = {
+      scope: { agent: 'antigravity', repo: '/tmp/target' },
+      anomalies: [{ kind: 'stale', message: 'keep me' }],
+    };
+    const scoped = scopeSessionDocToConversation(
+      baseDoc,
+      usagePath,
+      [{ t: nowSec, ts_ms: tsMs + 100, repo: '/tmp/target', tool: 'search', ms: 100 }],
+      nowSec - 60,
+      nowSec + 60,
+      '',
+    );
+    assert.equal(scoped.calls, 1);
+    assert.equal(scoped.tools[0].items, 2);
+    assert.equal(scoped.anomalies.length, 1);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

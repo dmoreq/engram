@@ -14,6 +14,7 @@ mod html;
 mod jsdoc;
 mod python;
 mod rust;
+mod rust_macro;
 mod rust_use;
 mod typescript;
 mod web_refs;

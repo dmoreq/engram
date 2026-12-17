@@ -4,9 +4,11 @@
 //! resolution outcome on a minimal fixture.
 
 mod common;
+mod deleted_ref;
 mod doc_summary;
 mod impact_diff;
 mod javascript;
+mod judge_core_parity;
 mod misc;
 mod python;
 mod python_edge;

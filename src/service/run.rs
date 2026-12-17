@@ -15,14 +15,34 @@ pub(super) fn run_with_judge(
         Cmd::Build {
             force,
             max_parse_error_rate,
+            embed,
         } => {
             crate::db::evict_mcp_cache(root_arg);
-            let (line, stderr, shown) =
+            let (line, mut stderr, shown) =
                 crate::build::run_build(root_arg, *force, *max_parse_error_rate)?;
+            if *embed {
+                if let Ok(root) = crate::walk::discover_root(root_arg) {
+                    match crate::query::reuse::judge::ensure_session(judge) {
+                        Ok(sess) => {
+                            let res = crate::query::reuse::judge::lazy_embed::populate_missing_embeddings_from_root(
+                                &root, sess, None, None,
+                            );
+                            stderr.push_str(&format!(
+                                "[eg] embedded {}/{} symbols\n",
+                                res.done, res.total
+                            ));
+                        }
+                        Err(note) => {
+                            stderr.push_str(&format!("[eg] build --embed skipped: {note}\n"));
+                        }
+                    }
+                }
+            }
             Ok(ArmOut {
                 stdout: format!("{line}\n"),
                 stderr,
                 shown: Some(shown),
+                truncated: false,
             })
         }
         Cmd::Doctor { invalidate } => run_doctor(root_arg, *invalidate),
@@ -33,6 +53,8 @@ pub(super) fn run_with_judge(
             compare,
             session,
             agent,
+            window,
+            engine_only,
         } => super::session::run_session(
             root_arg,
             &super::session::SessionParams {
@@ -41,6 +63,8 @@ pub(super) fn run_with_judge(
                 session: session.as_deref(),
                 agent: agent.as_deref(),
                 compare: *compare,
+                window: window.as_deref(),
+                engine_only: *engine_only,
             },
         ),
         Cmd::Mem { action } => match action {
@@ -160,6 +184,7 @@ fn run_query(
                 stdout: format!("{line}\n"),
                 stderr: String::new(),
                 shown: Some(1),
+                truncated: false,
             })
         }
         _ => run_graph_query(&ctx, cmd),
@@ -289,9 +314,22 @@ fn run_impact(
     if *staged {
         return Err(EgError::Usage("--staged requires --diff".into()));
     }
-    let target = file
-        .as_deref()
-        .ok_or_else(|| EgError::Usage("impact requires <file> or --diff".into()))?;
+    let file_target = file.as_deref().filter(|s| !s.is_empty());
+    let sym_target = symbol.as_deref().filter(|s| !s.is_empty());
+    if file_target.is_none() && sym_target.is_none() {
+        return Err(EgError::Usage(
+            "impact requires <file>, --symbol, or --diff".into(),
+        ));
+    }
+    let opts = crate::query::ImpactOpts {
+        sites: opts.sites,
+        depth: opts.depth,
+        kinds: opts.kinds,
+        co_change: opts.co_change,
+        symbol: sym_target.map(str::to_string),
+        split_tests: opts.split_tests,
+    };
+    let target = file_target.unwrap_or("");
     let out = if *co_change {
         crate::query::impact_cochange(ctx, target, *limit, opts)?
     } else {

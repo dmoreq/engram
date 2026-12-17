@@ -279,7 +279,11 @@ class SandboxTools:
             if name == "eg_callees":
                 return self._run_eg(["callees", str(args.get("name", "")), "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))])
             if name == "eg_impact":
-                cmd = ["impact", str(args.get("file", "")), "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))]
+                cmd = ["impact"]
+                file_arg = str(args.get("file") or "").strip()
+                if file_arg:
+                    cmd.append(file_arg)
+                cmd += ["--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))]
                 if args.get("symbol"):
                     cmd += ["--symbol", str(args["symbol"])]
                 if args.get("split_tests"):
@@ -332,16 +336,17 @@ EG_TOOLS_DOC = (
     "- eg_search(terms, limit=10): FTS5 symbol search with [callers=N].\n"
     "- eg_context(names, body=false, hops=1): def/callers/callees/bridges.\n"
     "- eg_callers(name, depth=1, limit=30): inbound call sites.\n"
-    "- eg_impact(file, symbol=\"\", split_tests=false, depth=1): callers of a file or one symbol; tests split.\n"
+    "- eg_impact(file=\"\", symbol=\"\", split_tests=false, depth=1): callers of file or symbol.\n"
     "- eg_symbols(path, outline=false, ranked=false, seed=\"\"): file/dir symbols or PPR map.\n"
     "- eg_mem_query(terms, limit=5): active project memory rules (not superseded).\n"
 )
 
 ROUTING_DOC = (
-    "Workflow (engram-first):\n"
-    "1. Rules/gotchas: eg_mem_query first (verify [stale-ref]).\n"
-    "2. Before writing a helper: eg_search (prefer [callers=N]).\n"
-    "3. Blast radius/root cause: eg_impact or eg_context (batch path:line) first; 1-2 queries, then answer.\n"
+    "Route by task:\n"
+    "- Impact: eg_impact(symbol, split_tests=true, depth=2) first.\n"
+    "- Root cause: eg_context(names, body=true, hops=2) or eg_symbols(path, ranked=true, seed=...) first.\n"
+    "- Reuse: eg_search first (prefer [callers=N]).\n"
+    "- Rules/memory: eg_mem_query first.\n"
 )
 
 
@@ -521,55 +526,60 @@ def engram_eval_v2(llm, sample_id: str, arm: str) -> float:
     final_obj: dict | None = None
     parse_ok = False
     try:
-        with kbench.chats.new(f"{arm}|{row['category']}|{sample_id}"):
-            next_msg = build_initial_prompt(row, arm)
-            for turn in range(1, MAX_TURNS + 1):
-                turns = turn
-                reply = llm.prompt(
-                    next_msg,
-                    reasoning=os.environ.get("REASONING", "low"),
-                    extra_api_params={"max_tokens": MAX_OUTPUT_TOKENS},
-                )
-                if not (reply or "").strip():
-                    # OpenAICompletionSerializer serializes "" as null, which causes HTTP 400 on subsequent turns.
-                    empty_abort = True
-                    break
-                obj, ok = extract_json(reply)
-                if not ok or obj is None:
-                    next_msg = 'Invalid JSON. Reply ONLY with {"tool": "...", "args": {...}} or {"final": {...}}.'
-                    continue
-                if "final" in obj and isinstance(obj["final"], dict):
-                    if sandbox.tool_calls == 0:
-                        next_msg = 'You have not inspected the repository yet (0 tool calls). Call a tool first using {"tool": "...", "args": {...}}.'
+        for attempt in range(2):
+            chat_tag = f"{arm}|{row['category']}|{sample_id}" + ("|retry" if attempt else "")
+            empty_abort = False
+            with kbench.chats.new(chat_tag):
+                next_msg = build_initial_prompt(row, arm)
+                for turn in range(1, MAX_TURNS + 1):
+                    turns = turn
+                    reply = llm.prompt(
+                        next_msg,
+                        reasoning=os.environ.get("REASONING", "low"),
+                        extra_api_params={"max_tokens": MAX_OUTPUT_TOKENS},
+                    )
+                    if not (reply or "").strip():
+                        # OpenAICompletionSerializer serializes "" as null, which causes HTTP 400 on subsequent turns.
+                        empty_abort = True
+                        break
+                    obj, ok = extract_json(reply)
+                    if not ok or obj is None:
+                        next_msg = 'Invalid JSON. Reply ONLY with {"tool": "...", "args": {...}} or {"final": {...}}.'
                         continue
-                    final_obj = obj["final"]
-                    parse_ok = True
-                    break
-                if "tool" in obj:
-                    tool_out = sandbox.dispatch(str(obj["tool"]), obj.get("args") or {})
-                    next_msg = f"Tool result ({obj['tool']}):\n{tool_out}\n\nContinue with next tool call or return {{\"final\": ...}}."
-                    continue
-                # Model returned the answer schema directly without {"final": ...}
-                if any(k in obj for k in ("affected_files", "root_file", "reused_symbol", "rule_key")):
-                    if sandbox.tool_calls == 0:
-                        next_msg = 'You have not inspected the repository yet (0 tool calls). Call a tool first using {"tool": "...", "args": {...}}.'
+                    if "final" in obj and isinstance(obj["final"], dict):
+                        if sandbox.tool_calls == 0:
+                            next_msg = 'You have not inspected the repository yet (0 tool calls). Call a tool first using {"tool": "...", "args": {...}}.'
+                            continue
+                        final_obj = obj["final"]
+                        parse_ok = True
+                        break
+                    if "tool" in obj:
+                        tool_out = sandbox.dispatch(str(obj["tool"]), obj.get("args") or {})
+                        next_msg = f"Tool result ({obj['tool']}):\n{tool_out}\n\nContinue with next tool call or return {{\"final\": ...}}."
                         continue
-                    final_obj = obj
-                    parse_ok = True
-                    break
-                next_msg = 'Missing "tool" or "final" key. Reply ONLY with JSON.'
-            if final_obj is None and not empty_abort:
-                exhausted = True
-                turns += 1
-                forced = llm.prompt(
-                    f"Turn limit reached. Reply ONLY with {{\"final\": <object>}} matching: {output_schema_hint(row['category'])}",
-                    reasoning=os.environ.get("REASONING", "low"),
-                    extra_api_params={"max_tokens": MAX_OUTPUT_TOKENS},
-                )
-                obj, ok = extract_json(forced)
-                if ok and obj is not None:
-                    final_obj = obj["final"] if isinstance(obj.get("final"), dict) else obj
-                    parse_ok = True
+                    # Model returned the answer schema directly without {"final": ...}
+                    if any(k in obj for k in ("affected_files", "root_file", "reused_symbol", "rule_key")):
+                        if sandbox.tool_calls == 0:
+                            next_msg = 'You have not inspected the repository yet (0 tool calls). Call a tool first using {"tool": "...", "args": {...}}.'
+                            continue
+                        final_obj = obj
+                        parse_ok = True
+                        break
+                    next_msg = 'Missing "tool" or "final" key. Reply ONLY with JSON.'
+                if final_obj is None and not empty_abort:
+                    exhausted = True
+                    turns += 1
+                    forced = llm.prompt(
+                        f"Turn limit reached. Reply ONLY with {{\"final\": <object>}} matching: {output_schema_hint(row['category'])}",
+                        reasoning=os.environ.get("REASONING", "low"),
+                        extra_api_params={"max_tokens": MAX_OUTPUT_TOKENS},
+                    )
+                    obj, ok = extract_json(forced)
+                    if ok and obj is not None:
+                        final_obj = obj["final"] if isinstance(obj.get("final"), dict) else obj
+                        parse_ok = True
+            if not (empty_abort and sandbox.tool_calls == 0 and attempt == 0):
+                break
     finally:
         shutil.rmtree(global_dir.parent, ignore_errors=True)
 

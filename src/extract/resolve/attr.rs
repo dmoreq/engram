@@ -14,6 +14,30 @@ pub(super) fn resolve_attr_with_type_ref(
     if chain.len() < 2 {
         return (Outcome::Unresolved, None);
     }
+    // Macro-scanned simple method call: `["__macro__", recv, method]`.
+    if chain[0] == "__macro__" && chain.len() == 3 {
+        let recv = &chain[1];
+        let method = &chain[2];
+        let var_class = resolve_var_class(
+            ctx.t,
+            ctx.fi,
+            recv,
+            &ctx.site.scope_func,
+            ctx.site.scope_class.as_deref(),
+            ctx.site.line,
+            ctx.depth,
+        );
+        if let Some(out) = receiver_typing(ctx, &chain[1..], method, var_class.as_deref()) {
+            if !matches!(out, Outcome::Unresolved) {
+                return (out, var_class);
+            }
+        }
+        let fallback = rust_unknown_receiver_outcome(ctx.t, ctx.fi, method);
+        if !matches!(fallback, Outcome::Unresolved) {
+            return (fallback, None);
+        }
+        return (Outcome::Dropped, None);
+    }
     // The method name is the final segment: `Outer.Inner.m()` must resolve
     // `m`, not the nested-class penultimate segment.
     let method = chain.last().unwrap();
@@ -113,10 +137,34 @@ pub(super) fn resolve_attr_with_type_ref(
     (out, None)
 }
 
+pub(super) fn is_rust_transparent_wrapper(name: &str) -> bool {
+    matches!(
+        name,
+        "unwrap"
+            | "expect"
+            | "unwrap_or"
+            | "unwrap_or_else"
+            | "unwrap_or_default"
+            | "clone"
+            | "as_ref"
+            | "as_mut"
+            | "borrow"
+            | "borrow_mut"
+            | "deref"
+            | "ok"
+    )
+}
+
 pub(super) fn walk_field_chain(t: &Tables, start_class: &str, fields: &[String]) -> Option<String> {
     let mut cur = start_class.to_string();
     for field in fields {
-        cur = resolve_self_attr_type(t, &cur, field)?;
+        if let Some(next) = resolve_self_attr_type(t, &cur, field) {
+            cur = next;
+        } else if is_rust_transparent_wrapper(field) {
+            continue;
+        } else {
+            return None;
+        }
     }
     Some(cur)
 }

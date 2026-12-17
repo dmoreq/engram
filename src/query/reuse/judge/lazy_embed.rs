@@ -13,6 +13,7 @@ use crate::db::{
 use crate::query::reuse::{language_family_for, QueryCtx};
 
 pub(crate) const EMBED_BATCH_SIZE: usize = 32;
+const MAX_CLI_LAZY_EMBED: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LazyEmbedStatus {
@@ -76,12 +77,19 @@ pub(crate) fn load_snapshot_and_candidates(root: &Path) -> Option<CandidateSnaps
     Some(CandidateSnapshot { built_at, rows })
 }
 
-/// Foreground entry point for `eg reuse --deep`.
+/// Foreground entry point for `eg reuse --deep` (bounded to 64 symbols).
 pub(super) fn populate_missing_embeddings(ctx: &QueryCtx<'_>, sess: &mut JudgeSession) {
     let built_at = meta_get(ctx.conn, meta_keys::BUILT_AT);
     // Collect lightweight row metadata and drop the SQLite statement before
     // streaming batches so `ctx.conn` holds no SHARED lock during writes.
-    let db_rows = load_candidate_rows(ctx.conn);
+    let mut db_rows = load_candidate_rows(ctx.conn);
+    let total = db_rows.len();
+    if total > MAX_CLI_LAZY_EMBED {
+        db_rows.truncate(MAX_CLI_LAZY_EMBED);
+        eprintln!(
+            "[eg] embedded up to {MAX_CLI_LAZY_EMBED}/{total} symbols; run `eg build --embed` for full repo vector coverage"
+        );
+    }
     let _ = run_embed_batches(ctx.root, built_at.as_deref(), db_rows, sess, None, None);
 }
 
@@ -89,6 +97,10 @@ pub(crate) struct EmbedPassResult {
     pub(crate) status: LazyEmbedStatus,
     pub(crate) built_at: Option<Option<String>>,
     pub(crate) reg_stamp: String,
+    pub(crate) done: usize,
+    pub(crate) total: usize,
+    pub(crate) lang: Option<String>,
+    pub(crate) last_error: Option<String>,
 }
 
 /// Background worker entry point: opens and closes `index.db` before embedding.
@@ -104,6 +116,10 @@ pub(crate) fn populate_missing_embeddings_from_root(
             status: LazyEmbedStatus::StoppedOrPaused,
             built_at: None,
             reg_stamp,
+            done: 0,
+            total: 0,
+            lang: None,
+            last_error: None,
         };
     }
     let Some(snap) = load_snapshot_and_candidates(root) else {
@@ -111,13 +127,23 @@ pub(crate) fn populate_missing_embeddings_from_root(
             status: LazyEmbedStatus::Completed,
             built_at: None,
             reg_stamp,
+            done: 0,
+            total: 0,
+            lang: None,
+            last_error: None,
         };
     };
-    let status = run_embed_batches(root, snap.built_at.as_deref(), snap.rows, sess, stop, pause);
+    let total = snap.rows.len();
+    let (status, done, last_lang, last_error) =
+        run_embed_batches(root, snap.built_at.as_deref(), snap.rows, sess, stop, pause);
     EmbedPassResult {
         status,
         built_at: Some(snap.built_at),
         reg_stamp,
+        done,
+        total,
+        lang: last_lang,
+        last_error,
     }
 }
 
@@ -128,34 +154,68 @@ fn run_embed_batches(
     sess: &mut JudgeSession,
     stop: Option<&AtomicBool>,
     pause: Option<&AtomicBool>,
-) -> LazyEmbedStatus {
+) -> (LazyEmbedStatus, usize, Option<String>, Option<String>) {
     let Ok(canon_root) = std::fs::canonicalize(root) else {
-        return LazyEmbedStatus::Completed;
+        return (LazyEmbedStatus::Completed, 0, None, None);
     };
     let mut current_file: Option<(String, Option<Vec<String>>)> = None;
     let mut buffers: BTreeMap<String, Vec<PendingEmbed>> = BTreeMap::new();
+    let mut done = 0usize;
+    let mut last_lang: Option<String> = None;
+    let mut consecutive_failures = 0usize;
+    let mut had_failure = false;
     for row in db_rows {
         if should_yield(stop, pause) {
-            return LazyEmbedStatus::StoppedOrPaused;
+            return (LazyEmbedStatus::StoppedOrPaused, done, last_lang, None);
         }
         let Some(item) = prepare_pending(root, &canon_root, sess, &mut current_file, row) else {
             continue;
         };
         let lang = item.lang.clone();
+        last_lang = Some(lang.clone());
         let buf = buffers.entry(lang.clone()).or_default();
         buf.push(item);
         if buf.len() >= EMBED_BATCH_SIZE {
             let batch = std::mem::take(buf);
-            let status = flush_batch(root, built_at, sess, &lang, &batch);
-            if status != LazyEmbedStatus::Completed {
-                return status;
+            let batch_len = batch.len();
+            let status = flush_batch(root, built_at, sess, &lang, &batch, stop, pause);
+            match status {
+                LazyEmbedStatus::Completed => {
+                    done += batch_len;
+                    consecutive_failures = 0;
+                }
+                LazyEmbedStatus::JudgeFailed => {
+                    had_failure = true;
+                    consecutive_failures += 1;
+                    if consecutive_failures >= 2 {
+                        return (
+                            LazyEmbedStatus::JudgeFailed,
+                            done,
+                            last_lang,
+                            Some("consecutive embed_batch transport failures".to_string()),
+                        );
+                    }
+                }
+                other => return (other, done, last_lang, None),
             }
         }
     }
 
-    flush_remaining_batches(root, built_at, sess, buffers, stop, pause)
+    flush_remaining_batches(
+        root,
+        built_at,
+        sess,
+        buffers,
+        stop,
+        pause,
+        done,
+        last_lang,
+        consecutive_failures,
+        had_failure,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flush_remaining_batches(
     root: &Path,
     built_at: Option<&str>,
@@ -163,20 +223,51 @@ fn flush_remaining_batches(
     buffers: BTreeMap<String, Vec<PendingEmbed>>,
     stop: Option<&AtomicBool>,
     pause: Option<&AtomicBool>,
-) -> LazyEmbedStatus {
+    mut done: usize,
+    mut last_lang: Option<String>,
+    mut consecutive_failures: usize,
+    mut had_failure: bool,
+) -> (LazyEmbedStatus, usize, Option<String>, Option<String>) {
     for (lang, batch) in buffers {
         if batch.is_empty() {
             continue;
         }
         if should_yield(stop, pause) {
-            return LazyEmbedStatus::StoppedOrPaused;
+            return (LazyEmbedStatus::StoppedOrPaused, done, last_lang, None);
         }
-        let status = flush_batch(root, built_at, sess, &lang, &batch);
-        if status != LazyEmbedStatus::Completed {
-            return status;
+        last_lang = Some(lang.clone());
+        let batch_len = batch.len();
+        let status = flush_batch(root, built_at, sess, &lang, &batch, stop, pause);
+        match status {
+            LazyEmbedStatus::Completed => {
+                done += batch_len;
+                consecutive_failures = 0;
+            }
+            LazyEmbedStatus::JudgeFailed => {
+                had_failure = true;
+                consecutive_failures += 1;
+                if consecutive_failures >= 2 {
+                    return (
+                        LazyEmbedStatus::JudgeFailed,
+                        done,
+                        last_lang,
+                        Some("consecutive embed_batch transport failures".to_string()),
+                    );
+                }
+            }
+            other => return (other, done, last_lang, None),
         }
     }
-    LazyEmbedStatus::Completed
+    if had_failure {
+        (
+            LazyEmbedStatus::JudgeFailed,
+            done,
+            last_lang,
+            Some("embed_batch transport failure".to_string()),
+        )
+    } else {
+        (LazyEmbedStatus::Completed, done, last_lang, None)
+    }
 }
 
 fn load_candidate_rows(conn: &rusqlite::Connection) -> Vec<DbSymbolRow> {
@@ -186,7 +277,7 @@ fn load_candidate_rows(conn: &rusqlite::Connection) -> Vec<DbSymbolRow> {
          FROM symbols s
          LEFT JOIN symbol_embeddings se ON se.symbol_id = s.id
          WHERE s.is_test = 0 AND s.kind IN ('function', 'method')
-         ORDER BY s.file_path, s.line_start, s.id",
+         ORDER BY se.lang, s.file_path, s.line_start, s.id",
     ) else {
         return Vec::new();
     };
@@ -267,7 +358,12 @@ fn flush_batch(
     sess: &mut JudgeSession,
     lang: &str,
     batch: &[PendingEmbed],
+    stop: Option<&AtomicBool>,
+    pause: Option<&AtomicBool>,
 ) -> LazyEmbedStatus {
+    if batch.is_empty() {
+        return LazyEmbedStatus::Completed;
+    }
     let refs: Vec<&str> = batch.iter().map(|p| p.body.as_str()).collect();
     let mut rows = Vec::with_capacity(batch.len());
     if let Some(vecs) = sess.embed_batch(lang, &refs) {
@@ -276,6 +372,9 @@ fn flush_batch(
         }
     } else {
         for item in batch {
+            if should_yield(stop, pause) {
+                return LazyEmbedStatus::StoppedOrPaused;
+            }
             if let Some(vec) = sess.embed(lang, &item.body) {
                 rows.push(build_verified_row(item, &vec));
             }
@@ -314,6 +413,8 @@ fn build_verified_row(item: &PendingEmbed, vec: &[f32]) -> VerifiedEmbeddingRow 
             body_hash: item.body_hash,
             dim: vec.len() as i64,
             vec: encode_f16_le(vec),
+            // The lazy path embeds bodies only; the schema default is an empty search vector.
+            search_vec: Vec::new(),
         },
         file_path: item.file_path.clone(),
         line_start: item.line_start,

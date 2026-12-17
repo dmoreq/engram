@@ -164,6 +164,25 @@ impl EgError {
         self.code_class().0
     }
 
+    /// Granular outcome label for `usage.jsonl`.
+    pub fn outcome_label(&self) -> &'static str {
+        match self {
+            EgError::CorruptIndex(_) | EgError::CorruptMemory(_) => "corrupt_db",
+            EgError::SchemaMismatch { .. } | EgError::MemorySchema { .. } => "schema_skew",
+            EgError::Security(_) => "security_blocked",
+            EgError::Hygiene { .. } => "hygiene_blocked",
+            EgError::Locked(_) | EgError::MemoryLocked => "lock_busy",
+            EgError::ParseQuality { .. } => "parse_abort",
+            EgError::Ambiguous { .. } => "ambiguous",
+            EgError::Usage(_) => "usage_error",
+            EgError::NoIndex(_)
+            | EgError::NoMemory(_)
+            | EgError::NoResults(_)
+            | EgError::NoResultsCaveated { .. } => "miss",
+            EgError::Internal(_) => "internal_error",
+        }
+    }
+
     fn class(&self) -> &'static str {
         self.code_class().1
     }

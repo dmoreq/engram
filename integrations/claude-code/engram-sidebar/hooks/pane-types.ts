@@ -14,6 +14,8 @@ export type Base = {
   onWindow: (id: WindowId) => Promise<void>
   onTab: (id: TabId) => Promise<void>
   onRefresh: () => Promise<void>
+  onBuild: () => Promise<void>
+  building: boolean
 }
 export type PaneProps = Base & {
   vm: ViewModel

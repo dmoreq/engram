@@ -8,10 +8,17 @@ import type { Entry } from './ledger.ts'
 export type Recent = {
   t: number
   tool: string
-  outcome: 'ok' | 'empty' | 'ambiguous' | 'error'
+  outcome: string
   latency_ms: number | null
   items: number
   saved_tokens: number
+  net_saved_tokens?: number
+  src_bytes?: number
+  output_bytes?: number | null
+  dup?: boolean
+  autobuild_ms?: number | null
+  mem_keys?: string[]
+  sub?: boolean
   stale: boolean
 }
 export type FeedRow = { t: number; age: string; label: string; detail: string; level: Level; engram: boolean }
@@ -29,22 +36,33 @@ export function ageShort(secs: number): string {
   return `${Math.round(s / 3600)}h`
 }
 
-const LEVEL: Record<Recent['outcome'], Level> = { ok: 'ok', empty: 'warn', ambiguous: 'idle', error: 'bad' }
+const LEVEL: Record<string, Level> = { ok: 'ok', empty: 'warn', miss: 'warn', ambiguous: 'idle', error: 'bad' }
 const HOST_LABEL: Record<string, string> = { discover: 'rg', edit: 'edit' }
 
 function engramRow(r: Recent, now: number): FeedRow {
+  const badges = [
+    r.sub ? '[sub]' : '',
+    r.dup ? '[dup]' : '',
+    r.mem_keys && r.mem_keys.length > 0 ? '[mem]' : '',
+  ].filter(Boolean).join(' ')
+  const tok = r.net_saved_tokens ?? r.saved_tokens
   const detail = [
+    badges,
     r.latency_ms === null ? '' : `${r.latency_ms} ms`,
     r.outcome === 'ok' ? `${r.items} items` : r.outcome,
-    r.saved_tokens > 0 ? `~${r.saved_tokens} tok` : '',
+    tok > 0 ? `~${tok} tok` : '',
     r.stale ? 'stale' : '',
   ].filter(Boolean).join('  ')
-  return { t: r.t, age: ageShort(now - r.t), label: r.tool, detail, level: r.stale && r.outcome === 'ok' ? 'warn' : LEVEL[r.outcome], engram: true }
+  const lvl = LEVEL[r.outcome] ?? 'bad'
+  return { t: r.t, age: ageShort(now - r.t), label: r.tool, detail, level: r.stale && r.outcome === 'ok' ? 'warn' : lvl, engram: true }
 }
 
 function hostRow(e: Entry, now: number): FeedRow {
   const base = e.k === 'discover' ? 'discovery, not engram' : 'file edit'
-  const detail = e.n === undefined ? base : `${base}  ${Math.round(e.n / 4)} tok`
+  const detail = [
+    e.sub ? '[sub]' : '',
+    e.n === undefined ? base : `${base}  ${Math.round(e.n / 4)} tok`,
+  ].filter(Boolean).join('  ')
   return { t: e.t, age: ageShort(now - e.t), label: HOST_LABEL[e.k] ?? e.k, detail, level: 'idle', engram: false }
 }
 

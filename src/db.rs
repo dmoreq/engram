@@ -161,24 +161,36 @@ pub struct BuildLock {
 
 impl BuildLock {
     pub fn acquire(root: &Path) -> Result<BuildLock> {
+        Self::acquire_with_timeout(root, Duration::ZERO)
+    }
+
+    /// Acquire `.engram/build.lock`, polling up to `timeout` on contention.
+    pub fn acquire_with_timeout(root: &Path, timeout: Duration) -> Result<BuildLock> {
         let dir = ensure_eg_dir(root)?;
         let lock_path = dir.join("build.lock");
+        let deadline = std::time::Instant::now() + timeout;
         let mut file = open_lock_file(&lock_path)?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                // A holder between set_len(0) and writeln! leaves the file
-                // briefly empty; one bounded retry avoids reporting pid 0.
-                let pid = match read_lock_pid(&lock_path) {
-                    Some(pid) => pid,
-                    None => {
-                        std::thread::sleep(Duration::from_millis(5));
-                        read_lock_pid(&lock_path).unwrap_or(0)
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
                     }
-                };
-                return Err(EgError::Locked(pid));
+                    // A holder between set_len(0) and writeln! leaves the file
+                    // briefly empty; one bounded retry avoids reporting pid 0.
+                    let pid = match read_lock_pid(&lock_path) {
+                        Some(pid) => pid,
+                        None => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            read_lock_pid(&lock_path).unwrap_or(0)
+                        }
+                    };
+                    return Err(EgError::Locked(pid));
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
             }
-            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
         }
         // Orphan sidecar cleanup AFTER the lock is held: deleting index.db.new
         // under a running build would destroy its in-progress work.
@@ -423,6 +435,8 @@ pub(crate) mod test_support {
 pub(crate) use test_support::temp_root;
 
 mod inserts;
+#[cfg(feature = "judge")]
+mod memory_embed;
 mod memory_query;
 mod memory_store;
 #[cfg(test)]
@@ -444,6 +458,8 @@ pub use open::{
 
 pub use inserts::SymbolEmbeddingRow;
 pub(crate) use inserts::*;
+#[cfg(feature = "judge")]
+pub(crate) use memory_embed::*;
 pub(crate) use memory_query::*;
 pub(crate) use memory_store::map_memory_err;
 pub(crate) use memory_store::*;

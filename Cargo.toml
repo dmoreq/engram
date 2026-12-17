@@ -57,7 +57,13 @@ path = "src/main.rs"
 name = "reuse_bench"
 path = "tests/bench/reuse_bench.rs"
 
+[features]
+default = []
+judge = ["dep:engram-judge"]
+
 [dependencies]
+engram-judge-core = { path = "../engram-judge/crates/engram-judge-core", version = "1.2.0" }
+engram-judge = { path = "../engram-judge", version = "1.2.0", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive"] }
 tree-sitter = "0.25"
 tree-sitter-python = "0.25"

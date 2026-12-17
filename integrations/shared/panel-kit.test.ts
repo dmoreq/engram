@@ -89,7 +89,8 @@ test('the overview carries the design sections in order and escapes text', () =>
 
 test('the header never names a project or branch and shows the status pill', () => {
   const svg = headerSvg(vm.status)
-  assert.match(svg, />engram</)
+  assert.match(svg, /aria-label="engram, refresh"/)
+  assert.match(svg, />ngram</)
   assert.match(svg, /Live|Idle/)
   assert.doesNotMatch(svg, /\(main\)|engram \(/)
 })

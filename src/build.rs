@@ -70,7 +70,8 @@ pub fn run_build(
     let started = Instant::now();
     let root = crate::walk::discover_root(root_arg)?;
     crate::db::reject_tracked_eg_dir(&root)?;
-    let _lock = crate::db::BuildLock::acquire(&root)?;
+    let _lock =
+        crate::db::BuildLock::acquire_with_timeout(&root, std::time::Duration::from_secs(2))?;
     let mut prep = prepare_build(&root, force, max_parse_error_rate, started)?;
     if let Some(line) = no_op_line(&mut prep)? {
         let stderr = skipped_notice(&prep.stats);

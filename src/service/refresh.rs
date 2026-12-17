@@ -19,13 +19,13 @@ pub(super) fn refresh_and_retry(
     judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Option<crate::error::Result<ArmOut>> {
     let target = resolved_root.or(root_arg);
+    let t0 = std::time::Instant::now();
     if !crate::autobuild::refresh_if_stale(target) {
         return None;
     }
-    // The build wrote its counts into the armed entry; clear them so the retried
-    // answer journals as one invocation.
+    let us = t0.elapsed().as_micros() as u64;
+    crate::journal::set_autobuild(us, "stale");
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
-    crate::journal::set_resolved_candidates(0);
     Some(run_with_judge(cmd, target, surface, judge))
 }
 
@@ -37,6 +37,7 @@ pub(super) fn repair_and_retry(
     judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
     missing: bool,
 ) -> Option<crate::error::Result<ArmOut>> {
+    let t0 = std::time::Instant::now();
     let repaired = if missing {
         crate::autobuild::build_if_missing(target)
     } else {
@@ -45,7 +46,8 @@ pub(super) fn repair_and_retry(
     if !repaired {
         return None;
     }
+    let us = t0.elapsed().as_micros() as u64;
+    crate::journal::set_autobuild(us, if missing { "missing" } else { "skew" });
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(0), false, 0);
-    crate::journal::set_resolved_candidates(0);
     Some(run_with_judge(cmd, target, surface, judge))
 }

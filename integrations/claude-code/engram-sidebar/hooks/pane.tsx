@@ -6,6 +6,7 @@ import { header, tabs, windowSwitch } from './chrome'
 import type { ChromeProps } from './chrome'
 import { attention, bento, live, loop, pillars } from './pane-overview'
 import { evidenceTab } from './pane-evidence'
+import { engineTab, progressCard } from './pane-engine'
 import { toolsTab } from './pane-tools'
 
 // Pane assembly. A host with Svg (desktop) gets the Svg panels from panels.tsx;
@@ -61,9 +62,12 @@ export function errorPane(p: Base) {
 
 function tabBody(p: PaneProps) {
   const base = { els: p.els, vm: p.vm }
-  if (p.tab === 'evidence') return evidenceTab(base)
-  if (p.tab === 'tools') return toolsTab({ ...base, selected: p.selected, onTool: p.onTool })
-  return [windowSwitch(chrome(p), p.vm.updated), bento(base), attention(base), pillars(base), loop(base), live(base), footer(p)]
+  const progress = progressCard(p)
+  const withProgress = (body: unknown[]) => (progress === null ? body : [progress, ...body])
+  if (p.tab === 'evidence') return withProgress(evidenceTab(base))
+  if (p.tab === 'engine') return withProgress(engineTab({ ...base, building: p.building, onBuild: p.onBuild }))
+  if (p.tab === 'tools') return withProgress(toolsTab({ ...base, selected: p.selected, onTool: p.onTool }))
+  return [windowSwitch(chrome(p), p.vm.updated), ...withProgress([]), bento(base), attention(base), pillars(base), loop(base), live(base), footer(p)]
 }
 
 export function readyPane(p: PaneProps) {

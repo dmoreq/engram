@@ -17,6 +17,11 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 
 ## [Unreleased]
 
+### Added
+- **Telemetry & Sidecar v2 (`SCHEMA_VERSION = 20`, `USAGE_LOG_VERSION = 2`, `engram.session/2`)**: Added `ts_ms`, `seq`, `net_tokens_saved`, `src_bytes`, `mem_keys`/`mem_channel`, `autobuild_us`, and judge-telemetry fields (`device`, `fallback_reason`, `load_ms`, `loads`, `evictions`, `raw_cosine`, `syntax_factor`, `veto_reason`, `truncated_count`) to journal entries and `eg session --json`; added bounded `usage.rollup.jsonl` (1h/1d) compaction under `usage.lock`, `--window session|1h|24h|7d|30d` and `--engine-only` on `eg session`, `engine: { index, judge, memory }` state, and `embed-status.json` for background embedding.
+- **4-Tab Sidebars (Antigravity & Claude Code)**: Added `Engine` tab (`Index`, `Judge`, `Memory`), `30d` window, `Live Progress` pending strip, `+N sub` subagent telemetry toggle, `TailCache` file-stamp gating, keyed DOM patching, and CSRF/single-flight `POST /api/build` (`Rebuild Index`).
+- **Claude Code Engine tab & Live Progress**: The terminal and desktop panes render the Engine tab (index, judge, memory, per-language embed coverage) and a Live Progress strip (build, embed, in-flight call) from shared `engineRows` / `progressStrip`; `Rebuild Index` runs `eg build` single-flight.
+
 ### Fixed
 - **MCP background embed (`bg_embed`)**: Claim a pending embed pass and raise `pass_active` in one `pending_root` critical section, so a foreground `build` can no longer slip between the claim and the pass and fail with `eg: locked: build in progress`. Treat a pass that embeds every body but persists fewer rows as `JudgeFailed` instead of caching it as complete, which previously stranded unembedded symbols permanently.
 

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use crate::dashboard::data::analytics::entry_matches_filter;
 use crate::dashboard::data::types::AnalyticsFilter;
 use crate::error::ExitClass;
-use crate::journal::{estimated_tokens_saved, UsageEntry};
+use crate::journal::{estimated_tokens_saved, net_tokens_saved, UsageEntry};
 
 /// Rows kept: enough for a pane feed, small enough for a 5 s poll.
 const RECENT_LIMIT: usize = 12;
@@ -33,12 +33,27 @@ fn row(e: &UsageEntry) -> Value {
     } else {
         0
     };
-    let outcome = match class {
+    let noop = e.tool == "build" && e.mode.as_deref() == Some("noop");
+    let net_saved = e.net_saved_tokens.unwrap_or_else(|| {
+        if class == ExitClass::Ok {
+            net_tokens_saved(
+                &e.tool,
+                shown,
+                result_count,
+                e.output_bytes.unwrap_or(0),
+                e.dup,
+                noop,
+            ) as u64
+        } else {
+            0
+        }
+    });
+    let outcome = e.outcome_label.as_deref().unwrap_or(match class {
         ExitClass::Ok => "ok",
         ExitClass::Empty => "empty",
         ExitClass::Ambiguous => "ambiguous",
         ExitClass::Error => "error",
-    };
+    });
     json!({
         "t": e.ts.unwrap_or(0.0) as i64,
         "tool": e.tool,
@@ -46,7 +61,12 @@ fn row(e: &UsageEntry) -> Value {
         "latency_ms": e.latency_us.map(|us| (us / 10.0).round() / 100.0),
         "items": shown,
         "saved_tokens": saved,
+        "net_saved_tokens": net_saved,
         "output_bytes": e.output_bytes,
+        "src_bytes": e.src_bytes,
+        "dup": e.dup,
+        "autobuild_ms": e.autobuild_us.map(|us| (us as f64 / 100.0).round() / 10.0),
+        "mem_keys": e.mem_keys,
         "stale": e.stale,
     })
 }

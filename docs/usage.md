@@ -40,11 +40,12 @@ eg impact src/build.rs
 # Detailed call sites across calls, imports, and inheritance
 eg impact src/build.rs --sites --edges all --depth 2
 
-# One symbol only, split into production and test callers
+# One symbol only, split into production and test callers (`--symbol` works with or without `<file>`)
 eg impact src/build.rs --symbol write_index --split-tests
+eg impact --symbol write_index --split-tests
 ```
 
-`--symbol <name>` narrows the query to one definition in the file (`exit 1` when the name is not defined there, `exit 2` when it is ambiguous inside the file). `--split-tests` prints `production:` and `tests:` sections so test callers never blur the blast radius.
+`--symbol <name>` narrows the query to one resolved definition (`<file>` is optional and narrows ambiguous names; `exit 1` when missing, `exit 2` when ambiguous). `--split-tests` prints `production:` and `tests:` sections so test callers never blur the blast radius.
 
 ---
 
@@ -233,7 +234,7 @@ When comparing agent performance with and without `eg`, ensure fair measurement:
 
 ## Local & Global Telemetry Controls
 
-`eg` records anonymous invocation telemetry dual-written locally to `<repo>/.engram/usage.log` and globally across all repositories to `~/.engram/usage.log`.
+`eg` records anonymous invocation telemetry (`USAGE_LOG_VERSION = 2` with `ts_ms`, `seq`, `net_tokens_saved`, `src_bytes`, `mem_keys`, and `autobuild_us`) dual-written locally to `<repo>/.engram/usage.log` and globally across all repositories to `~/.engram/usage.log`. When `usage.log` exceeds 4 MiB, `eg` compacts older records into `<dir>/usage.rollup.jsonl` (1-hour and 1-day buckets, 1.5 MiB cap) under `usage.lock`.
 
 ```bash
 # View local repository telemetry

@@ -26,7 +26,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 | Outbound calls | `eg callees <name> --depth N` | Outgoing resolved call closure (CLI fallback on `--compact` MCP). |
 | Traceback / stack frame | `eg context <path:line...> --body --max-lines 60` | Batch every traceback frame in one call; returns def, signature, bounded body, callers/callees. |
 | Symbol context | `eg context <name...> [--body] [--hops 1\|2] [--max-lines N] [--max-bytes N]` | Definition, signature, optional bounded body, callers/callees (`--hops 2` for 2-hop hubs), inter-seed `bridges:`, and 0/1-hop anchored `gotcha`/`decision` notes (batch up to 20 symbols). |
-| Symbol blast radius | `eg impact <file> --symbol <name> --split-tests` | Callers of one symbol, split into `production:` and `tests:` rows. |
+| Symbol blast radius | `eg impact [<file>] --symbol <name> --split-tests` | Callers of one symbol, split into `production:` and `tests:` rows. |
 | File blast radius / diff | `eg impact <file> [--co-change]` / `eg impact --diff [--staged \| --base <ref>] [--co-change]` | Caller files; `--diff` classifies modified/added symbols and lists affected tests; `--co-change` (`co_change: true` in `mcp --compact`) appends git co-change pairs. |
 | File imports | `eg imports <file>` | Outbound resolved imports (CLI fallback on `--compact` MCP). |
 | File/dir inventory | `eg symbols <path> [--outline]` | Definition inventory and signatures (`--outline`). |
@@ -38,7 +38,7 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 - `search` / `mem_query`: pass `terms` (never `query`). `search '<terms>'` is fuzzy/keyword discovery only.
 - `context` / `callers` / `callees <name>`: exact symbol/qualname (or `path:line` pointer) — never a file path or sentence.
 - `symbols <path>`: file or directory path — never a symbol name.
-- `impact <file>`: a file path; add `--symbol <name>` when only one definition matters.
+- `impact [<file>]`: a file path or `--symbol <name>` (pass both to narrow ambiguous names).
 
 ## Stop-and-Answer Budget
 - **Budget**: run `1–2` targeted graph queries per question, verify exact lines only when the answer depends on them, then answer.

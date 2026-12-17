@@ -265,6 +265,8 @@ pub fn search(
         limit,
         total,
     )?;
+    let src_files: Vec<String> = out.pointers.iter().map(|p| p.file.clone()).collect();
+    crate::journal::set_src_bytes(sum_src_bytes(ctx.conn, &src_files));
     if let Some(budget) = clamp_max_bytes(max_bytes) {
         let headers: Vec<String> = out
             .header

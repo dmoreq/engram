@@ -70,20 +70,29 @@ function matchEntriesToConv(entries, convEgCalls) {
   const used = new Set();
   const matched = [];
   for (const call of convEgCalls) {
-    const start = typeof call.ms === 'number' && call.ms > 0 ? call.t - call.ms / 1000 : call.t;
+    const hasMs = typeof call.ts_ms === 'number' && call.ts_ms > 0;
+    const endMs = hasMs ? call.ts_ms : call.t * 1000;
+    const startedMs = typeof call.ms === 'number' && call.ms > 0 ? endMs - call.ms : endMs;
     const bestIdx = nearestUnusedIndex(
       entries,
       used,
-      { start, end: call.t },
-      (e) => e.ts,
-      (e) => e.tool === call.tool,
+      hasMs ? { start: startedMs - 500, end: endMs + 500 } : { start: startedMs / 1000, end: endMs / 1000 },
+      (e) => (hasMs ? (typeof e.ts_ms === 'number' ? e.ts_ms : e.ts * 1000) : e.ts),
+      (e) => {
+        if (e.tool !== call.tool) return false;
+        if (call.repo && typeof e.repo === 'string' && e.repo && e.repo !== call.repo) {
+          return false;
+        }
+        return true;
+      },
+      hasMs ? 20_000 : 20,
     );
     if (bestIdx >= 0) {
       used.add(bestIdx);
       matched.push(entries[bestIdx]);
     }
   }
-  return matched.sort((a, b) => a.ts - b.ts);
+  return matched.sort((a, b) => (a.ts_ms ?? a.ts * 1000) - (b.ts_ms ?? b.ts * 1000));
 }
 
 function emptyMeasured() {
@@ -117,7 +126,7 @@ function emptyDoc(doc, nowSec) {
     timeline: [],
     recent: [],
     funnel: { ok: 0, empty_miss: 0, ambiguous: 0, errors: 0, stale: 0, truncated: 0 },
-    anomalies: [],
+    anomalies: Array.isArray(doc.anomalies) ? doc.anomalies : [],
     tools: [],
     pillars: [],
     measured: emptyMeasured(),
@@ -187,6 +196,8 @@ export function scopeSessionDocToConversation(
   let misses = 0;
   let stale = 0;
   let savedTokens = 0;
+  let netSavedTokens = 0;
+  let srcBytesTotal = 0;
   const allLats = [];
   const funnel = { ok: 0, empty_miss: 0, ambiguous: 0, errors: 0, stale: 0, truncated: 0 };
   const toolMap = new Map();
@@ -211,7 +222,12 @@ export function scopeSessionDocToConversation(
 
     if (cls === 'error') errors++;
     else if (cls === 'empty') misses++;
-    else if (cls === 'ok') savedTokens += saved;
+    else if (cls === 'ok') {
+      savedTokens += saved;
+      const net = typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved;
+      netSavedTokens += net;
+      if (typeof e.src_bytes === 'number') srcBytesTotal += e.src_bytes;
+    }
 
     if (latMs !== null) allLats.push(latMs);
 
@@ -279,15 +295,22 @@ export function scopeSessionDocToConversation(
       const cls = exitClass(e.exit_code ?? 0);
       const rc = Math.max(0, Number(e.result_count) || 0);
       const shown = Math.max(0, Number(e.shown ?? e.result_count) || 0);
+      const saved = cls === 'ok' ? estimatedTokensSaved(e.tool, shown, rc) : 0;
+      const netSaved = typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved;
       return {
         t: Math.floor(e.ts),
         tool: e.tool,
-        outcome: cls,
+        outcome: e.outcome || cls,
         latency_ms: typeof e.latency_us === 'number' ? Math.round((e.latency_us / 1000) * 100) / 100 : null,
         items: shown,
-        saved_tokens: cls === 'ok' ? estimatedTokensSaved(e.tool, shown, rc) : 0,
+        saved_tokens: saved,
+        net_saved_tokens: cls === 'ok' ? netSaved : 0,
         output_bytes: e.output_bytes ?? null,
+        src_bytes: e.src_bytes ?? null,
         stale: Boolean(e.stale),
+        ...(typeof e.dup === 'number' ? { dup: e.dup } : {}),
+        ...(typeof e.autobuild_us === 'number' ? { autobuild_ms: Math.round((e.autobuild_us / 1000) * 100) / 100 } : {}),
+        ...(Array.isArray(e.mem_keys) ? { mem_keys: e.mem_keys } : {}),
       };
     });
 
@@ -335,7 +358,7 @@ export function scopeSessionDocToConversation(
   };
 
   const staleRatePct = (100 * stale) / calls;
-  const anomalies = [];
+  const anomalies = Array.isArray(doc.anomalies) ? doc.anomalies : [];
 
   const dollars = savedTokens * PRICE_PER_TOKEN;
   return {
@@ -351,6 +374,8 @@ export function scopeSessionDocToConversation(
     p50_ms: percentile(allLats, 0.5),
     p95_ms: percentile(allLats, 0.95),
     saved_tokens: savedTokens,
+    net_saved_tokens: netSavedTokens,
+    src_bytes: srcBytesTotal,
     saved_dollars: { low: dollars * CACHE_LOW, high: dollars * CACHE_HIGH },
     anomalies,
     timeline,
