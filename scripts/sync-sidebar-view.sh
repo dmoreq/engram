@@ -11,6 +11,7 @@ CORE_MODULES=(session-view.ts tokens.ts ledger.ts steer.ts feed.ts format.ts evi
 TARGETS=(
   "$ROOT/integrations/claude-code/engram-sidebar/hooks:all"
   "$ROOT/integrations/antigravity/engram-sidebar/shared:core"
+  "$ROOT/integrations/opencode/engram-sidebar/shared:core"
 )
 
 status=0

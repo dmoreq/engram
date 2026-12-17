@@ -1,0 +1,7 @@
+#:schema ../plugin.schema.json
+id = "engram-sidebar"
+name = "Engram"
+version = "0.1.0"
+contract = "2.0"
+description = "Engram session telemetry sidebar (Phase 0 spike)"
+entry = "init.js"
