@@ -15,7 +15,7 @@
 
 <p align="center">
   <strong>Local deterministic code graph, real-time anti-reinvention engine, and zero-token persistent memory for AI coding agents.</strong><br/>
-  Single native Rust binary &middot; Zero background daemons &middot; Zero runtime network access &middot; Zero writes outside <code>.engram/</code>
+  Single native Rust binary &middot; Zero background daemons &middot; Zero runtime network access &middot; Writes confined to <code>.engram/</code> and <code>~/.engram/</code>
 </p>
 
 <p align="center">
@@ -50,9 +50,9 @@
   </picture>
 </p>
 
-- **`50–2,500×` faster queries**: `< 2 ms` in-process SQLite lookups (`0.02–0.03 s` incremental rebuild) vs `50–2,000 ms` LSP and `100–5,000 ms` grep/file scans.
+- **`25–1,000×` faster than LSP, `50–2,500×` faster than grep**: `< 2 ms` in-process SQLite lookups (`0.02–0.03 s` incremental rebuild) vs `50–2,000 ms` LSP and `100–5,000 ms` grep/file scans.
 - **`98.6%` multi-hop recall at `-27.3%` to `-77%` tokens**: `1–2` deterministic queries replace `5–15` grep rounds (`-57%` to `-86%` tool calls).
-- **`+8.1 pp` agentic exact-match lift**: `0.206 -> 0.287` across `408` episodes (`cattrs`, `clap`, `4` models); `eg-judge` v3 reaches `0.995` Py / `1.000` Rs F1 at `0.9–2.4 ms` (`$0`).
+- **`+8.1 pp` agentic exact-match lift**: `0.206 -> 0.287` across `408` episodes (`cattrs`, `clap`, `4` models); `eg-judge` model v3 reaches `0.995` Py / `1.000` Rs F1 at `0.9–2.4 ms` (`$0`).
 
 <details>
 <summary>Navigation &amp; token efficiency comparison table (Grep vs LSP vs engram)</summary>
@@ -76,9 +76,9 @@
 | **v1.1** single-turn context packs | `400` runs (`cattrs`, 5 models) | **`31–80%` fewer input tokens**, `memory +0..+40 pp` | Core-group delta `-26.1..+6.0 pp` |
 | **v2 / v2.1** multi-turn tool use | `840` runs (`cattrs`, 5 models) | **`memory +30 pp`** at **`-77%` tokens** on routed arms | Per-category deltas cross zero |
 | **v2-scale / v1.3.9** | `720` runs (`cattrs` + `clap`, 5 models) | Rust `memory +10..+30 pp` | Pooled core delta `-0.5..+14.0 pp` |
-| **v1.4.0 + `eg-judge` v1.1.5** (seeded D5) | `cattrs`, `clap` (28 dupes, 20 decoys) | `D5` recovers `16/20` Py & `8/8` Rs clones; native veto cuts canonical FP `16/16 -> 3/16` | Semantic neighbours outside single-site edits still surface |
-| **v1.4.0 + `eg-judge` v1.1.5** (agentic) | `408` episodes (`cattrs`, `clap`, 4 models) | `eg` tools lift exact match `0.206 -> 0.287` (**`+8.1 pp`**) | Unrouted `--judge` `+4.4 pp` |
-| **v1.4.1 + `eg-judge` v3** (Track A + B2) | `408` Track A pairs + `120` `gemini-3-flash` episodes | `eg-judge` v3 **`0.995` Py / `1.000` Rs F1** (`0.9–2.4 ms`, `$0`); routed `engram-static` `0.125 -> 0.200` | `v3` thresholds calibrated on `dev/` (`0.5702` Py / `0.666` Rs) |
+| **v1.4.0 + `eg-judge` 1.1.5** (seeded D5) | `cattrs`, `clap` (28 dupes, 20 decoys) | `D5` recovers `16/20` Py & `8/8` Rs clones; native veto cuts canonical FP `16/16 -> 3/16` | Semantic neighbours outside single-site edits still surface |
+| **v1.4.0 + `eg-judge` 1.1.5** (agentic) | `408` episodes (`cattrs`, `clap`, 4 models) | `eg` tools lift exact match `0.206 -> 0.287` (**`+8.1 pp`**) | Unrouted `--judge` `+4.4 pp` |
+| **v1.4.1 + `eg-judge` model v3** (Track A + B2) | `408` Track A pairs + `120` `gemini-3-flash` episodes | `eg-judge` model v3 **`0.995` Py / `1.000` Rs F1** (`0.9–2.4 ms`, `$0`); routed `engram-static` `0.125 -> 0.200` | `v3` thresholds calibrated on `dev/` (`0.5702` Py / `0.666` Rs) |
 
 </details>
 
@@ -119,6 +119,8 @@ eg context read_bounded           # 1-call definition, callers, and callees (< 2
 eg reuse --deep                   # Detect structural & semantic duplicates
 eg mem query "resolver"           # Zero-token project & global memory (FTS5 BM25)
 ```
+
+`eg reuse --deep` requires a local [`eg-judge`](https://github.com/dmoreq/engram-judge) binary and its models; without it, `--deep` falls back to structural detectors (`D1–D4`) and prints `eg: judge unavailable`.
 
 Supported languages: **Python**, **TypeScript / JavaScript**, **Rust**, **HTML**, **CSS**, and **SVG**.
 

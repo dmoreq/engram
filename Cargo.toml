@@ -4,9 +4,8 @@ version = "1.5.0-rc"
 edition = "2021"
 description = "Local deterministic code graph, real-time anti-reinvention engine, and zero-token persistent memory for AI coding agents."
 license = "MIT OR Apache-2.0"
-publish = false  # review pending; crates.io name is prepared as `engram`
+publish = false  # crates.io name "engram" belongs to an unrelated project
 repository = "https://github.com/dmoreq/engram"
-documentation = "https://docs.rs/engram"
 readme = "README.md"
 keywords = ["code-index", "call-graph", "anti-reinvention", "agent-memory", "mcp"]
 categories = ["development-tools", "command-line-utilities"]
@@ -41,7 +40,6 @@ include = [
     "/Cargo.lock",
     "/README.md",
     "/CHANGELOG.md",
-    "/LICENSE",
     "/LICENSE-MIT",
     "/LICENSE-APACHE",
     "/NOTICE",
