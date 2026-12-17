@@ -290,8 +290,11 @@ fn flush_batch(
         };
     }
     match upsert_symbol_embeddings(root, built_at, &rows) {
-        Ok(UpsertEmbeddingsOutcome::Written(_)) => {
-            if all_embedded {
+        Ok(UpsertEmbeddingsOutcome::Written(written)) => {
+            // A pass may embed every body yet persist fewer rows when a symbol
+            // moved between the snapshot and the write; caching that pass would
+            // strand the missing symbol forever, so treat it as a failed pass.
+            if all_embedded && written == batch.len() {
                 LazyEmbedStatus::Completed
             } else {
                 LazyEmbedStatus::JudgeFailed
