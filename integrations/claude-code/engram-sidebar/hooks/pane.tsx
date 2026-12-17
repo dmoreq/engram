@@ -8,7 +8,6 @@ import { attention, bento, live, loop, pillars } from './pane-overview'
 import { evidenceTab } from './pane-evidence'
 import { engineTab, progressCard } from './pane-engine'
 import { toolsTab } from './pane-tools'
-import { capsule } from './band'
 
 // Pane assembly. A host with Svg (desktop) gets the Svg panels from panels.tsx;
 // the terminal gets header, tabs and the sections of the active tab as Box and
@@ -72,8 +71,6 @@ function tabBody(p: PaneProps) {
 }
 
 export function readyPane(p: PaneProps) {
-  // A widget seat is small: the capsule summary (adoption, saved tokens, last call, index) instead of the tabbed body.
-  if (p.placement === 'widget' && p.vm.kind === 'ready') return capsule(p.els, { svg: p.svg, slots: p.vm.capsule, window: '', onHide: p.onHide })
   if (p.svg !== undefined) return svgReadyPane(p, p.svg)
   if (p.vm.kind !== 'ready') return emptyPane(p)
   const { Box } = p.els

@@ -6,7 +6,6 @@ import type { SessionDoc } from './session-view.ts'
 import { overviewBlocks } from './panel-overview.ts'
 import { evidenceBlocks } from './panel-evidence.ts'
 import { activity, toolRow, toolsFoot, toolsHead } from './panel-tools.ts'
-import { bandSvg } from './panel-band.ts'
 import { errorSvg, headerSvg, retrySvg, tabSvg, waitingSvg, windowParts } from './panel-chrome.ts'
 
 const lum = (hex: string) => {
@@ -65,7 +64,7 @@ test('every panel is a well-formed static Svg inside the host size limit', () =>
   const all = [
     column(overviewBlocks(vm, 'boom'), 'overview'), column(evidenceBlocks(vm), 'evidence'),
     activity(vm), toolsHead(), toolRow(vm.tools[0]!, 1, true), toolRow(vm.tools[0]!, 1, false), toolsFoot(),
-    headerSvg(vm.status), headerSvg(null), tabSvg(2, 'Tools', true, 1), bandSvg(vm.capsule).left, bandSvg(vm.capsule).right,
+    headerSvg(vm.status), headerSvg(null), tabSvg(2, 'Tools', true, 1),
     waitingSvg(true), waitingSvg(false), errorSvg('eg missing', true), errorSvg('', false), retrySvg(), windowParts(vm.updated, '1h').leftSvg,
   ]
   for (const svg of all) {

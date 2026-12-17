@@ -188,3 +188,16 @@ export function shares(boxes: number[]): number[] {
 /** Colour class of a level for text and fills. */
 export const toneOf = (level: 'ok' | 'warn' | 'bad' | 'idle', idle: Tone = 'sub'): Tone =>
   level === 'ok' ? 'accent' : level === 'warn' ? 'warn' : level === 'bad' ? 'bad' : idle
+
+/**
+ * Layout tier of a pane `columns` cells wide. The cut-offs follow the Antigravity sidebar's
+ * container queries (359 and 680 px) at about 8 px a cell: under 45 columns one stacked column,
+ * from 85 columns two columns, else the 400 px design.
+ */
+export type Tier = 'compact' | 'normal' | 'wide'
+export const tierOf = (columns: number | undefined): Tier => (columns === undefined ? 'normal' : columns < 45 ? 'compact' : columns >= 85 ? 'wide' : 'normal')
+
+/** Desktop pixels per terminal cell; an estimate, the host reports cells only (a measured sample was about 7.6). */
+export const CELL_PX = 8
+/** Whole percent of a `columns`-wide pane that `px` design pixels take, at most 100: caps a wide pane's drawing so text does not grow with it. */
+export const capPct = (px: number, columns: number | undefined): number => Math.min(100, Math.round((100 * px) / ((columns ?? 60) * CELL_PX)))

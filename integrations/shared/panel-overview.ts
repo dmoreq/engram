@@ -33,36 +33,50 @@ function deltaLine(vm: ViewModel): { text: string; tone: Tone } | null {
   return { text: `${arrow}${d.text.replace(/^[+-]/, '')} ${vm.baseline}`, tone: d.level === 'ok' ? 'accent' : d.level === 'warn' ? 'warn' : 'sub' }
 }
 
-/** Saved (tall) beside Adoption and two small tiles; breaches, when any, in a row below. */
-export function bento(vm: ViewModel): Block[] {
+/** Saved card at x with width w: value, unit, estimate, delta and the sparkline. */
+function savedCard(vm: ViewModel, x: number, y: number, w: number): string {
+  const { saved } = vm
+  const value = text(x + PAD, y + 65, saved.value, { size: 40, weight: 300, font: 'mono', ls: -2.4 })
+  const unit = saved.unit === '' ? '' : text(x + PAD + measure(saved.value, 40, 'mono', -2.4) + 5, y + 65, saved.unit, { size: 11.5, fill: 'sub' })
+  const approx = saved.caption === '' ? 'estimated' : `${saved.caption.replace(/^~/, '≈ ')} estimated`
+  const d = deltaLine(vm)
+  return card(y, 192, { x, w }) +
+    eyebrow(x + PAD, y + 24, saved.label) + value + unit +
+    text(x + PAD, y + 90, clip(approx, w - 2 * PAD, 11.5), { size: 11.5, fill: 'sub' }) +
+    (d === null ? '' : text(x + PAD, y + 109, clip(d.text, w - 2 * PAD, 12), { size: 12, weight: 600, fill: d.tone })) +
+    sparkline(x + PAD, y + 118, w - 2 * PAD, 60, vm.activity.saved)
+}
+
+/** Adoption card at x with width w: value, target tick, bar and caption. */
+function adoptionCard(vm: ViewModel, x: number, y: number, w: number): string {
+  const { adoption } = vm
+  return card(y, 108, { x, w }) +
+    eyebrow(x + PAD, y + 24, adoption.label) + eyebrow(x + w - PAD, y + 24, `target ${TARGET_PCT}`, { anchor: 'end' }) +
+    text(x + PAD, y + 57, adoption.value, { size: 28, weight: 300, font: 'mono', ls: -1.2 }) +
+    track(x + PAD, y + 70, w - 2 * PAD, adoption.pct, 'accent', TARGET_PCT) +
+    text(x + PAD, y + 90, clip(adoption.caption, w - 2 * PAD, 11.5), { size: 11.5, fill: 'sub' })
+}
+
+/**
+ * Saved (tall) beside Adoption and two small tiles; breaches, when any, in a row below.
+ * Compact (a narrow pane) stacks them in one column: Saved, Adoption, then the two tiles side by side.
+ */
+export function bento(vm: ViewModel, compact = false): Block[] {
   const col = (CW - GAP) / 2
   const rx = X + col + GAP
-  const { saved, adoption, tiles } = vm
+  const { tiles } = vm
   const extra = tiles.slice(2).filter(t => t.level !== 'idle')
-  const main: Block = {
-    h: 192,
-    draw: y => {
-      const value = text(X + PAD, y + 65, saved.value, { size: 40, weight: 300, font: 'mono', ls: -2.4 })
-      const unit = saved.unit === '' ? '' : text(X + PAD + measure(saved.value, 40, 'mono', -2.4) + 5, y + 65, saved.unit, { size: 11.5, fill: 'sub' })
-      const approx = saved.caption === '' ? 'estimated' : `${saved.caption.replace(/^~/, '≈ ')} estimated`
-      const d = deltaLine(vm)
-      return card(y, 192, { x: X, w: col }) +
-        eyebrow(X + PAD, y + 24, saved.label) + value + unit +
-        text(X + PAD, y + 90, clip(approx, col - 2 * PAD, 11.5), { size: 11.5, fill: 'sub' }) +
-        (d === null ? '' : text(X + PAD, y + 109, clip(d.text, col - 2 * PAD, 12), { size: 12, weight: 600, fill: d.tone })) +
-        sparkline(X + PAD, y + 118, col - 2 * PAD, 60, vm.activity.saved) +
-        card(y, 108, { x: rx, w: col }) +
-        eyebrow(rx + PAD, y + 24, adoption.label) + eyebrow(rx + col - PAD, y + 24, `target ${TARGET_PCT}`, { anchor: 'end' }) +
-        text(rx + PAD, y + 57, adoption.value, { size: 28, weight: 300, font: 'mono', ls: -1.2 }) +
-        track(rx + PAD, y + 70, col - 2 * PAD, adoption.pct, 'accent', TARGET_PCT) +
-        text(rx + PAD, y + 90, clip(adoption.caption, col - 2 * PAD, 11.5), { size: 11.5, fill: 'sub' }) +
-        (tiles[0] === undefined ? '' : small(rx, y + 116, (col - GAP) / 2, tiles[0])) +
-        (tiles[1] === undefined ? '' : small(rx + (col - GAP) / 2 + GAP, y + 116, (col - GAP) / 2, tiles[1]))
-    },
-  }
-  if (extra.length === 0) return [main]
+  const tile = (i: number, x: number, y: number, w: number) => (tiles[i] === undefined ? '' : small(x, y, w, tiles[i]!))
+  const lead: Block[] = compact
+    ? [
+      { h: 192, draw: y => savedCard(vm, X, y, CW) },
+      { h: 108, draw: y => adoptionCard(vm, X, y, CW) },
+      { h: 76, draw: y => tile(0, X, y, col) + tile(1, rx, y, col) },
+    ]
+    : [{ h: 192, draw: y => savedCard(vm, X, y, col) + adoptionCard(vm, rx, y, col) + tile(0, rx, y + 116, (col - GAP) / 2) + tile(1, rx + (col - GAP) / 2 + GAP, y + 116, (col - GAP) / 2) }]
+  if (extra.length === 0) return lead
   const w = (CW - GAP * (extra.length - 1)) / extra.length
-  return [main, { h: 76, draw: y => extra.map((t, i) => small(X + i * (w + GAP), y, w, t)).join('') }]
+  return [...lead, { h: 76, draw: y => extra.map((t, i) => small(X + i * (w + GAP), y, w, t)).join('') }]
 }
 
 /** Warn tint, warn eyebrow and count; each signal in the normal colour with its action below. */
@@ -183,6 +197,12 @@ export function footer(line: string, error: string): Block {
   }
 }
 
-export const overviewBlocks = (vm: ViewModel, error: string): (Block | null)[] => [
-  ...bento(vm), attention(vm), pillars(vm), loop(vm), live(vm), footer(vm.footer, error),
+export const overviewBlocks = (vm: ViewModel, error: string, compact = false): (Block | null)[] => [
+  ...bento(vm, compact), attention(vm), pillars(vm), loop(vm), live(vm), footer(vm.footer, error),
+]
+
+/** Overview as two columns for a wide pane: the headline numbers on the left, the detail cards on the right. */
+export const overviewColumns = (vm: ViewModel, error: string): [(Block | null)[], (Block | null)[]] => [
+  [...bento(vm), attention(vm)],
+  [pillars(vm), loop(vm), live(vm), footer(vm.footer, error)],
 ]

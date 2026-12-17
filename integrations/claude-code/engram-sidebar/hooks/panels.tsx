@@ -1,14 +1,12 @@
 import type { TabId } from './session-view'
 import type { Base, PaneProps } from './pane-types'
 import type { SvgFn } from './ui'
-import { column, shares } from './panel-kit'
-import { overviewBlocks, attention, footer } from './panel-overview'
+import { capPct, column, shares, tierOf } from './panel-kit'
+import { overviewBlocks, overviewColumns, attention, footer } from './panel-overview'
 import { evidenceBlocks } from './panel-evidence'
 import { engineBlocks, progressBlock } from './panel-engine'
 import { activity, toolRow, toolsFoot, toolsHead } from './panel-tools'
 import { TAB_BOX, errorSvg, headerSvg, retrySvg, tabParts, waitingSvg, windowParts } from './panel-chrome'
-import { BAND_BOXES, bandSvg } from './panel-band'
-import type { Slot } from './session-view'
 import type { ViewModel } from './session-view'
 
 // Desktop panes: every card is an Svg drawn on the design's pixel grid; the
@@ -60,7 +58,7 @@ function body(p: PaneProps, Svg: SvgFn) {
   if (p.tab === 'evidence') return [<Svg key="evidence" source={column(evidenceBlocks(p.vm), 'Evidence')} alt="Evidence" />]
   if (p.tab === 'engine') return [<Svg key="engine" source={column(engineBlocks(p.vm), 'Engine')} alt="Engine" />]
   if (p.tab === 'tools') return toolsBody(p, Svg)
-  return [<Svg key="overview" source={column(overviewBlocks(p.vm, p.error), 'Overview')} alt="Overview" />]
+  return [<Svg key="overview" source={column(overviewBlocks(p.vm, p.error, tierOf(p.columns) === 'compact'), 'Overview')} alt="Overview" />]
 }
 
 export function svgReadyPane(p: PaneProps, Svg: SvgFn) {
@@ -72,9 +70,21 @@ export function svgReadyPane(p: PaneProps, Svg: SvgFn) {
       <Svg key="rest" source={column([attention(p.vm), footer(p.vm.footer, p.error)], 'engram')} alt="engram" />)
   }
   const strip = progressBlock(p.vm, p.building)
-  return colOf(Box, ...chrome(p, Svg, p.vm, p.vm.updated, true),
+  const head = [
+    ...chrome(p, Svg, p.vm, p.vm.updated, true),
     strip !== null && <Svg key="progress" source={column([strip], 'Live progress')} alt="Live progress" />,
-    ...body(p, Svg))
+  ]
+  if (tierOf(p.columns) !== 'wide') return colOf(Box, ...head, ...body(p, Svg))
+  // Wide: the 400 px design is capped at one column (440 px) so text keeps its size; the overview adds a second column beside it.
+  const cap = (px: number) => `${capPct(px, p.columns)}%`
+  const one = (key: string, kids: unknown[]) => <Box key={key} flexDirection="column" width={cap(440)}>{kids}</Box>
+  if (p.tab !== 'overview') return colOf(Box, one('wide', [...head, ...body(p, Svg)]))
+  const [left, right] = overviewColumns(p.vm, p.error)
+  return colOf(Box, one('wide-head', head),
+    <Box key="wide-cols" flexDirection="row" width={cap(880)}>
+      <Box width="50%"><Svg source={column(left, 'Overview')} alt="Overview" /></Box>
+      <Box width="50%"><Svg source={column(right, 'Detail')} alt="Detail" /></Box>
+    </Box>)
 }
 
 /** Before any document exists: eg missing, too old, or the first poll. */
@@ -84,12 +94,4 @@ export function svgErrorPane(p: Base, Svg: SvgFn) {
   return colOf(Box, ...chrome(p, Svg, null, '', false),
     <Svg key="error" source={errorSvg(p.error, failed)} alt={failed ? 'Cannot read engram' : 'Waiting for the first poll'} />,
     failed && <Button plain key="retry" label="retry" onPress={p.onRefresh}><Svg source={retrySvg()} alt="retry" /></Button>)
-}
-
-/** Capsule band: the bar and its Hide Button as one row. */
-export function svgBand(els: Els, Svg: SvgFn, o: { slots: Slot[]; onHide: () => Promise<void> }) {
-  const { Box, Button } = els
-  const band = bandSvg(o.slots)
-  const [leftPct, rightPct] = shares(BAND_BOXES)
-  return rowOf(Box, 'band', <Box key="slots" width={`${leftPct}%`}><Svg source={band.left} alt="engram" /></Box>, <Box key="hidew" width={`${rightPct}%`}><Button plain key="hide" label="Hide" onPress={o.onHide}><Svg source={band.right} alt="Hide" /></Button></Box>)
 }

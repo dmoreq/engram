@@ -93,13 +93,42 @@ for (const id of ['overview', 'evidence', 'tools']) {
   })
 }
 
-test('a widget seat shows the compact capsule, not the tabbed body', async ($, on) => {
-  on('state.get', stub({ doc: { shape: 'doc-1', value: DOC }, ledger: LEDGER }))
-  for (const surface of SURFACES) {
-    const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, placement: 'widget' } })
-    expect(await ui.find({ key: 'tab-overview' })).toBeUndefined()
-    await ui.unmount()
+/** Alt text and viewBox height of every Svg drawn, in order. */
+const sheets = async (ui: { drawn: () => Promise<unknown> }) => {
+  const out: { alt: string; h: number }[] = []
+  const walk = (n: Node) => {
+    if (n.type === 'Svg') out.push({ alt: n.props?.alt ?? '', h: Number(/viewBox="0 0 [\d.]+ ([\d.]+)/.exec(n.props?.source ?? '')?.[1]) })
+    n.children?.forEach(walk)
   }
+  walk((await ui.drawn()) as Node)
+  return out
+}
+const overview = async ($: { ui: { mount: (a: unknown) => Promise<{ drawn: () => Promise<unknown>; unmount: () => Promise<void> }> } }, bodyColumns: number) => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns } })
+  const out = await sheets(ui)
+  await ui.unmount()
+  return out
+}
+
+test('column tiers: compact stacks one column, normal is the 400 px design, wide adds a detail column', async ($, on) => {
+  on('state.get', stub({ doc: { shape: 'doc-1', value: DOC }, ledger: LEDGER }))
+  const compact = await overview($, 30)
+  const normal = await overview($, 58)
+  const wide = await overview($, 110)
+  // The tab row is an Svg labelled Overview too: the body is the tallest of that name.
+  const height = (l: { alt: string; h: number }[]) => Math.max(...l.filter(x => x.alt === 'Overview').map(x => x.h))
+  expect(height(compact)).toBeGreaterThan(height(normal))
+  expect(normal.some(x => x.alt === 'Detail')).toBe(false)
+  expect(compact.some(x => x.alt === 'Detail')).toBe(false)
+  expect(wide.map(x => x.alt)).toEqual(expect.arrayContaining(['Overview', 'Detail']))
+  expect(height(wide)).toBeLessThan(height(normal))
+})
+
+test('column tiers: the other tabs stay one capped column when wide', async ($, on) => {
+  on('state.get', stub({ doc: { shape: 'doc-1', value: DOC }, ledger: LEDGER, tab: tab('evidence') }))
+  const wide = await overview($, 110)
+  expect(wide.some(x => x.alt === 'Detail')).toBe(false)
+  expect(wide.some(x => x.alt === 'Evidence' && x.h > 100)).toBe(true)
 })
 
 test('the tab row names three tabs and counts the tools', async ($, on) => {
@@ -216,30 +245,6 @@ test('the loop card appears once edits exist and shows what happened around them
   expect(svg).toContain('>Search before edit<')
   expect(svg).toContain('>mem_query at start<')
   await ui.unmount()
-})
-
-const BAND = {
-  plugin: 'engram-sidebar',
-  component: 'AbovePrompt',
-  props: { hasSurvey: false, isCollapsed: false },
-} as const
-
-test('the capsule band shows adoption, saved tokens and the last call', async ($, on) => {
-  on('state.get', stub({
-    doc: { shape: 'doc-1', value: DOC },
-    ledger: { shape: 'ledger-1', value: [{ t: 5, k: 'discover' }, { t: 6, k: 'discover' }] },
-  }))
-  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await terminal.find({ type: 'Text', text: /^83%$/ }))?.text).toBe('83%')
-  expect((await terminal.find({ type: 'Text', text: /^12\.3k$/ }))?.text).toBe('12.3k')
-  expect((await terminal.find({ type: 'Text', text: /^idx$/ }))?.text).toBe('idx')
-  expect((await terminal.find({ type: 'Text', text: /^engram$/ }))?.text).toBe('engram')
-  await terminal.unmount()
-  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  const svg = await drawn(desktop)
-  for (const word of ['>83%<', '>12.3k<', '>saved<', 'idx ok']) expect(svg).toContain(word)
-  expect(await desktop.find({ key: 'hide' })).toBeDefined()
-  await desktop.unmount()
 })
 
 test('prompt.compose appends cached directives when engram is offered', async ($, on) => {

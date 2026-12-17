@@ -18,8 +18,6 @@ declare module 'claude-code' {
       // Active tab: overview, evidence or tools; kept across polls like the window.
       tab: Shaped<string>
       selTool: Shaped<string>
-      // True after the person hid the capsule band; cleared at session start.
-      bandHidden: Shaped<boolean>
       // The `eg` binary that last ran; empty until one resolves.
       egPath: Shaped<string>
       // Cached compact directive lines for prompt.compose injection.

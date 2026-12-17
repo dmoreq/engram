@@ -18,10 +18,11 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 ## [Unreleased]
 
 ### Added
+- Removed: the Claude Code capsule band above the prompt (`AbovePrompt` hook, `Hide`, `panel-band.ts`) and the pane's `widget` capsule seat. The pane and its tabs stay; the Antigravity capsule is unchanged.
 - **Telemetry & Sidecar v2 (`SCHEMA_VERSION = 20`, `USAGE_LOG_VERSION = 2`, `engram.session/2`)**: Added `ts_ms`, `seq`, `net_tokens_saved`, `src_bytes`, `mem_keys`/`mem_channel`, `autobuild_us`, and judge-telemetry fields (`device`, `fallback_reason`, `load_ms`, `loads`, `evictions`, `raw_cosine`, `syntax_factor`, `veto_reason`, `truncated_count`) to journal entries and `eg session --json`; added bounded `usage.rollup.jsonl` (1h/1d) compaction under `usage.lock`, `--window session|1h|24h|7d|30d` and `--engine-only` on `eg session`, `engine: { index, judge, memory }` state, and `embed-status.json` for background embedding.
 - **4-Tab Sidebars (Antigravity & Claude Code)**: Added `Engine` tab (`Index`, `Judge`, `Memory`), `30d` window, `Live Progress` pending strip, `+N sub` subagent telemetry toggle, `TailCache` file-stamp gating, keyed DOM patching, and CSRF/single-flight `POST /api/build` (`Rebuild Index`).
 - **Claude Code Engine tab & Live Progress**: The terminal and desktop panes render the Engine tab (index, judge, memory, per-language embed coverage) and a Live Progress strip (build, embed, in-flight call) from shared `engineRows` / `progressStrip`; `Rebuild Index` runs `eg build` single-flight.
-- **Claude Code responsive pane**: Svg panels carry a `viewBox` only and scale with the pane; tab, window and band rows keep proportions through `shares()`; terminal rows wrap or truncate; a `widget` seat shows the capsule summary.
+- **Claude Code responsive pane**: Svg panels carry a `viewBox` only and scale with the pane; tab and window rows keep proportions through `shares()`; terminal rows wrap or truncate. The Overview layout follows the pane's `bodyColumns`: under 45 columns one stacked column, from 85 columns two columns capped at 440 px each.
 
 ### Fixed
 - **MCP background embed (`bg_embed`)**: Claim a pending embed pass and raise `pass_active` in one `pending_root` critical section, so a foreground `build` can no longer slip between the claim and the pass and fail with `eg: locked: build in progress`. Treat a pass that embeds every body but persists fewer rows as `JudgeFailed` instead of caching it as complete, which previously stranded unembedded symbols permanently.
