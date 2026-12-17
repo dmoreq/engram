@@ -413,14 +413,15 @@ struct ImpactCtx<'a> {
 }
 
 impl ImpactCtx<'_> {
-    /// `AND e.dst_id IN (...)` narrowing for `--symbol`; empty for file-wide
-    /// queries. Ids come from the index as `i64`, never from caller text.
+    /// `AND e.dst_id IN (...)` narrowing for `--symbol` (plus `AND s.file_path != ?1`
+    /// so symbol-scoped impact reports external dependents rather than intra-file
+    /// helpers/unit tests); empty for file-wide queries.
     fn dst_scope(&self) -> String {
         if self.target_ids.is_empty() {
             String::new()
         } else {
             let ids: Vec<String> = self.target_ids.iter().map(i64::to_string).collect();
-            format!(" AND e.dst_id IN ({})", ids.join(","))
+            format!(" AND e.dst_id IN ({}) AND s.file_path != ?1", ids.join(","))
         }
     }
 }

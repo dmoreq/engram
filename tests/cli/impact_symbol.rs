@@ -213,3 +213,72 @@ fn impact_positional_symbol_preserves_header_and_scoping() {
     assert!(stdout.contains("(1 sites)"), "{stdout}");
     assert!(!stdout.contains("(2 sites)"), "{stdout}");
 }
+
+#[test]
+fn impact_excludes_self_file_and_symbol_depth2_avoids_module_fanout() {
+    let repo = temp_repo("impact-self-and-depth2");
+    write(
+        &repo,
+        "target.py",
+        "def a():\n    pass\n\ndef wrap():\n    return a()\n\ndef test_internal():\n    a()\n",
+    );
+    write(
+        &repo,
+        "mid.py",
+        "from target import a\n\ndef use_a():\n    a()\n\ndef unrelated():\n    pass\n",
+    );
+    write(
+        &repo,
+        "caller_of_wrap.py",
+        "from target import wrap\n\ndef run():\n    wrap()\n",
+    );
+    write(
+        &repo,
+        "caller_of_use_a.py",
+        "from mid import use_a\n\ndef run():\n    use_a()\n",
+    );
+    write(
+        &repo,
+        "unrelated_importer.py",
+        "from mid import unrelated\n\ndef run():\n    unrelated()\n",
+    );
+    let (code, _out, err) = build(&repo);
+    assert_eq!(code, 0, "{err}");
+
+    let d1 = eg(&repo)
+        .args([
+            "impact",
+            "target.py",
+            "--symbol",
+            "a",
+            "--split-tests",
+            "--depth",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let d1_out = stdout_of(&d1);
+    assert_eq!(d1.status.code(), Some(0), "{d1_out}");
+    assert!(d1_out.contains("mid.py"), "{d1_out}");
+    assert!(!d1_out.contains("target.py:"), "{d1_out}");
+
+    let d2 = eg(&repo)
+        .args([
+            "impact",
+            "target.py",
+            "--symbol",
+            "a",
+            "--split-tests",
+            "--depth",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    let d2_out = stdout_of(&d2);
+    assert_eq!(d2.status.code(), Some(0), "{d2_out}");
+    assert!(d2_out.contains("mid.py"), "{d2_out}");
+    assert!(d2_out.contains("caller_of_wrap.py"), "{d2_out}");
+    assert!(d2_out.contains("caller_of_use_a.py"), "{d2_out}");
+    assert!(!d2_out.contains("target.py:"), "{d2_out}");
+    assert!(!d2_out.contains("unrelated_importer.py"), "{d2_out}");
+}
