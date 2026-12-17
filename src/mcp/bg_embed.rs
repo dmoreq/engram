@@ -38,7 +38,35 @@ pub(super) struct PauseGuard<'a> {
 
 impl Drop for PauseGuard<'_> {
     fn drop(&mut self) {
+        // Clear `pause` while holding `pending_root` so a worker waking from
+        // `cvar` cannot observe `pause == false` before the handshake finishes.
+        let _pending = self
+            .shared
+            .pending_root
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         self.shared.pause.store(false, Ordering::Release);
+        self.shared.cvar.notify_all();
+    }
+}
+
+/// Marks one background embed pass as in flight for as long as it lives.
+///
+/// `pause_guard` waits on `pass_active`, so the flag must be raised in the same
+/// critical section that claims the root; otherwise a foreground `build` can
+/// slip between the claim and the pass and collide on `BuildLock`.
+struct PassClaim<'a> {
+    shared: &'a WorkerShared,
+}
+
+impl Drop for PassClaim<'_> {
+    fn drop(&mut self) {
+        let _pending = self
+            .shared
+            .pending_root
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.shared.pass_active.store(false, Ordering::Release);
         self.shared.cvar.notify_all();
     }
 }
@@ -150,25 +178,27 @@ impl BgEmbedWorker {
 
     /// Cooperatively pause the background worker while foreground `--deep`/`build` runs.
     pub(super) fn pause_guard(&self) -> PauseGuard<'_> {
-        self.shared.pause.store(true, Ordering::Release);
-        self.shared.cvar.notify_all();
-        let mut pending = self
-            .shared
-            .pending_root
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        while self.shared.pass_active.load(Ordering::Acquire) {
-            let (guard, _) = self
-                .shared
-                .cvar
-                .wait_timeout(pending, PAUSE_POLL_INTERVAL)
-                .unwrap_or_else(|e| e.into_inner());
-            pending = guard;
-        }
-        PauseGuard {
-            shared: &self.shared,
-        }
+        begin_pause(&self.shared)
     }
+}
+
+/// Pause the worker and block until no embed pass is in flight.
+fn begin_pause(shared: &WorkerShared) -> PauseGuard<'_> {
+    let mut pending = shared
+        .pending_root
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    shared.pause.store(true, Ordering::Release);
+    shared.cvar.notify_all();
+    while shared.pass_active.load(Ordering::Acquire) {
+        let (guard, _) = shared
+            .cvar
+            .wait_timeout(pending, PAUSE_POLL_INTERVAL)
+            .unwrap_or_else(|e| e.into_inner());
+        pending = guard;
+    }
+    drop(pending);
+    PauseGuard { shared }
 }
 
 impl Drop for BgEmbedWorker {
@@ -181,7 +211,14 @@ impl Drop for BgEmbedWorker {
     }
 }
 
-fn next_pending_root(shared: &WorkerShared) -> Option<PathBuf> {
+/// Claim the next pending root and mark a pass active in one critical section.
+///
+/// Both `pause`/`pass_active` transitions run under `pending_root`, so a
+/// foreground `pause_guard` either blocks this worker or waits for the pass it
+/// just claimed. Splitting the claim from the flag was the source of a
+/// foreground `build` that failed with `Locked` while an embed pass held
+/// `BuildLock`.
+fn claim_pending_pass(shared: &WorkerShared) -> Option<(PathBuf, PassClaim<'_>)> {
     let mut pending = shared
         .pending_root
         .lock()
@@ -199,7 +236,8 @@ fn next_pending_root(shared: &WorkerShared) -> Option<PathBuf> {
             continue;
         }
         if let Some(root) = pending.take() {
-            return Some(root);
+            shared.pass_active.store(true, Ordering::Release);
+            return Some((root, PassClaim { shared }));
         }
         pending = shared.cvar.wait(pending).unwrap_or_else(|e| e.into_inner());
     }
@@ -248,7 +286,7 @@ fn worker_loop(shared: &WorkerShared) {
     let mut main_repo_cache: HashMap<PathBuf, bool> = HashMap::new();
     let mut completed_cache: HashMap<PathBuf, (Option<String>, String)> = HashMap::new();
     let mut retry_counts: HashMap<PathBuf, usize> = HashMap::new();
-    while let Some(root) = next_pending_root(shared) {
+    while let Some((root, claim)) = claim_pending_pass(shared) {
         let is_main = *main_repo_cache
             .entry(root.clone())
             .or_insert_with(|| crate::repo::is_main_git_repo(&root));
@@ -259,10 +297,8 @@ fn worker_loop(shared: &WorkerShared) {
             retry_counts.remove(&root);
             continue;
         }
-        shared.pass_active.store(true, Ordering::Release);
         let res = run_embed_pass(shared, &root);
-        shared.pass_active.store(false, Ordering::Release);
-        shared.cvar.notify_all();
+        drop(claim);
         if res.status == LazyEmbedStatus::Completed {
             // Cache a finished pass even when some symbols could not be embedded:
             // a symbol that fails once fails again, and an uncached pass would
@@ -313,6 +349,45 @@ mod tests {
         })
         .join();
         assert!(shared.judge.is_poisoned());
+    }
+
+    fn shared_with(pending: Option<PathBuf>) -> Arc<WorkerShared> {
+        Arc::new(WorkerShared {
+            stop: AtomicBool::new(false),
+            pause: AtomicBool::new(false),
+            pass_active: AtomicBool::new(false),
+            reset_requested: AtomicBool::new(false),
+            pending_root: Mutex::new(pending),
+            cvar: Condvar::new(),
+            judge: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    #[test]
+    fn pause_guard_waits_for_an_in_flight_pass_claim() {
+        let shared = shared_with(Some(PathBuf::from("repo")));
+        let (root, claim) = claim_pending_pass(&shared).expect("claim");
+        assert_eq!(root, PathBuf::from("repo"));
+        assert!(
+            shared.pass_active.load(Ordering::Acquire),
+            "claiming a root must raise pass_active in the same critical section"
+        );
+
+        let released = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let pause = scope.spawn(|| {
+                let _guard = begin_pause(&shared);
+                released.store(true, Ordering::Release);
+            });
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(
+                !released.load(Ordering::Acquire),
+                "pause_guard returned while an embed pass was still in flight"
+            );
+            drop(claim);
+            pause.join().unwrap();
+        });
+        assert!(released.load(Ordering::Acquire));
     }
 
     #[test]

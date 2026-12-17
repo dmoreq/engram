@@ -17,6 +17,9 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 
 ## [Unreleased]
 
+### Fixed
+- **MCP background embed (`bg_embed`)**: Claim a pending embed pass and raise `pass_active` in one `pending_root` critical section, so a foreground `build` can no longer slip between the claim and the pass and fail with `eg: locked: build in progress`. Treat a pass that embeds every body but persists fewer rows as `JudgeFailed` instead of caching it as complete, which previously stranded unembedded symbols permanently.
+
 ## [1.5.0-rc] - 2026-12-17
 
 ### Added
