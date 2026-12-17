@@ -20,6 +20,7 @@ pub(crate) enum LazyEmbedStatus {
     StoppedOrPaused,
     LockBusy,
     StaleSnapshot,
+    JudgeFailed,
 }
 
 struct PendingEmbed {
@@ -281,7 +282,11 @@ fn flush_batch(
         }
     }
     if rows.is_empty() {
-        return LazyEmbedStatus::Completed;
+        return if batch.is_empty() {
+            LazyEmbedStatus::Completed
+        } else {
+            LazyEmbedStatus::JudgeFailed
+        };
     }
     match upsert_symbol_embeddings(root, built_at, &rows) {
         Ok(UpsertEmbeddingsOutcome::Written(_)) => LazyEmbedStatus::Completed,

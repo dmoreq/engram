@@ -24,6 +24,9 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - **Personalized PageRank Architectural Map & Multi-Seed Ego-Graph**: Added `eg symbols <dir> --ranked [--diff] [--seed "<terms>"] [--max-tokens 1200]` (`src/query/ppr.rs`), `eg context --hops 1|2` with inter-seed `bridges:` and qualified same-file overload expansion, and PageRank-blended `eg search` ranking.
 - **Bidirectional Graph <-> Memory <-> Reuse Synergy**: Extended anchored memory surfacing (`src/query/mem_surface.rs`) to 1-hop high-PageRank `calls` neighbors and `eg callers`; added 1-hop `index.db` associative retrieval (`src/service/mem_assoc.rs`) to `eg mem query`; added `pagerank_q` canonical tie-breaking, D5 co-branch/composition/domain-role vetoes (`src/query/reuse/detectors/d5/sibling_veto.rs`), f-string/docstring normalization in `veto`, and anchored `decisions (N):` surfacing in `eg reuse`.
 
+### Fixed
+- **MCP background embed (`bg_embed`)**: Do not cache failed passes (`LazyEmbedStatus::JudgeFailed`) in `completed_cache` when `eg-judge` fails or crashes so subsequent tool calls recover, and wait in `BgEmbedWorker::pause_guard` for any active `run_embed_pass` (`BuildLock`) to finish before foreground `build` runs.
+
 ### Documentation
 - Removed pointer `LICENSE` file so GitHub detects dual `LICENSE-MIT` / `LICENSE-APACHE`, removed `LICENSE` from `Cargo.toml` `include` and `.github/workflows/release.yml`, and updated `NOTICE` to `engram` with current dependencies (`ratatui`, `crossterm`, HTML/CSS grammars).
 - Removed external `documentation = "https://docs.rs/engram"` from `Cargo.toml` and clarified `publish = false` comment.
@@ -31,7 +34,7 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Clarified global memory write scope (`~/.engram/` / `$ENGRAM_GLOBAL_DIR`) in `SECURITY.md` and `README.md`, split LSP vs grep speedup bounds in `README.md`, clarified `eg-judge` versioning and `eg reuse --deep` fallback behavior.
 - Adopted verbatim Contributor Covenant 2.1 in `CODE_OF_CONDUCT.md` and moved the finding-severity rule to `CONTRIBUTING.md`.
 
-## [1.5.0] - 2026-12-17
+## [1.5.0-alpha] - 2026-12-17
 
 Minor release: breaking CLI, MCP, and memory-store contracts. `eg build --embed`,
 `eg reuse --judge`, and hybrid `eg search` are removed; semantic recall moves to
@@ -891,6 +894,9 @@ Patch release on top of 1.3.6.
 
 ### Fixed
 - Fixed clippy `unneeded_wildcard_pattern` warning in `src/query/analysis/unresolved.rs`.
+
+### Fixed
+- **MCP background embed (`bg_embed`)**: Do not cache failed passes (`LazyEmbedStatus::JudgeFailed`) in `completed_cache` when `eg-judge` fails or crashes so subsequent tool calls recover, and wait in `BgEmbedWorker::pause_guard` for any active `run_embed_pass` (`BuildLock`) to finish before foreground `build` runs.
 
 ### Documentation
 - Grounded canonical specs and guides in peer-reviewed research papers (RepoReuse, Zero-Mem, Agent Zero Memory, Agent-Native Memory Systems).
