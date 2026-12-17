@@ -271,6 +271,8 @@ class SandboxTools:
                 cmd = ["context", *[str(n) for n in names[:10]], "--max-bytes", "5000"]
                 if args.get("body"):
                     cmd += ["--body", "--max-lines", str(min(120, int(args.get("max_lines", 60))))]
+                if int(args.get("hops", 1) or 1) == 2:
+                    cmd += ["--hops", "2"]
                 return self._run_eg(cmd)
             if name == "eg_callers":
                 return self._run_eg(["callers", str(args.get("name", "")), "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))])
@@ -293,10 +295,19 @@ class SandboxTools:
                 cmd = ["symbols", str(args.get("path", "")), "--limit", str(min(50, int(args.get("limit", 30))))]
                 if args.get("outline"):
                     cmd.append("--outline")
+                if args.get("ranked"):
+                    cmd.append("--ranked")
+                if args.get("diff"):
+                    cmd.append("--diff")
+                if args.get("seed"):
+                    cmd += ["--seed", str(args["seed"])]
+                if args.get("max_tokens"):
+                    cmd += ["--max-tokens", str(int(args["max_tokens"]))]
                 return self._run_eg(cmd)
             if name == "eg_reuse":
                 paths = [str(p) for p in (args.get("paths") or [])[:5]]
-                return self._run_eg(["reuse", *paths, "--limit", str(min(20, int(args.get("limit", 10))))])
+                scope_args = paths if paths else ["--all"]
+                return self._run_eg(["reuse", *scope_args, "--limit", str(min(20, int(args.get("limit", 10))))])
             if name == "eg_mem_query":
                 terms = str(args.get("terms", "")).strip()
                 cmd = ["mem", "query"] + ([terms] if terms else ["--all"]) + ["--local", "--limit", str(min(10, int(args.get("limit", 5)))), "--max-bytes", "4000"]
@@ -319,10 +330,10 @@ FS_TOOLS_DOC = (
 # must stay <= 750 chars so tool-schema prose does not dominate input tokens.
 EG_TOOLS_DOC = (
     "- eg_search(terms, limit=10): FTS5 symbol search with [callers=N].\n"
-    "- eg_context(names, body=false, max_lines=60): def/callers/callees, batched.\n"
+    "- eg_context(names, body=false, hops=1): def/callers/callees/bridges.\n"
     "- eg_callers(name, depth=1, limit=30): inbound call sites.\n"
     "- eg_impact(file, symbol=\"\", split_tests=false, depth=1): callers of a file or one symbol; tests split.\n"
-    "- eg_symbols(path, outline=false, limit=30): symbols in a file/dir.\n"
+    "- eg_symbols(path, outline=false, ranked=false, seed=\"\"): file/dir symbols or PPR map.\n"
     "- eg_mem_query(terms, limit=5): active project memory rules (not superseded).\n"
 )
 
