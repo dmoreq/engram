@@ -17,15 +17,19 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-17
+
 ### Added
-- Removed: the Claude Code capsule band above the prompt (`AbovePrompt` hook, `Hide`, `panel-band.ts`) and the pane's `widget` capsule seat. The pane and its tabs stay; the Antigravity capsule is unchanged.
-- **Telemetry & Sidecar v2 (`SCHEMA_VERSION = 20`, `USAGE_LOG_VERSION = 2`, `engram.session/2`)**: Added `ts_ms`, `seq`, `net_tokens_saved`, `src_bytes`, `mem_keys`/`mem_channel`, `autobuild_us`, and judge-telemetry fields (`device`, `fallback_reason`, `load_ms`, `loads`, `evictions`, `raw_cosine`, `syntax_factor`, `veto_reason`, `truncated_count`) to journal entries and `eg session --json`; added bounded `usage.rollup.jsonl` (1h/1d) compaction under `usage.lock`, `--window session|1h|24h|7d|30d` and `--engine-only` on `eg session`, `engine: { index, judge, memory }` state, and `embed-status.json` for background embedding.
+- **In-Process `engram-judge` Integration (Option C)**: Replaced `ServeProcess` (`eg-judge serve` IPC) with in-process `engram-judge-core` (always linked for `f16`, `syntax`, `veto`, `languages`) and optional `engram-judge` (`--features judge`, default in `scripts/install.sh`). Added `eg build --embed`, `score_precomputed` in D5, `reap_loaded()` idle weight reaping, and `MAX_CLI_LAZY_EMBED = 64` cap on `eg reuse --deep`.
+- **Hybrid `eg mem query` (`memory.db` v7)**: Added `memory_embeddings` table (`MEMORY_SCHEMA_VERSION = 7`), automatic embedding on `eg mem write` and `eg mem import`, and `sem_cos` (`SEM_ADMIT_FLOOR = 0.42`, `W_SEM = 0.35`) fusion in `memory::rank::fuse`.
+- **Hybrid `eg search` (`index.db` v21)**: Added `search_vec` (`128d` `f16` Matryoshka card vector) to `symbol_embeddings` (`SCHEMA_VERSION = 21`), `--semantic` CLI flag and MCP `semantic` parameter, and 3-tier RRF ranking (exact identity > RRF(FTS5 BM25 + dense cosine + callers/PageRank)) with automatic semantic fallback on 0 lexical hits.
+- **Telemetry & Sidecar v2 (`USAGE_LOG_VERSION = 2`, `engram.session/2`)**: Added `ts_ms`, `seq`, `net_tokens_saved`, `src_bytes`, `mem_keys`/`mem_channel`, `autobuild_us`, and judge-telemetry fields (`device`, `fallback_reason`, `load_ms`, `loads`, `evictions`, `raw_cosine`, `syntax_factor`, `veto_reason`, `truncated_count`) to journal entries and `eg session --json`; added bounded `usage.rollup.jsonl` (1h/1d) compaction under `usage.lock`, `--window session|1h|24h|7d|30d` and `--engine-only` on `eg session`, `engine: { index, judge, memory }` state, and `embed-status.json` for background embedding.
 - **4-Tab Sidebars (Antigravity & Claude Code)**: Added `Engine` tab (`Index`, `Judge`, `Memory`), `30d` window, `Live Progress` pending strip, `+N sub` subagent telemetry toggle, `TailCache` file-stamp gating, keyed DOM patching, and CSRF/single-flight `POST /api/build` (`Rebuild Index`).
-- **Claude Code Engine tab & Live Progress**: The terminal and desktop panes render the Engine tab (index, judge, memory, per-language embed coverage) and a Live Progress strip (build, embed, in-flight call) from shared `engineRows` / `progressStrip`; `Rebuild Index` runs `eg build` single-flight.
-- **Claude Code responsive pane**: Svg panels carry a `viewBox` only and scale with the pane; tab and window rows keep proportions through `shares()`; terminal rows wrap or truncate. The Overview layout follows the pane's `bodyColumns`: under 45 columns one stacked column, from 85 columns two columns capped at 440 px each.
+- **Claude Code Engine tab, Live Progress & Responsive Pane**: The terminal and desktop panes render the Engine tab (index, judge, memory, per-language embed coverage) and a Live Progress strip from shared `engineRows` / `progressStrip`; `Rebuild Index` runs `eg build` single-flight; Svg panels carry a `viewBox` only, scale with the pane (`bodyColumns` breakpoints at 45 and 85 columns), and drop the capsule band (`AbovePrompt` hook, `Hide`, `panel-band.ts`).
 
 ### Fixed
-- **MCP background embed (`bg_embed`)**: Claim a pending embed pass and raise `pass_active` in one `pending_root` critical section, so a foreground `build` can no longer slip between the claim and the pass and fail with `eg: locked: build in progress`. Treat a pass that embeds every body but persists fewer rows as `JudgeFailed` instead of caching it as complete, which previously stranded unembedded symbols permanently.
+- **Antigravity S1 execution-window matching**: Match `usage.log` entries across `[t - ms/1000, t]` so long-running `eg build` and `eg reuse` calls (`>= 21s`) retain 100% session parity.
+- **MCP background embed (`bg_embed`)**: Claim a pending embed pass and raise `pass_active` in one `pending_root` critical section so foreground `build` does not race with `bg_embed`, and treat partial-batch persistence mismatches as `JudgeFailed` instead of caching incomplete passes.
 
 ## [1.5.0-rc] - 2026-12-17
 

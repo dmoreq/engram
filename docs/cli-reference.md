@@ -38,8 +38,7 @@ Optional variables adjust runtime behaviour without flags. They apply to the CLI
 | Variable | Default | Description |
 |---|---|---|
 | `EG_AUTO_BUILD` | unset (`agent` auto) | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db` (exit `1`), a schema-skewed `.engram/index.db` (exit `5`, atomic replace; `memory.db` skew stays exit `5`), or a stale/missed file or symbol, then retries the query once. When unset, agent environments (detected via launcher markers such as `ANTIGRAVITY_AGENT`, `CLAUDECODE`, `CODEX_TOOL_CALL_ID`, `ZCODE_*`, `OPENCODE_CLIENT`, `ZED_ENVIRONMENT=worktree-shell`) default to enabled; human shells remain opt-in. Set `0` to disable explicitly. |
-| `EG_JUDGE_BIN` | `~/.cargo/bin/eg-judge` | Path to the local `eg-judge` binary for `--deep` (and main-repo MCP background lazy-embed). |
-| `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `eg-judge` registry `index.json`. |
+| `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `engram-judge` registry `index.json` (used by `--features judge` for `eg build --embed`, `eg reuse --deep`, `eg search --semantic`, and `eg mem query`). |
 | `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
 
 A lazy-build failure never replaces the query answer: the original exit `1` (or `5` on `index.db` skew failure) stands. `EG_AUTO_BUILD=1` atomically replaces a schema-skewed `.engram/index.db` (`exit 5`; `memory.db` skew stays `exit 5`), does NOT rebuild a corrupt database (`exit 3`), and swallows a held build lock so the original exit stands. `eg doctor` never builds; it reports.
@@ -52,13 +51,14 @@ A lazy-build failure never replaces the query answer: the original exit `1` (or 
 Compile or incrementally update the local SQLite AST index (`.engram/index.db`). Uses content-addressed hashing to skip unchanged files and atomically swaps the database file upon completion.
 
 ```bash
-eg build [--force] [--max-parse-error-rate <FRACTION>]
+eg build [--force] [--max-parse-error-rate <FRACTION>] [--embed]
 ```
 
 | Option | Default | Description |
 |---|---|---|
 | `--force` | `false` | Re-extract all files from scratch (bypasses fast-path cache and parse abort). |
 | `--max-parse-error-rate` | `0.05` | Maximum allowable fraction of files with parse errors (0.0 to 1.0) before aborting. |
+| `--embed` | `false` | Populate all missing `symbol_embeddings` (full-body + `128d` `search_vec`) after building (`--features judge`). |
 
 - **Exit Codes**: `0` on success; `4` if build lock is held; `7` if parse error threshold is exceeded.
 
@@ -157,10 +157,10 @@ eg imports <FILE> [--limit <N>]
 ---
 
 ### 7. `eg search`
-Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, signatures, and indexed doc summaries (Python docstrings, Rust doc lines, TS/JS JSDoc), weighted by inbound caller popularity. Exact identifier matches always rank first, followed by FTS5 `AND -> OR` fallback.
+Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, signatures, and indexed doc summaries (Python docstrings, Rust doc lines, TS/JS JSDoc), weighted by inbound caller popularity. Exact identifier matches always rank first, followed by FTS5 `AND -> OR` fallback, and optional/auto-fallback hybrid RRF with `search_vec` (`128d` `f16`).
 
 ```bash
-eg search <TERMS> [--limit <N>] [--max-bytes <N>]
+eg search <TERMS> [--limit <N>] [--max-bytes <N>] [--semantic]
 ```
 
 | Option / Argument | Default | Description |
@@ -168,6 +168,7 @@ eg search <TERMS> [--limit <N>] [--max-bytes <N>]
 | `<TERMS>` | Required | Space-separated search query. camelCase and snake_case are automatically split. |
 | `--limit <N>` | `50` | Maximum results displayed (1 to 10000). |
 | `--max-bytes <N>` | None | Soft byte budget for rendered results (clamped 128 to 32768). |
+| `--semantic` | `false` | Force hybrid semantic + FTS5 RRF ranking (auto-activates when lexical hits = 0 and `search_vec` is populated). |
 
 - **Output Format (Concise Interface Cards)**:
   `{path}:{line} {kind} {qualname} {signature} [NL] [callers=N]`
@@ -215,7 +216,7 @@ Path targets are validated before the scan: absolute paths, `..`, backslashes, a
 
 Allowlist notes use the key `reuse-allow/<target>-><canonical>` in the local memory store; `--global` is rejected and imported notes cannot create allowlist keys. High-confidence pairs are never suppressed. A note with `--refs` is ignored after any referenced file changes or disappears from the index. `--show-suppressed` keeps the candidate visible and adds `N suppressed` to the summary.
 
-Deep mode (`--deep`) is best-effort. Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-ORPHAN`, `YAGNI-SINGLE-IMPL`, and `High` `D1`) bypass judge rejection; `--deep` arbitrates ambiguous `D2`, `D3`, and `Medium`/`Low`/`Provisional` `D1` candidates and lazily populates `symbol_embeddings` (schema v18) for **D5** semantic clone recall over supported registry languages (`python-6l`, `rust-6l`, `typescript-6l`). Both CLI and MCP communicate with `eg-judge serve` over NDJSON (up to 100 pairs, 256 KiB per-line cap, 20 s cold / 5 s warm deadline); `eg mcp` keeps the pipe warm across calls until EOF (with a 120 s idle reaper). A missing binary, registry, timeout, or malformed verdict leaves static results unchanged and prints `eg: judge unavailable:`. Set `EG_JUDGE_BIN` and `EG_ENGRAM_MODELS` to pin the executable and registry directory (`~/.engram/judge/models/index.json`). Verdicts are cached in `.engram/judge-cache.jsonl` keyed by `model_stamp` plus both source texts.
+Deep mode (`--deep`) is best-effort and runs in-process when built with `--features judge`. Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-ORPHAN`, `YAGNI-SINGLE-IMPL`, and `High` `D1`) bypass judge rejection; `--deep` arbitrates ambiguous `D2`, `D3`, and `Medium`/`Low`/`Provisional` `D1` candidates and lazily populates up to `64` missing `symbol_embeddings` (schema v21) per CLI call (`eg build --embed` populates the full repository) for **D5** semantic clone recall over supported registry languages (`python-6l-v4`, `rust-6l-v4`, `typescript-6l-v4`). A missing registry or `--no-default-features` build leaves static results unchanged. Set `EG_ENGRAM_MODELS` to pin the registry directory (`~/.engram/judge/models/index.json`). Verdicts are cached in `.engram/judge-cache.jsonl` keyed by `model_stamp` plus both source texts.
 
 #### Detectors
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Identifies functions sharing $\ge 80\%$ of their called functions (symmetric containment with size guard).
@@ -223,7 +224,7 @@ Deep mode (`--deep`) is best-effort. Layer 1 authoritative detectors (`D4`, `D_A
 - **D3: Raw Client Bypass**: Warns when callers invoke raw primitives rather than existing canonical wrappers.
 - **D4: 1-Caller Wrappers**: Surfaces redundant single-use forwarding functions.
 - **D_AST: Structural AST Clones**: Detects structural and zero-callee clones using MinHash Jaccard and winnowed k-gram matching over normalized AST tokens.
-- **D5: Semantic Clone (`--deep`)**: Lazily populates `f16` `symbol_embeddings` on demand and verifies top candidates via `eg-judge serve`.
+- **D5: Semantic Clone (`--deep`)**: Lazily populates `f16` `symbol_embeddings` on demand and verifies top candidates in-process via `engram-judge` (`score_precomputed`).
 - **YAGNI-ORPHAN**: Flags newly added production helpers in the git diff with zero callers.
 - **YAGNI-SINGLE-IMPL**: Flags newly added traits or interfaces in the git diff with $\le 1$ implementation.
 
@@ -299,7 +300,7 @@ Verify index integrity, versions, parse errors, and changed file ratios.
 ```bash
 eg doctor [--invalidate]
 ```
-Checks `.engram/index.db` integrity, stale file ratio, `symbol_embeddings` coverage (`embedded=N/M`), `eg-judge` version (`>= 1.1.3`), and `reuse-allow/` note status.
+Checks `.engram/index.db` integrity, stale file ratio, `symbol_embeddings` coverage (`embedded=N/M`), in-process `engram-judge` registry status, `memory.db` schema (`v7`), and `reuse-allow/` note status.
 
 - `--invalidate`: Resets derived `.engram/` data (removes `.engram/index.db`, journals, and orphan locks). Primary memory data (`.engram/memory.db`) is safely preserved.
 
