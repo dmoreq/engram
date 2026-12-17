@@ -31,7 +31,7 @@ stateDiagram-v2
     Fresh --> Stale: source file edited
     Stale --> Rebuilding: eg build / EG_AUTO_BUILD
     Rebuilding --> Fresh: atomic rename swap
-    Fresh --> CorruptOrSkew: PRAGMA user_version != 18
+    Fresh --> CorruptOrSkew: PRAGMA user_version != 19
     CorruptOrSkew --> Fresh: eg build (clean replace)
 ```
 
@@ -45,7 +45,7 @@ sequenceDiagram
     participant DB as .engram/index.db
 
     CLI->>Lock: acquire exclusive flock
-    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=18)
+    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=19)
     CLI->>Tmp: create secondary indexes + fsync
     CLI->>DB: atomic rename swap
     CLI->>Lock: release flock
@@ -88,11 +88,16 @@ partially migrated tree.
    signatures capped at 160 characters, and call, import, inheritance, and
    cross-language web reference sites with their line numbers.
 5. **Resolve** (`src/extract/resolve/`) — bind call sites and imports to
-   extracted symbols using module/class scopes, aliases, re-exports, and
-   receiver typing. One destination yields `EXTRACTED`; several yield
-   `AMBIGUOUS`; none stays unresolved.
-6. **Insert** (`src/db/inserts.rs`) — fixed-width batches inside one
-   caller-owned transaction, then one FTS pass over the inserted symbols.
+   extracted symbols using module/class scopes, aliases, Cargo workspace sibling-crate
+   mapping (`rust_workspace.rs`), chained return-type propagation (`depth <= 4`),
+   single-implementor trait dispatch, and import-scoped/workspace-unique
+   unknown-receiver resolution. One destination yields `EXTRACTED`; several (or
+   out-of-scope workspace-unique Rust receivers) yield `AMBIGUOUS`; none stays
+   unresolved.
+6. **PageRank & Insert** (`src/extract/resolve/pagerank.rs`, `src/db/inserts.rs`) —
+   computes 15-iteration damped PageRank (`d = 0.85`) over resolved edges into
+   `symbols.pagerank`, writes fixed-width batches inside one caller-owned
+   transaction, then runs one FTS pass over the inserted symbols.
 7. **Co-change mining** (`src/build/cochange.rs`, schema v13) — when `HEAD`
    changed since `meta.co_change_head` (or on `--force`/fresh builds), mines the
    last 200 commits (`<= 20` files per commit) for indexed file pairs with
@@ -217,11 +222,11 @@ sequenceDiagram
 
 | Surface | Module | Mechanism |
 |---|---|---|
-| `callers`, `callees`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges, depth `1..10`; `context --body [--max-lines N]` slices bounded AST bodies |
+| `callers`, `callees`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges (`depth 1..10`); `context` supports `--body`, `--hops 1\|2` 2-hop hubs, inter-seed `bridges:`, and same-file qualified overloads; `callers` adds `did you mean:` + unresolved `.method` counts on empty results |
 | `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with `--diff [--staged]` test/caller separation and optional `--co-change` git history augmentation |
-| `imports`, `symbols`, `unresolved` | `src/query/analysis/` | Direct table scans with deterministic ordering (`symbols` emits `[NL]` line counts) |
-| `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, and caller-count ranking |
-| `reuse` | `src/query/reuse/` | Layer 1 deterministic detectors (D1–D4, D_AST, diff-scoped YAGNI) plus opt-in `--deep` arbitration and D5 semantic clone recall |
+| `imports`, `symbols`, `unresolved` | `src/query/analysis/`, `src/query/ppr.rs` | Direct table scans (`symbols` emits `[NL]` line counts) plus Personalized PageRank (`--ranked`, `--diff`, `--seed`, `--max-tokens`) token-budgeted architectural maps |
+| `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, caller-count + `symbols.pagerank` ranking |
+| `reuse` | `src/query/reuse/` | Layer 1 deterministic detectors (D1–D4, D_AST, diff-scoped YAGNI) plus opt-in `--deep` arbitration and D5 semantic clone recall with `pagerank_q` canonical tie-breaking, co-branch/domain-role vetoes, and anchored `decisions` surfacing |
 | `stats`, `doctor` | `src/insights.rs`, `src/doctor.rs` | Meta counters and integrity/staleness probes |
 
 Every ordering ends with deterministic tie-breakers (`qualname`, `file_path`,

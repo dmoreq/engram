@@ -102,18 +102,19 @@ eg callees <NAME> [--depth <N>] [--limit <N>]
 Single-call consolidated symbol surroundings for one or more symbols (up to 20): definition range, signature, direct callers, and direct callees (use `--body` to include source lines).
 
 ```bash
-eg context <NAME>... [--limit <N>] [--body [--max-lines <N>]] [--max-bytes <N>]
+eg context <NAME>... [--limit <N>] [--body [--max-lines <N>]] [--hops <1|2>] [--max-bytes <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
-| `<NAME>...` | Required | One or more symbol names or qualified names (max 20; fails fast if any is missing or ambiguous). |
+| `<NAME>...` | Required | One or more symbol names or qualified names (max 20; fails fast if any is missing; qualified same-file overloads expand together). |
 | `--limit <N>` | `10` | Maximum callers and callees shown per section (1 to 50). |
 | `--body` | `false` | Include the definition body lines in output. |
 | `--max-lines <N>` | `80` | Maximum body lines returned when `--body` is set (1 to 200). |
+| `--hops <1\|2>` | `1` | Ego-graph neighborhood hops (`2` appends `2-hop hubs:` ordered by PageRank). |
 | `--max-bytes <N>` | None | Soft byte budget for rendered output (clamped 128 to 32768). |
 
-- **Output Format**: Structured sections with definition header, direct callers, and direct callees.
+- **Output Format**: Structured sections with definition header, direct callers, direct callees, inter-seed `bridges:` (for multi-seed queries), optional `2-hop hubs:`, and anchored 0/1-hop `memory (N):` notes.
 
 ---
 
@@ -178,13 +179,17 @@ eg search <TERMS> [--limit <N>] [--max-bytes <N>]
 List indexed definitions in a file or directory ordered by line number, with `[NL]` line count per symbol. Web files contribute `element` (`#id`, `.class`), `selector`, and `style_var` (`--token`, `@keyframes`) kinds; `.html`, `.svg`, and `.css` are accepted as file arguments.
 
 ```bash
-eg symbols <FILE_OR_DIR> [--outline] [--limit <N>]
+eg symbols <FILE_OR_DIR> [--outline] [--ranked] [--diff] [--seed <TERMS>] [--max-tokens <N>] [--limit <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
 | `<FILE_OR_DIR>` | Required | Repository-relative file or directory path. |
 | `--outline` | `false` | Append one-line signature column (truncated at 160 characters). |
+| `--ranked` | `false` | Emit a token-budgeted Personalized PageRank (PPR) architectural map grouped by file. |
+| `--diff` | `false` | Seed PPR ranking from modified files/hunks in `git diff` (implies `--ranked`). |
+| `--seed <TERMS>` | None | Seed PPR ranking from space-separated terms or paths (implies `--ranked`). |
+| `--max-tokens <N>` | `1200` | Token budget for `--ranked` map (clamped 128 to 8192). |
 | `--limit <N>` | `50` | Maximum results displayed (1 to 10000). |
 
 ---

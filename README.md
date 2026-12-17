@@ -30,7 +30,7 @@
 
 | Code Graph (`< 2 ms`) | Anti-Reinvention (`D1–D5`) | Zero-Token Memory (`FTS5`) |
 |---|---|---|
-| Exact `path:line` callers, callees, imports, and impact in a single in-process SQLite query (`98.6%` multi-hop recall). | Pre-write `[callers=N]` interface cards plus post-edit structural and `eg-judge` semantic clone detection. | Persistent project and global notes (`decision`, `gotcha`, `fact`, `task`) ranked with BM25 and reference currency. |
+| Exact `path:line` callers, callees, imports, impact, and PPR architectural maps in a single in-process SQLite query (`98.6%` multi-hop recall). | Pre-write `[callers=N]` interface cards plus post-edit structural and `eg-judge` semantic clone detection. | Persistent project and global notes (`decision`, `gotcha`, `fact`, `procedure`, `directive`) ranked with BM25, 1-hop graph links, and reference currency. |
 
 ---
 
