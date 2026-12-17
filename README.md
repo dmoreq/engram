@@ -69,7 +69,7 @@
 </details>
 
 <details>
-<summary>Detailed empirical campaigns (v1.1 – v1.4.1 across cattrs, clap, requests, ripgrep)</summary>
+<summary>Detailed empirical campaigns (v1.1 – v1.5.0 across cattrs, clap, requests, ripgrep)</summary>
 
 | Programme | Scope | Headline Result | Notes / Limits |
 |---|---|---|---|
@@ -79,6 +79,7 @@
 | **v1.4.0 + `eg-judge` 1.1.5** (seeded D5) | `cattrs`, `clap` (28 dupes, 20 decoys) | `D5` recovers `16/20` Py & `8/8` Rs clones; native veto cuts canonical FP `16/16 -> 3/16` | Semantic neighbours outside single-site edits still surface |
 | **v1.4.0 + `eg-judge` 1.1.5** (agentic) | `408` episodes (`cattrs`, `clap`, 4 models) | `eg` tools lift exact match `0.206 -> 0.287` (**`+8.1 pp`**) | Unrouted `--judge` `+4.4 pp` |
 | **v1.4.1 + `eg-judge` model v3** (Track A + B2) | `408` Track A pairs + `120` `gemini-3-flash` episodes | `eg-judge` model v3 **`0.995` Py / `1.000` Rs F1** (`0.9–2.4 ms`, `$0`); routed `engram-static` `0.125 -> 0.200` | `v3` thresholds calibrated on `dev/` (`0.5702` Py / `0.666` Rs) |
+| **v1.5.0** (v4c multi-turn + Track B2) | `320` C1 runs + `168` C2 episodes (`cattrs`, `clap`, 2 models) | `memory` **`+10..+50 pp`** (`-46%` to `-87%` tokens); Claude `impact` **`+5.3..+11.2 pp`**; agentic **`+7.2 pp`** (`0.321 -> 0.393`) | Pooled core (`impact + rootcause`) CIs cross zero (`-0.9 / -1.4 pp`) |
 
 </details>
 
