@@ -281,6 +281,7 @@ fn flush_batch(
             }
         }
     }
+    let all_embedded = rows.len() == batch.len();
     if rows.is_empty() {
         return if batch.is_empty() {
             LazyEmbedStatus::Completed
@@ -289,7 +290,13 @@ fn flush_batch(
         };
     }
     match upsert_symbol_embeddings(root, built_at, &rows) {
-        Ok(UpsertEmbeddingsOutcome::Written(_)) => LazyEmbedStatus::Completed,
+        Ok(UpsertEmbeddingsOutcome::Written(_)) => {
+            if all_embedded {
+                LazyEmbedStatus::Completed
+            } else {
+                LazyEmbedStatus::JudgeFailed
+            }
+        }
         Ok(UpsertEmbeddingsOutcome::LockBusy) => LazyEmbedStatus::LockBusy,
         Ok(UpsertEmbeddingsOutcome::StaleSnapshot) | Err(_) => LazyEmbedStatus::StaleSnapshot,
     }
