@@ -31,7 +31,7 @@ Historical experiments found better navigation recall with eg and lower input-to
 
 All measurements below are **historical results reported from private evidence**. Raw corpora, frozen answers, agent transcripts, and some runners are unavailable in the public distribution. Public source tests can check behavior, but cannot reproduce these private numbers.
 
-## Executive matrix: seven eras
+## Executive matrix: eight eras
 
 <p align="center">
   <picture>
@@ -51,6 +51,7 @@ Each era answers a different question on a different protocol. Numbers are never
 | 5 | 2026-12-13 | 1.3.9 | `cattrs` + `clap` (345 files) | 5 | v2-scale + Rust workspace, 400 + 320 runs | Rust `memory +10..+30 pp`, `impact` parity within CI | Pooled 2-repo core delta `-0.5..+14.0 pp`, CIs include zero |
 | 6 | 2026-12-14 | 1.3.8/1.3.9 | 24 real repositories | none | Production telemetry audit | `KEEP` verdicts for navigation, search, memory | 6 subcommands and 48 flags under the sunset threshold |
 | 7 | 2026-12-14 | 1.4.0 + `eg-judge` 1.1.5 | `cattrs`, `clap`, `engram` | 4 (agentic) / 3-family panel (field) | D1–D5 seeded + agentic anti-reinvention | D5 recall `0.60–0.88`; agentic `+8.1 pp [2.9, 14.0]` for `eg` tools | `--judge` adds nothing at this scale; judge precision floor on decoys |
+| 8 | 2026-12-17 | 1.5.0 | `cattrs`, `clap` | `claude-sonnet-5`, `gemini-3.1-flash-lite-preview` | Multi-turn v4c (320 runs) + Track B2 agentic (168 episodes) | Memory `+10..+50 pp` at `-46..87%` tokens; Claude `impact` `+5.3..+11.2 pp` (Gemini `clap` `+4.2 pp` at `-45%` tokens); agentic `+7.2 pp` (`0.321 -> 0.393`) | Pooled core CIs cross zero (`-0.9 / -1.4 pp`); Rust `rootcause` scorer/format losses |
 
 ## 1. How to interpret the comparisons
 

@@ -43,6 +43,7 @@ pub(super) fn run_mem_get(
             let ref_statuses = collect_ref_statuses(ic, r, cr, &row, &records, is_global);
             let status = aggregate_ref_status(&ref_statuses);
             let tag = mem_row_tag(&row, is_global, status);
+            crate::journal::set_mem_keys(vec![row.key.clone()], "get");
             return Ok(render_mem_hit(&row, &tag, revs, &ref_statuses));
         }
     }
@@ -96,6 +97,7 @@ pub(super) fn run_mem_touch(
         Some(rev) => rev,
         None => return Err(mem_unknown_key(key)),
     };
+    crate::journal::set_mem_keys(vec![key.to_string()], "touch");
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
     Ok(ArmOut::plain(
         format!(
@@ -264,6 +266,26 @@ pub(super) fn mem_ranked(
         std::collections::HashMap::new()
     };
 
+    let sem_map = if !args.stale && !joined_terms.trim().is_empty() {
+        semantic_memory_candidates(conn, joined_terms)
+    } else {
+        std::collections::HashMap::new()
+    };
+    let mut sem_missing = Vec::new();
+    for (&id, &cos) in &sem_map {
+        if cos >= crate::memory::SEM_ADMIT_FLOOR {
+            hit_map.entry(id).or_insert(None);
+            if !by_id.contains_key(&id) {
+                sem_missing.push(id);
+            }
+        }
+    }
+    if !sem_missing.is_empty() {
+        for row in crate::db::memory_rows_by_ids(conn, &sem_missing)? {
+            by_id.insert(row.id, row);
+        }
+    }
+
     if hit_map.is_empty() {
         return Ok(Vec::new());
     }
@@ -293,7 +315,8 @@ pub(super) fn mem_ranked(
             let row = by_id.get(&id)?;
             let recs = refs_map.get(&id).map(Vec::as_slice).unwrap_or(&[]);
             let boost = graph_boosts.get(&id).copied().unwrap_or(0.0);
-            mem_candidate(row, recs, lex_raw, boost, &ctx)
+            let sem_cos = sem_map.get(&id).copied();
+            mem_candidate(row, recs, lex_raw, boost, sem_cos, &ctx)
         })
         .collect();
 
@@ -305,6 +328,7 @@ fn mem_candidate(
     records: &[crate::db::MemoryRefRecord],
     lex_raw: Option<f64>,
     graph_boost: f64,
+    sem_cos: Option<f64>,
     ctx: &RankCtx<'_>,
 ) -> Option<crate::memory::Candidate> {
     if !crate::db::memory_row_is_current(row, ctx.filter) {
@@ -314,7 +338,11 @@ fn mem_candidate(
     let ref_cov = (set.intersection(ctx.query_tokens).count() as f64
         / ctx.query_tokens.len().max(1) as f64)
         .min(1.0);
-    if lex_raw.is_none() && ref_cov == 0.0 && graph_boost <= 0.0 {
+    if lex_raw.is_none()
+        && ref_cov == 0.0
+        && graph_boost <= 0.0
+        && !sem_cos.is_some_and(|s| s >= crate::memory::SEM_ADMIT_FLOOR)
+    {
         return None;
     }
     let is_broken = if !ctx.is_global && !records.is_empty() {
@@ -331,11 +359,94 @@ fn mem_candidate(
         lex_raw,
         ref_cov,
         graph_boost,
+        sem_cos,
         age_days,
         score: 0.0,
         is_global: ctx.is_global,
         is_broken,
     })
+}
+
+pub(super) fn embed_missing_memories(conn: &rusqlite::Connection) {
+    #[cfg(feature = "judge")]
+    {
+        use crate::query::reuse::judge::client::{EmbedTaskKind, JudgeSession};
+        use crate::query::reuse::judge::f16::encode_f16_le;
+        use crate::query::reuse::judge::registry::Registry;
+
+        let Ok(reg) = Registry::discover() else {
+            return;
+        };
+        let lang = reg.core().default_language().to_string();
+        let Some(stamp) = reg.languages.get(&lang).map(|l| l.model_stamp.clone()) else {
+            return;
+        };
+        let Ok(rows) = crate::db::load_unembedded_memory_rows(conn, &stamp) else {
+            return;
+        };
+        if rows.is_empty() {
+            return;
+        }
+        let mut sess = JudgeSession::new(reg);
+        for chunk in rows.chunks(32) {
+            let texts: Vec<&str> = chunk.iter().map(|(_, _, t)| t.as_str()).collect();
+            let Some(vecs) = sess.embed_batch_with_task(&lang, EmbedTaskKind::Memory, &texts)
+            else {
+                break;
+            };
+            for ((id, hash, _), vec) in chunk.iter().zip(vecs) {
+                let bytes = encode_f16_le(&vec);
+                let _ = crate::db::upsert_memory_embedding(
+                    conn,
+                    *id,
+                    &stamp,
+                    *hash,
+                    vec.len() as i64,
+                    &bytes,
+                );
+            }
+        }
+    }
+    #[cfg(not(feature = "judge"))]
+    let _ = conn;
+}
+
+fn semantic_memory_candidates(
+    conn: &rusqlite::Connection,
+    joined_terms: &str,
+) -> std::collections::HashMap<i64, f64> {
+    #[cfg(feature = "judge")]
+    {
+        use crate::query::reuse::judge::client::{EmbedTaskKind, JudgeSession};
+        use crate::query::reuse::judge::f16::dot_f32_f16_le;
+        use crate::query::reuse::judge::registry::Registry;
+
+        let Ok(reg) = Registry::discover() else {
+            return std::collections::HashMap::new();
+        };
+        let lang = reg.core().default_language().to_string();
+        let Some(stamp) = reg.languages.get(&lang).map(|l| l.model_stamp.as_str()) else {
+            return std::collections::HashMap::new();
+        };
+        let Ok(rows) = crate::db::load_memory_embeddings(conn, stamp) else {
+            return std::collections::HashMap::new();
+        };
+        if rows.is_empty() {
+            return std::collections::HashMap::new();
+        }
+        let mut sess = JudgeSession::new(reg);
+        let Some(q_vec) = sess.embed_with_task(&lang, EmbedTaskKind::Query, joined_terms) else {
+            return std::collections::HashMap::new();
+        };
+        rows.into_iter()
+            .map(|(id, blob)| (id, f64::from(dot_f32_f16_le(&q_vec, &blob))))
+            .collect()
+    }
+    #[cfg(not(feature = "judge"))]
+    {
+        let _ = (conn, joined_terms);
+        std::collections::HashMap::new()
+    }
 }
 
 pub(super) enum QueryConn {

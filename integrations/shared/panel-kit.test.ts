@@ -1,12 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { THEME, W, clip, column, doc, measure, rect, text, track, wrap } from './panel-kit.ts'
+import { THEME, W, clip, shares, column, doc, measure, rect, text, track, wrap } from './panel-kit.ts'
 import { toViewModel } from './session-view.ts'
 import type { SessionDoc } from './session-view.ts'
 import { overviewBlocks } from './panel-overview.ts'
 import { evidenceBlocks } from './panel-evidence.ts'
 import { activity, toolRow, toolsFoot, toolsHead } from './panel-tools.ts'
-import { bandSvg } from './panel-band.ts'
 import { errorSvg, headerSvg, retrySvg, tabSvg, waitingSvg, windowParts } from './panel-chrome.ts'
 
 const lum = (hex: string) => {
@@ -65,12 +64,14 @@ test('every panel is a well-formed static Svg inside the host size limit', () =>
   const all = [
     column(overviewBlocks(vm, 'boom'), 'overview'), column(evidenceBlocks(vm), 'evidence'),
     activity(vm), toolsHead(), toolRow(vm.tools[0]!, 1, true), toolRow(vm.tools[0]!, 1, false), toolsFoot(),
-    headerSvg(vm.status), headerSvg(null), tabSvg(2, 'Tools', true, 1), bandSvg(vm.capsule).left, bandSvg(vm.capsule).right,
+    headerSvg(vm.status), headerSvg(null), tabSvg(2, 'Tools', true, 1),
     waitingSvg(true), waitingSvg(false), errorSvg('eg missing', true), errorSvg('', false), retrySvg(), windowParts(vm.updated, '1h').leftSvg,
   ]
   for (const svg of all) {
     assert.ok(svg.length < 131072)
-    assert.match(svg, /^<svg [^>]*width="\d+/)
+    // Scales with its slot: a viewBox on the design grid, no fixed pixel size.
+    assert.match(svg, /^<svg [^>]*viewBox="0 0 \d+/)
+    assert.doesNotMatch(svg.slice(0, svg.indexOf('>')), /\s(width|height)="/)
     assert.match(svg, /<\/svg>$/)
     assert.doesNotMatch(svg, /<animate|<set |<title|onclick|href=|<image|@font-face|<script/)
     assert.equal((svg.match(/<svg/g) ?? []).length, (svg.match(/<\/svg>/g) ?? []).length, 'balanced')
@@ -89,7 +90,16 @@ test('the overview carries the design sections in order and escapes text', () =>
 
 test('the header never names a project or branch and shows the status pill', () => {
   const svg = headerSvg(vm.status)
-  assert.match(svg, />engram</)
+  assert.match(svg, /aria-label="engram, refresh"/)
+  assert.match(svg, />ngram</)
   assert.match(svg, /Live|Idle/)
   assert.doesNotMatch(svg, /\(main\)|engram \(/)
+})
+
+test('shares gives whole percentages that always sum to 100', () => {
+  for (const boxes of [[104, 98, 92, 106], [344, 56], [210, 44, 40, 40, 40, 26]]) {
+    const out = shares(boxes)
+    assert.equal(out.reduce((a, b) => a + b, 0), 100)
+    assert.ok(out.every(v => Number.isInteger(v) && v > 0))
+  }
 })

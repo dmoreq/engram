@@ -92,23 +92,19 @@ pub fn context_many(
     let batch = resolve_batch(ctx, &unique_names(names)?, limit)?;
 
     let (header, stale) = staleness_header(ctx, &batch.files);
-    crate::journal::record_result(
-        crate::journal::OutcomeCounts::of(batch.shown, batch.total),
-        stale,
-        batch.ambiguous,
-    );
-
+    crate::journal::set_src_bytes(crate::query::sum_src_bytes(ctx.conn, &batch.files));
     let mut header_lines = vec![CONTEXT_CAVEAT.to_string()];
     if let Some(h) = header {
         header_lines.extend(h.lines().map(str::to_string));
     }
     let body_lines = render_bodies(ctx, &batch.items, opts)?;
-    Ok(finish_context(
-        header_lines,
-        body_lines,
-        (batch.shown, batch.total),
-        opts,
-    ))
+    let lq = finish_context(header_lines, body_lines, (batch.shown, batch.total), opts);
+    crate::journal::record_result(
+        crate::journal::OutcomeCounts::of(lq.shown, batch.total),
+        stale,
+        batch.ambiguous,
+    );
+    Ok(lq)
 }
 
 fn check_batch_size(names: &[String]) -> Result<()> {

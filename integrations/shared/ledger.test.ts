@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { annotate, classifyShell, classifyTool, discoveryCalls, impactCoverage, isCodeLookup, isCodePath, isPureEgShell, isRepoDiscovery, record, workflowCoverage, LEDGER_MAX, type Entry } from './ledger.ts'
+import { annotate, inflight, classifyShell, classifyTool, discoveryCalls, impactCoverage, isCodeLookup, isCodePath, isPureEgShell, isRepoDiscovery, record, workflowCoverage, LEDGER_MAX, type Entry } from './ledger.ts'
 
 test('shell discovery is the first stage of a pipeline, not a filter', () => {
   assert.equal(classifyShell('rg -n foo src | head -20'), 'discover')
@@ -118,4 +118,15 @@ test('antigravity tools and impactCoverage map cleanly', () => {
   ]
   assert.equal(discoveryCalls(mixed, 0), 1)
   assert.equal(workflowCoverage(mixed, 0).memory, null)
+})
+
+test('inflight lists unannotated recent calls only', () => {
+  const list: Entry[] = [
+    { t: 100, k: 'eg:search', ts_ms: 100_000 },
+    { t: 100, k: 'eg:callers', ts_ms: 100_500, n: 40, ms: 20 },
+    { t: 10, k: 'discover' },
+  ]
+  const out = inflight(list, 103_000)
+  assert.deepEqual(out.map(x => x.k), ['eg:search'])
+  assert.equal(out[0]!.startedMs, 100_000)
 })

@@ -15,7 +15,7 @@ const PANE = {
 } as const
 
 const DOC = JSON.stringify({
-  schema: 'engram.session/1', calls: 10, errors: 0, misses: 1, stale: 0,
+  schema: 'engram.session/2', calls: 10, errors: 0, misses: 1, stale: 0,
   reliability_pct: 100, miss_rate_pct: 10, stale_rate_pct: 0, p50_ms: 20, p95_ms: 120,
   saved_tokens: 12345, saved_dollars: { low: 0.04, high: 0.12 }, generated_at: 1000,
   scope: { repo: '/w/engram', agent: 'claude-code', since: 0 },
@@ -92,6 +92,44 @@ for (const id of ['overview', 'evidence', 'tools']) {
     }
   })
 }
+
+/** Alt text and viewBox height of every Svg drawn, in order. */
+const sheets = async (ui: { drawn: () => Promise<unknown> }) => {
+  const out: { alt: string; h: number }[] = []
+  const walk = (n: Node) => {
+    if (n.type === 'Svg') out.push({ alt: n.props?.alt ?? '', h: Number(/viewBox="0 0 [\d.]+ ([\d.]+)/.exec(n.props?.source ?? '')?.[1]) })
+    n.children?.forEach(walk)
+  }
+  walk((await ui.drawn()) as Node)
+  return out
+}
+const overview = async ($: { ui: { mount: (a: unknown) => Promise<{ drawn: () => Promise<unknown>; unmount: () => Promise<void> }> } }, bodyColumns: number) => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns } })
+  const out = await sheets(ui)
+  await ui.unmount()
+  return out
+}
+
+test('column tiers: compact stacks one column, normal is the 400 px design, wide adds a detail column', async ($, on) => {
+  on('state.get', stub({ doc: { shape: 'doc-1', value: DOC }, ledger: LEDGER }))
+  const compact = await overview($, 30)
+  const normal = await overview($, 58)
+  const wide = await overview($, 110)
+  // The tab row is an Svg labelled Overview too: the body is the tallest of that name.
+  const height = (l: { alt: string; h: number }[]) => Math.max(...l.filter(x => x.alt === 'Overview').map(x => x.h))
+  expect(height(compact)).toBeGreaterThan(height(normal))
+  expect(normal.some(x => x.alt === 'Detail')).toBe(false)
+  expect(compact.some(x => x.alt === 'Detail')).toBe(false)
+  expect(wide.map(x => x.alt)).toEqual(expect.arrayContaining(['Overview', 'Detail']))
+  expect(height(wide)).toBeLessThan(height(normal))
+})
+
+test('column tiers: the other tabs stay one capped column when wide', async ($, on) => {
+  on('state.get', stub({ doc: { shape: 'doc-1', value: DOC }, ledger: LEDGER, tab: tab('evidence') }))
+  const wide = await overview($, 110)
+  expect(wide.some(x => x.alt === 'Detail')).toBe(false)
+  expect(wide.some(x => x.alt === 'Evidence' && x.h > 100)).toBe(true)
+})
 
 test('the tab row names three tabs and counts the tools', async ($, on) => {
   on('state.get', stub({ doc: { shape: 'doc-1', value: DOC }, ledger: LEDGER }))
@@ -209,44 +247,21 @@ test('the loop card appears once edits exist and shows what happened around them
   await ui.unmount()
 })
 
-const BAND = {
-  plugin: 'engram-sidebar',
-  component: 'AbovePrompt',
-  props: { hasSurvey: false, isCollapsed: false },
-} as const
-
-test('the capsule band shows adoption, saved tokens and the last call', async ($, on) => {
-  on('state.get', stub({
-    doc: { shape: 'doc-1', value: DOC },
-    ledger: { shape: 'ledger-1', value: [{ t: 5, k: 'discover' }, { t: 6, k: 'discover' }] },
-  }))
-  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await terminal.find({ type: 'Text', text: /^83%$/ }))?.text).toBe('83%')
-  expect((await terminal.find({ type: 'Text', text: /^12\.3k$/ }))?.text).toBe('12.3k')
-  expect((await terminal.find({ type: 'Text', text: /^idx$/ }))?.text).toBe('idx')
-  expect((await terminal.find({ type: 'Text', text: /^engram$/ }))?.text).toBe('engram')
-  await terminal.unmount()
-  const desktop = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  const svg = await drawn(desktop)
-  for (const word of ['>83%<', '>12.3k<', '>saved<', 'idx ok']) expect(svg).toContain(word)
-  expect(await desktop.find({ key: 'hide' })).toBeDefined()
-  await desktop.unmount()
-})
-
 test('prompt.compose appends cached directives when engram is offered', async ($, on) => {
   on('state.get', stub({ directives: { shape: 'directives-1', value: 'key=d1 [directive] (always) DO: stay concise' } }))
   on('prompt.compose', () => ({ sections: [] }))
 
-  const withEngram = await $.prompt.compose({ tools: ['Bash', 'mcp__engram__search'] })
+  const withEngram = await $.prompt.compose({ promptModel: 'claude-opus-5-5', outputStyle: null, traits: [], surfaces: [], tools: ['Bash', 'mcp__engram__search'] })
   expect(withEngram.sections.some(s => s.id === 'engram-sidebar:directives' && s.text.includes('Active user directives:\nkey=d1'))).toBe(true)
 
-  const withoutEngram = await $.prompt.compose({ tools: ['Bash', 'Read'] })
+  const withoutEngram = await $.prompt.compose({ promptModel: 'claude-opus-5-5', outputStyle: null, traits: [], surfaces: [], tools: ['Bash', 'Read'] })
   expect(withoutEngram.sections.some(s => s.id === 'engram-sidebar:directives')).toBe(false)
 })
 
 test('session.start and mem_write refresh directives and eg:reuse emits WRITE_HINT once after 3 edits', async ($, on) => {
   const processCalls: string[][] = []
   on('clock.every', () => ({ value: {} }))
+  on('session.info', () => ({ value: { state: 'idle' } }))
   on('command.register', () => ({ value: { command: 'engram' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -254,9 +269,9 @@ test('session.start and mem_write refresh directives and eg:reuse emits WRITE_HI
   on('process.run', (_, e: { argv: string[] }) => {
     processCalls.push(e.argv)
     if (e.argv.includes('directive')) {
-      return { exitCode: 0, stdout: 'eg: memory caveat\nkey=d1 [directive] (always) DO: stay concise\n', stderr: '' }
+      return { value: { exitCode: 0, stdout: 'eg: memory caveat\nkey=d1 [directive] (always) DO: stay concise\n', stderr: '' } }
     }
-    return { exitCode: 0, stdout: DOC, stderr: '' }
+    return { value: { exitCode: 0, stdout: DOC, stderr: '' } }
   })
 
   await $.session.start({ cwd: '/work/repo', surface: 'desktop', isInteractive: true })

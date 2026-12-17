@@ -290,6 +290,8 @@ pub fn append_anchored_memories(
     if kept.is_empty() {
         return;
     }
+    let surfaced_keys: Vec<String> = kept.iter().map(|(r, _)| r.key.clone()).collect();
+    crate::journal::set_mem_keys(surfaced_keys, "graph_anchor");
     lines.push(format!("memory ({}):", kept.len()));
     for (row, via) in kept {
         let provenance = match via {

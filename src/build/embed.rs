@@ -103,6 +103,7 @@ fn carry_file_embeddings(
                 body_hash,
                 dim: c.dim,
                 vec: c.vec.clone(),
+                search_vec: c.search_vec.clone(),
             });
         }
     }

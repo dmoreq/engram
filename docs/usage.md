@@ -40,11 +40,12 @@ eg impact src/build.rs
 # Detailed call sites across calls, imports, and inheritance
 eg impact src/build.rs --sites --edges all --depth 2
 
-# One symbol only, split into production and test callers
+# One symbol only, split into production and test callers (`--symbol` works with or without `<file>`)
 eg impact src/build.rs --symbol write_index --split-tests
+eg impact --symbol write_index --split-tests
 ```
 
-`--symbol <name>` narrows the query to one definition in the file (`exit 1` when the name is not defined there, `exit 2` when it is ambiguous inside the file). `--split-tests` prints `production:` and `tests:` sections so test callers never blur the blast radius.
+`--symbol <name>` narrows the query to one resolved definition (`<file>` is optional and narrows ambiguous names; `exit 1` when missing, `exit 2` when ambiguous). `--split-tests` prints `production:` and `tests:` sections so test callers never blur the blast radius.
 
 ---
 
@@ -57,6 +58,8 @@ Before authoring a new helper (e.g., reading a bounded file or computing a hash)
 
 ```bash
 eg search "read bounded file"
+# Force hybrid semantic + FTS5 RRF ranking (auto-activates when lexical hits = 0):
+eg search "read bounded file" --semantic
 ```
 
 `eg search` returns **Concise Interface Cards** (signatures, types, and caller counts) ranked by caller frequency (`BM25 + log(1 + callers)`). The index also carries a bounded documentation summary per symbol, so conceptual terms ("return as is") find prose-named helpers even when the identifier differs.
@@ -72,6 +75,8 @@ After modifying or adding code, rebuild the index:
 
 ```bash
 eg build
+# Or populate all symbol embeddings (D5 + search_vec) in one pass:
+eg build --embed
 ```
 
 If duplicate helpers or bypasses are suspected, run `eg reuse`:
@@ -90,7 +95,7 @@ Every candidate prints `confidence=low|provisional|medium|high`. A target or can
 
 For an intentional exception, write a local memory note keyed `reuse-allow/<target>-><canonical>` and add `--refs` for the source files. High-confidence pairs cannot be suppressed; `--show-suppressed` keeps the candidate visible and reports the count. `--deep` is optional and degrades to static output when `eg-judge` or its model is unavailable.
 
-With `--deep`, Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-*`, `High` `D1`) are preserved while ambiguous `D2`/`D3`/`Medium`/`Low` `D1` candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence, and `--explain` appends `judge_sim=<score>`. Both CLI and MCP use `eg-judge serve` (up to 100 pairs) routed per language via `~/.engram/judge/models/index.json` (`$EG_ENGRAM_MODELS`). `--deep` also lazily populates `symbol_embeddings` and runs **D5** semantic clone recall for supported registry languages. Unsupported languages are skipped explicitly, and `judge` totals flow into `eg usage --quality` and the dashboard's Reuse tab.
+With `--deep`, Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-*`, `High` `D1`) are preserved while ambiguous `D2`/`D3`/`Medium`/`Low` `D1` candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence, and `--explain` appends `judge_sim=<score>`. Both CLI and MCP run in-process `engram-judge` inference (`--features judge`) routed per language via `~/.engram/judge/models/index.json` (`$EG_ENGRAM_MODELS`). `--deep` also lazily populates up to 64 `symbol_embeddings` per CLI call (`eg build --embed` populates the full repo) and runs **D5** semantic clone recall for supported registry languages. Unsupported languages are skipped explicitly, and `judge` totals flow into `eg usage --quality` and the dashboard's Reuse tab.
 
 `eg reuse` executes Layer 1 structural, AST, and diff-scoped YAGNI detectors (plus opt-in `--deep` D5 semantic recall) across files and within the same file:
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Flags functions that invoke virtually identical sets of subroutines (symmetric containment with size ratio guard).
@@ -233,7 +238,7 @@ When comparing agent performance with and without `eg`, ensure fair measurement:
 
 ## Local & Global Telemetry Controls
 
-`eg` records anonymous invocation telemetry dual-written locally to `<repo>/.engram/usage.log` and globally across all repositories to `~/.engram/usage.log`.
+`eg` records anonymous invocation telemetry (`USAGE_LOG_VERSION = 2` with `ts_ms`, `seq`, `net_tokens_saved`, `src_bytes`, `mem_keys`, and `autobuild_us`) dual-written locally to `<repo>/.engram/usage.log` and globally across all repositories to `~/.engram/usage.log`. When `usage.log` exceeds 4 MiB, `eg` compacts older records into `<dir>/usage.rollup.jsonl` (1-hour and 1-day buckets, 1.5 MiB cap) under `usage.lock`.
 
 ```bash
 # View local repository telemetry

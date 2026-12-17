@@ -6,11 +6,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SHARED="$ROOT/integrations/shared"
-ALL_MODULES=(session-view.ts tokens.ts ledger.ts steer.ts feed.ts format.ts evidence.ts panel-kit.ts panel-overview.ts panel-evidence.ts panel-tools.ts panel-chrome.ts panel-band.ts)
+ALL_MODULES=(session-view.ts tokens.ts ledger.ts steer.ts feed.ts format.ts evidence.ts panel-kit.ts panel-overview.ts panel-evidence.ts panel-engine.ts panel-tools.ts panel-chrome.ts)
 CORE_MODULES=(session-view.ts tokens.ts ledger.ts steer.ts feed.ts format.ts evidence.ts)
 TARGETS=(
   "$ROOT/integrations/claude-code/engram-sidebar/hooks:all"
   "$ROOT/integrations/antigravity/engram-sidebar/shared:core"
+  "$ROOT/integrations/opencode/engram-sidebar/shared:core"
 )
 
 status=0

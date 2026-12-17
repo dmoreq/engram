@@ -6,7 +6,7 @@ import {
 } from './session-view.ts'
 
 const base: SessionDoc = {
-  schema: 'engram.session/1', calls: 10, errors: 1, misses: 1, stale: 0,
+  schema: 'engram.session/2', calls: 10, errors: 1, misses: 1, stale: 0,
   reliability_pct: 100, miss_rate_pct: 10, stale_rate_pct: 0, p50_ms: 20, p95_ms: 120,
   saved_tokens: 12_345, saved_dollars: { low: 0.04, high: 0.12 },
   generated_at: 1000, scope: { repo: '/w/engram', agent: 'claude-code', since: 400 },
@@ -200,8 +200,8 @@ test('the pill names live or idle beside the status, and updated names the age a
   assert.equal(toViewModel({ ...base, generated_at: undefined }).updated, '10 calls')
 })
 
-test('three tabs, tools count comes from the ranked rows', () => {
-  assert.deepEqual(TABS.map(t => t.id), ['overview', 'evidence', 'tools'])
+test('four tabs, tools count comes from the ranked rows', () => {
+  assert.deepEqual(TABS.map(t => t.id), ['overview', 'evidence', 'engine', 'tools'])
   assert.equal(toViewModel(base).tools.length, 2)
 })
 

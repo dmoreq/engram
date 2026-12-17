@@ -27,6 +27,7 @@ log_err() { echo -e "${RED}[eg-install]${RESET} $1" >&2; }
 BIN_ONLY=0
 SKIP_BUILD=0
 INSTALL_HOOKS=1
+MINIMAL=0
 
 usage() {
   cat <<EOF
@@ -35,6 +36,7 @@ Usage: ./scripts/install.sh [OPTIONS]
 Options:
   --bin-only     Compile and install binary/scripts only; do not modify agent configurations.
   --skip-build   Skip cargo release compilation (use existing target/release/eg).
+  --minimal      Build without the in-process judge feature (--no-default-features).
   --no-hooks     Do not install the Antigravity PostToolUse auto-build hook.
   -h, --help     Show this help message.
 EOF
@@ -45,6 +47,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --bin-only) BIN_ONLY=1; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    --minimal) MINIMAL=1; shift ;;
     --no-hooks) INSTALL_HOOKS=0; shift ;;
     -h|--help) usage ;;
     *) log_err "Unknown argument: $1"; usage ;;
@@ -60,7 +63,11 @@ if [[ $SKIP_BUILD -eq 0 ]]; then
     log_err "cargo not found in PATH. Please install Rust 1.90+."
     exit 1
   fi
-  cargo build --release --locked
+  if [[ $MINIMAL -eq 1 ]]; then
+    cargo build --release --locked --no-default-features
+  else
+    cargo build --release --locked --features judge
+  fi
 fi
 
 RELEASE_BIN="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/release/eg"
@@ -91,19 +98,16 @@ fi
 mkdir -p "$HOME/.engram" "$HOME/.engram/judge/models"
 chmod 700 "$HOME/.engram" "$HOME/.engram/judge" 2>/dev/null || true
 
-if [[ -x "$HOME/.cargo/bin/eg-judge" ]]; then
-  log_ok "Detected eg-judge at $HOME/.cargo/bin/eg-judge"
-  if [[ ! -f "$HOME/.engram/judge/models/index.json" ]]; then
-    log_warn "No registry at ~/.engram/judge/models/index.json — eg reuse --deep degrades to static output."
-  fi
-  for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
-    if [[ -f "$rc" && ! -L "$rc" ]] && ! grep -q 'EG_ENGRAM_MODELS' "$rc"; then
-      printf '\nexport EG_JUDGE_BIN="$HOME/.cargo/bin/eg-judge"\nexport EG_ENGRAM_MODELS="$HOME/.engram/judge/models"\n' >> "$rc"
-    fi
-  done
+if [[ -f "$HOME/.engram/judge/models/index.json" ]]; then
+  log_ok "Detected in-process judge models at $HOME/.engram/judge/models/index.json"
 else
-  log_warn "eg-judge not installed at ~/.cargo/bin/eg-judge — eg reuse --deep stays disabled."
+  log_warn "No registry at ~/.engram/judge/models/index.json — eg reuse --deep and semantic search degrade to static/lexical output."
 fi
+for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
+  if [[ -f "$rc" && ! -L "$rc" ]] && ! grep -q 'EG_ENGRAM_MODELS' "$rc"; then
+    printf '\nexport EG_ENGRAM_MODELS="$HOME/.engram/judge/models"\n' >> "$rc"
+  fi
+done
 
 log_ok "Verified CLI: $("$HOME/.cargo/bin/eg" --version 2>/dev/null || echo 'eg unknown')"
 
@@ -133,13 +137,10 @@ eg_bin = os.path.expanduser("~/.cargo/bin/eg")
 repo_root = os.getcwd()
 skill_source = os.path.join(repo_root, "skills", "engram-first", "SKILL.md")
 
-judge_bin = _safe_abs_env("EG_JUDGE_BIN", os.path.expanduser("~/.cargo/bin/eg-judge"))
 judge_models = _safe_abs_env("EG_ENGRAM_MODELS", os.path.expanduser("~/.engram/judge/models"))
 judge_env = {}
-if os.path.isfile(judge_bin) and os.access(judge_bin, os.X_OK):
-    judge_env["EG_JUDGE_BIN"] = judge_bin
-    if os.path.isfile(os.path.join(judge_models, "index.json")):
-        judge_env["EG_ENGRAM_MODELS"] = judge_models
+if os.path.isfile(os.path.join(judge_models, "index.json")):
+    judge_env["EG_ENGRAM_MODELS"] = judge_models
 
 # Every MCP registration starts `eg mcp` with the lazy-build gate on, so a
 # repository without an index is indexed by its first tool call. Judge values

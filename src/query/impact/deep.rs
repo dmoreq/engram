@@ -38,16 +38,26 @@ impl TraversalState {
 
 /// Seed the BFS with depth-1 records and the initial frontier in one query.
 fn seed_impact(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalState) -> Result<()> {
-    state.visited = file_symbol_ids(conn, ctx.rel)?.into_iter().collect();
+    let symbol_scoped = !ctx.target_ids.is_empty();
+    state.visited = if symbol_scoped {
+        ctx.target_ids.iter().copied().collect()
+    } else {
+        file_symbol_ids(conn, ctx.rel)?.into_iter().collect()
+    };
     let kind_sql = ctx.kind_sql;
+    let dst_filter = if ctx.target_ids.is_empty() {
+        String::new()
+    } else {
+        let ids: Vec<String> = ctx.target_ids.iter().map(i64::to_string).collect();
+        format!(" AND e.dst_id IN ({})", ids.join(","))
+    };
     let sql = format!(
-        "SELECT e.src_id, MIN(e.site_line), s.file_path, MAX(s.is_test)
+        "SELECT e.src_id, MIN(e.site_line), s.file_path, MAX(s.is_test), s.kind
          FROM edges e
          {IMPACT_DST_JOIN}
          {EDGE_SRC_JOIN}
-         WHERE ds.file_path = ?1{} AND e.kind IN ({kind_sql})
+         WHERE ds.file_path = ?1{dst_filter} AND e.kind IN ({kind_sql})
          GROUP BY e.src_id",
-        ctx.dst_scope()
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map([ctx.rel], |r| {
@@ -56,12 +66,15 @@ fn seed_impact(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalStat
             r.get::<_, i64>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, i64>(3)? != 0,
+            r.get::<_, String>(4)?,
         ))
     })?;
     for row in rows {
-        let (src_id, line, path, is_test) = row?;
-        state.insert(path, is_test, 1, line);
-        if state.visited.insert(src_id) {
+        let (src_id, line, path, is_test, kind) = row?;
+        if !(symbol_scoped && path == ctx.rel) {
+            state.insert(path, is_test, 1, line);
+        }
+        if !(symbol_scoped && kind == "module") && state.visited.insert(src_id) {
             state.frontier.push(src_id);
         }
     }
@@ -212,9 +225,10 @@ fn level_impact(
     }
     let frontier = std::mem::take(&mut state.frontier);
     let mut next = Vec::new();
+    let symbol_scoped = !ctx.target_ids.is_empty();
     crate::db::for_each_chunk(conn, &frontier, |conn, placeholders, chunk| {
         let sql = format!(
-            "SELECT e.src_id, e.site_line, s.file_path, s.is_test
+            "SELECT e.src_id, e.site_line, s.file_path, s.is_test, s.kind
              FROM edges e
              {EDGE_SRC_JOIN}
              WHERE e.dst_id IN ({placeholders}) AND e.kind IN ({kind_sql})"
@@ -227,12 +241,15 @@ fn level_impact(
                 r.get::<_, i64>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, i64>(3)? != 0,
+                r.get::<_, String>(4)?,
             ))
         })?;
         for r in rows {
-            let (src, line, path, is_test) = r?;
-            state.insert(path, is_test, depth, line);
-            if state.visited.insert(src) {
+            let (src, line, path, is_test, kind) = r?;
+            if path != ctx.rel {
+                state.insert(path, is_test, depth, line);
+            }
+            if !(symbol_scoped && kind == "module") && state.visited.insert(src) {
                 next.push(src);
             }
         }

@@ -46,8 +46,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
             label: "Kind Mix",
             value: format!("d:{} g:{}", count_kind("decision"), count_kind("gotcha")),
             sub: format!(
-                "conv:{} fact:{}",
-                count_kind("convention"),
+                "proc:{} fact:{}",
+                count_kind("procedure"),
                 count_kind("fact")
             ),
             tone: KpiTone::Normal,

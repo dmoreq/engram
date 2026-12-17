@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const LOADER = join(homedir(), '.gemini', 'antigravity', 'lib', 'node_modules', 'sidecar_sdk', 'register_loader.js');
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      srv.close((err) => (err ? reject(err) : resolve(addr.port)));
+    });
+  });
+}
+
+test('sidecar E2E serves v2 design assets, session/2 payload, and enforces buildToken', async (t) => {
+  if (!existsSync(LOADER)) {
+    t.skip('sidecar_sdk not installed');
+    return;
+  }
+
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-sidecar-e2e-'));
+  const appData = join(tmp, 'app');
+  const convId = '33333333-3333-4333-8333-333333333333';
+  const scratch = join(appData, 'brain', convId, 'scratch', '.engram_sidebar');
+  mkdirSync(scratch, { recursive: true });
+  const repoRoot = join(__dirname, '..', '..', '..', '..', '..');
+  writeFileSync(join(scratch, 'meta.json'), JSON.stringify({ repo: repoRoot, startedAt: Math.floor(Date.now() / 1000) - 60 }));
+
+  const port = await freePort();
+  const uiToken = 'e2e-ui-token';
+  const child = spawn(process.execPath, [`--import=file://${LOADER}`, join(__dirname, 'main.mjs')], {
+    env: {
+      ...process.env,
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+      ANTIGRAVITY_CSRF_TOKEN: 'e2e-csrf',
+      ANTIGRAVITY_SIDECAR_WEB_PORT: String(port),
+      ANTIGRAVITY_SIDECAR_UI_TOKEN: uiToken,
+      ANTIGRAVITY_CONVERSATION_ID: convId,
+      ANTIGRAVITY_SIDECAR_APP_DATA_DIR: appData,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('sidecar startup timeout')), 5000);
+      let buf = '';
+      child.stdout.on('data', (chunk) => {
+        buf += chunk.toString();
+        if (buf.includes(`listening on 127.0.0.1:${port}`)) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      child.stderr.on('data', (chunk) => { buf += chunk.toString(); });
+      child.on('exit', (code) => {
+        clearTimeout(timer);
+        reject(new Error(`sidecar exited early (${code}): ${buf}`));
+      });
+    });
+
+    const base = `http://127.0.0.1:${port}`;
+    const htmlRes = await fetch(`${base}/`);
+    assert.equal(htmlRes.status, 200);
+    assert.equal(htmlRes.headers.get('cache-control'), 'no-store');
+    const html = await htmlRes.text();
+    assert.match(html, /meta name="sidecar-build-token" content="[0-9a-f]{32}"/);
+    assert.match(html, /\/styles\.css\?v=[0-9a-f]+/);
+    assert.match(html, /\/app\.js\?v=[0-9a-f]+/);
+    const tokenMatch = html.match(/meta name="sidecar-build-token" content="([0-9a-f]{32})"/);
+    const buildToken = tokenMatch[1];
+
+    const cssRes = await fetch(`${base}/styles.css`);
+    assert.equal(cssRes.status, 200);
+    assert.equal(cssRes.headers.get('cache-control'), 'no-store');
+    const css = await cssRes.text();
+    assert.match(css, /#21252B/);
+    assert.match(css, /#98C379/);
+    assert.match(css, /\.grid-3/);
+    assert.doesNotMatch(css, /\.bento/);
+
+    const jsRes = await fetch(`${base}/app.js`);
+    assert.equal(jsRes.status, 200);
+    const js = await jsRes.text();
+    assert.match(js, /net saved/);
+    assert.match(js, /first-try hit/);
+    assert.match(js, /query p95/);
+    assert.match(js, /Rebuild Index/);
+
+    const sessRes = await fetch(`${base}/api/session?conversationId=${convId}&window=24h`);
+    assert.equal(sessRes.status, 200);
+    const sess = await sessRes.json();
+    assert.equal(sess.ok, true);
+    assert.ok(sess.vm);
+    assert.ok(sess.vm.engine?.index);
+
+    const badTokenRes = await fetch(`${base}/api/build`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': uiToken },
+      body: JSON.stringify({ conversationId: convId, repo: repoRoot, buildToken: 'wrong' }),
+    });
+    assert.equal(badTokenRes.status, 403);
+
+    const badRepoRes = await fetch(`${base}/api/build`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': uiToken },
+      body: JSON.stringify({ conversationId: convId, repo: '/tmp/wrong-repo', buildToken }),
+    });
+    assert.equal(badRepoRes.status, 400);
+
+    // Execute patch_dom.js + app.js in a VM with a minimal DOM shim against the real /api/session payload
+    const patchSrc = await (await fetch(`${base}/patch_dom.js`)).text();
+    const noop = () => {};
+    let clickHandler = null;
+    const makeEl = () => {
+      const attrs = {};
+      const el = {
+        style: {},
+        dataset: {},
+        children: [],
+        firstElementChild: null,
+        nextElementSibling: null,
+        setAttribute: (k, v) => { attrs[k] = v; },
+        getAttribute: (k) => attrs[k] || '',
+        appendChild: noop,
+        remove: noop,
+        querySelector: () => null,
+        addEventListener: (ev, fn) => { if (ev === 'click') clickHandler = fn; },
+        insertBefore: (n) => {
+          el.children.push(n);
+          el.firstElementChild = el.children[0] || null;
+        },
+        innerHTML: '',
+      };
+      return el;
+    };
+    const appEl = makeEl();
+    const ctx = {
+      console,
+      setTimeout: () => 0,
+      clearTimeout: noop,
+      URLSearchParams,
+      Date,
+      Math,
+      Number,
+      String,
+      Array,
+      Object,
+      JSON,
+      RegExp,
+      Error,
+      window: {
+        scrollY: 0,
+        scrollTo: noop,
+        matchMedia: () => ({ matches: true }),
+        sidecar: { conversationId: convId, fetch: async () => ({ ok: true, json: async () => sess }) },
+      },
+      document: {
+        visibilityState: 'visible',
+        documentElement: { dataset: {}, appendChild: noop, getBoundingClientRect: () => ({ width: 400, height: 800 }) },
+        getElementById: () => appEl,
+        createElement: makeEl,
+        querySelector: () => null,
+        addEventListener: noop,
+      },
+      getComputedStyle: () => ({ color: 'rgb(33, 37, 43)' }),
+      MutationObserver: class { observe() {} },
+      navigator: {},
+      location: { search: '' },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(patchSrc, ctx);
+    vm.runInContext(js, ctx);
+    await new Promise((r) => setTimeout(r, 40));
+    const renderedOverview = appEl.children.map((c) => c.innerHTML).join('');
+    assert.match(renderedOverview, />ngram</);
+    assert.match(renderedOverview, /net saved/);
+
+    // Switch through Evidence, Engine, Tools tabs in the VM to ensure zero runtime errors
+    for (const tab of ['evidence', 'engine', 'tools']) {
+      clickHandler({ target: { closest: () => ({ dataset: { tab } }) } });
+    }
+    const renderedTools = appEl.children.map((c) => c.innerHTML).join('');
+    assert.match(renderedTools, /open bucket/);
+  } finally {
+    child.kill('SIGTERM');
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

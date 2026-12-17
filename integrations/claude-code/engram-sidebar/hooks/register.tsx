@@ -3,12 +3,11 @@ import type { EngineInterface, Register } from 'claude-code'
 
 // The view model is the shared source (`integrations/shared`, copied by
 // `scripts/sync-sidebar-view.sh`); this adapter only polls `eg session --json` and hands the result to pane.tsx.
-import { capsule } from './band'
 import { svgFor } from './ui'
 import { errorPane, readyPane } from './pane'
-import { WINDOWS, parseSessionDoc, toViewModel, windowSince } from './session-view'
+import { parseSessionDoc, toViewModel, windowSince } from './session-view'
 import type { TabId, WindowId } from './session-view'
-import { annotate, classifyTool, isCodeLookup, record } from './ledger.ts'
+import { annotate, classifyTool, inflight, isCodeLookup, record } from './ledger.ts'
 import type { Entry } from './ledger.ts'
 import { ROUTING, ROUTING_ID, hintAfter, offersEngram, writeHintAfter } from './steer.ts'
 
@@ -26,9 +25,9 @@ const egPath = atom({ plugin: 'engram-sidebar', key: 'egPath' } as const, '', { 
 const win = atom({ plugin: 'engram-sidebar', key: 'win' } as const, 'session', { shape: 'win-1' })
 const tab = atom({ plugin: 'engram-sidebar', key: 'tab' } as const, 'overview', { shape: 'tab-1' })
 const selTool = atom({ plugin: 'engram-sidebar', key: 'selTool' } as const, '', { shape: 'sel-1' })
-const bandHidden = atom({ plugin: 'engram-sidebar', key: 'bandHidden' } as const, false, { shape: 'band-1' })
 const cwd = atom({ plugin: 'engram-sidebar', key: 'cwd' } as const, '', { shape: 'cwd-1' })
 const directives = atom({ plugin: 'engram-sidebar', key: 'directives' } as const, '', { shape: 'directives-1' })
+const building = atom({ plugin: 'engram-sidebar', key: 'building' } as const, false, { shape: 'building-1' })
 const lastWriteHint = atom({ plugin: 'engram-sidebar', key: 'lastWriteHint' } as const, 0, { shape: 'writehint-1' })
 
 // A GUI-launched host may lack the shell PATH, so try the usual install
@@ -71,6 +70,18 @@ async function refresh($: EngineInterface) {
   }
 }
 
+// One `eg build` at a time; `building` drives the BUILD strip until the build returns.
+async function rebuild($: EngineInterface) {
+  if (await read($, building)) return
+  await update($, building, () => true)
+  try {
+    await runEg($, ['build'], await read($, cwd))
+  } finally {
+    await update($, building, () => false)
+  }
+  await refresh($).catch(() => undefined)
+}
+
 async function refreshDirectives($: EngineInterface) {
   const root = await read($, cwd)
   const run = await runEg($, ['mem', 'query', '--kind', 'directive', '--compact', '--limit', '20', '--max-bytes', '768'], root)
@@ -96,8 +107,6 @@ export const register: Register = on => {
     await update($, startedAt, prev => (prev > 0 ? prev : Math.floor(Date.now() / 1000)))
     await update($, cwd, () => e.cwd)
     await $.command.register({ name: 'engram', description: 'Show the engram session pane' })
-    // A hidden band comes back with a new session.
-    await update($, bandHidden, () => false)
     void refreshDirectives($).catch(() => undefined)
     void $.ui.open({ id: PANE, title: 'engram' })
     $.clock.every(POLL_MS, async () => {
@@ -165,7 +174,9 @@ export const register: Register = on => {
       void refresh($).catch(() => undefined)
     }
     if (hint === null || denied) return result
-    await update($, usedWriteHint ? lastWriteHint : lastHint, () => now)
+    // The scan needs a literal atom reference, so no ternary inside update().
+    if (usedWriteHint) await update($, lastWriteHint, () => now)
+    else await update($, lastHint, () => now)
     return { ...result, context: [...(result.context ?? []), hint] }
   })
 
@@ -181,36 +192,24 @@ export const register: Register = on => {
     return { sections }
   })
 
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey || (await read($, bandHidden))) return next(e)
-    const parsed = parseSessionDoc(await read($, doc))
-    if (parsed === null || parsed.calls === 0) return next(e)
-    const vm = toViewModel(parsed, { ledger: await read($, ledger), suppressStaleAttention: true })
-    const active = (await read($, win)) as WindowId
-    const els = $.ui.resolve(e)
-    return capsule(els, {
-      svg: svgFor(els, e.surface),
-      slots: vm.capsule,
-      window: WINDOWS.find(w => w.id === active)?.label ?? '',
-      onHide: async () => update($, bandHidden, () => true),
-    })
-  })
-
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const els = $.ui.resolve(e)
     const active = (await read($, win)) as WindowId
     const base = {
-      els, svg: svgFor(els, e.surface), active, error: await read($, error), tab: (await read($, tab)) as TabId,
+      els, svg: svgFor(els, e.surface), columns: (e.props as { bodyColumns?: number }).bodyColumns, active, error: await read($, error), tab: (await read($, tab)) as TabId,
       onWindow: async (id: WindowId) => {
         await update($, win, () => id)
         await refresh($).catch(() => undefined)
       },
       onTab: async (id: TabId) => update($, tab, () => id),
       onRefresh: async () => refresh($).catch(() => undefined),
+      onBuild: async () => rebuild($),
+      building: await read($, building),
     }
     const parsed = parseSessionDoc(await read($, doc))
     if (parsed === null) return errorPane(base)
-    const vm = toViewModel(parsed, { ledger: await read($, ledger), suppressStaleAttention: true })
+    const list = await read($, ledger)
+    const vm = toViewModel(parsed, { ledger: list, pending: inflight(list, Date.now()), suppressStaleAttention: true })
     const selected = await read($, selTool)
     return readyPane({
       ...base, vm, selected,

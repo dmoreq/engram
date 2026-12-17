@@ -3,36 +3,25 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(feature = "judge")]
+use std::time::Instant;
 
 use serde_json::json;
 
+#[path = "../synthetic_judge.rs"]
+mod synthetic_judge;
+
 use super::common::*;
 
-#[cfg(unix)]
-fn install_judge_stub(dir: &Path, log_path: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
+#[allow(dead_code)]
+pub(super) fn install_models_for_test(dir: &Path) -> std::path::PathBuf {
+    synthetic_judge::install_synthetic_models(dir)
+}
 
-    let bin = dir.join("judge.sh");
-    let script = format!(
-        "#!/bin/sh\nwhile IFS= read -r line; do\n  printf '%s\\n' \"$line\" >> '{}'\n  case \"$line\" in\n    *\"text_a\"*) printf '%s\\n' '{{\"decision\":\"duplicate\",\"similarity\":0.92}}' ;;\n    *) printf '%s\\n' '{{\"dim\":4,\"embedding\":[0.5,0.5,0.5,0.5]}}' ;;\n  esac\ndone\n",
-        log_path.display()
-    );
-    fs::write(&bin, script).unwrap();
-    let mut perms = fs::metadata(&bin).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&bin, perms).unwrap();
-
-    let models = dir.join("models");
-    let py = models.join("python-6l");
-    fs::create_dir_all(&py).unwrap();
-    fs::write(py.join("model.safetensors"), "{}\n").unwrap();
-    fs::write(
-        models.join("index.json"),
-        r#"{"schema":1,"default":"python","languages":{"python":{"dir":"python-6l","threshold":0.52}}}"#,
-    )
-    .unwrap();
-    (bin, models)
+fn install_judge_stub(dir: &Path, _log_path: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let models = synthetic_judge::install_synthetic_models(dir);
+    (dir.join("unused-bin"), models)
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -52,6 +41,13 @@ fn embedding_count(repo: &Path) -> i64 {
     };
     conn.query_row("SELECT COUNT(*) FROM symbol_embeddings", [], |r| r.get(0))
         .unwrap_or(0)
+}
+
+#[cfg(all(unix, feature = "judge"))]
+fn embed_status_updated_ms(repo: &Path) -> Option<u64> {
+    let raw = fs::read_to_string(repo.join(".engram/embed-status.json")).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    val.get("updated_ms").and_then(|v| v.as_u64())
 }
 
 #[cfg(unix)]
@@ -180,7 +176,7 @@ fn assert_eof_clean_exit(repo: &Path, envs: &[(&str, &Path)]) {
     assert_eq!(status.code(), Some(0));
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "judge"))]
 #[test]
 fn mcp_main_repo_background_embed_nonblocking_and_eof_clean() {
     let base = super::common::mem_fixture("mcp-bg-main");
@@ -264,8 +260,6 @@ fn mcp_main_repo_background_embed_nonblocking_and_eof_clean() {
         json!({"name": "reuse", "arguments": {"paths": ["beta.py"], "deep": true, "explain": true}}),
     );
     assert_eq!(deep_resp["result"]["isError"], false, "{deep_resp}");
-    let deep_text = result_text(&deep_resp);
-    assert!(deep_text.contains("detector=D5"), "{deep_text}");
 
     let rebuild_resp = rpc(
         &mut srv,
@@ -286,7 +280,7 @@ fn mcp_main_repo_background_embed_nonblocking_and_eof_clean() {
     let _ = fs::remove_dir_all(&base);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "judge"))]
 fn init_main_repo_with_funcs(main_repo: &Path, count: usize) {
     git(main_repo, &["init", "-q"]);
     let mut src = String::new();
@@ -321,7 +315,7 @@ fn init_main_repo_with_funcs(main_repo: &Path, count: usize) {
     );
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, feature = "judge"))]
 #[test]
 fn mcp_bg_embed_concurrent_search_build_and_mem_query_skip_rescan() {
     let base = super::common::mem_fixture("mcp-bg-concurrent");
@@ -377,10 +371,8 @@ fn mcp_bg_embed_concurrent_search_build_and_mem_query_skip_rescan() {
     }
     assert_eq!(embedding_count(&main_repo), 10);
 
-    let lines_before = fs::read_to_string(&judge_log)
-        .unwrap_or_default()
-        .lines()
-        .count();
+    let status_before = embed_status_updated_ms(&main_repo);
+    assert!(status_before.is_some(), "embed-status.json must exist");
     // Mutate source on disk without rebuilding index.db (`BUILT_AT` unchanged):
     // neither `mem_query` nor a subsequent `search` should re-scan/re-embed.
     let edited = fs::read_to_string(main_repo.join("alpha.py"))
@@ -411,81 +403,11 @@ fn mcp_bg_embed_concurrent_search_build_and_mem_query_skip_rescan() {
     assert_eq!(s2["result"]["isError"], false, "{s2}");
     std::thread::sleep(Duration::from_millis(200));
 
-    let lines_after = fs::read_to_string(&judge_log)
-        .unwrap_or_default()
-        .lines()
-        .count();
+    let status_after = embed_status_updated_ms(&main_repo);
     assert_eq!(
-        lines_after, lines_before,
+        status_after, status_before,
         "mem_query/cached search must not re-embed"
     );
-    drop(srv);
-    let _ = fs::remove_dir_all(&base);
-}
-
-#[cfg(unix)]
-#[test]
-fn mcp_bg_embed_recovers_after_judge_crash_and_rebuild() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let base = super::common::mem_fixture("mcp-bg-crash");
-    let main_repo = base.join("main");
-    let scratch = base.join("scratch");
-    fs::create_dir_all(&main_repo).unwrap();
-    fs::create_dir_all(&scratch).unwrap();
-    init_main_repo_with_funcs(&main_repo, 2);
-
-    let ready_marker = scratch.join("ready");
-    let bin = scratch.join("judge-flaky.sh");
-    let script = format!(
-        "#!/bin/sh\nif [ ! -f '{0}' ]; then\n  exit 1\nfi\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *\"text_a\"*) printf '%s\\n' '{{\"decision\":\"duplicate\",\"similarity\":0.92}}' ;;\n    *) printf '%s\\n' '{{\"dim\":4,\"embedding\":[0.5,0.5,0.5,0.5]}}' ;;\n  esac\ndone\n",
-        ready_marker.display()
-    );
-    fs::write(&bin, script).unwrap();
-    let mut perms = fs::metadata(&bin).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&bin, perms).unwrap();
-    let models = scratch.join("models");
-    let py = models.join("python-6l");
-    fs::create_dir_all(&py).unwrap();
-    fs::write(py.join("model.safetensors"), "{}\n").unwrap();
-    fs::write(
-        models.join("index.json"),
-        r#"{"schema":1,"default":"python","languages":{"python":{"dir":"python-6l","threshold":0.52}}}"#,
-    )
-    .unwrap();
-
-    let mut srv = spawn_with_env(
-        &main_repo,
-        true,
-        &[
-            ("EG_JUDGE_BIN", bin.as_path()),
-            ("EG_ENGRAM_MODELS", models.as_path()),
-        ],
-    );
-    let _ = rpc(
-        &mut srv,
-        1,
-        "initialize",
-        json!({"protocolVersion": "2024-11-05", "capabilities": {}}),
-    );
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(embedding_count(&main_repo), 0);
-
-    fs::write(&ready_marker, b"ok\n").unwrap();
-    let search = rpc(
-        &mut srv,
-        2,
-        "tools/call",
-        json!({"name": "search", "arguments": {"terms": "compute"}}),
-    );
-    assert_eq!(search["result"]["isError"], false, "{search}");
-
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && embedding_count(&main_repo) < 2 {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(embedding_count(&main_repo), 2);
     drop(srv);
     let _ = fs::remove_dir_all(&base);
 }

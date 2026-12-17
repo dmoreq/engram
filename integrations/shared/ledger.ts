@@ -7,7 +7,18 @@
  * the call took, both measured by the host; `sym` marks a discovery that looked
  * up code (engram could answer it); `h` marks a discovery that got the reminder.
  */
-export type Entry = { t: number; k: string; n?: number; ms?: number; sym?: boolean; h?: boolean; code?: boolean }
+export type Entry = {
+  t: number
+  ts_ms?: number
+  k: string
+  repo?: string
+  sub?: boolean
+  n?: number
+  ms?: number
+  sym?: boolean
+  h?: boolean
+  code?: boolean
+}
 
 /** Native tools that replace an engram graph query. */
 const NATIVE_DISCOVERY = new Set(['Grep', 'Glob', 'grep_search', 'find_by_name'])
@@ -129,6 +140,13 @@ export function annotate(list: Entry[], kind: string, patch: Partial<Entry>): En
   let at = -1
   for (let i = list.length - 1; i >= 0; i--) if (list[i]!.k === kind && list[i]!.n === undefined) { at = i; break }
   return at < 0 ? list : list.map((x, i) => (i === at ? { ...x, ...patch } : x))
+}
+
+/** Calls that started but have no measured result yet (the host annotates `n` when a call returns); older than `ttlSecs` counts as crashed. */
+export function inflight(list: Entry[], nowMs: number, ttlSecs = 60): { id: string; k: string; startedMs: number; sub?: boolean }[] {
+  return list
+    .filter(x => x.n === undefined && nowMs - (x.ts_ms ?? x.t * 1000) < ttlSecs * 1000)
+    .map(x => ({ id: `${x.t}-${x.k}`, k: x.k, startedMs: x.ts_ms ?? x.t * 1000, ...(x.sub ? { sub: true } : {}) }))
 }
 
 export function discoveryCalls(list: Entry[], since: number): number {

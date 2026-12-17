@@ -15,7 +15,7 @@ pub fn invalidate(root: &Path) -> Result<Vec<String>> {
     db::reject_tracked_eg_dir(root)?;
     // Serialize with builds through the same `.engram/build.lock` flock a build
     // holds, so an invalidate cannot start while a build is running.
-    let lock = db::BuildLock::acquire(root)?;
+    let lock = db::BuildLock::acquire_with_timeout(root, std::time::Duration::from_secs(2))?;
     let dir = db::eg_dir(root);
     db::reject_symlink(&dir, ".engram directory")?;
     if dir.exists() {
@@ -381,7 +381,9 @@ fn report_orphans(root: &Path, out: &mut Vec<String>) {
     }
     for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.ends_with("-journal") || name.ends_with("-wal") || name.ends_with("-shm") {
+        if (name.ends_with("-journal") || name.ends_with("-wal") || name.ends_with("-shm"))
+            && !name.starts_with("memory.db-")
+        {
             out.push(format!("  orphan sidecar: {}", entry.path().display()));
         }
     }

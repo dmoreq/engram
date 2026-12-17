@@ -42,16 +42,22 @@ fn scan_key(repos: &[ValidRepo]) -> u64 {
         .iter()
         .map(|repo| {
             let db = repo.root.join(".engram").join("index.db");
-            let meta = std::fs::metadata(&db);
-            let mtime = meta
-                .as_ref()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0);
-            let len = meta.map(|m| m.len()).unwrap_or(0);
-            (db.to_string_lossy().into_owned(), mtime, len)
+            let mem_db = repo.root.join(".engram").join("memory.db");
+            let stat_pair = |p: &std::path::Path| {
+                let meta = std::fs::metadata(p);
+                let mtime = meta
+                    .as_ref()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(0);
+                let len = meta.map(|m| m.len()).unwrap_or(0);
+                (mtime, len)
+            };
+            let (m1, l1) = stat_pair(&db);
+            let (m2, l2) = stat_pair(&mem_db);
+            (db.to_string_lossy().into_owned(), m1 ^ m2, l1 ^ l2)
         })
         .collect();
     items.sort();

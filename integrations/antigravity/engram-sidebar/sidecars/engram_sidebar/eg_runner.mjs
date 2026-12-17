@@ -34,15 +34,28 @@ export function describeEgFailure(err) {
   return code !== null ? `eg exit ${code}: ${line}` : line || 'eg failed';
 }
 
-export async function runEgSession({ root, since, compare = false, agent = 'antigravity' }) {
+export async function runEgSession({
+  root,
+  since,
+  window: winId,
+  engineOnly = false,
+  compare = false,
+  agent = 'antigravity',
+}) {
   if (!root) {
-    return { doc: null, error: 'Waiting for workspace path from conversation.' };
+    return { doc: null, engine: null, error: 'Waiting for workspace path from conversation.' };
   }
   if (!existsSync(root)) {
-    return { doc: null, error: 'Workspace directory no longer exists.' };
+    return { doc: null, engine: null, error: 'Workspace directory no longer exists.' };
   }
-  const args = ['session', '--json', '--since', String(Math.max(0, Math.floor(since))), '--agent', agent, '--root', root];
-  if (compare) args.push('--compare');
+  const args = ['session', '--json'];
+  if (engineOnly) {
+    args.push('--engine-only', '--root', root);
+  } else {
+    args.push('--since', String(Math.max(0, Math.floor(since))), '--agent', agent, '--root', root);
+    if (winId) args.push('--window', winId);
+    if (compare) args.push('--compare');
+  }
 
   const list = cachedBin ? [cachedBin] : candidates();
   let lastErr = null;
@@ -50,25 +63,56 @@ export async function runEgSession({ root, since, compare = false, agent = 'anti
     try {
       const { stdout } = await execFileAsync(bin, args, {
         cwd: root,
-        timeout: 5000,
-        maxBuffer: 2 * 1024 * 1024,
+        timeout: engineOnly ? 3000 : 5000,
+        maxBuffer: 4 * 1024 * 1024,
       });
+      cachedBin = bin;
+      if (engineOnly) {
+        const parsed = JSON.parse(stdout);
+        return { doc: null, engine: parsed?.engine ?? null, error: '' };
+      }
       const doc = parseSessionDoc(stdout);
       if (!doc) {
-        return { doc: null, error: 'eg session returned unexpected schema' };
+        return { doc: null, engine: null, error: 'eg session returned unexpected schema' };
       }
-      cachedBin = bin;
-      return { doc, error: '' };
+      return { doc, engine: doc.engine ?? null, error: '' };
     } catch (err) {
       lastErr = err;
       if (err?.code === 'ENOENT') {
         if (bin === cachedBin) cachedBin = '';
         continue;
       }
-      return { doc: null, error: describeEgFailure(err) };
+      return { doc: null, engine: null, error: describeEgFailure(err) };
     }
   }
-  return { doc: null, error: describeEgFailure(lastErr) };
+  return { doc: null, engine: null, error: describeEgFailure(lastErr) };
+}
+
+export async function runEgBuild(root) {
+  if (!root) return { ok: false, error: 'Waiting for workspace path from conversation.', durationMs: 0 };
+  if (!existsSync(root)) return { ok: false, error: 'Workspace directory no longer exists.', durationMs: 0 };
+  const t0 = Date.now();
+  const list = cachedBin ? [cachedBin] : candidates();
+  let lastErr = null;
+  for (const bin of list) {
+    try {
+      await execFileAsync(bin, ['build', '--root', root], {
+        cwd: root,
+        timeout: 60_000,
+        maxBuffer: 2 * 1024 * 1024,
+      });
+      cachedBin = bin;
+      return { ok: true, error: '', durationMs: Date.now() - t0 };
+    } catch (err) {
+      lastErr = err;
+      if (err?.code === 'ENOENT') {
+        if (bin === cachedBin) cachedBin = '';
+        continue;
+      }
+      return { ok: false, error: describeEgFailure(err), durationMs: Date.now() - t0 };
+    }
+  }
+  return { ok: false, error: describeEgFailure(lastErr), durationMs: Date.now() - t0 };
 }
 
 /**

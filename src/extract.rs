@@ -24,7 +24,7 @@ pub use paths::module_path_for;
 pub(crate) use paths::{is_test_name, is_test_path};
 use paths::{rust_crate_root, rust_lib_root};
 
-pub const SCHEMA_VERSION: i32 = 19;
+pub const SCHEMA_VERSION: i32 = 21;
 
 #[derive(Debug, Clone, Default)]
 pub struct NewSymbol {
@@ -175,7 +175,7 @@ struct CallSite {
     callee: Callee,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Callee {
     Name(String),
     Attr(Vec<String>),

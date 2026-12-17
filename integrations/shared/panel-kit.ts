@@ -12,21 +12,21 @@ export const GAP = 8
 
 // Class, light value, dark value. Each class exists as fill (`f-`) and stroke (`s-`).
 export const THEME: [string, string, string][] = [
-  ['card', '#FFFFFF', '#1D1C19'],
-  ['raised', '#EFEDE8', '#262420'],
-  ['bg', '#F6F5F2', '#151412'],
-  ['track', '#E6E3DC', '#302E29'],
-  ['line', '#E6E3DC', '#302E29'],
-  ['text', '#1B1B1A', '#EDEAE4'],
-  ['sub', '#6B6A66', '#9C978E'],
-  ['accent', '#0369A1', '#62B0E0'],
-  ['accents', '#0369A11A', '#62B0E026'],
-  ['a2', '#0369A199', '#62B0E0A0'],
-  ['a3', '#0369A14D', '#62B0E055'],
-  ['warn', '#A16207', '#D9B26A'],
-  ['warns', '#A162071A', '#D9B26A22'],
-  ['bad', '#B91C1C', '#E5736B'],
-  ['logo', '#0284C7', '#38BDF8'],
+  ['card', '#FFFFFF', '#282C34'],
+  ['raised', '#EFEDE8', '#2F343E'],
+  ['bg', '#F6F5F2', '#21252B'],
+  ['track', '#E6E3DC', '#3A404B'],
+  ['line', '#E6E3DC', '#3A404B'],
+  ['text', '#1B1B1A', '#ABB2BF'],
+  ['sub', '#6B6A66', '#8B93A1'],
+  ['accent', '#0369A1', '#98C379'],
+  ['accents', '#0369A11A', '#98C37926'],
+  ['a2', '#0369A199', '#98C379A0'],
+  ['a3', '#0369A14D', '#98C37955'],
+  ['warn', '#A16207', '#E5C07B'],
+  ['warns', '#A162071A', '#E5C07B22'],
+  ['bad', '#B91C1C', '#E67A83'],
+  ['logo', '#0284C7', '#61AFEF'],
 ]
 
 export type Tone = (typeof THEME)[number][0]
@@ -173,9 +173,31 @@ export function column(blocks: (Block | null | false)[], alt: string, bottom = X
 
 /** Svg document: the pane width, the theme style and a body. */
 export function doc(w: number, h: number, body: string, alt = ''): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${esc(alt)}">${STYLE}${body}</svg>`
+  // No width or height: the viewBox is the design grid and the host scales the Svg to its slot, keeping the aspect.
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMinYMin meet" role="img" aria-label="${esc(alt)}">${STYLE}${body}</svg>`
+}
+
+/** Whole-percent shares of a row of design boxes; they sum to 100 (the last takes the rounding remainder). */
+export function shares(boxes: number[]): number[] {
+  const total = boxes.reduce((s, b) => s + b, 0)
+  const out = boxes.map(b => Math.floor((100 * b) / total))
+  out[out.length - 1] = 100 - out.slice(0, -1).reduce((s, v) => s + v, 0)
+  return out
 }
 
 /** Colour class of a level for text and fills. */
 export const toneOf = (level: 'ok' | 'warn' | 'bad' | 'idle', idle: Tone = 'sub'): Tone =>
   level === 'ok' ? 'accent' : level === 'warn' ? 'warn' : level === 'bad' ? 'bad' : idle
+
+/**
+ * Layout tier of a pane `columns` cells wide. The cut-offs follow the Antigravity sidebar's
+ * container queries (359 and 680 px) at about 8 px a cell: under 45 columns one stacked column,
+ * from 85 columns two columns, else the 400 px design.
+ */
+export type Tier = 'compact' | 'normal' | 'wide'
+export const tierOf = (columns: number | undefined): Tier => (columns === undefined ? 'normal' : columns < 45 ? 'compact' : columns >= 85 ? 'wide' : 'normal')
+
+/** Desktop pixels per terminal cell; an estimate, the host reports cells only (a measured sample was about 7.6). */
+export const CELL_PX = 8
+/** Whole percent of a `columns`-wide pane that `px` design pixels take, at most 100: caps a wide pane's drawing so text does not grow with it. */
+export const capPct = (px: number, columns: number | undefined): number => Math.min(100, Math.round((100 * px) / ((columns ?? 60) * CELL_PX)))

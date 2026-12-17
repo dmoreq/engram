@@ -32,22 +32,23 @@ export function headerSvg(status: ViewModel['status'] | null): string {
     pill = rect(px, 9, w, 26, 'raised', 7) + `<circle cx="${px + 13}" cy="22" r="3" class="f-${dot}"/>` + text(px + 22, 26.5, status.pill, { size: 12, weight: 500 })
   }
   const icon = `<g transform="translate(${refreshX + 7} 15) scale(${14 / 24})" class="s-sub" fill="none" stroke-width="2" stroke-linecap="round">${REFRESH}</g>`
-  return doc(W, h + 8, card(0, h) + mark(X + 14, 10) + text(X + 44, 30, 'engram', { size: 24, font: 'serif', italic: true }) + pill + icon, 'engram, refresh')
+  return doc(W, h + 8, card(0, h) + mark(X + 14, 10) + text(X + 38, 30, 'ngram', { size: 24, font: 'serif', italic: true }) + pill + icon, 'engram, refresh')
 }
 
-/** Box widths of the three tabs; they add up to the pane width. */
-const TAB_BOX = [137, 124, 139]
-const TAB_X = [14, 1, 1]
+/** Box widths of the four tabs; they add up to the pane width. */
+export const TAB_BOX = [104, 98, 92, 106]
+const TAB_X = [14, 1, 1, 1]
 
 /** One tab: a raised pill when active, its label centred, the row count in mono beside Tools. */
 export function tabSvg(index: number, label: string, active: boolean, count?: number): string {
   const w = TAB_BOX[index]!
   const x = TAB_X[index]!
+  const pillW = Math.max(70, w - 16)
   const suffix = count === undefined ? '' : String(count)
   const total = measure(label, 12.5) + (suffix === '' ? 0 : 4 + measure(suffix, 11, 'mono'))
-  const lx = x + (122 - total) / 2
+  const lx = x + (pillW - total) / 2
   const tone: Tone = active ? 'text' : 'sub'
-  return doc(w, 38, (active ? rect(x, 0, 122, 30, 'raised', 8) : '') + text(lx, 19.5, label, { weight: 500, fill: tone }) +
+  return doc(w, 38, (active ? rect(x, 0, pillW, 30, 'raised', 8) : '') + text(lx, 19.5, label, { weight: 500, fill: tone }) +
     (suffix === '' ? '' : text(lx + measure(label, 12.5) + 4, 19.5, suffix, { size: 11, font: 'mono', fill: tone })), label)
 }
 
@@ -67,7 +68,7 @@ export function windowParts(updated: string, active: WindowId) {
     return { id: w.id, label: w.label, box, svg }
   })
   const left = W - pills.reduce((s, p) => s + p.box, 0)
-  return { left, leftSvg: doc(left, 34, eyebrow(X + 4, 18, clip(updated, left - X - 8, 11, 'mono')), updated), pills }
+  return { left, boxes: [left, ...pills.map(p => p.box)], leftSvg: doc(left, 34, eyebrow(X + 4, 18, clip(updated, left - X - 8, 11, 'mono')), updated), pills }
 }
 
 /** Waiting or elsewhere: the prompt line in a card. */

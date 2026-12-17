@@ -13,13 +13,17 @@ pub(crate) struct FreshnessReport {
     pub(super) stale: bool,
     pub(super) changed_files: usize,
     pub(super) checked_files: usize,
+    changed_paths: HashSet<String>,
+    checked_paths: HashSet<String>,
 }
 
 impl FreshnessReport {
     pub(super) fn merge(&mut self, other: Self) {
-        self.stale |= other.stale;
-        self.changed_files += other.changed_files;
-        self.checked_files += other.checked_files;
+        self.changed_paths.extend(other.changed_paths);
+        self.checked_paths.extend(other.checked_paths);
+        self.changed_files = self.changed_paths.len();
+        self.checked_files = self.checked_paths.len();
+        self.stale = self.changed_files > 0;
     }
 
     pub(super) fn headers(&self) -> Vec<String> {
@@ -97,7 +101,9 @@ pub(super) fn evaluate(
 
     Ok(FreshnessReport {
         stale: changed_files > 0,
-        changed_files,
+        changed_files: stale_files.len(),
         checked_files: path_list.len(),
+        changed_paths: stale_files,
+        checked_paths: path_list.into_iter().collect(),
     })
 }

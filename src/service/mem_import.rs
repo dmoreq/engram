@@ -127,6 +127,7 @@ fn commit_import(
     let session = crate::journal::session_tag();
     let inputs = note_inputs(parsed, ref_vecs, &session);
     let stats = crate::db::memory_write_batch(conn, &inputs, now, force)?;
+    super::mem_ops::embed_missing_memories(conn);
 
     if stats.imported == 0 && stats.conflicts > 0 {
         return Err(EgError::Usage(format!(

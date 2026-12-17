@@ -118,6 +118,19 @@ fn resolve_impact_target(
     file: &str,
     symbol: Option<&str>,
 ) -> Result<ImpactTarget> {
+    if file.trim().is_empty() {
+        let Some(name) = symbol.filter(|s| !s.trim().is_empty()) else {
+            return Err(EgError::not_indexed(file));
+        };
+        let Some((rel, matched, ids)) = symbol_defining_file(qctx, name)? else {
+            return Err(EgError::NoResults(format!("symbol '{name}' not in index")));
+        };
+        return Ok(ImpactTarget {
+            rel,
+            symbol_origin: Some(matched),
+            target_ids: ids,
+        });
+    }
     let norm = normalize_repo_path(qctx.root, file);
     if let Some(rel) = indexed_file_opt(qctx.conn, &norm)? {
         let Some(name) = symbol else {
@@ -265,11 +278,16 @@ pub fn impact(
         out.pointers.sort_by_key(|p| p.section == TESTS_SECTION);
     }
     if let Some(matched) = target.symbol_origin {
+        let origin_label = if file.trim().is_empty() {
+            symbol.as_deref().unwrap_or("")
+        } else {
+            file
+        };
         prepend_header(
             &mut out,
             &format!(
                 "symbol resolved: '{}' -> {}",
-                sanitize(file),
+                sanitize(origin_label),
                 sanitize(&matched)
             ),
         );
@@ -395,14 +413,15 @@ struct ImpactCtx<'a> {
 }
 
 impl ImpactCtx<'_> {
-    /// `AND e.dst_id IN (...)` narrowing for `--symbol`; empty for file-wide
-    /// queries. Ids come from the index as `i64`, never from caller text.
+    /// `AND e.dst_id IN (...)` narrowing for `--symbol` (plus `AND s.file_path != ?1`
+    /// so symbol-scoped impact reports external dependents rather than intra-file
+    /// helpers/unit tests); empty for file-wide queries.
     fn dst_scope(&self) -> String {
         if self.target_ids.is_empty() {
             String::new()
         } else {
             let ids: Vec<String> = self.target_ids.iter().map(i64::to_string).collect();
-            format!(" AND e.dst_id IN ({})", ids.join(","))
+            format!(" AND e.dst_id IN ({}) AND s.file_path != ?1", ids.join(","))
         }
     }
 }

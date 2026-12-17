@@ -9,6 +9,8 @@ use super::*;
 struct MetaCounts {
     sym_total: i64,
     edge_total: i64,
+    resolved_edge_total: i64,
+    internal_unres_total: i64,
     calls_total: i64,
     imports_total: i64,
     inherits_total: i64,
@@ -35,6 +37,8 @@ pub(super) fn write_meta_counts(
         (meta_keys::EDGE_IMPORTS, c.imports_total),
         (meta_keys::EDGE_INHERITS, c.inherits_total),
         (meta_keys::UNRESOLVED_CALLEE_COUNT, c.unres_total),
+        (meta_keys::RESOLVED_EDGE_COUNT, c.resolved_edge_total),
+        (meta_keys::INTERNAL_UNRESOLVED_COUNT, c.internal_unres_total),
     ] {
         crate::db::set_meta(conn, key, &n.to_string())?;
     }
@@ -99,6 +103,16 @@ fn meta_counts(conn: &rusqlite::Connection) -> Result<MetaCounts> {
         [],
         crate::db::ints4,
     )?;
+    let resolved_edge_total: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM edges WHERE dst_id IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    let internal_unres_total: i64 = conn
+        .query_row("SELECT COUNT(*) FROM edges WHERE dst_id IS NULL", [], |r| {
+            r.get(0)
+        })
+        .unwrap_or(0);
     let (file_total, perr_total, unres_total) = conn.query_row(
         "SELECT COUNT(*),
             COALESCE(SUM(parse_status != 'ok'), 0),
@@ -110,6 +124,8 @@ fn meta_counts(conn: &rusqlite::Connection) -> Result<MetaCounts> {
     Ok(MetaCounts {
         sym_total,
         edge_total,
+        resolved_edge_total,
+        internal_unres_total,
         calls_total,
         imports_total,
         inherits_total,

@@ -65,7 +65,7 @@ fn impact_symbol_and_split_tests_mcp_parity() {
     assert_eq!(mcp_split["result"]["isError"], false, "{mcp_split}");
     assert_eq!(strip_footer(&result_text(&mcp_split)), cli_split_out);
 
-    // Validation: symbol conflicts with diff and requires file.
+    // Validation: symbol conflicts with diff, and empty selectors fail.
     let symbol_diff = rpc(
         &mut srv,
         12,
@@ -73,16 +73,75 @@ fn impact_symbol_and_split_tests_mcp_parity() {
         json!({"name": "impact", "arguments": {"symbol": "a", "diff": true}}),
     );
     assert_eq!(symbol_diff["result"]["isError"], true, "{symbol_diff}");
-    let symbol_no_file = rpc(
+    let empty_impact = rpc(
         &mut srv,
         13,
         "tools/call",
-        json!({"name": "impact", "arguments": {"symbol": "a"}}),
+        json!({"name": "impact", "arguments": {}}),
+    );
+    assert_eq!(empty_impact["result"]["isError"], true, "{empty_impact}");
+
+    // Symbol-only impact (omitted or empty file) works with CLI/MCP byte parity.
+    let cli_sym_only = eg_cmd(&repo)
+        .args([
+            "impact",
+            "--symbol",
+            "a",
+            "--split-tests",
+            "--edges",
+            "calls",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(cli_sym_only.status.code(), Some(0));
+    let cli_sym_only_out = String::from_utf8_lossy(&cli_sym_only.stdout).into_owned();
+    assert!(cli_sym_only_out.contains("symbol resolved: 'a' -> target.a"));
+
+    let mcp_sym_only = rpc(
+        &mut srv,
+        14,
+        "tools/call",
+        json!({"name": "impact", "arguments": {"symbol": "a", "split_tests": true, "edges": "calls"}}),
+    );
+    assert_eq!(mcp_sym_only["result"]["isError"], false, "{mcp_sym_only}");
+    assert_eq!(strip_footer(&result_text(&mcp_sym_only)), cli_sym_only_out);
+
+    let cli_sym_empty_b = eg_cmd(&repo)
+        .args([
+            "impact",
+            "--symbol",
+            "b",
+            "--split-tests",
+            "--edges",
+            "calls",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(cli_sym_empty_b.status.code(), Some(0));
+    let cli_sym_empty_b_out = String::from_utf8_lossy(&cli_sym_empty_b.stdout).into_owned();
+
+    let mcp_sym_empty_file = rpc(
+        &mut srv,
+        15,
+        "tools/call",
+        json!({"name": "impact", "arguments": {"file": "", "symbol": "b", "split_tests": true, "edges": "calls"}}),
     );
     assert_eq!(
-        symbol_no_file["result"]["isError"], true,
-        "{symbol_no_file}"
+        mcp_sym_empty_file["result"]["isError"], false,
+        "{mcp_sym_empty_file}"
     );
+    assert_eq!(
+        strip_footer(&result_text(&mcp_sym_empty_file)),
+        cli_sym_empty_b_out
+    );
+
+    let cli_empty = eg_cmd(&repo).args(["impact"]).output().unwrap();
+    assert_eq!(cli_empty.status.code(), Some(2));
+    let cli_diff_sym = eg_cmd(&repo)
+        .args(["impact", "--diff", "--symbol", "a"])
+        .output()
+        .unwrap();
+    assert_eq!(cli_diff_sym.status.code(), Some(2));
 
     let _ = fs::remove_dir_all(&repo);
 }

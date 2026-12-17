@@ -5,6 +5,8 @@ import type { Els, SvgFn } from './ui'
 // Box and Text fallback (terminal).
 
 export type Base = {
+  /** Cells across the pane body, from the host's `bodyColumns`; picks the layout tier. */
+  columns?: number
   els: Els
   /** Set where the surface draws Svg (desktop); the terminal leaves it out. */
   svg: SvgFn | undefined
@@ -14,6 +16,8 @@ export type Base = {
   onWindow: (id: WindowId) => Promise<void>
   onTab: (id: TabId) => Promise<void>
   onRefresh: () => Promise<void>
+  onBuild: () => Promise<void>
+  building: boolean
 }
 export type PaneProps = Base & {
   vm: ViewModel

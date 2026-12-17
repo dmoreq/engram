@@ -35,6 +35,9 @@ pub enum Cmd {
         /// Abort when this fraction of files fails to parse (default 5%)
         #[arg(long, default_value_t = crate::query::DEFAULT_MAX_PARSE_ERROR_RATE)]
         max_parse_error_rate: f64,
+        /// Pre-compute semantic symbol embeddings after indexing
+        #[arg(long)]
+        embed: bool,
     },
     /// Who calls this symbol
     Callers {
@@ -88,10 +91,10 @@ pub enum Cmd {
         #[arg(long, default_value_t = crate::query::DEFAULT_LIMIT)]
         limit: usize,
     },
-    /// Files that call into <file> (impact direction: callers of the file)
+    /// Files that call into <file> or --symbol (impact direction: callers)
     Impact {
-        /// Repo-relative path of the indexed file
-        #[arg(required_unless_present = "diff")]
+        /// Repo-relative path of the indexed file (optional with --diff or --symbol)
+        #[arg(required_unless_present_any = ["diff", "symbol"])]
         file: Option<String>,
         /// Analyze git diff instead of a single file
         #[arg(long, conflicts_with = "file")]
@@ -107,7 +110,7 @@ pub enum Cmd {
             conflicts_with = "file"
         )]
         base: Option<String>,
-        /// Restrict impact to one symbol defined in <file> (not with --diff)
+        /// Restrict impact to one symbol (optional <file> narrows lookup; not with --diff)
         #[arg(long, conflicts_with = "diff")]
         symbol: Option<String>,
         /// Show every call-site pointer instead of one row per caller file
@@ -205,6 +208,9 @@ pub enum Cmd {
         /// Maximum output bytes (clamped to 128..=32768)
         #[arg(long)]
         max_bytes: Option<usize>,
+        /// Force hybrid semantic+FTS5 RRF search (auto-activates on 0 lexical hits)
+        #[arg(long)]
+        semantic: bool,
     },
     /// Index totals: files, symbols, edges, parse errors, sizes
     Stats {
@@ -234,7 +240,7 @@ pub enum Cmd {
     /// Export session-scoped telemetry (calls, reliability, latency, tokens
     /// saved) from the usage journal for host sidebars and status lines
     Session {
-        /// Emit the machine-readable `engram.session/1` JSON document
+        /// Emit the machine-readable `engram.session/2` JSON document
         #[arg(long)]
         json: bool,
 
@@ -253,6 +259,14 @@ pub enum Cmd {
         /// Only journal lines from this agent (for example `claude-code`)
         #[arg(long)]
         agent: Option<String>,
+
+        /// Aggregation window (`session|1h|24h|7d|30d`)
+        #[arg(long, value_name = "WINDOW")]
+        window: Option<String>,
+
+        /// Emit only `{schema, engram_version, generated_at, engine}` for fast refresh
+        #[arg(long)]
+        engine_only: bool,
     },
     /// Project memory: agent-authored notes persisted in .engram/memory.db
     /// (write/query/touch/get/delete/export/import). Notes are

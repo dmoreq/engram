@@ -75,14 +75,13 @@ fn price_footer(
     const CHARS_PER_TOKEN: usize = 4;
     let output_tokens = text.len() / CHARS_PER_TOKEN;
 
-    // One shared estimator with `eg usage` (journal::estimated_tokens_saved);
-    // this footer prices the single call, so it subtracts the response payload
-    // the agent would not have had to emit either way.
+    // One shared estimator with `eg usage` (journal::net_tokens_saved).
     let saved_tokens = if shown == 0 {
         0
     } else {
-        crate::journal::estimated_tokens_saved(tool, shown, shown, 1).saturating_sub(output_tokens)
+        crate::journal::net_tokens_saved(tool, shown, shown, text.len(), false, false)
     };
+    let _ = output_tokens;
     (shown, (saved_tokens > 0).then_some(saved_tokens))
 }
 

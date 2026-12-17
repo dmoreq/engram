@@ -123,7 +123,24 @@ def load_v2_memory(workdir: Path, env: dict[str, str]) -> None:
                 "--confirm",
             ]
             if note.get("refs"):
-                cmd += ["--refs", *str(note["refs"]).split()]
+                refs: list[str] = []
+                last_file: str | None = None
+                for tok in str(note["refs"]).split():
+                    if "/" in tok or tok.endswith((".py", ".rs", ".ts", ".js", ".toml", ".md")):
+                        last_file = tok
+                        refs.append(tok)
+                    elif last_file and "#" not in tok:
+                        short = tok.split("::")[-1].split(".")[-1]
+                        fpath = workdir / last_file
+                        if fpath.is_file() and re.search(
+                            rf"\b(?:fn|struct|enum|trait|def|class)\s+{re.escape(short)}\b",
+                            fpath.read_text(encoding="utf-8", errors="ignore"),
+                        ):
+                            refs.append(f"{last_file}#{tok}")
+                    else:
+                        refs.append(tok)
+                if refs:
+                    cmd += ["--refs", *refs]
             code, out = run(cmd, workdir, env)
             if code != 0:
                 raise SystemExit(f"mem write failed for {note['key']}: {out[-300:]}")

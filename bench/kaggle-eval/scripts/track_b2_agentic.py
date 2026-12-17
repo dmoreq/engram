@@ -269,7 +269,9 @@ def run_episode(proxy, model: str, language: str, arm: str, task: dict, repo: Pa
             final = obj["final"]
             break
         if "tool" in obj:
-            result = sandbox.dispatch(str(obj["tool"]), obj.get("args") or {})
+            raw_args = obj.get("args")
+            tool_args = raw_args if isinstance(raw_args, dict) else {k: v for k, v in obj.items() if k != "tool"}
+            result = sandbox.dispatch(str(obj["tool"]), tool_args)
             message = f"Tool result ({obj['tool']}):\n{result}\n\nNext tool call or {{\"final\": ...}}."
             continue
         if "has_duplicate" in obj:
