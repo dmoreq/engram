@@ -42,6 +42,14 @@ repos:
         pass_filenames: false
         always_run: true
 
+      # Block commits whose author/committer identity matches local private leak patterns
+      - id: git-identity-check
+        name: git author/committer identity check
+        entry: bash tests/scripts/hygiene_check.sh --check-git-identity
+        language: system
+        pass_filenames: false
+        always_run: true
+
       # Zero personal leakage, emoji discipline & Rust code-smells gate (LOC > 500, unsafe, dbg!)
       - id: hygiene-check
         name: hygiene, leakage, emoji & code-smells gate

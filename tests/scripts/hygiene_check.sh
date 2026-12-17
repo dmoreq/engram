@@ -15,6 +15,27 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$REPO_ROOT"
 
+LOCAL_PATTERNS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/engram/local-leak-patterns.txt"
+EXTRA_LEAK_REGEX=""
+if [ -f "$LOCAL_PATTERNS_FILE" ]; then
+  EXTRA_LEAK_REGEX=$(grep -v -E '^[[:space:]]*(#|$)' "$LOCAL_PATTERNS_FILE" | paste -sd '|' - || true)
+fi
+
+if [ "${1:-}" = "--check-git-identity" ]; then
+  if [ -z "$EXTRA_LEAK_REGEX" ]; then
+    exit 0
+  fi
+  AUTHOR_IDENT=$(git var GIT_AUTHOR_IDENT 2>/dev/null || true)
+  COMMITTER_IDENT=$(git var GIT_COMMITTER_IDENT 2>/dev/null || true)
+  for ident in "$AUTHOR_IDENT" "$COMMITTER_IDENT"; do
+    if printf '%s\n' "$ident" | grep -q -E "$EXTRA_LEAK_REGEX"; then
+      echo "HYGIENE ERROR [git-identity]: Forbidden private identity in git commit metadata: $ident" >&2
+      exit 1
+    fi
+  done
+  exit 0
+fi
+
 # Target files: if arguments passed, use them; otherwise scan git tracked files.
 if [ "$#" -gt 0 ]; then
   FILES=("$@")
@@ -30,6 +51,9 @@ ERRORS=0
 
 # 1. Zero Private Leakage Check
 LEAK_PATTERNS='(/Users/|/home/[A-Za-z0-9._-]+/|/Workspace/|(AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)'
+if [ -n "$EXTRA_LEAK_REGEX" ]; then
+  LEAK_PATTERNS="(${LEAK_PATTERNS}|${EXTRA_LEAK_REGEX})"
+fi
 
 for f in "${FILES[@]}"; do
   [ -f "$f" ] || continue
