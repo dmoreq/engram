@@ -15,7 +15,7 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Read [evaluation](docs/benchmarks/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
-## [Unreleased]
+## [1.6.0] - 2026-12-18
 
 ### Added
 - **Graph-Guided Localization & `eg arch` (`SCHEMA_VERSION = 22 -> 23`)**: Added shared CSR graph (`src/query/graph_csr.rs`), Hybrid PPR on `eg symbols --ranked --seed` (BM25 teleport + `Class/Struct <-> Method` containment + convex git `co_changes` at `beta = 0.25`), Adamic-Adar 2-hop ego-graphs + `related types / traits:` on `eg context --hops 2`, and `eg arch` (CLI + MCP) for contracted Tarjan SCC + minimal Feedback Arc Set break sites (auto `--level file` under `--path`), Robert Martin coupling, `crossing hotspots` (`cyclomatic * churn * degree` with static `churn + 1` fallback), `largest files`, `AST_FLAG_PUBLIC_VIS`, `is_arch_code_file` production scoping, and structural slimming (`pass-through`, `single-impl`, `feature-envy`, `test-only`) with `--diff` guardrails. Exposed `context.hops` and `symbols.diff`/`symbols.seed` in `eg mcp --compact`.
