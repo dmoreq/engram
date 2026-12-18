@@ -34,11 +34,11 @@ fn contains_leak_path(text: &str) -> bool {
 }
 
 /// CUJ 2: the include list must cover the fixture submodules (`main.rs` declares
-/// `mod common; mod misc; ...`) and the top-level docs (`documented_eg_commands_parse`
-/// reads `docs/` at depth 1), and must refuse the internal review baseline. In a
-/// source checkout the relocated baseline is tracked, so its redaction is asserted;
-/// inside a packaged crate the directory is absent by construction (the include
-/// list refuses `/docs/baselines/**`) and this walk stays a no-op.
+/// `mod common; mod misc; ...`) and the Diataxis docs (`documented_eg_commands_parse`
+/// reads `docs/{guides,reference,architecture,benchmarks}`), and must refuse the
+/// internal review baseline. In a source checkout the relocated baseline is tracked,
+/// so its redaction is asserted; inside a packaged crate the directory is absent by
+/// construction (the include list refuses `/bench/baselines/**`) and this walk stays a no-op.
 #[test]
 fn cargo_toml_include_covers_fixtures_submodules_and_docs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -48,14 +48,14 @@ fn cargo_toml_include_covers_fixtures_submodules_and_docs() {
         "include must cover the fixture submodules, not only main.rs"
     );
     assert!(
-        toml.contains("\"/docs/*.md\""),
-        "include must ship top-level docs"
+        toml.contains("\"/docs/guides/*.md\"") && toml.contains("\"/docs/reference/*.md\""),
+        "include must ship Diataxis guide and reference docs"
     );
     assert!(
-        !toml.contains("/docs/baselines"),
+        !toml.contains("/bench/baselines"),
         "the internal review baseline must not ship in the crate package"
     );
-    if let Ok(entries) = fs::read_dir(root.join("docs/baselines")) {
+    if let Ok(entries) = fs::read_dir(root.join("bench/baselines")) {
         for entry in entries {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("md") {
@@ -77,7 +77,7 @@ fn cargo_toml_include_covers_fixtures_submodules_and_docs() {
 #[test]
 fn cli_reference_matches_mcp_contracts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let cli_ref = fs::read_to_string(root.join("docs/cli-reference.md")).unwrap();
+    let cli_ref = fs::read_to_string(root.join("docs/reference/cli-reference.md")).unwrap();
     let default_count = engram::service::TOOL_SPECS.len();
     let compact_count = engram::service::TOOL_SPECS
         .iter()

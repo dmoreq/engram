@@ -8,7 +8,7 @@ description: >-
 
 # engram-first Routing Policy
 
-Prefer `engram` MCP tools over shell CLI when configured. See [docs/usage.md](../../docs/usage.md) for full flag reference.
+Prefer `engram` MCP tools over shell CLI when configured. See [docs/usage.md](../../docs/guides/usage.md) for full flag reference.
 
 ## Pillar 0: Contrastive Directives & Env Reminders (Durable Memory)
 When the user corrects agent behavior, states a lasting preference, or reminds where workstation auth/env/config lives, persist it immediately via `mem_write` (`eg mem write <key> --kind directive|gotcha --tags ... --body ... [--global]`):

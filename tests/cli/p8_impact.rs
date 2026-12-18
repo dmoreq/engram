@@ -65,16 +65,20 @@ fn shell_words(line: &str) -> Vec<String> {
     words
 }
 
-/// Every `eg ...` invocation shown in README.md and docs/*.md must parse with
+/// Every `eg ...` invocation shown in README.md and Diataxis docs must parse with
 /// the real clap definition, so documentation cannot drift from `src/cli.rs`.
 #[test]
 fn documented_eg_commands_parse() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut docs = vec![root.join("README.md")];
-    for entry in fs::read_dir(root.join("docs")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|e| e.to_str()) == Some("md") {
-            docs.push(path);
+    let mut docs = vec![root.join("README.md"), root.join("docs/README.md")];
+    for sub in ["guides", "reference", "architecture", "benchmarks"] {
+        if let Ok(entries) = fs::read_dir(root.join("docs").join(sub)) {
+            for entry in entries {
+                let path = entry.unwrap().path();
+                if path.extension().and_then(|e| e.to_str()) == Some("md") {
+                    docs.push(path);
+                }
+            }
         }
     }
     let mut checked = 0usize;

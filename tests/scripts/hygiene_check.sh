@@ -58,7 +58,7 @@ fi
 for f in "${FILES[@]}"; do
   [ -f "$f" ] || continue
   case "$f" in
-    docs/baselines/*|docs/archive/*|tests/scripts/hygiene_check.sh)
+    bench/baselines/*|docs/archive/*|tests/scripts/hygiene_check.sh)
       continue
       ;;
   esac
@@ -88,7 +88,7 @@ for arg in sys.argv[1:]:
         continue
     # Frozen historical review records keep their original wording, like the
     # leakage scan above.
-    if p.startswith("docs/baselines/") or p.startswith("docs/archive/"):
+    if p.startswith("bench/baselines/") or p.startswith("docs/archive/"):
         continue
     try:
         with open(p, "r", encoding="utf-8", errors="replace") as fh:

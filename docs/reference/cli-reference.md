@@ -37,9 +37,13 @@ Optional variables adjust runtime behaviour without flags. They apply to the CLI
 
 | Variable | Default | Description |
 |---|---|---|
-| `EG_AUTO_BUILD` | unset (`agent` auto) | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db` (exit `1`), a schema-skewed `.engram/index.db` (exit `5`, atomic replace; `memory.db` skew stays exit `5`), or a stale/missed file or symbol, then retries the query once. When unset, agent environments (detected via launcher markers such as `ANTIGRAVITY_AGENT`, `CLAUDECODE`, `CODEX_TOOL_CALL_ID`, `ZCODE_*`, `OPENCODE_CLIENT`, `ZED_ENVIRONMENT=worktree-shell`) default to enabled; human shells remain opt-in. Set `0` to disable explicitly. |
+| `EG_AUTO_BUILD` | unset (`agent` auto) | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db` (exit `1`), a schema-skewed `.engram/index.db` (exit `5`, atomic replace; `memory.db` skew stays exit `5`), or a stale/missed file or symbol, then retries the query once (with a 5-minute TTL backoff on parse failures). When unset, agent environments (detected via launcher markers such as `ANTIGRAVITY_AGENT`, `CLAUDECODE`, `CODEX_TOOL_CALL_ID`, `ZCODE_*`, `OPENCODE_CLIENT`, `ZED_ENVIRONMENT=worktree-shell`) default to enabled; human shells remain opt-in. Set `0` to disable explicitly. |
 | `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `engram-judge` registry `index.json` (used by `--features judge` for `eg build --embed`, `eg reuse --deep`, `eg search --semantic`, and `eg mem query`). |
 | `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
+| `ENGRAM_GLOBAL_DIR` | `~/.engram` | Override directory for global memory (`memory.db`) and global telemetry logs. |
+| `ENGRAM_SESSION` | unset | Explicit session identifier for attributing concurrent agent sessions in `usage.log` and `eg session --json`. |
+| `ENGRAM_BIN` | auto-detected | Override path to the `eg` binary used by the Antigravity sidebar and hook adapters. |
+| `ENGRAM_STEER_ARM` | `A4` | Antigravity lifecycle steering mode (`A0`..`A4`; default `A4` enables Turn-0 routing, verification-phase post-edit reminders, `Stop` backstop, and `PreToolUse` inline-answer soft-redirect). |
 
 A lazy-build failure never replaces the query answer: the original exit `1` (or `5` on `index.db` skew failure) stands. `EG_AUTO_BUILD=1` atomically replaces a schema-skewed `.engram/index.db` (`exit 5`; `memory.db` skew stays `exit 5`), does NOT rebuild a corrupt database (`exit 3`), and swallows a held build lock so the original exit stands. `eg doctor` never builds; it reports.
 

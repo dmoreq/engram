@@ -1,4 +1,4 @@
-# Architecture: Semantic Judge Integration (In-Process Option C)
+# Architecture: Semantic Judge Integration
 
 `engram` embeds `engram-judge-core` unconditionally (pure-Rust `f16` math, `syntax`, `veto`, `languages`) and links `engram-judge` in-process behind `--features judge` (default in `scripts/install.sh`). There is no `eg-judge serve` subprocess or IPC pipe. All inference stays 100% offline with zero network calls and zero writes outside `.engram/`.
 
@@ -48,7 +48,7 @@ stateDiagram-v2
 |---|---|
 | Feature Split | `engram-judge-core` is always linked (veto, syntax, `f16` dot/truncate); `engram-judge` (`candle` + `tokenizers`) is gated behind `--features judge` |
 | Cache | `.engram/judge-cache.jsonl` keyed by `model_stamp` + normalized source texts |
-| D5 Prefilter & Precomputed Scoring | `f16` cosine over `symbol_embeddings` (`SCHEMA_VERSION = 21`, with `128d` `f16` `search_vec`), `TOP_K_VERIFY = 6`, `PREFILTER_MARGIN = 0.02`; `score_precomputed` avoids re-embedding `target_vec` |
+| D5 Prefilter & Precomputed Scoring | `f16` cosine over `symbol_embeddings` (`SCHEMA_VERSION = 23`, with [Matryoshka](https://arxiv.org/abs/2205.13147) `128d` `f16` `search_vec`), `TOP_K_VERIFY = 6`, `PREFILTER_MARGIN = 0.02`; `score_precomputed` avoids re-embedding `target_vec` |
 | Full vs Lazy Embedding | `eg build --embed` populates all missing symbol embeddings; `eg reuse --deep` lazily embeds up to `MAX_CLI_LAZY_EMBED = 64` symbols per CLI call |
 | Graceful Degradation | `--no-default-features` or missing `$EG_ENGRAM_MODELS/index.json` degrades to static D1–D4, D_AST, YAGNI, and lexical BM25 |
 | MCP Background Worker (`bg_embed`) | Runs in-process inside `eg mcp` ONLY for the main git repository (`is_main_git_repo`), streaming missing embeddings in 32-symbol batches under `BuildLock` + `BUILT_AT` snapshot guard and reaping idle weights (`reap_loaded()`) |

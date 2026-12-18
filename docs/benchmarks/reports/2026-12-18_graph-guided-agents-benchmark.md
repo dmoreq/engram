@@ -29,7 +29,7 @@ All offline and agentic measurements use pinned repository commits and SHA-256 f
 
 ## 2. RQ1: Localization & Hybrid PPR (`v21` vs `v22`)
 
-Evaluated across `20` `rootcause` tasks (`10` `cattrs`, `10` `clap`) and `20` `impact` tasks using [`tests/scripts/bench_graph_v22.py`](../../tests/scripts/bench_graph_v22.py) (`eval_rq1`).
+Evaluated across `20` `rootcause` tasks (`10` `cattrs`, `10` `clap`) and `20` `impact` tasks using [`tests/scripts/bench_graph_v22.py`](../../../tests/scripts/bench_graph_v22.py) (`eval_rq1`).
 
 | Metric (`n = 20` tasks) | `v21` (`91c474d`) | `v22` (`beta=0.0`) | `v22` (`beta=0.25`) | `v22` (`beta=0.60`) | Paired Bootstrap 95% CI (`v22 - v21`) | Harvest Command |
 |---|---:|---:|---:|---:|---|---|
@@ -40,7 +40,7 @@ Evaluated across `20` `rootcause` tasks (`10` `cattrs`, `10` `clap`) and `20` `i
 | `context --hops 2` Sym Hit | `30.0%` | — | **`35.0%`** | — | `+5.0 pp` | `eg context <test_sym> --hops 2` |
 | `impact` Recall / F1 | `69.3%` / `76.9%` | — | `69.3%` / `76.9%` | — | `0.0 pp [0.0, 0.0]` (`0/20/0`) | `eg impact <target>` |
 
-- **Null Co-Change Explanation:** `cattrs` and `clap` corpus checkouts have `git rev-list --count HEAD = 1` (`depth=1`), yielding zero `co_changes` rows. On full-history `engram` (`500` commits, [`docs/baselines/graph-v22-ppr-history.json`](../baselines/graph-v22-ppr-history.json)), `beta ∈ {0.15, 0.25, 0.40, 0.60}` produces a `9.8/10` top-10 overlap vs `beta = 0.0` (shifting rankings on `1/5` queries) at `27.3–29.7 ms` median latency.
+- **Null Co-Change Explanation:** `cattrs` and `clap` corpus checkouts have `git rev-list --count HEAD = 1` (`depth=1`), yielding zero `co_changes` rows. On full-history `engram` (`500` commits, [`bench/baselines/graph-v22-ppr-history.json`](../../../bench/baselines/graph-v22-ppr-history.json)), `beta ∈ {0.15, 0.25, 0.40, 0.60}` produces a `9.8/10` top-10 overlap vs `beta = 0.0` (shifting rankings on `1/5` queries) at `27.3–29.7 ms` median latency.
 
 ---
 
@@ -48,17 +48,17 @@ Evaluated across `20` `rootcause` tasks (`10` `cattrs`, `10` `clap`) and `20` `i
 
 ### 3.1 Seeded Multi-Language Oracle (`24` cases: `16` positives + `8` decoys)
 
-Manifest: [`tests/fixtures/arch/seeded_oracle_v1.json`](../../tests/fixtures/arch/seeded_oracle_v1.json) (`manifest_sha256=29f0be66bdce0c70498c87cf8f7759c8eac4b336a679c545938f698498e2f1a2`). Both `A0` and `A1` achieve **`TP=12, FP=1, TN=8, FN=3`**, yielding **Precision `92.3%` `[66.7, 98.6]`**, **Recall `80.0%` `[54.8, 93.0]`**, **F1 `85.7%`**, and **FPR `11.1%` `[2.0, 43.5]`** (Wilson 95% CI).
+Manifest: [`tests/fixtures/arch/seeded_oracle_v1.json`](../../../tests/fixtures/arch/seeded_oracle_v1.json) (`manifest_sha256=29f0be66bdce0c70498c87cf8f7759c8eac4b336a679c545938f698498e2f1a2`). Both `A0` and `A1` achieve **`TP=12, FP=1, TN=8, FN=3`**, yielding **Precision `92.3%` `[66.7, 98.6]`**, **Recall `80.0%` `[54.8, 93.0]`**, **F1 `85.7%`**, and **FPR `11.1%` `[2.0, 43.5]`** (Wilson 95% CI).
 
 - **3 Expected `FN`s:** All 3 `drspaces_*_hotspot_pos` fixtures lack `.git` history in temp sandboxes, so `churn = 0` yields `score = max_cc * churn * deg = 0`.
 - **1 Real `FP`:** `slim_ts_single_impl_decoy_exported` (`export interface PublicPort` in TypeScript) is still flagged `[single-impl]` because `AST_FLAG_ROOT_PUBLIC_EXPORT` is not set on TS `export interface` declarations.
 
 ### 3.2 4-Repo Field Precision Audit (`A0` vs Controlled `A1` Ablation)
 
-Audited top findings across `engram`, `cattrs`, `clap`, and `zod` with source `file:line` verification in [`docs/baselines/graph-v22-precision-audit.json`](../baselines/graph-v22-precision-audit.json).
+Audited top findings across `engram`, `cattrs`, `clap`, and `zod` with source `file:line` verification in [`bench/baselines/graph-v22-precision-audit.json`](../../../bench/baselines/graph-v22-precision-audit.json).
 
 - **Arm `A0` Systemic Flaw:** `feature-envy` flagged child modules calling a parent facade (`src/dashboard/tui/views/arch.rs -> views.rs`) and `8/10` TypeScript locale files (`zod/locales/*.ts -> core/util.ts`, `Ca=83, I=0.05`).
-- **Arm `A1` Single-Variable Fix ([`src/query/arch/slim.rs`](../../src/query/arch/slim.rs)):** Suppressed `FeatureEnvy` when the target file is either a parent facade (`mod.rs`/`index.ts`/`__init__.py` or `<dir>.rs` prefix) or a stable high-fan-in utility hub (`Ca >= 8 && I <= 0.25`).
+- **Arm `A1` Single-Variable Fix ([`src/query/arch/slim.rs`](../../../src/query/arch/slim.rs)):** Suppressed `FeatureEnvy` when the target file is either a parent facade (`mod.rs`/`index.ts`/`__init__.py` or `<dir>.rs` prefix) or a stable high-fan-in utility hub (`Ca >= 8 && I <= 0.25`).
 
 | Detector | `A0` Strict Prec [Wilson 95%] | `A0` Lenient Prec | `A1` Strict Prec [Wilson 95%] | `A1` Lenient Prec | `A0 -> A1` Cut LOC (`engram / clap / zod`) |
 |---|---:|---:|---:|---:|---|
@@ -72,7 +72,7 @@ Audited top findings across `engram`, `cattrs`, `clap`, and `zod` with source `f
 
 ## 4. RQ3: Scaling, Regression (`v21 -> v22`), Determinism & Parity
 
-Measured with `1` cold start + `3` warmup + `N = 21` warm runs (`bench_graph_v22.py` on [`docs/baselines/graph-v22-benchmark-a1.json`](../baselines/graph-v22-benchmark-a1.json)); Peak RSS measured per command via `/usr/bin/time -l`.
+Measured with `1` cold start + `3` warmup + `N = 21` warm runs (`bench_graph_v22.py` on [`bench/baselines/graph-v22-benchmark-a1.json`](../../../bench/baselines/graph-v22-benchmark-a1.json)); Peak RSS measured per command via `/usr/bin/time -l`.
 
 | Corpus | `v21` Cold Build (ms) | `v22` Cold Build (ms) | `v21` `context -h2` `p95` (ms) | `v22` `context -h2` `p95` (ms) | `v22` `arch` `p50` (ms) | `v22` `arch` `p95` (ms) | `v22` `arch` Peak RSS (MB) |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -84,7 +84,7 @@ Measured with `1` cold start + `3` warmup + `N = 21` warm runs (`bench_graph_v22
 | `synth-85k` (`85.1k`) | `1,158.9` | `1,254.6` | `19.2` | `15.2` | `114.2` | `117.8` | `66.8` |
 | `synth-200k` (`201.6k`) | `3,154.6` | `3,137.9` | `24.6` | **`15.8`** | `254.3` | `281.0` | `125.0` |
 
-![Latency Scaling Across Corpora](./assets/2026-12-18_graph-guided-agents-benchmark/latency-scaling.svg)
+![Latency Scaling Across Corpora](../assets/2026-12-18_graph-guided-agents-benchmark/latency-scaling.svg)
 
 - **Determinism (`10/10`):** `eg arch` produced `1` unique SHA-256 hash across `10` consecutive runs on both `engram` and `cattrs`.
 - **CLI vs MCP Parity:** Stripping the standard MCP telemetry/directive footer, CLI `eg arch` and MCP `tools/call arch` matched byte-for-byte (`3,896 == 3,896` bytes on `engram`).
@@ -93,9 +93,9 @@ Measured with `1` cold start + `3` warmup + `N = 21` warm runs (`bench_graph_v22
 
 ## 5. RQ4: Live Agentic Track C (`120` Episodes, `$0.95` Spend)
 
-Full breakdown lives in [`bench/kaggle-eval/REPORT_V5.md`](../../bench/kaggle-eval/REPORT_V5.md) and [`docs/baselines/graph-v22-track-c.json`](../baselines/graph-v22-track-c.json).
+Full breakdown lives in [`bench/kaggle-eval/REPORT_V5.md`](../../../bench/kaggle-eval/REPORT_V5.md) and [`bench/baselines/graph-v22-track-c.json`](../../../bench/baselines/graph-v22-track-c.json).
 
-![Track C Pareto Frontier](./assets/2026-12-18_graph-guided-agents-benchmark/track-c-pareto.svg)
+![Track C Pareto Frontier](../assets/2026-12-18_graph-guided-agents-benchmark/track-c-pareto.svg)
 
 | Model | Arm (`n=20`) | Accuracy [Wilson 95%] | Decoy Reject | Mean Tools | Mean Prompt Tok | Delta vs `baseline-fs` [Bootstrap 95%] | Exact McNemar `p` |
 |---|---|---:|---:|---:|---:|---|---:|
@@ -120,11 +120,11 @@ Full breakdown lives in [`bench/kaggle-eval/REPORT_V5.md`](../../bench/kaggle-ev
 # RQ1-RQ3 offline benchmark (A1 vs v21)
 python3 -I tests/scripts/bench_graph_v22.py \
   --eg-v22 target/release/eg --eg-v21 .tmp/eg-v21/target/release/eg \
-  --out docs/baselines/graph-v22-benchmark-a1.json --runs 21 --warmup 3 --arm-label A1
+  --out bench/baselines/graph-v22-benchmark-a1.json --runs 21 --warmup 3 --arm-label A1
 
 # RQ4 Track C dry-run + live Kaggle proxy evaluation
 python3 -I bench/kaggle-eval/scripts/track_c_arch_agentic.py --dry-run
 bench/kaggle-eval/.venv/bin/python bench/kaggle-eval/scripts/track_c_arch_agentic.py --live \
   --eg target/release/eg --budget-cap 2.85 --min-remaining 0.12 \
-  --out docs/baselines/graph-v22-track-c.json
+  --out bench/baselines/graph-v22-track-c.json
 ```

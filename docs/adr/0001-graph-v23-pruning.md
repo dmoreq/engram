@@ -29,7 +29,7 @@ Cloned `cattrs` (`150d96fa9ed27bafd5e7be744e236e6e1efc214d`) with `687` commits 
 
 ## 2. Experiment B: 4-Axis Comparison (`v23` Baseline vs `E1`, `E2`, `E3`)
 
-Data harvested in [graph-v23-ablation-e1-e2-e3.json](../baselines/graph-v23-ablation-e1-e2-e3.json).
+Data harvested in [graph-v23-ablation-e1-e2-e3.json](../../bench/baselines/graph-v23-ablation-e1-e2-e3.json).
 
 | Variant | 4-Repo Strict Prec (Gate `>= 90%`) | Track C Retrieval Ceiling | Mean Output (bytes) | `arch+ppr` LOC | Outcome |
 |---|---:|---:|---:|---:|---|

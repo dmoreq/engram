@@ -86,5 +86,5 @@
 python3 -I bench/kaggle-eval/scripts/track_c_arch_agentic.py --dry-run
 bench/kaggle-eval/.venv/bin/python bench/kaggle-eval/scripts/track_c_arch_agentic.py --live \
   --eg target/release/eg --budget-cap 2.85 --min-remaining 0.12 \
-  --out docs/baselines/graph-v22-track-c.json
+  --out bench/baselines/graph-v22-track-c.json
 ```

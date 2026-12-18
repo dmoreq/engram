@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """G14 — symbol-search recall gate (eg Amendment 12b).
 
-Reads docs/baselines/search-gt.jsonl (frozen BEFORE implementation) and runs
+Reads bench/baselines/search-gt.jsonl (frozen BEFORE implementation) and runs
 `eg search <query> --limit 10` against the ground-truth repos. A query line
 carries: repo ("eg" -> --root <eg-repo>, "vihap" -> --root <vihap-repo>),
 query (space-separated NL/identifier terms), expect (qualname suffixes that

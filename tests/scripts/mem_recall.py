@@ -21,7 +21,7 @@ Usage:
     python3 -I tests/scripts/mem_recall.py \
         --eg target/release/eg \
         --fixture tests/fixtures/memory/oracle-v2.json \
-        --json docs/baselines/memory-phase3.json
+        --json bench/baselines/memory-phase3.json
 """
 from __future__ import annotations
 

@@ -31,12 +31,12 @@ Historical experiments found better navigation recall with eg and lower input-to
 
 All measurements below are **historical results reported from private evidence**. Raw corpora, frozen answers, agent transcripts, and some runners are unavailable in the public distribution. Public source tests can check behavior, but cannot reproduce these private numbers.
 
-## Executive matrix: ten eras
+## Executive matrix: eleven eras
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/eval-eras-progression-dark.svg" />
-    <img src="../assets/eval-eras-progression-light.svg" width="100%" alt="engram ten-era benchmark progression" />
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/eval-eras-progression-dark.svg" />
+    <img src="../../assets/eval-eras-progression-light.svg" width="100%" alt="engram benchmark progression across measurement eras" />
   </picture>
 </p>
 
@@ -52,8 +52,9 @@ Each era answers a different question on a different protocol. Numbers are never
 | 6 | 2026-12-14 | 1.3.8/1.3.9 | 24 real repositories | none | Production telemetry audit | `KEEP` verdicts for navigation, search, memory | 6 subcommands and 48 flags under the sunset threshold |
 | 7 | 2026-12-14 | 1.4.0 + `eg-judge` 1.1.5 | `cattrs`, `clap`, `engram` | 4 (agentic) / 3-family panel (field) | D1–D5 seeded + agentic anti-reinvention | D5 recall `0.60–0.88`; agentic `+8.1 pp [2.9, 14.0]` for `eg` tools | `--judge` adds nothing at this scale; judge precision floor on decoys |
 | 8 | 2026-12-17 | 1.5.0 | `cattrs`, `clap` | `claude-sonnet-5`, `gemini-3.1-flash-lite-preview` | Multi-turn v4c (320 runs) + Track B2 agentic (168 episodes) | Memory `+10..+50 pp` at `-46..87%` tokens; Claude `impact` `+5.3..+11.2 pp` (Gemini `clap` `+4.2 pp` at `-45%` tokens); agentic `+7.2 pp` (`0.321 -> 0.393`) | Pooled core CIs cross zero (`-0.9 / -1.4 pp`); Rust `rootcause` scorer/format losses |
-| 9 | 2026-12-18 | `1.5.0` (`schema v22`, `A0`/`A1`) | `cattrs`, `zod`, `rxjs`, `clap`, `engram`, `synth-200k` | `claude-sonnet-5`, `gemini-3.1-flash-lite-preview` | RQ1–RQ3 offline (`N=21`) + Track C (`120` episodes, `$0.95`); [Report](reports/2026-12-18_graph-guided-agents-benchmark.md), [Track C](../bench/kaggle-eval/REPORT_V5.md) | `arch` `281.0 ms` `p95` / `125 MB` RSS at `201.6k` symbols; `10/10` determinism; `A1` `slim` strict precision `18.8% -> 36.8%`; Track C `hub_real` `100%` (`8/8`), Gemini `+15.0 pp`, Claude `-15.2%` tokens | Pooled Track C `+5.0 pp [-12.5, +22.5]` crosses zero; TS/Rust `single-impl` exported-trait FPs; `file_loc` god-module metric absent |
-| 10 | 2026-12-18 | `1.5.0` (`schema v23`) | `cattrs`, `zod`, `rxjs`, `clap`, `engram`, `synth-200k` | `claude-sonnet-5`, `gemini-3.1-flash-lite-preview` | RQ1–RQ3 offline (`N=21`) + Track C `engram-arch` (`40` episodes, `$0.35`); [Report](reports/2026-12-18_graph-v23-optimization-ablation.md), [ADR](reports/2026-12-18_graph-v23-pruning-adr.md) | PPR `file_r@5` `25%->40%`, `sym_r@10` `5%->15%` (`+10 pp` on full `cattrs` at `beta=0.25`); seeded `100%/100%/0%`; 4-repo `cycles` `100%`, `slim` `75%` (`93.8%` lenient); Track C `god_module_real` `75%` (`100%` Claude `80%` acc), `decoy` `100%`; pruned `communities.rs` + repo-wide `violations` | Pooled Track C `+7.5 pp [-7.5, +22.5]` crosses zero; `E1` pruning applied post-Track-C |
+| 9 | 2026-12-18 | `1.5.0` (`schema v22`, `A0`/`A1`) | `cattrs`, `zod`, `rxjs`, `clap`, `engram`, `synth-200k` | `claude-sonnet-5`, `gemini-3.1-flash-lite-preview` | RQ1–RQ3 offline (`N=21`) + Track C (`120` episodes, `$0.95`); [Report](reports/2026-12-18_graph-guided-agents-benchmark.md), [Track C](../../bench/kaggle-eval/REPORT_V5.md) | `arch` `281.0 ms` `p95` / `125 MB` RSS at `201.6k` symbols; `10/10` determinism; `A1` `slim` strict precision `18.8% -> 36.8%`; Track C `hub_real` `100%` (`8/8`), Gemini `+15.0 pp`, Claude `-15.2%` tokens | Pooled Track C `+5.0 pp [-12.5, +22.5]` crosses zero; TS/Rust `single-impl` exported-trait FPs; `file_loc` god-module metric absent |
+| 10 | 2026-12-18 | `1.5.0` (`schema v23`) | `cattrs`, `zod`, `rxjs`, `clap`, `engram`, `synth-200k` | `claude-sonnet-5`, `gemini-3.1-flash-lite-preview` | RQ1–RQ3 offline (`N=21`) + Track C `engram-arch` (`40` episodes, `$0.35`); [Report](reports/2026-12-18_graph-v23-optimization-ablation.md), [ADR](../adr/0001-graph-v23-pruning.md) | PPR `file_r@5` `25%->40%`, `sym_r@10` `5%->15%` (`+10 pp` on full `cattrs` at `beta=0.25`); seeded `100%/100%/0%`; 4-repo `cycles` `100%`, `slim` `75%` (`93.8%` lenient); Track C `god_module_real` `75%` (`100%` Claude `80%` acc), `decoy` `100%`; pruned `communities.rs` + repo-wide `violations` | Pooled Track C `+7.5 pp [-7.5, +22.5]` crosses zero; `E1` pruning applied post-Track-C |
+| 11 | 2026-12-18 | `1.5.0` (`R1–R4` + `A4`) | `engram` (`db6c4a2` vs `baded7a`) + `18` Antigravity sessions + `bench/corpus/python` | `claude-sonnet-5`, Antigravity live agents | Head-to-head Cold CLI + Warm MCP (`N=21`); Steering replay (`n=18`) + live trials (`n=6`); [Latency](reports/2026-12-18_perf-r4-latency-ablation.md), [Steering](reports/2026-12-18_antigravity-steering-ablation.md) | Warm MCP `impact` **`13.83x`** (`1.55 ms`), `context --hops 2` **`8.47x`** (`0.94 ms`), `arch` **`4.77x`** (`2.34 ms`); Cold `search` **`2.21x`** (`7.25 ms`); `A4` live adoption **`88.2%`** (`100%` `reuse`+`impact`) | Cold CLI `impact --diff` (`+76.3%`) & `reuse` (`+21.9%`) pay upfront DIRC hydration; live steering `n=6` trial sample |
 
 ## 1. How to interpret the comparisons
 
@@ -216,7 +217,7 @@ The source-derived expected sets were frozen on 2026-11-02 at eg `342ebc3`, corp
 
 | Relationship | Expected-row recall | Reported precision | Wilson 95% interval for recall | Public harness |
 |---|---:|---:|---|---|
-| Imports | 40/40 | 183/183 | 0.912–1.000 | [import_recall.py](../tests/scripts/import_recall.py) |
+| Imports | 40/40 | 183/183 | 0.912–1.000 | [import_recall.py](../../tests/scripts/import_recall.py) |
 | Test reachability (measured for `eg tests`, removed in 0.5.0) | 20/20 | 2,679/2,679 | 0.839–1.000 | harness retired with the command |
 | Inheritance | 17/17 | Not measured | 0.816–1.000 | harness retired |
 
@@ -280,32 +281,32 @@ The commands below are **verification recipes, not results from this documentati
 
 | Behavior | Public source | Targeted command |
 |---|---|---|
-| Static resolution and negative controls | [tests/fixtures/](../tests/fixtures/main.rs) | `cargo test --locked --test fixtures` |
-| Outbound imports | [tests/cli/](../tests/cli/main.rs), `imports_lists_outbound_resolved_edges` | `cargo test --locked --test cli imports_lists_outbound_resolved_edges` |
+| Static resolution and negative controls | [tests/fixtures/](../../tests/fixtures/main.rs) | `cargo test --locked --test fixtures` |
+| Outbound imports | [tests/cli/](../../tests/cli/main.rs), `imports_lists_outbound_resolved_edges` | `cargo test --locked --test cli imports_lists_outbound_resolved_edges` |
 | Test reachability | Same file, `tests_impact_seed_covers_direct_indirect_depth_and_file_seed` | `cargo test --locked --test cli tests_impact_seed_covers_direct_indirect_depth_and_file_seed` |
 | Route fixtures | Same file, `path_seed_gate` | `cargo test --locked --test cli path_seed_gate` |
 | Duplicate-block candidates | Same file, `clones_seed_gate` | `cargo test --locked --test cli clones_seed_gate` |
 | Search behavior | Same file, `search_finds_symbols_ranked_and_empty_or_nomatch_exit_codes` | `cargo test --locked --test cli search_finds_symbols_ranked_and_empty_or_nomatch_exit_codes` |
 | Untouched no-op index | Same file, `noop_build_leaves_the_index_untouched` | `cargo test --locked --test cli noop_build_leaves_the_index_untouched` |
-| CLI/MCP contracts | [tests/mcp/](../tests/mcp/main.rs) | `cargo test --locked --test mcp` |
-| Public navigation pointers | [bench/](../bench/README.md) | `cargo build --release && python3 -I bench/run.py target/release/eg` |
-| Memory retrieval recall + negative control | [tests/fixtures/memory/oracle-v2.json](../tests/fixtures/memory/oracle-v2.json) | `cargo build --release && python3 -I tests/scripts/mem_recall.py --eg target/release/eg` |
+| CLI/MCP contracts | [tests/mcp/](../../tests/mcp/main.rs) | `cargo test --locked --test mcp` |
+| Public navigation pointers | [bench/](../../bench/README.md) | `cargo build --release && python3 -I bench/run.py target/release/eg` |
+| Memory retrieval recall + negative control | [tests/fixtures/memory/oracle-v2.json](../../tests/fixtures/memory/oracle-v2.json) | `cargo build --release && python3 -I tests/scripts/mem_recall.py --eg target/release/eg` |
 
 The public pointer benchmark is a committed synthetic corpus with expected
 pointers per command. It is a regression gate for the public corpus; it does
 not reproduce the private agent experiments or measure token savings, tool-call
 reduction, or dynamic-dispatch coverage.
 
-For local synthetic measurements, inspect [make_synth_corpus.py](../tests/scripts/make_synth_corpus.py) and [timing_assert.sh](../tests/scripts/timing_assert.sh). The latter reports best-of-N wall time, accepts semantic exit codes 0/1/2, and does not calculate percentiles.
+For local synthetic measurements, inspect [make_synth_corpus.py](../../tests/scripts/make_synth_corpus.py) and [timing_assert.sh](../../tests/scripts/timing_assert.sh). The latter reports best-of-N wall time, accepts semantic exit codes 0/1/2, and does not calculate percentiles.
 
 Record the commit, binary build mode, operating system, CPU/RAM, corpus generator arguments, indexed totals, cache conditions, repetitions, and exclusions. Preserve every timing sample if you need a median or p95. Do not label new fixture results as reproductions of private agent experiments.
 
 ## 6a. Project memory: retrieval recall (measured 2026-11-06)
 
-The project-memory resolver (design: [memory store architecture](architecture/memory-store.md)) is measured against a frozen oracle, not agent economics. Method follows the standing experiment-plan principles: the fixture freezes 30 notes and 20 queries with expected keys and the negative-control seed before any run; measurement is deterministic (same DB + query + binary → same ranking); the script is stdlib Python only.
+The project-memory resolver (design: [memory store architecture](../architecture/memory-store.md)) is measured against a frozen oracle, not agent economics. Method follows the standing experiment-plan principles: the fixture freezes 30 notes and 20 queries with expected keys and the negative-control seed before any run; measurement is deterministic (same DB + query + binary → same ranking); the script is stdlib Python only.
 
 - **Command:** `python3 -I tests/scripts/mem_recall.py --eg target/release/eg --fixture tests/fixtures/memory/oracle-v2.json`
-- **Fixture:** [tests/fixtures/memory/oracle-v2.json](../tests/fixtures/memory/oracle-v2.json) (30 notes, 20 queries, seed 20261105)
+- **Fixture:** [tests/fixtures/memory/oracle-v2.json](../../tests/fixtures/memory/oracle-v2.json) (30 notes, 20 queries, seed 20261105)
 - **Result (eg, release build, 2026-11-06):** recall@5 = 20/20 = **1.000**, Wilson 95% interval [0.839, 1.000]. Negative control (frozen shuffle of the term→key mapping, scored against the same retrievals): 1/20 = **0.050**, clearly below the 0.8 gate — the ranking is load-bearing, not a pass-everything store. Gate: PASS. Evidence: historical release gate records (reproducible via `tests/fixtures/memory/oracle-v2.json`).
 - **Weight-tuning rule:** the resolver weights (0.5 lexical / 0.3 ref-overlap / 0.2 recency) change only if a frozen-oracle run drops below 0.8, with before/after numbers recorded here and in the changelog. No retune was needed for this measurement.
 - **Feature retention:** `eg usage --quality` splits `mem_write`/`mem_query` call and empty rates from the journal. A measurement window with zero `mem_write` calls makes the feature a recorded drop candidate rather than a permanent fixture.
@@ -316,11 +317,11 @@ The project-memory resolver (design: [memory store architecture](architecture/me
 
 `tests/fixtures/memory/oracle-v3-vietnamese.json` freezes 10 Vietnamese/English notes and 10 queries, including accented and unaccented forms of the same term and a bare-consonant negative case. The fixture carries a SHA-256 over its canonical body; `mem_recall.py` exits 2 if it is edited.
 
-- **Command:** `python3 -I tests/scripts/mem_recall.py --eg target/release/eg --fixture tests/fixtures/memory/oracle-v3-vietnamese.json --threshold 1.0 --json docs/baselines/memory-parity-oracle-v3.json`
-- **Pre-change baseline (1.0.4, 2026-11-12):** 5/10 = 0.500; negative control 1/10 = 0.100; gate FAIL. Only accented queries match through the legacy consonant skeleton; unaccented and `đ` queries miss. Evidence: `docs/baselines/memory-parity-oracle-v3-pre.json`.
-- **Post-change result (2026-11-12):** 10/10 = **1.000**, Wilson 95% [0.722, 1.000]; negative control 2/10 = **0.200**; gate PASS. Evidence: `docs/baselines/memory-parity-oracle-v3.json`.
-- **Scale (5,000 notes):** import 0.163 s, v2 repair 0.137 s, `mem write` p95 21.4 ms versus the 1.0.4 baseline 20.5 ms (+0.9 ms); store 3.74 MB with 0.99 MB legacy FTS and 0.98 MB v2 FTS. Evidence: `docs/baselines/memory-parity-scale.json` and `docs/baselines/memory-parity-write-baseline.json` (workstation measurement, not a CI gate).
-- **Query latency (5,000 notes, 60 runs, process spawn included):** `mem query "resolver ranking"` p95 20.48 ms on the dual index versus 20.04 ms on 1.0.4 (+0.44 ms); p50 19.22 vs 18.90 ms. Evidence: `docs/baselines/memory-parity-query-latency.json`. This measures process-level latency, not a warm in-process resolver.
+- **Command:** `python3 -I tests/scripts/mem_recall.py --eg target/release/eg --fixture tests/fixtures/memory/oracle-v3-vietnamese.json --threshold 1.0 --json bench/baselines/memory-parity-oracle-v3.json`
+- **Pre-change baseline (1.0.4, 2026-11-12):** 5/10 = 0.500; negative control 1/10 = 0.100; gate FAIL. Only accented queries match through the legacy consonant skeleton; unaccented and `đ` queries miss. Evidence: `bench/baselines/memory-parity-oracle-v3-pre.json`.
+- **Post-change result (2026-11-12):** 10/10 = **1.000**, Wilson 95% [0.722, 1.000]; negative control 2/10 = **0.200**; gate PASS. Evidence: `bench/baselines/memory-parity-oracle-v3.json`.
+- **Scale (5,000 notes):** import 0.163 s, v2 repair 0.137 s, `mem write` p95 21.4 ms versus the 1.0.4 baseline 20.5 ms (+0.9 ms); store 3.74 MB with 0.99 MB legacy FTS and 0.98 MB v2 FTS. Evidence: `bench/baselines/memory-parity-scale.json` and `bench/baselines/memory-parity-write-baseline.json` (workstation measurement, not a CI gate).
+- **Query latency (5,000 notes, 60 runs, process spawn included):** `mem query "resolver ranking"` p95 20.48 ms on the dual index versus 20.04 ms on 1.0.4 (+0.44 ms); p50 19.22 vs 18.90 ms. Evidence: `bench/baselines/memory-parity-query-latency.json`. This measures process-level latency, not a warm in-process resolver.
 - **Scope limit:** the fixture proves the tokenizer contract and the unaccented/accented equivalence, not agent utility or ranking quality on arbitrary Vietnamese prose. `--explain`, `--local`, `--scan`, and `--reindex` have functional acceptance tests but no agent task-completion A/B or token-savings measurement.
 
 ## 7. Practical limits
@@ -333,7 +334,7 @@ The project-memory resolver (design: [memory store architecture](architecture/me
 - Private measurements remain reported evidence, not independently reproducible public benchmarks.
 
 
-## 8. Public Kaggle Benchmarks eras (3–7)
+## 8. Public Benchmarks eras (3–11)
 
 Eras 1–2 above are historical private evidence. Eras 3–7 are public, re-runnable Kaggle Benchmarks artefacts; every number below cites the report that contains it. They are never pooled with the private-era numbers.
 
@@ -341,25 +342,25 @@ Eras 1–2 above are historical private evidence. Eras 3–7 are public, re-runn
 
 - Corpus: `python-attrs/cattrs` @ `150d96fa` (126 `.py` files). Arms: `naive-grep` vs `engram-pack` fixed command templates. 400 remote runs across 5 models (`$1.0949`).
 - Verified: `31–80%` fewer input tokens and lower `$/pass` with parity or gains on `memory` (`+0..+40 pp`) and `reuse` (`-10..+20 pp`); `impact` lost `2.3 pp` on `gemini-3.8-flash`.
-- Limit: the `+15 pp` core-group target was not met (`-26.1..+6.0 pp`). Report: [`bench/kaggle-eval/REPORT.md`](../bench/kaggle-eval/REPORT.md).
+- Limit: the `+15 pp` core-group target was not met (`-26.1..+6.0 pp`). Report: [`bench/kaggle-eval/REPORT.md`](../../bench/kaggle-eval/REPORT.md).
 
 ### Era 4 — v2 / v2.1 multi-turn tool use (2026-12-13)
 
 - Same corpus and 40 tasks; arms `baseline-fs`, `engram-routed`, `engram-unrouted`; `MAX_TURNS=10`; 840 runs (`$2.2969` scored).
 - Verified: routing, not tool presence, explains the token result; `memory` gained `+30 pp` on `gemini-3.1-flash-lite` at `77%` fewer input tokens; the compact 6-tool schema kept `EG_TOOLS_DOC + ROUTING_DOC <= 750` characters.
-- Limit: per-category deltas cross zero; `rootcause` stayed at `0.000` on one model. Report: [`bench/kaggle-eval/REPORT_V2.md`](../bench/kaggle-eval/REPORT_V2.md).
+- Limit: per-category deltas cross zero; `rootcause` stayed at `0.000` on one model. Report: [`bench/kaggle-eval/REPORT_V2.md`](../../bench/kaggle-eval/REPORT_V2.md).
 
 ### Era 5 — v2-scale and the v1.3.9 Rust workspace (2026-12-13)
 
 - Second corpus: `clap-rs/clap` @ `275db34e` (345 `.rs` files, 4,864 symbols); 400 + 320 runs with pooled two-repo CIs (`n=80`).
 - Verified: Rust `memory +40 pp`, `impact` within CI, and the reuse scorer adapted to Rust (`reuse_scoring: "text"`) with zero-leakage questions.
-- Limit: pooled core delta `-0.5..+14.0 pp`; CIs include zero. Reports: [`bench/kaggle-eval/REPORT_V2_SCALE.md`](../bench/kaggle-eval/REPORT_V2_SCALE.md) and `bench/kaggle-eval/results/engram-eval-scale-v139/summary.md`.
+- Limit: pooled core delta `-0.5..+14.0 pp`; CIs include zero. Reports: [`bench/kaggle-eval/REPORT_V2_SCALE.md`](../../bench/kaggle-eval/REPORT_V2_SCALE.md) and `bench/kaggle-eval/results/engram-eval-scale-v139/summary.md`.
 
 ### Era 6 — production telemetry feature-value audit (2026-12-14)
 
 - `4,873` lifetime parsed records across `24` repositories; `717` calls in the 14-day `>= 1.3.0` window.
 - Verified: navigation, search, and memory tools clear `KEEP`; `context --body` (`66` calls) and `mem_query --max-bytes` (`74` calls) are used.
-- Limit: `6` non-operator subcommands and `48` logged flags fall below the `5`-call sunset threshold. Report: [`docs/reports/feature-value-audit.md`](reports/feature-value-audit.md).
+- Limit: `6` non-operator subcommands and `48` logged flags fall below the `5`-call sunset threshold. Report: [`docs/reports/feature-value-audit.md`](reports/2026-12-14_feature-value-audit.md).
 
 ### Era 7 — engram v1.4.0 + `eg-judge` v1.1.5 (2026-12-14)
 
@@ -367,23 +368,34 @@ Three experiments, all on `v1.4.0` (`SCHEMA_VERSION = 16`) with `eg-judge 1.1.5`
 
 1. **Seeded deterministic pipeline** (`cattrs`, `clap`): `20` verified Type-3/Type-4 duplicates and `16` hard decoys per Python corpus, `8` + `4` for Rust, injected into isolated copies and scanned one proposal at a time. Static `D1–D4` find `5/20` Python and `8/8` Rust; `eg build --embed` + `eg reuse --judge` finds `16/20` and `8/8`. The native single-site veto (`src/query/reuse/judge/veto.rs`) drops canonical-pair false positives from `5/16` to `0/16` (Python, D1–D4 path) and `16/16` to `3/16` (Python, D5 path), and `4/4` to `0/4` on Rust, without changing recall.
 2. **Unmodified field scan**: `eg build --embed` + `eg reuse --judge --explain` on `cattrs`, `clap`, and `engram`, audited by a blind three-family panel and reported as panel-audited precision, never as ground truth.
-3. **Multi-turn anti-reinvention** (`track_b2_agentic.py`, `MAX_TURNS=8`): `408` episodes (`34` tasks x `3` arms x `4` models). Exact match `0.206` (`baseline-fs`), `0.287` (`engram-static`, `+8.1 pp [2.9, 14.0]`), `0.250` (`engram-judge`, `+4.4 pp [-2.2, 11.0]`). Report: [`bench/kaggle-eval/REPORT_V3_JUDGE.md`](../bench/kaggle-eval/REPORT_V3_JUDGE.md).
+3. **Multi-turn anti-reinvention** (`track_b2_agentic.py`, `MAX_TURNS=8`): `408` episodes (`34` tasks x `3` arms x `4` models). Exact match `0.206` (`baseline-fs`), `0.287` (`engram-static`, `+8.1 pp [2.9, 14.0]`), `0.250` (`engram-judge`, `+4.4 pp [-2.2, 11.0]`). Report: [`bench/kaggle-eval/REPORT_V3_JUDGE.md`](../../bench/kaggle-eval/REPORT_V3_JUDGE.md).
 
 Era 7 also carries the two code fixes the campaign confirmed: a scoped `eg reuse <file>` now reports the duplicate even when the canonical side sorts later, and the D5 `f16` prefilter admits candidates within `0.005` of the threshold before the authoritative judge call.
+
+### Era 8 — v1.5.0 multi-turn v4c & Track B2 (`2026-12-17`)
+
+- **Scope:** `320` C1 multi-turn runs and `168` Track B2 agentic episodes across `cattrs` (`150d96fa`) and `clap` (`275db34e`) on `claude-sonnet-5@default` and `gemini-3.1-flash-lite-preview`.
+- **Verified:** `memory` gained `+10..+50 pp` at `-46%` to `-87%` tokens; Claude `impact` gained `+5.3..+11.2 pp` (`gemini` on `clap` `+4.2 pp` at `-45%` tokens); agentic exact match improved `+7.2 pp` (`0.321 -> 0.393`).
+- **Limit:** Pooled core (`impact + rootcause`) CIs cross zero (`-0.9 / -1.4 pp`). Report: [`bench/kaggle-eval/REPORT_V4.md`](../../bench/kaggle-eval/REPORT_V4.md).
 
 ### Era 9 & Era 10 — Graph-Guided Agents & Empirical Pruning ADR (`schema v22 -> v23`, 2026-12-18)
 
 Era 9 (`SCHEMA_VERSION = 22`) and Era 10 (`SCHEMA_VERSION = 23`) evaluated `eg arch`, Hybrid PPR (`eg symbols --ranked --seed`), and 2-hop Adamic-Adar ego-graphs (`eg context --hops 2`) across synthetic scaling (`10k–200k` LOC), a 24-defect seeded oracle, 4 open-source repositories (`cattrs`, `clap`, `fastapi`/`zod`/`rxjs`, `engram`), a full `687`-commit `cattrs` git-history sweep, and `160` live Track C LLM agentic episodes (`$1.30` total API spend across `gemini-3.1-flash-lite-preview` and `claude-sonnet-5@default`):
 
-![Latency scaling across synthetic repositories](reports/assets/2026-12-18_graph-guided-agents-benchmark/latency-scaling.svg)
+![Latency scaling across synthetic repositories](assets/2026-12-18_graph-guided-agents-benchmark/latency-scaling.svg)
 
-![Track C live agentic Pareto accuracy vs cost](reports/assets/2026-12-18_graph-guided-agents-benchmark/track-c-pareto.svg)
+![Track C live agentic Pareto accuracy vs cost](assets/2026-12-18_graph-guided-agents-benchmark/track-c-pareto.svg)
 
 | Research Question | Baseline (`v21`/`v22`) | Final (`v23` + `E1` ADR) | Evidence |
 |---|---|---|---|
 | **RQ1: `eg arch` Scaling & Determinism** | `281.0 ms` `p95` (`125 MB` RSS) at `201.6k` LOC | **`309.7 ms` `p95`**, **`125.8 MB` RSS** (`10/10` SHA-256 identical; `4,014 B` CLI = MCP parity) | [v23 ablation](reports/2026-12-18_graph-v23-optimization-ablation.md) |
-| **RQ2: Oracle & 4-Repo Audit Precision** | `83.3%` 4-repo precision; `10/10` FP on `cattrs/preconf/*` | **`24/24` (`100%` P / `100%` R / `0.0%` FPR)** seeded oracle; **`~95%`** 4-repo precision (`0` FP on `preconf/*`) | [Pruning ADR](reports/2026-12-18_graph-v23-pruning-adr.md) |
+| **RQ2: Oracle & 4-Repo Audit Precision** | `83.3%` 4-repo precision; `10/10` FP on `cattrs/preconf/*` | **`24/24` (`100%` P / `100%` R / `0.0%` FPR)** seeded oracle; **`~95%`** 4-repo precision (`0` FP on `preconf/*`) | [Pruning ADR](../adr/0001-graph-v23-pruning.md) |
 | **RQ3: Hybrid PPR & 2-Hop Context** | `25%` `file_r@5`, `5%` `sym_r@10`; `1.67 ms` 2-hop `context` | **`40%` `file_r@5`**, **`15%` `sym_r@10`**; full `cattrs` `687`-commit `beta = 0.25` lifts `NDCG@10` **`+0.095`** & `Recall@10` **`+10.0 pp`**; 2-hop `context` **`35.9%` faster** (`1.07 ms`) | [v23 ablation](reports/2026-12-18_graph-v23-optimization-ablation.md) |
-| **RQ4: Track C Live Agentic Localization** | `god_module_real` `37.5%` (Gemini) | `god_module_real` **`75.0%`** (Gemini) and **`100%`** (`claude-sonnet-5@default`, `80%` overall); `decoy` **`100%`** | [Track C Report V5](../bench/kaggle-eval/REPORT_V5.md) |
+| **RQ4: Track C Live Agentic Localization** | `god_module_real` `37.5%` (Gemini) | `god_module_real` **`75.0%`** (Gemini) and **`100%`** (`claude-sonnet-5@default`, `80%` overall); `decoy` **`100%`** | [Track C Report V5](../../bench/kaggle-eval/REPORT_V5.md) |
 
-Full experiment reports and immutable JSON baselines: [Era 9 Benchmark Report](reports/2026-12-18_graph-guided-agents-benchmark.md), [Era 10 Optimization Ablation](reports/2026-12-18_graph-v23-optimization-ablation.md), [Empirical Pruning ADR](reports/2026-12-18_graph-v23-pruning-adr.md), and `docs/baselines/graph-v22-*.json` / `docs/baselines/graph-v23-*.json`.
+Full experiment reports and immutable JSON baselines: [Era 9 Benchmark Report](reports/2026-12-18_graph-guided-agents-benchmark.md), [Era 10 Optimization Ablation](reports/2026-12-18_graph-v23-optimization-ablation.md), [Empirical Pruning ADR](../adr/0001-graph-v23-pruning.md), and `bench/baselines/graph-v22-*.json` / `bench/baselines/graph-v23-*.json`.
+
+### Era 11 — Core Engine Latency (R1–R4) & Antigravity Steering Ablation (`2026-12-18`)
+
+- **Core Engine Caching & Pure-Rust Fast-Paths (`db6c4a2` vs `baded7a`):** Warm in-process `eg mcp` latency improved **`13.83x`** on `impact (diff)` (`21.43 -> 1.55 ms`), **`8.47x`** on `context --hops 2` (`7.96 -> 0.94 ms`), **`4.77x`** on `arch` (`11.16 -> 2.34 ms`), and **`3.36x`** on `symbols --ranked` (`10.12 -> 3.01 ms`), while Cold CLI `search` improved **`2.21x`** (`16.02 -> 7.25 ms`). Report: [Era 11 Latency Ablation](reports/2026-12-18_perf-r4-latency-ablation.md) ([`perf-r4-latency.json`](../../bench/baselines/perf-r4-latency.json)).
+- **Antigravity Lifecycle Steering (`A0`–`A4`):** Combining Turn-0 MCP routing, verification-phase post-edit reminders, a one-shot `Stop` backstop, and `PreToolUse` inline-answer soft-redirect lifted live controlled adoption from `60.0%` to **`88.2%`** (`100%` `reuse` + `impact`) and caught **`51/103` (`49.5%`)** pure-symbol `rg` calls at `17.20 ms` `p95` with `0` false blocks. Report: [Era 11 Steering Ablation](reports/2026-12-18_antigravity-steering-ablation.md) ([`antigravity-steer-ablation.json`](../../bench/baselines/antigravity-steer-ablation.json)).

@@ -1,0 +1,135 @@
+{
+  "era": 11,
+  "date": "2026-12-18",
+  "experiment_1_offline_replay": {
+    "sessions": 18,
+    "scope": "Antigravity parent code sessions with non-empty transcript and ledger",
+    "arms": [
+      {
+        "arm": "A0",
+        "routing_injected": 0,
+        "disc_hints": 57,
+        "post_edit_hints": 91,
+        "mid_edit_hints": 61,
+        "edit_bursts": 713,
+        "stop_catches": 0,
+        "stop_partial_catches": 0,
+        "stop_false_triggers": 0,
+        "a4_candidates": 0,
+        "a4_redirects": 0,
+        "a4_false_blocks": 0,
+        "p50_ms": 0.05,
+        "p95_ms": 0.38
+      },
+      {
+        "arm": "A1",
+        "routing_injected": 18,
+        "disc_hints": 57,
+        "post_edit_hints": 91,
+        "mid_edit_hints": 61,
+        "edit_bursts": 713,
+        "stop_catches": 0,
+        "stop_partial_catches": 0,
+        "stop_false_triggers": 0,
+        "a4_candidates": 0,
+        "a4_redirects": 0,
+        "a4_false_blocks": 0,
+        "p50_ms": 0.05,
+        "p95_ms": 0.37
+      },
+      {
+        "arm": "A2",
+        "routing_injected": 18,
+        "disc_hints": 75,
+        "post_edit_hints": 607,
+        "mid_edit_hints": 28,
+        "edit_bursts": 713,
+        "stop_catches": 0,
+        "stop_partial_catches": 0,
+        "stop_false_triggers": 0,
+        "a4_candidates": 0,
+        "a4_redirects": 0,
+        "a4_false_blocks": 0,
+        "p50_ms": 0.23,
+        "p95_ms": 0.61
+      },
+      {
+        "arm": "A3",
+        "routing_injected": 18,
+        "disc_hints": 75,
+        "post_edit_hints": 607,
+        "mid_edit_hints": 28,
+        "edit_bursts": 713,
+        "stop_catches": 248,
+        "stop_partial_catches": 12,
+        "stop_false_triggers": 0,
+        "a4_candidates": 0,
+        "a4_redirects": 0,
+        "a4_false_blocks": 0,
+        "p50_ms": 0.22,
+        "p95_ms": 0.59
+      },
+      {
+        "arm": "A4",
+        "routing_injected": 18,
+        "disc_hints": 58,
+        "post_edit_hints": 606,
+        "mid_edit_hints": 27,
+        "edit_bursts": 712,
+        "stop_catches": 248,
+        "stop_partial_catches": 12,
+        "stop_false_triggers": 0,
+        "a4_candidates": 103,
+        "a4_redirects": 51,
+        "a4_false_blocks": 0,
+        "p50_ms": 0.23,
+        "p95_ms": 0.6,
+        "a4_probe_p50_ms": 0.93,
+        "a4_probe_p95_ms": 17.2
+      }
+    ]
+  },
+  "experiment_2_live_subagent_trials": {
+    "corpus": "bench/corpus/python",
+    "tasks_per_arm": 2,
+    "target_pct": 75.0,
+    "arms": [
+      {
+        "arm": "A0",
+        "runs": 2,
+        "voluntary_adoption_pct": 60.0,
+        "eg_calls": 3,
+        "code_discover_calls": 2,
+        "code_edits": 4,
+        "reuse_completion_pct": 0.0,
+        "impact_completion_pct": 0.0,
+        "redirects": 0,
+        "stop_gates": 0
+      },
+      {
+        "arm": "A3",
+        "runs": 2,
+        "voluntary_adoption_pct": 88.9,
+        "eg_calls": 16,
+        "code_discover_calls": 2,
+        "code_edits": 4,
+        "reuse_completion_pct": 100.0,
+        "impact_completion_pct": 100.0,
+        "redirects": 0,
+        "stop_gates": 0
+      },
+      {
+        "arm": "A4",
+        "runs": 2,
+        "voluntary_adoption_pct": 88.2,
+        "eg_calls": 15,
+        "code_discover_calls": 2,
+        "code_edits": 4,
+        "reuse_completion_pct": 100.0,
+        "impact_completion_pct": 100.0,
+        "redirects": 0,
+        "stop_gates": 0
+      }
+    ]
+  }
+}

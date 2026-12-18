@@ -229,5 +229,5 @@ Restore a backup with `eg mem import memory_backup.jsonl` (or pipe `eg mem expor
 ## Next Steps
 
 - **[Usage Guide](usage.md)**: Master real-world developer and agent scenarios.
-- **[CLI Reference](cli-reference.md)**: Explore the complete 10-command syntax and exit codes.
+- **[CLI Reference](../reference/cli-reference.md)**: Explore the complete 10-command syntax and exit codes.
 - **[Agent Integration](agent-integration.md)**: Connect `eg` to Claude Desktop, Cursor, or Antigravity via MCP.

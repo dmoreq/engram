@@ -233,9 +233,18 @@ sequenceDiagram
 Every ordering ends with deterministic tie-breakers (`qualname`, `file_path`,
 `line_start`) so two binaries over the same database agree byte for byte.
 
+### In-Process Caching & Pure-Rust Git Fast-Paths
+
+Long-lived `eg mcp` processes and repeated CLI invocations avoid redundant SQLite/git work while preserving deterministic parity with cold runs:
+
+- **In-Process Read & Graph Caches**: `JudgeSession` keeps model weights across calls with idle reaping (`120s` TTL); `CsrGraph`, `ReuseCorpus`, `FileExtraction`, and dual local/global `memory.db` handles invalidate by `(db_stamp, built_at)`.
+- **Pure-Rust Git Fast-Paths**: `src/db/git_index.rs` parses `.git/HEAD` and `.git/index` (DIRC) directly in Rust for `has_head_commit`, `git ls-files`, and diff/YAGNI scoping, eliminating subprocess overhead.
+- **Parallel Build & Zero-SQL Queries**: `eg build` runs parallel `extract` and `resolve_call_sites`, batches symbol/edge inserts, and commits concurrent `co_changes`; `eg symbols --ranked` evaluates Personalized PageRank directly on the in-memory CSR graph.
+- **Agent Self-Healing (`EG_AUTO_BUILD`)**: Automatically rebuilds missing/skewed/stale indexes with a 5-minute TTL backoff on parse failures so agents never loop on broken files.
+
 ### Reuse detectors
 
-Grounded in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*) and AST clone detection algorithms (Deckard), `eg reuse` prevents duplicate logic accumulation across sessions:
+Grounded in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*) and [DECKARD](https://doi.org/10.1109/ICSE.2007.30) (*Jiang et al., ICSE 2007*) AST clone detection algorithms, `eg reuse` prevents duplicate logic accumulation across sessions:
 
 | Id | Detector | Signal & Formulation |
 |---|---|---|
@@ -263,5 +272,5 @@ security refusal · `3` corrupt database · `4` build lock held · `5` schema sk
 ## Related
 
 - [Memory store architecture](memory-store.md)
-- [Concepts](../concepts.md) — symbols, edges, confidence, and pointer output
-- [Evaluation](../evaluation.md) — measured recall, latency, and limits
+- [Concepts](concepts.md) — symbols, edges, confidence, and pointer output
+- [Evaluation](../benchmarks/evaluation.md) — measured recall, latency, and limits

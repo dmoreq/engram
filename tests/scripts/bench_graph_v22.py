@@ -585,7 +585,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--eg-v22", required=True)
     ap.add_argument("--eg-v21", required=True)
-    ap.add_argument("--out", default=str(REPO / "docs/baselines/graph-v22-benchmark.json"))
+    ap.add_argument("--out", default=str(REPO / "bench/baselines/graph-v22-benchmark.json"))
     ap.add_argument("--runs", type=int, default=21)
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--arm-label", default="A0")

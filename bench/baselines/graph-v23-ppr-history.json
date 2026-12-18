@@ -13,20 +13,20 @@
       "top10": {
         "cli tools": [
           "src.cli.Cli",
-          "src.dashboard.tui.state.AppState.handle_key",
+          "src.error.EgError",
+          "src.mcp.param_schema",
           "src.mcp.tool_schema",
           "src.mcp.tool_allowed",
           "src.mcp.tools",
           "src.mcp.handle_tools_call",
           "src.query.reuse.judge.client.JudgeSession.ensure_engine",
           "src.query.reuse.judge.client.JudgeSession.similarity_outcome",
-          "src.query.reuse.judge.client.JudgeSession.embed_with_task",
-          "src.query.reuse.judge.client.JudgeSession.embed_batch_with_task"
+          "src.query.reuse.judge.client.JudgeSession.embed_with_task"
         ],
         "memory store": [
-          "src.db.memory_query.anchored.query_anchored_by_kinds",
+          "src.dashboard.data.memories.Store",
+          "src.dashboard.data.memories.collect_store_notes",
           "src.db.memory_store.map_memory_err_at",
-          "src.db.memory_store.global_eg_dir",
           "src.db.memory_store.open_memory",
           "src.db.memory_write.memory_write",
           "src.error.EgError",
@@ -36,28 +36,28 @@
           "src.memory.rank.fuse"
         ],
         "arch cycles": [
-          "src.dashboard.data.arch.collect_arch",
           "src.query.analysis.search.search_with_opts",
           "src.query.arch.ArchLevel",
-          "src.query.arch.ArchOpts",
+          "src.query.arch.SlimKind.as_str",
           "src.query.arch.analyze_arch_with_csr",
+          "src.query.arch.run_arch",
           "src.query.arch.communities.detect_communities",
-          "src.query.arch.coupling.detect_coupling",
           "src.query.arch.cycles.node_unit",
           "src.query.arch.cycles.detect_cycles",
+          "src.query.arch.cycles.tarjan_scc",
           "src.query.arch.cycles.tarjan_scc.dfs"
         ],
         "dashboard tui": [
+          "src.dashboard.data.analytics.FoldAcc.push",
+          "src.dashboard.data.analytics.FoldAcc.finish_summary",
           "src.dashboard.data.analytics.compute_analytics",
+          "src.dashboard.data.reuse.cached_scan",
           "src.dashboard.tui.run_tui",
           "src.dashboard.tui.charts.fmt_delta",
+          "src.dashboard.tui.state.Tab",
           "src.dashboard.tui.state.AppState",
           "src.dashboard.tui.state.AppState.handle_key",
-          "src.dashboard.tui.views.Theme",
-          "src.dashboard.tui.views.Theme.muted",
-          "src.dashboard.tui.views.truncate",
-          "src.dashboard.tui.views.render",
-          "src.dashboard.tui.views.render_table"
+          "src.dashboard.tui.views.Theme"
         ],
         "reuse yagni": [
           "src.error.EgError",
@@ -65,14 +65,14 @@
           "src.query.reuse.ReuseCandidate",
           "src.query.reuse.analyze_corpus",
           "src.query.reuse.corpus.SymbolData",
-          "src.query.reuse.detectors.Corpus",
           "src.query.reuse.detectors.Corpus.guard",
-          "src.query.reuse.detectors.is_raw_client",
           "src.query.reuse.detectors.d2_accept",
-          "src.query.reuse.detectors.d3_accept"
+          "src.query.reuse.detectors.d3_accept",
+          "src.query.reuse.detectors.check_d3",
+          "src.query.reuse.detectors.d5.load.build_target_symbol"
         ]
       },
-      "median_ms": 29.03,
+      "median_ms": 31.68,
       "mean_top10_overlap_vs_0.0": 10.0,
       "queries_with_rank_shift_vs_0.0": 0
     },
@@ -80,20 +80,20 @@
       "top10": {
         "cli tools": [
           "src.cli.Cli",
-          "src.dashboard.tui.state.AppState.handle_key",
+          "src.error.EgError",
+          "src.mcp.param_schema",
           "src.mcp.tool_schema",
           "src.mcp.tool_allowed",
           "src.mcp.tools",
           "src.mcp.handle_tools_call",
           "src.query.reuse.judge.client.JudgeSession.ensure_engine",
           "src.query.reuse.judge.client.JudgeSession.similarity_outcome",
-          "src.query.reuse.judge.client.JudgeSession.embed_with_task",
-          "src.query.reuse.judge.client.JudgeSession.embed_batch_with_task"
+          "src.query.reuse.judge.client.JudgeSession.embed_with_task"
         ],
         "memory store": [
-          "src.db.memory_query.anchored.query_anchored_by_kinds",
+          "src.dashboard.data.memories.Store",
+          "src.dashboard.data.memories.collect_store_notes",
           "src.db.memory_store.map_memory_err_at",
-          "src.db.memory_store.global_eg_dir",
           "src.db.memory_store.open_memory",
           "src.db.memory_write.memory_write",
           "src.error.EgError",
@@ -103,64 +103,64 @@
           "src.memory.rank.fuse"
         ],
         "arch cycles": [
-          "src.dashboard.data.arch.collect_arch",
           "src.query.analysis.search.search_with_opts",
           "src.query.arch.ArchLevel",
-          "src.query.arch.ArchOpts",
+          "src.query.arch.SlimKind.as_str",
           "src.query.arch.analyze_arch_with_csr",
+          "src.query.arch.run_arch",
           "src.query.arch.communities.detect_communities",
-          "src.query.arch.coupling.detect_coupling",
           "src.query.arch.cycles.node_unit",
           "src.query.arch.cycles.detect_cycles",
+          "src.query.arch.cycles.tarjan_scc",
           "src.query.arch.cycles.tarjan_scc.dfs"
         ],
         "dashboard tui": [
+          "src.dashboard.data.analytics.FoldAcc.push",
+          "src.dashboard.data.analytics.FoldAcc.finish_summary",
           "src.dashboard.data.analytics.compute_analytics",
           "src.dashboard.tui.run_tui",
           "src.dashboard.tui.charts.fmt_delta",
+          "src.dashboard.tui.state.Tab",
           "src.dashboard.tui.state.AppState",
           "src.dashboard.tui.state.AppState.handle_key",
           "src.dashboard.tui.views.Theme",
-          "src.dashboard.tui.views.Theme.muted",
-          "src.dashboard.tui.views.truncate",
-          "src.dashboard.tui.views.render",
-          "src.dashboard.tui.views.render_table"
+          "src.dashboard.tui.views.Theme.muted"
         ],
         "reuse yagni": [
           "src.error.EgError",
           "src.query.QueryCtx",
           "src.query.reuse.ReuseCandidate",
-          "src.query.reuse.analyze_corpus_with_diff",
           "src.query.reuse.analyze_corpus",
           "src.query.reuse.corpus.SymbolData",
           "src.query.reuse.detectors.Corpus",
           "src.query.reuse.detectors.Corpus.guard",
-          "src.query.reuse.detectors.is_raw_client",
-          "src.query.reuse.detectors.d2_accept"
+          "src.query.reuse.detectors.d2_accept",
+          "src.query.reuse.detectors.d3_accept",
+          "src.query.reuse.detectors.check_d3"
         ]
       },
-      "median_ms": 27.32,
-      "mean_top10_overlap_vs_0.0": 9.8,
-      "queries_with_rank_shift_vs_0.0": 1
+      "median_ms": 28.22,
+      "mean_top10_overlap_vs_0.0": 9.6,
+      "queries_with_rank_shift_vs_0.0": 2
     },
     "0.25": {
       "top10": {
         "cli tools": [
           "src.cli.Cli",
-          "src.dashboard.tui.state.AppState.handle_key",
+          "src.cli.Cmd",
+          "src.error.EgError",
+          "src.mcp.param_schema",
           "src.mcp.tool_schema",
           "src.mcp.tool_allowed",
           "src.mcp.tools",
           "src.mcp.handle_tools_call",
           "src.query.reuse.judge.client.JudgeSession.ensure_engine",
-          "src.query.reuse.judge.client.JudgeSession.similarity_outcome",
-          "src.query.reuse.judge.client.JudgeSession.embed_with_task",
-          "src.query.reuse.judge.client.JudgeSession.embed_batch_with_task"
+          "src.query.reuse.judge.client.JudgeSession.similarity_outcome"
         ],
         "memory store": [
-          "src.db.memory_query.anchored.query_anchored_by_kinds",
+          "src.dashboard.data.memories.Store",
+          "src.dashboard.data.memories.collect_store_notes",
           "src.db.memory_store.map_memory_err_at",
-          "src.db.memory_store.global_eg_dir",
           "src.db.memory_store.open_memory",
           "src.db.memory_write.memory_write",
           "src.error.EgError",
@@ -170,64 +170,64 @@
           "src.memory.rank.fuse"
         ],
         "arch cycles": [
-          "src.dashboard.data.arch.collect_arch",
           "src.query.analysis.search.search_with_opts",
           "src.query.arch.ArchLevel",
-          "src.query.arch.ArchOpts",
+          "src.query.arch.SlimKind.as_str",
           "src.query.arch.analyze_arch_with_csr",
+          "src.query.arch.run_arch",
           "src.query.arch.communities.detect_communities",
-          "src.query.arch.coupling.detect_coupling",
           "src.query.arch.cycles.node_unit",
           "src.query.arch.cycles.detect_cycles",
+          "src.query.arch.cycles.tarjan_scc",
           "src.query.arch.cycles.tarjan_scc.dfs"
         ],
         "dashboard tui": [
+          "src.dashboard.data.analytics.FoldAcc.push",
+          "src.dashboard.data.analytics.FoldAcc.finish_summary",
           "src.dashboard.data.analytics.compute_analytics",
           "src.dashboard.tui.run_tui",
           "src.dashboard.tui.charts.fmt_delta",
+          "src.dashboard.tui.state.Tab",
           "src.dashboard.tui.state.AppState",
           "src.dashboard.tui.state.AppState.handle_key",
           "src.dashboard.tui.views.Theme",
-          "src.dashboard.tui.views.Theme.muted",
-          "src.dashboard.tui.views.truncate",
-          "src.dashboard.tui.views.render",
-          "src.dashboard.tui.views.render_table"
+          "src.dashboard.tui.views.Theme.muted"
         ],
         "reuse yagni": [
           "src.error.EgError",
+          "src.query.sanitize",
           "src.query.QueryCtx",
           "src.query.reuse.ReuseCandidate",
-          "src.query.reuse.analyze_corpus_with_diff",
           "src.query.reuse.analyze_corpus",
           "src.query.reuse.corpus.SymbolData",
           "src.query.reuse.detectors.Corpus",
           "src.query.reuse.detectors.Corpus.guard",
           "src.query.reuse.detectors.is_raw_client",
-          "src.query.reuse.detectors.d2_accept"
+          "src.query.reuse.detectors.d3_accept"
         ]
       },
-      "median_ms": 28.3,
-      "mean_top10_overlap_vs_0.0": 9.8,
-      "queries_with_rank_shift_vs_0.0": 1
+      "median_ms": 29.26,
+      "mean_top10_overlap_vs_0.0": 9.0,
+      "queries_with_rank_shift_vs_0.0": 3
     },
     "0.40": {
       "top10": {
         "cli tools": [
           "src.cli.Cli",
-          "src.dashboard.tui.state.AppState.handle_key",
+          "src.cli.Cmd",
+          "src.mcp.param_schema",
           "src.mcp.tool_schema",
           "src.mcp.tool_allowed",
           "src.mcp.tools",
           "src.mcp.handle_tools_call",
           "src.query.reuse.judge.client.JudgeSession.ensure_engine",
           "src.query.reuse.judge.client.JudgeSession.similarity_outcome",
-          "src.query.reuse.judge.client.JudgeSession.embed_with_task",
-          "src.query.reuse.judge.client.JudgeSession.embed_batch_with_task"
+          "src.query.reuse.judge.client.JudgeSession.embed_with_task"
         ],
         "memory store": [
-          "src.db.memory_query.anchored.query_anchored_by_kinds",
+          "src.dashboard.data.memories.Store",
+          "src.dashboard.data.memories.collect_store_notes",
           "src.db.memory_store.map_memory_err_at",
-          "src.db.memory_store.global_eg_dir",
           "src.db.memory_store.open_memory",
           "src.db.memory_write.memory_write",
           "src.error.EgError",
@@ -237,112 +237,112 @@
           "src.memory.rank.fuse"
         ],
         "arch cycles": [
-          "src.dashboard.data.arch.collect_arch",
           "src.query.analysis.search.search_with_opts",
           "src.query.arch.ArchLevel",
-          "src.query.arch.ArchOpts",
+          "src.query.arch.SlimKind.as_str",
           "src.query.arch.analyze_arch_with_csr",
+          "src.query.arch.run_arch",
           "src.query.arch.communities.detect_communities",
-          "src.query.arch.coupling.detect_coupling",
           "src.query.arch.cycles.node_unit",
           "src.query.arch.cycles.detect_cycles",
+          "src.query.arch.cycles.tarjan_scc",
           "src.query.arch.cycles.tarjan_scc.dfs"
         ],
         "dashboard tui": [
+          "src.dashboard.data.analytics.FoldAcc.push",
+          "src.dashboard.data.analytics.FoldAcc.finish_summary",
           "src.dashboard.data.analytics.compute_analytics",
           "src.dashboard.tui.run_tui",
           "src.dashboard.tui.charts.fmt_delta",
+          "src.dashboard.tui.state.Tab",
           "src.dashboard.tui.state.AppState",
           "src.dashboard.tui.state.AppState.handle_key",
           "src.dashboard.tui.views.Theme",
-          "src.dashboard.tui.views.Theme.muted",
-          "src.dashboard.tui.views.truncate",
-          "src.dashboard.tui.views.render",
-          "src.dashboard.tui.views.render_table"
+          "src.dashboard.tui.views.Theme.muted"
         ],
         "reuse yagni": [
           "src.error.EgError",
+          "src.query.sanitize",
           "src.query.QueryCtx",
           "src.query.reuse.ReuseCandidate",
-          "src.query.reuse.analyze_corpus_with_diff",
           "src.query.reuse.analyze_corpus",
           "src.query.reuse.corpus.SymbolData",
+          "src.query.reuse.detectors.make_candidate",
           "src.query.reuse.detectors.Corpus",
           "src.query.reuse.detectors.Corpus.guard",
-          "src.query.reuse.detectors.is_raw_client",
-          "src.query.reuse.detectors.d2_accept"
+          "src.query.reuse.detectors.is_raw_client"
         ]
       },
-      "median_ms": 29.71,
-      "mean_top10_overlap_vs_0.0": 9.8,
-      "queries_with_rank_shift_vs_0.0": 1
+      "median_ms": 28.78,
+      "mean_top10_overlap_vs_0.0": 8.8,
+      "queries_with_rank_shift_vs_0.0": 3
     },
     "0.60": {
       "top10": {
         "cli tools": [
           "src.cli.Cli",
-          "src.dashboard.tui.state.AppState.handle_key",
+          "src.cli.Cmd",
           "src.mcp.tool_schema",
           "src.mcp.tool_allowed",
           "src.mcp.tools",
           "src.mcp.handle_tools_call",
-          "src.query.reuse.judge.client.JudgeSession.ensure_engine",
-          "src.query.reuse.judge.client.JudgeSession.similarity_outcome",
-          "src.query.reuse.judge.client.JudgeSession.embed_with_task",
-          "src.query.reuse.judge.client.JudgeSession.embed_batch_with_task"
+          "src.query.sanitize",
+          "src.query.QueryOutput",
+          "src.query.QueryCtx",
+          "src.query.reuse.judge.client.JudgeSession.ensure_engine"
         ],
         "memory store": [
+          "src.dashboard.data.memories.Store",
+          "src.dashboard.data.memories.collect_store_notes",
           "src.db.memory_query.anchored.query_anchored_by_kinds",
           "src.db.memory_store.map_memory_err_at",
-          "src.db.memory_store.global_eg_dir",
           "src.db.memory_store.open_memory",
           "src.db.memory_write.memory_write",
           "src.error.EgError",
-          "src.error.Result",
           "src.memory.tests.content_hash_ignores_tag_order_and_whitespace",
           "src.memory.hygiene.validate_and_normalize_refs",
           "src.memory.rank.fuse"
         ],
         "arch cycles": [
-          "src.dashboard.data.arch.collect_arch",
           "src.query.analysis.search.search_with_opts",
           "src.query.arch.ArchLevel",
-          "src.query.arch.ArchOpts",
+          "src.query.arch.SlimKind.as_str",
           "src.query.arch.analyze_arch_with_csr",
+          "src.query.arch.run_arch",
           "src.query.arch.communities.detect_communities",
-          "src.query.arch.coupling.detect_coupling",
           "src.query.arch.cycles.node_unit",
           "src.query.arch.cycles.detect_cycles",
+          "src.query.arch.cycles.tarjan_scc",
           "src.query.arch.cycles.tarjan_scc.dfs"
         ],
         "dashboard tui": [
+          "src.dashboard.data.collect_snapshot",
+          "src.dashboard.data.analytics.FoldAcc.push",
+          "src.dashboard.data.analytics.FoldAcc.finish_summary",
           "src.dashboard.data.analytics.compute_analytics",
+          "src.dashboard.data.summary.compute_summary",
           "src.dashboard.tui.run_tui",
           "src.dashboard.tui.charts.fmt_delta",
+          "src.dashboard.tui.state.Tab",
           "src.dashboard.tui.state.AppState",
-          "src.dashboard.tui.state.AppState.handle_key",
-          "src.dashboard.tui.views.Theme",
-          "src.dashboard.tui.views.Theme.muted",
-          "src.dashboard.tui.views.truncate",
-          "src.dashboard.tui.views.render",
-          "src.dashboard.tui.views.render_table"
+          "src.dashboard.tui.state.AppState.handle_key"
         ],
         "reuse yagni": [
           "src.error.EgError",
+          "src.query.sanitize",
           "src.query.QueryCtx",
+          "src.query.reuse.ReuseReport",
           "src.query.reuse.ReuseCandidate",
-          "src.query.reuse.analyze_corpus_with_diff",
-          "src.query.reuse.analyze_corpus",
+          "src.query.reuse.ReuseCandidate.hint_line",
           "src.query.reuse.corpus.SymbolData",
+          "src.query.reuse.detectors.make_candidate",
           "src.query.reuse.detectors.Corpus",
-          "src.query.reuse.detectors.Corpus.guard",
-          "src.query.reuse.detectors.is_raw_client",
-          "src.query.reuse.detectors.d2_accept"
+          "src.query.reuse.detectors.is_raw_client"
         ]
       },
-      "median_ms": 29.52,
-      "mean_top10_overlap_vs_0.0": 9.8,
-      "queries_with_rank_shift_vs_0.0": 1
+      "median_ms": 29.75,
+      "mean_top10_overlap_vs_0.0": 7.4,
+      "queries_with_rank_shift_vs_0.0": 4
     }
   }
 }

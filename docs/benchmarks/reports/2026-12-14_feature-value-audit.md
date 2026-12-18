@@ -25,7 +25,7 @@ Every metric below comes from the read-only harvesting commands in [feature-valu
 
 | Probe | Scope | Observed Result | Notes |
 |---|---|---|---|
-| `eg --no-journal audit --global --days 14 --all-checks` | CLI (`1.3.8` & `1.3.9`) | `exit 2` (`unrecognized subcommand 'audit'`) | `eg audit` was removed in `v1.3.1` ([CHANGELOG.md](../../CHANGELOG.md)). |
+| `eg --no-journal audit --global --days 14 --all-checks` | CLI (`1.3.8` & `1.3.9`) | `exit 2` (`unrecognized subcommand 'audit'`) | `eg audit` was removed in `v1.3.1` ([CHANGELOG.md](../../../CHANGELOG.md)). |
 | `eg --no-journal usage --global --quality` | Lifetime all-version (`24` repos) | `4,873` calls, `99.4%` clean (`31` errors), `p50=16.1ms`, `p95=312.6ms` | `~23,801,150` raw tokens avoided (`~1,190,058–2,380,115` cache-weighted); `reuse` lifetime `judge_reviewed=168`, `judge_rejected=29` (`17.3%`), `judge_failed=0`. |
 | Python harvest (`ver >= 1.3.0`, trailing `14d`) | `2026-11-30T02:32:47Z` to `2026-12-14T01:20:26Z` | **`717` calls across `14` active UTC days** (`457` CLI, `260` MCP) | **Sample Gate: PASS** (`717 >= 300`, `14 >= 5`). |
 | Sensitivity check (`1.3.x` excluding synthetic/canary test runs) | Production `1.3.x` subset | **`551` calls across `14` active UTC days** | **Sample Gate: PASS** even after excluding `166` synthetic/canary rows (`1.4.0`/`1.5.0` and temp verification dirs). |
@@ -59,10 +59,10 @@ Rubric thresholds (`docs/feature-value-evaluation.md` §3, unrelaxed):
 | `mem_delete` | 3 | 0.4% | 3 / 0 | 0.0% | 0 | 0 | 14.7 | 14.7 | **SUNSET (Strict)** | `< 5` calls in 14d (note: sole hard-delete CRUD lifecycle command). |
 | `mem_export` | 3 | 0.4% | 3 / 0 | 0.0% | 0 | 0 | 13.8 | 13.8 | **SUNSET (Strict)** | `< 5` calls in 14d (caveat: documented backup pair for `mem_import` across schema resets). |
 | `callees` | 1 | 0.1% | 1 / 0 | 0.0% | 0 | 0 | 15.1 | 15.1 | **SUNSET / REMOVE** | `< 5` calls in 14d; direct callees already served by `context` (`callees --depth > 1` had `0` calls). |
-| `mem_touch` | 1 | 0.1% | 1 / 0 | 0.0% | 0 | 0 | 10.5 | 10.5 | **SUNSET / REMOVE** | `< 5` calls in 14d despite Pillar 3 [SKILL.md](../../skills/engram-first/SKILL.md) routing and `mcp --compact` inclusion. |
+| `mem_touch` | 1 | 0.1% | 1 / 0 | 0.0% | 0 | 0 | 10.5 | 10.5 | **SUNSET / REMOVE** | `< 5` calls in 14d despite Pillar 3 [SKILL.md](../../../skills/engram-first/SKILL.md) routing and `mcp --compact` inclusion. |
 | `imports` | 0 | 0.0% | 0 / 0 | — | 0 | 0 | — | — | **SUNSET / REMOVE** | `0` calls in 14d across both CLI and MCP. |
 | `mem_gc` | 0 | 0.0% | 0 / 0 | — | 0 | 0 | — | — | **SUNSET / REMOVE** | `0` calls in 14d (`--scope session` writes were also `0`). |
-| `doctor` / `usage` / `dashboard` | 0 | 0.0% | — | — | — | — | — | — | **KEEP (Operator)** | Excluded operator tools; bypass `usage.log` in [main.rs](../../src/main.rs). |
+| `doctor` / `usage` / `dashboard` | 0 | 0.0% | — | — | — | — | — | — | **KEEP (Operator)** | Excluded operator tools; bypass `usage.log` in [main.rs](../../../src/main.rs). |
 | `mcp` (`--compact`) | 260* | 36.3%* | 0 / 260 | — | — | — | — | — | **KEEP** | *Measured via `surface="mcp"`. All `260` MCP calls hit the `mcp --compact` tool set (`9` tools); `0` MCP calls hit non-compact tools. |
 
 Early-window legacy rows from `v1.3.0`–`v1.3.3` already removed before `v1.3.9`: `mem_reindex` (`2` calls on `2026-11-30`, removed `v1.3.3`), `mem_retire` (`1` call on `2026-11-30`, removed `v1.3.1`), `path` (`0` calls, removed `v1.3.1`), `audit` (`0` calls, removed `v1.3.1`), `monitor` (`0` calls, removed `v1.3.1`), `mem_triage` (`0` calls, removed `v1.3.1`).
@@ -91,7 +91,7 @@ All `2026-11-30` baseline watchlist items from [feature-value-evaluation.md](../
 
 ## 4. Complete Optional Flag Classification
 
-Every optional flag in [src/cli.rs](../../src/cli.rs), [src/cli/mem.rs](../../src/cli/mem.rs), and [src/service/tools.rs](../../src/service/tools.rs) is classified below against the `717`-call window.
+Every optional flag in [src/cli.rs](../../../src/cli.rs), [src/cli/mem.rs](../../../src/cli/mem.rs), and [src/service/tools.rs](../../../src/service/tools.rs) is classified below against the `717`-call window.
 
 ### 4.1 Passing / Borderline Optional Flags (`>= 5` calls)
 
@@ -175,7 +175,7 @@ The following **48** logged optional flags (`44` on non-operator subcommands, `4
 
 ### 4.4 Unobservable Flags in `usage.log`
 
-Inspection of `journal_args` in [src/service.rs](../../src/service.rs) and bypasses in [src/main.rs](../../src/main.rs) confirms these flags cannot be evaluated from `$HOME/.engram/usage.log`:
+Inspection of `journal_args` in [src/service.rs](../../../src/service.rs) and bypasses in [src/main.rs](../../../src/main.rs) confirms these flags cannot be evaluated from `$HOME/.engram/usage.log`:
 - `mem_write --tags`, `mem_write --refs`: not serialized by `journal_args`.
 - `impact --sites`: removed from `journal_args` after `v1.3.0`.
 - `doctor --invalidate`, `usage --quality`, `usage --global`, `dashboard --local`, `dashboard --refresh-ms`, `dashboard --no-color`, `mcp --compact`: command invocations bypass `usage.log`.
@@ -193,7 +193,7 @@ To separate genuinely dead features from newly shipped flags and safety/lifecycl
 | Subcommand + MCP | `imports` (and `--limit`) | `0 / 717` (`0.0%`) | Never invoked via CLI or MCP; hidden in `mcp --compact`. |
 | Subcommand + MCP | `callees` (and `--depth`, `--limit`) | `1 / 717` (`0.1%`); `--depth > 1`: `0` | Direct callees already returned by `context`; transitive depth unused. |
 | Subcommand + MCP | `mem_gc` (and `--global`) | `0 / 717` (`0.0%`) | Zero invocations; `--scope session` writes were `0`. |
-| Subcommand + MCP | `mem_touch` (and `--global`) + `mem_write --touch` | `1 / 717` (`0.1%`); `mem_write --touch`: `0` | Unused despite Pillar 3 [SKILL.md](../../skills/engram-first/SKILL.md) routing and `mcp --compact` slot. |
+| Subcommand + MCP | `mem_touch` (and `--global`) + `mem_write --touch` | `1 / 717` (`0.1%`); `mem_write --touch`: `0` | Unused despite Pillar 3 [SKILL.md](../../../skills/engram-first/SKILL.md) routing and `mcp --compact` slot. |
 | Flags (Memory) | `mem_write --scope session`, `--ttl`, `--supersedes` | `0 / 124` (`0.0%` each) | `100%` of logged writes are `durable` without cross-key supersession. |
 | Flags (Memory) | `mem_query --ref`, `--kind`, `--scope`, `--include-superseded`, `--since`, `--until`, `--explain`; `mem_get --include-superseded` | `0` calls each (`--explain`: `1`) | Agents query by `terms` + `--max-bytes` (`74`) or `--all` (`29`), ignoring metadata filters. |
 | Flags (Graph/Reuse) | `callers --depth`, `impact --depth`, `impact --staged`, `reuse --explain`, `reuse --show-suppressed`, `reuse --min-confidence`, `context --limit` | `0–1` calls each | Default depths/limits/confidence dominate; `reuse --explain` and `--show-suppressed` are `0`. |
@@ -202,7 +202,7 @@ To separate genuinely dead features from newly shipped flags and safety/lifecycl
 
 | Feature | 14d Calls | Strict Verdict | Reason to Confirm Before Removing |
 |---|---:|---|---|
-| `mem_export` (and `--scan`, `--limit`, `--since`, `--until`, `--global`) | 3 | **SUNSET** | [AGENTS.md](../../AGENTS.md) §3 designates `eg mem export` as the backup step before `MEMORY_SCHEMA_VERSION` resets (paired with `mem_import`: `7` calls). |
+| `mem_export` (and `--scan`, `--limit`, `--since`, `--until`, `--global`) | 3 | **SUNSET** | [AGENTS.md](../../../AGENTS.md) §3 designates `eg mem export` as the backup step before `MEMORY_SCHEMA_VERSION` resets (paired with `mem_import`: `7` calls). |
 | `mem_delete` (and `--global`) | 3 | **SUNSET** | Only hard-delete CRUD command for stale/mistaken notes. |
 | `mem_write --confirm` | 2 | **SUNSET** | Safety gate for `reuse-allow/...` allowlist writes and durable ref hygiene. |
 | `mem_query --global`, `mem_write --global`, `mem_get --global`, `mem_import --global` | 4 / 1 / 0 / 1 | **SUNSET** | Cross-repo memory store (`$HOME/.engram/memory.db`); `mem_query --global` sits 1 call below threshold. |
@@ -220,5 +220,5 @@ To separate genuinely dead features from newly shipped flags and safety/lifecycl
 
 1. **Approve Tier 1 Removals?** Execute [feature-value-evaluation.md](../feature-value-evaluation.md) §4 sunset checklist for `imports`, `callees`, `mem_gc`, `mem_touch`, and Tier 1 dead optional flags (`Default: approve Tier 1 except keep mem_touch if SKILL.md routing is retried once`).
 2. **Retain Tier 2 Lifecycle/Safety Primitives?** Exempt `mem_export`, `mem_delete`, `mem_write --confirm`, `--global` store flags, and `build --force` from `< 5` pruning (`Default: retain core admin/safety flags; remove unused mem_export --limit/--since/--until/--scan`).
-3. **Fix Routing Once for `impact --co-change`?** Promote `co_change` out of `hidden(...)` in [src/service/tools.rs](../../src/service/tools.rs) and clarify trigger conditions in [SKILL.md](../../skills/engram-first/SKILL.md) for one 14-day probation window (`Default: apply routing fix and re-evaluate in 14 days`).
-4. **Instrument Unlogged Flags?** Add presence-only boolean logging for `mem_write --tags`, `mem_write --refs`, and `impact --sites` in `journal_args` ([src/service.rs](../../src/service.rs)) so the next monthly audit can classify them (`Default: add presence booleans in next minor patch`).
+3. **Fix Routing Once for `impact --co-change`?** Promote `co_change` out of `hidden(...)` in [src/service/tools.rs](../../../src/service/tools.rs) and clarify trigger conditions in [SKILL.md](../../../skills/engram-first/SKILL.md) for one 14-day probation window (`Default: apply routing fix and re-evaluate in 14 days`).
+4. **Instrument Unlogged Flags?** Add presence-only boolean logging for `mem_write --tags`, `mem_write --refs`, and `impact --sites` in `journal_args` ([src/service.rs](../../../src/service.rs)) so the next monthly audit can classify them (`Default: add presence booleans in next minor patch`).

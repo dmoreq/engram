@@ -21,15 +21,15 @@
 
 ## 1. Architectural Changes (`v22 -> v23`)
 
-1. **Visibility & Asset Isolation ([visibility.rs](../../src/extract/fingerprint/visibility.rs), [paths.rs](../../src/extract/paths.rs)):** Added `AST_FLAG_PUBLIC_VIS = 1 << 4` (`pub` excluding `pub(crate)`, `export`, non-underscore Python top-level) and `is_arch_code_file` (excluding `.svg`, `.html`, `.htm`, `.css`, `examples/`, `benches/`, `docs/`, `fixtures/`, `scripts/`).
-2. **PPR & 2-Hop Localization ([ppr/graph.rs](../../src/query/ppr/graph.rs), [ego.rs](../../src/query/callgraph/ego.rs)):** Replaced flat FTS weights with BM25 rank decay (`1.5 / (1 + 0.35 * rank)`), added `Class/Struct <-> Method` containment/sibling edges, switched co-change mixing to a convex transition matrix `(1 - beta) * P_struct + beta * P_cochange`, and replaced raw `COUNT(*)` 2-hop SQL ranking with Adamic-Adar degree-damped scoring + `0.15` test penalty over `CsrGraph`.
-3. **`eg arch` Precision & God-Modules ([slim.rs](../../src/query/arch/slim.rs), [drspaces.rs](../../src/query/arch/drspaces.rs), [arch.rs](../../src/query/arch.rs)):** Gated `[single-impl]` to `impls == 1 && !is_public_vis`, exempted public library exports from `[test-only]`, added Entity-Affinity + satellite exemptions to `feature-envy`, added static `churn + 1` hotspot fallback when `.git` churn is `0`, and surfaced `largest files` (`>= 300` LOC) in `eg arch --focus slim` and `all`.
+1. **Visibility & Asset Isolation ([visibility.rs](../../../src/extract/fingerprint/visibility.rs), [paths.rs](../../../src/extract/paths.rs)):** Added `AST_FLAG_PUBLIC_VIS = 1 << 4` (`pub` excluding `pub(crate)`, `export`, non-underscore Python top-level) and `is_arch_code_file` (excluding `.svg`, `.html`, `.htm`, `.css`, `examples/`, `benches/`, `docs/`, `fixtures/`, `scripts/`).
+2. **PPR & 2-Hop Localization ([ppr/graph.rs](../../../src/query/ppr/graph.rs), [ego.rs](../../../src/query/callgraph/ego.rs)):** Replaced flat FTS weights with BM25 rank decay (`1.5 / (1 + 0.35 * rank)`), added `Class/Struct <-> Method` containment/sibling edges, switched co-change mixing to a convex transition matrix `(1 - beta) * P_struct + beta * P_cochange`, and replaced raw `COUNT(*)` 2-hop SQL ranking with Adamic-Adar degree-damped scoring + `0.15` test penalty over `CsrGraph`.
+3. **`eg arch` Precision & God-Modules ([slim.rs](../../../src/query/arch/slim.rs), [drspaces.rs](../../../src/query/arch/drspaces.rs), [arch.rs](../../../src/query/arch.rs)):** Gated `[single-impl]` to `impls == 1 && !is_public_vis`, exempted public library exports from `[test-only]`, added Entity-Affinity + satellite exemptions to `feature-envy`, added static `churn + 1` hotspot fallback when `.git` churn is `0`, and surfaced `largest files` (`>= 300` LOC) in `eg arch --focus slim` and `all`.
 
 ---
 
 ## 2. RQ1: Localization & Full-History Co-Change Sensitivity
 
-Evaluated on `20` `rootcause` + `20` `impact` tasks ([graph-v23-benchmark.json](../baselines/graph-v23-benchmark.json)) and `500`-commit `engram` history ([graph-v23-ppr-history.json](../baselines/graph-v23-ppr-history.json)).
+Evaluated on `20` `rootcause` + `20` `impact` tasks ([graph-v23-benchmark.json](../../../bench/baselines/graph-v23-benchmark.json)) and `500`-commit `engram` history ([graph-v23-ppr-history.json](../../../bench/baselines/graph-v23-ppr-history.json)).
 
 | Metric | `v21` (`91c474d`) | `v22-A1` (`beta=0.25`) | `v23` (`beta=0.25`) | Harvest Command |
 |---|---:|---:|---:|---|
@@ -46,7 +46,7 @@ On `engram` (`500` commits), convex co-change mixing turns `beta` into a smooth,
 
 ## 3. RQ2: Architectural Precision (`v22-A0` vs `v22-A1` vs `v23`)
 
-Source-verified audit across `engram`, `cattrs`, `clap`, and `zod` ([graph-v23-precision-audit.json](../baselines/graph-v23-precision-audit.json)).
+Source-verified audit across `engram`, `cattrs`, `clap`, and `zod` ([graph-v23-precision-audit.json](../../../bench/baselines/graph-v23-precision-audit.json)).
 
 | Detector | `v22-A0` Strict | `v22-A1` Strict | `v23` Strict [Wilson 95%] | `v23` Lenient | Key Mechanism |
 |---|---:|---:|---:|---:|---|
@@ -61,7 +61,7 @@ Source-verified audit across `engram`, `cattrs`, `clap`, and `zod` ([graph-v23-p
 ## 4. RQ3 & RQ4: Scaling (`synth-200k`) & Track C Live LLM (`$0.35` Spend)
 
 - **RQ3 Scaling (`synth-200k`, `201,600` symbols):** `eg arch` `p50 = 272.1 ms`, `p95 = 309.7 ms`, Peak RSS `125.8 MB`; `context --hops 2` `p95 = 15.8 ms` (`35.9%` faster than `v21`'s `24.6 ms`); `10/10` determinism; `4,000 == 4,000` bytes CLI/MCP parity. Note: during concurrent background Track C execution, `bench_graph_v22.py` recorded `546.6 ms` `p95` for `symbols --ranked` on `synth-200k` (also inflating `v21` RQ1 `p95` `30.2 -> 76.7 ms`); an isolated quiet rerun (`n = 11`, warmup `3`) measured **`241.8 ms` `p50` / `256.2 ms` `p95`**, faster than `v22-A1` (`309.2 ms`).
-- **RQ4 Track C (`engram-arch` on `v23`, `40` episodes, `$0.35` spend, [graph-v23-track-c.json](../baselines/graph-v23-track-c.json)):**
+- **RQ4 Track C (`engram-arch` on `v23`, `40` episodes, `$0.35` spend, [graph-v23-track-c.json](../../../bench/baselines/graph-v23-track-c.json)):**
   - `anthropic/claude-sonnet-5@default`: **`80.0%` (`16/20`)** (up from `75.0%` in `v22`), **`100%` (`4/4`)** on `god_module_real` (`2.60` tools vs `2.90` `baseline-fs`), **`100%` (`4/4`)** decoy rejection.
   - `google/gemini-3.1-flash-lite-preview`: **`65.0%` (`13/20`)**, **`100%` (`4/4`)** decoy rejection (up from `75%`), `3.05` mean tools (down from `3.40`).
   - **Pooled (`n = 40`):** `72.5%` (`29/40`) vs `v22` `engram-arch` `70.0%` (`+2.5 pp [-10.0, +15.0]`) and `v22` `baseline-fs` `65.0%` (`+7.5 pp [-7.5, +22.5]`, `W/T/L = 7/29/4`, exact McNemar `p = 0.5488`).
@@ -71,6 +71,6 @@ Source-verified audit across `engram`, `cattrs`, `clap`, and `zod` ([graph-v23-p
 
 ```sh
 cargo test --locked && cargo build --release
-python3 -I tests/scripts/bench_graph_v22.py --eg-v22 target/release/eg --eg-v21 .tmp/eg-v21/target/release/eg --out docs/baselines/graph-v23-benchmark.json --runs 21 --warmup 3 --arm-label v23
-bench/kaggle-eval/.venv/bin/python bench/kaggle-eval/scripts/track_c_arch_agentic.py --live --eg target/release/eg --arms engram-arch --results-prefix track_c_v23 --budget-cap 0.55 --min-remaining 0.12 --out docs/baselines/graph-v23-track-c.json
+python3 -I tests/scripts/bench_graph_v22.py --eg-v22 target/release/eg --eg-v21 .tmp/eg-v21/target/release/eg --out bench/baselines/graph-v23-benchmark.json --runs 21 --warmup 3 --arm-label v23
+bench/kaggle-eval/.venv/bin/python bench/kaggle-eval/scripts/track_c_arch_agentic.py --live --eg target/release/eg --arms engram-arch --results-prefix track_c_v23 --budget-cap 0.55 --min-remaining 0.12 --out bench/baselines/graph-v23-track-c.json
 ```

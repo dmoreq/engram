@@ -143,7 +143,7 @@ Do not relax or adjust these thresholds during evaluation to rescue a low-usage 
 | Verdict | Criteria (when `total >= 300` and `active_days >= 5`) | Action |
 |---|---|---|
 | **KEEP** | `>= 1.5%` call share (or `>= 10` calls/14d for post-edit/refactor flags: `impact --diff`, `impact --co-change`, `context --body`, `mem_query --max-bytes`) **AND** empty rate `< 40%` **AND** p95 within latency budget (`<= 250ms` graph, `<= 1500ms` reuse). | Retain feature and document in release notes. |
-| **FIX ROUTING ONCE** | A/B-proven token savings (`context --body`, `impact --diff`, `impact --co-change`, `mem_query --max-bytes`) but `< 5` live calls in the first 14d window. | Audit [SKILL.md](../skills/engram-first/SKILL.md) and MCP tool descriptions once; grant one 14-day probation window. If still `< 5` calls after probation, **SUNSET**. |
+| **FIX ROUTING ONCE** | A/B-proven token savings (`context --body`, `impact --diff`, `impact --co-change`, `mem_query --max-bytes`) but `< 5` live calls in the first 14d window. | Audit [SKILL.md](../../skills/engram-first/SKILL.md) and MCP tool descriptions once; grant one 14-day probation window. If still `< 5` calls after probation, **SUNSET**. |
 | **SUNSET / REMOVE** | Non-core tool or optional flag with `< 5` calls in 14d **OR** empty rate `>= 55%` (`path`, `reuse --deep-callee`, `reuse --coverage`, `mem reindex --embed`) **OR** `eg-judge` integration at `< 1%` share with `< 20%` actionable reject rate on scoped scans. | Remove feature across all surfaces in the next release. |
 
 Human-operator tools (`usage`, `dashboard`, `doctor`, `stats`, `unresolved`) are excluded from agent call-share pruning.
@@ -152,12 +152,12 @@ Human-operator tools (`usage`, `dashboard`, `doctor`, `stats`, `unresolved`) are
 
 ## 4. Sunset Execution Checklist
 
-When a feature receives a **SUNSET / REMOVE** verdict and user approval, remove it cleanly across every surface required by [AGENTS.md](../AGENTS.md) §5:
+When a feature receives a **SUNSET / REMOVE** verdict and user approval, remove it cleanly across every surface required by [AGENTS.md](../../AGENTS.md) §5:
 
 1. **CLI & Service**: Remove flags/subcommands from `src/cli.rs`, `src/main.rs`, and `src/service.rs`.
 2. **MCP**: Update `src/service/tools.rs` (`TOOL_SPECS`), `src/service/args.rs` (`from_tool_args`), `src/mcp.rs`, and `tests/mcp/`.
-3. **Agent Routing & Installer**: Update [SKILL.md](../skills/engram-first/SKILL.md) and [install.sh](../scripts/install.sh).
-4. **Docs & Changelog**: Update [cli-reference.md](cli-reference.md), [usage.md](usage.md), [agent-integration.md](agent-integration.md), [README.md](../README.md), and [CHANGELOG.md](../CHANGELOG.md).
+3. **Agent Routing & Installer**: Update [SKILL.md](../../skills/engram-first/SKILL.md) and [install.sh](../../scripts/install.sh).
+4. **Docs & Changelog**: Update [cli-reference.md](../reference/cli-reference.md), [usage.md](../guides/usage.md), [agent-integration.md](../guides/agent-integration.md), [README.md](../../README.md), and [CHANGELOG.md](../../CHANGELOG.md).
 5. **Verification Gates**:
 
 ```sh

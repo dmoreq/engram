@@ -188,5 +188,5 @@ repository inject attacker-authored notes into every agent that reads it.
 ## Related
 
 - [Code index architecture](code-index.md)
-- [Usage: project memory](../usage.md#project-memory)
-- [Agent integration](../agent-integration.md)
+- [Usage: project memory](../guides/usage.md#project-memory)
+- [Agent integration](../guides/agent-integration.md)
