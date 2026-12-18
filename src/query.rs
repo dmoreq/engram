@@ -111,7 +111,10 @@ pub(crate) mod mem_surface;
 mod ppr;
 pub mod reuse;
 
-pub use analysis::{search, search_with_opts, symbols, unresolved, unresolved_names, SymbolsOpts};
+pub use analysis::{
+    search, search_with_opts, search_with_session, symbols, unresolved, unresolved_names,
+    SymbolsOpts,
+};
 pub use arch::{
     analyze_arch, run_arch, ArchFocus, ArchLevel, ArchOpts, ArchReport, DEFAULT_ARCH_MAX_BYTES,
     MAX_ARCH_MAX_BYTES, MIN_ARCH_MAX_BYTES,

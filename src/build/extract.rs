@@ -7,8 +7,10 @@ use super::*;
 /// in descending size order to avoid tail-latency stragglers, and outputs are
 /// placed back at their original `base_idx + orig_idx` positions.
 pub(super) fn extract_units(
+    root: &Path,
     files: &[crate::walk::WalkedFile],
-    base_idx: usize,
+    force: bool,
+    cache_extractions: bool,
 ) -> Result<FreshExtract> {
     if files.is_empty() {
         return Ok(FreshExtract {
@@ -18,33 +20,46 @@ pub(super) fn extract_units(
             secs: 0.0,
         });
     }
-    let mut order: Vec<usize> = (0..files.len()).collect();
-    order.sort_by(|&a, &b| files[b].size.cmp(&files[a].size));
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let workers = worker_count().min(files.len());
-    let mut ordered: Vec<Option<(crate::db::FilesRow, crate::extract::FileExtraction)>> =
-        (0..files.len()).map(|_| None).collect();
+    let (mut ordered, miss_indices) = if cache_extractions {
+        super::cache::split_cached(root, files, force)
+    } else {
+        (vec![None; files.len()], (0..files.len()).collect())
+    };
     let mut extract_secs_sum = 0f64;
-    std::thread::scope(|scope| -> Result<()> {
-        let mut handles = Vec::with_capacity(workers);
-        for _ in 0..workers {
-            let next = &next;
-            let order = &order;
-            let handle = std::thread::Builder::new()
-                .spawn_scoped(scope, move || extract_worker(files, base_idx, order, next))?;
-            handles.push(handle);
-        }
-        for h in handles {
-            let (units, secs) = h
-                .join()
-                .map_err(|_| EgError::Internal("parse worker panicked".to_string()))??;
+    if !miss_indices.is_empty() {
+        let mut order = miss_indices.clone();
+        order.sort_by(|&a, &b| files[b].size.cmp(&files[a].size));
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = crate::parse::default_worker_count().min(order.len());
+        if workers <= 1 {
+            let (units, secs) = extract_worker(files, &order, &next)?;
             extract_secs_sum += secs;
             for (orig_idx, row, fx) in units {
                 ordered[orig_idx] = Some((row, fx));
             }
+        } else {
+            std::thread::scope(|scope| -> Result<()> {
+                let mut handles = Vec::with_capacity(workers);
+                for _ in 0..workers {
+                    let next = &next;
+                    let order = &order;
+                    let handle = std::thread::Builder::new()
+                        .spawn_scoped(scope, move || extract_worker(files, order, next))?;
+                    handles.push(handle);
+                }
+                for h in handles {
+                    let (units, secs) = h
+                        .join()
+                        .map_err(|_| EgError::Internal("parse worker panicked".to_string()))??;
+                    extract_secs_sum += secs;
+                    for (orig_idx, row, fx) in units {
+                        ordered[orig_idx] = Some((row, fx));
+                    }
+                }
+                Ok(())
+            })?;
         }
-        Ok(())
-    })?;
+    }
     let mut rows = Vec::with_capacity(files.len());
     let mut extractions = Vec::with_capacity(files.len());
     let mut error_files = 0usize;
@@ -55,6 +70,9 @@ pub(super) fn extract_units(
         }
         rows.push(row);
         extractions.push(fx);
+    }
+    if cache_extractions {
+        super::cache::update_cached(root, files, &miss_indices, &rows, &extractions);
     }
     Ok(FreshExtract {
         rows,
@@ -68,7 +86,6 @@ type WorkerUnit = (usize, crate::db::FilesRow, crate::extract::FileExtraction);
 
 fn extract_worker(
     files: &[crate::walk::WalkedFile],
-    base_idx: usize,
     order: &[usize],
     next: &std::sync::atomic::AtomicUsize,
 ) -> Result<(Vec<WorkerUnit>, f64)> {
@@ -81,23 +98,11 @@ fn extract_worker(
             break;
         }
         let orig_idx = order[k];
-        let (row, fx, one_secs) = extract_one(base_idx + orig_idx, &files[orig_idx], &mut parser)?;
+        let (row, fx, one_secs) = extract_one(orig_idx, &files[orig_idx], &mut parser)?;
         secs += one_secs;
         units.push((orig_idx, row, fx));
     }
     Ok((units, secs))
-}
-
-fn worker_count() -> usize {
-    std::env::var("ENGRAM_WORKERS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(1)
-        })
-        .clamp(1, 8)
 }
 
 /// Parse and extract one walked file. Returns its row, extraction, and the
@@ -118,7 +123,7 @@ fn extract_one(
         status,
     } = crate::parse::syntax_stats(tree.root_node());
     let e0 = Instant::now();
-    let fx = crate::extract::extract_file_nodes(
+    let fx = crate::extract::extract_file_nodes_with_crate(
         crate::extract::FileInput {
             file_idx: idx,
             rel: &file.rel,
@@ -126,6 +131,7 @@ fn extract_one(
             src: &bytes,
         },
         tree.root_node(),
+        file.crate_name.clone(),
     );
     let secs = e0.elapsed().as_secs_f64();
     Ok((

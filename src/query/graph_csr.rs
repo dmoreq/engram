@@ -4,16 +4,19 @@
 //! Shared by `ppr.rs` (task-seeded localization) and `arch/` (network health,
 //! cycles, coupling, modularity violations, slimming, and communities).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rusqlite::Connection;
+
+use crate::db::{current_index_stamp, mcp_cache_epoch, McpIndexStamp};
 
 use crate::error::Result;
 use crate::extract::{Confidence, EdgeKind, SymbolKind};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CsrNode {
-    pub id: i64,
     pub kind: SymbolKind,
     pub name: String,
     pub qualname: String,
@@ -25,6 +28,8 @@ pub(crate) struct CsrNode {
     pub ast_flags: u32,
     pub pagerank: f64,
     pub cyclomatic: i64,
+    pub signature: Box<str>,
+    pub inbound_callers: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -66,16 +71,78 @@ pub(crate) struct CsrGraph {
     in_offsets: Vec<u32>,
     in_edges: Vec<CsrEdge>,
     pub co_changes: Vec<CoChangeEdge>,
+    pub unresolved_call_names: HashSet<String>,
 }
 
+struct CachedCsrEntry {
+    epoch: u64,
+    stamp: McpIndexStamp,
+    graph: Arc<CsrGraph>,
+}
+
+static CSR_CACHE: OnceLock<Mutex<Option<CachedCsrEntry>>> = OnceLock::new();
+
 impl CsrGraph {
+    pub fn is_cached(root: &Path) -> bool {
+        let Some(stamp) = current_index_stamp(root) else {
+            return false;
+        };
+        let epoch = mcp_cache_epoch();
+        CSR_CACHE
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .ok()
+            .is_some_and(|g| {
+                g.as_ref()
+                    .is_some_and(|e| e.epoch == epoch && e.stamp == stamp)
+            })
+    }
+
+    pub fn load_cached(root: &Path, conn: &Connection) -> Result<Arc<Self>> {
+        let Some(stamp) = current_index_stamp(root) else {
+            return Ok(Arc::new(Self::load(conn)?));
+        };
+        let epoch = mcp_cache_epoch();
+        let cell = CSR_CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(guard) = cell.lock() {
+            if let Some(entry) = guard.as_ref() {
+                if entry.epoch == epoch && entry.stamp == stamp {
+                    return Ok(Arc::clone(&entry.graph));
+                }
+            }
+        }
+        let graph = Arc::new(Self::load(conn)?);
+        if let Ok(mut guard) = cell.lock() {
+            *guard = Some(CachedCsrEntry {
+                epoch,
+                stamp,
+                graph: Arc::clone(&graph),
+            });
+        }
+        Ok(graph)
+    }
+
     pub fn load(conn: &Connection) -> Result<Self> {
         let (mut files, path_to_file) = load_files(conn)?;
         let (nodes, id_to_idx) = load_nodes(conn, &path_to_file)?;
         populate_file_reps(&nodes, &mut files);
         let (out_offsets, out_edges, in_offsets, in_edges) =
             load_edges(conn, nodes.len(), &id_to_idx)?;
+        let mut nodes = nodes;
+        for idx in 0..nodes.len() {
+            let start = in_offsets[idx] as usize;
+            let end = in_offsets[idx + 1] as usize;
+            let mut peers: Vec<u32> = in_edges[start..end]
+                .iter()
+                .filter(|e| e.kind == EdgeKind::Calls && e.peer != idx as u32)
+                .map(|e| e.peer)
+                .collect();
+            peers.sort_unstable();
+            peers.dedup();
+            nodes[idx].inbound_callers = peers.len() as u32;
+        }
         let co_changes = load_co_changes(conn, &path_to_file)?;
+        let unresolved_call_names = crate::db::load_unresolved_call_names(conn)?;
         Ok(Self {
             nodes,
             id_to_idx,
@@ -86,6 +153,7 @@ impl CsrGraph {
             in_offsets,
             in_edges,
             co_changes,
+            unresolved_call_names,
         })
     }
 
@@ -188,49 +256,33 @@ fn load_nodes(
     path_to_file: &HashMap<String, usize>,
 ) -> Result<(Vec<CsrNode>, HashMap<i64, u32>)> {
     let mut stmt = conn.prepare(
-        "SELECT id, kind, name, qualname, file_path, line_start, line_end, is_test, ast_flags, pagerank, cyclomatic
+        "SELECT id, kind, name, qualname, file_path, line_start, line_end, is_test, ast_flags, pagerank, cyclomatic, signature
          FROM symbols
          ORDER BY id ASC",
     )?;
     let mut nodes = Vec::new();
     let mut id_to_idx = HashMap::new();
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, i64>(5)?,
-            r.get::<_, i64>(6)?,
-            r.get::<_, i64>(7)? != 0,
-            r.get::<_, i64>(8)?.max(0) as u32,
-            r.get::<_, f64>(9)?,
-            r.get::<_, i64>(10)?,
-        ))
-    })?;
-    for row in rows {
-        let (
-            id,
-            kind_s,
-            name,
-            qualname,
-            file_path,
-            line_start,
-            line_end,
-            is_test,
-            ast_flags,
-            pagerank,
-            cyclomatic,
-        ) = row?;
-        let Some(kind) = SymbolKind::parse(&kind_s) else {
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let kind_s = r.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+        let Some(kind) = SymbolKind::parse(kind_s) else {
             continue;
         };
+        let id: i64 = r.get(0)?;
+        let name: String = r.get(2)?;
+        let qualname: String = r.get(3)?;
+        let file_path: String = r.get(4)?;
+        let line_start: i64 = r.get(5)?;
+        let line_end: i64 = r.get(6)?;
+        let is_test: bool = r.get::<_, i64>(7)? != 0;
+        let ast_flags: u32 = r.get::<_, i64>(8)?.max(0) as u32;
+        let pagerank: f64 = r.get(9)?;
+        let cyclomatic: i64 = r.get(10)?;
+        let signature: String = r.get(11)?;
         let file_idx = path_to_file.get(&file_path).copied().unwrap_or(usize::MAX);
         let idx = nodes.len() as u32;
         id_to_idx.insert(id, idx);
         nodes.push(CsrNode {
-            id,
             kind,
             name,
             qualname,
@@ -242,6 +294,8 @@ fn load_nodes(
             ast_flags,
             pagerank,
             cyclomatic,
+            signature: signature.into_boxed_str(),
+            inbound_callers: 0,
         });
     }
     Ok((nodes, id_to_idx))
@@ -285,18 +339,14 @@ fn load_edges(conn: &Connection, n: usize, id_to_idx: &HashMap<i64, u32>) -> Res
     let mut stmt = conn.prepare(
         "SELECT src_id, dst_id, kind, confidence, site_line FROM edges WHERE dst_id IS NOT NULL",
     )?;
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, i64>(4)?,
-        ))
-    })?;
-    for row in rows {
-        let (src_id, dst_id, kind_s, conf_s, site_line) = row?;
-        let Some(kind) = EdgeKind::parse(&kind_s) else {
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let src_id: i64 = r.get(0)?;
+        let dst_id: i64 = r.get(1)?;
+        let kind_s = r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+        let conf_s = r.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
+        let site_line: i64 = r.get(4)?;
+        let Some(kind) = EdgeKind::parse(kind_s) else {
             continue;
         };
         let (Some(&u), Some(&v)) = (id_to_idx.get(&src_id), id_to_idx.get(&dst_id)) else {
@@ -305,7 +355,7 @@ fn load_edges(conn: &Connection, n: usize, id_to_idx: &HashMap<i64, u32>) -> Res
         if u == v {
             continue;
         }
-        let ambiguous = Confidence::parse(&conf_s) == Some(Confidence::Ambiguous);
+        let ambiguous = Confidence::parse(conf_s) == Some(Confidence::Ambiguous);
         out_counts[u as usize] += 1;
         in_counts[v as usize] += 1;
         raw.push((u, v, kind, ambiguous, site_line));
@@ -402,5 +452,28 @@ mod tests {
         assert_eq!(contract_subsystem("pkg/sub.py"), "pkg");
         assert_eq!(contract_subsystem("web/index.ts"), "web");
         assert_eq!(contract_subsystem("web/app.ts"), "web");
+    }
+
+    #[test]
+    fn csr_cache_hits_and_invalidates_on_build() {
+        let root = crate::db::test_support::temp_root("csr-cache");
+        crate::db::test_support::write_file(root.join("a.py"), b"def f():\n    return 1\n")
+            .unwrap();
+        crate::build::run_build(Some(&root), false, 0.05).unwrap();
+        let conn1 = crate::db::open_for_query(&root).unwrap();
+        let g1 = super::CsrGraph::load_cached(&root, &conn1).unwrap();
+        let g2 = super::CsrGraph::load_cached(&root, &conn1).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&g1, &g2));
+
+        crate::db::test_support::write_file(
+            root.join("a.py"),
+            b"def f():\n    return 1\ndef g():\n    return f()\n",
+        )
+        .unwrap();
+        crate::build::run_build(Some(&root), false, 0.05).unwrap();
+        let conn2 = crate::db::open_for_query(&root).unwrap();
+        let g3 = super::CsrGraph::load_cached(&root, &conn2).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&g1, &g3));
+        assert!(g3.nodes.len() > g1.nodes.len());
     }
 }

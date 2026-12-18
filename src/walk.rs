@@ -10,8 +10,7 @@ use ignore::WalkBuilder;
 use crate::error::{EgError, Result};
 
 mod cargo_manifest;
-use cargo_manifest::set_current_crate_name_for;
-pub(crate) use cargo_manifest::take_current_crate_name;
+use cargo_manifest::crate_name_for_rs_cached;
 
 pub const MAX_FILE_SIZE: u64 = 1024 * 1024;
 
@@ -33,6 +32,8 @@ pub struct WalkedFile {
     /// Nanosecond-precision stat mtime captured during the walk, so the build
     /// does not stat the same path again for classification and the files row.
     pub mtime: i64,
+    /// Pre-resolved Cargo crate name for `.rs` files (`None` for non-Rust or unmanifested).
+    pub crate_name: Option<String>,
 }
 
 pub struct WalkStats {
@@ -100,10 +101,119 @@ pub(crate) fn find_git_root(start: &Path) -> Option<PathBuf> {
 /// cannot fail the build. `WalkBuilder` remains the fallback when git is
 /// absent or the probe fails.
 pub fn walk(root: &Path, exts: &[&str]) -> Result<WalkStats> {
+    if let Some(rels) = cached_git_visible_paths(root) {
+        return Ok(walk_git_visible(root, &rels, exts));
+    }
     if let Some(rels) = git_visible_paths(root) {
+        store_walk_cache(root, &rels);
         return Ok(walk_git_visible(root, &rels, exts));
     }
     walk_fallback(root, exts)
+}
+
+struct CachedWalk {
+    root: PathBuf,
+    git_index_mtime: i64,
+    ignore_stamps: Vec<(PathBuf, Option<(u64, i64)>)>,
+    dir_mtimes: Vec<(PathBuf, i64)>,
+    rels: Vec<String>,
+}
+
+static WALK_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedWalk>>> =
+    std::sync::OnceLock::new();
+
+fn path_stamp(path: &Path) -> Option<(u64, i64)> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    let mtime = crate::db::metadata_mtime(&meta)?;
+    Some((meta.len(), mtime))
+}
+
+fn collect_ignore_stamps(
+    canon_root: &Path,
+    dirs: &[(PathBuf, i64)],
+) -> Vec<(PathBuf, Option<(u64, i64)>)> {
+    let mut out = Vec::with_capacity(dirs.len() + 1);
+    for (d, _) in dirs {
+        let ig = d.join(".gitignore");
+        if ig.exists() || d == canon_root {
+            out.push((ig.clone(), path_stamp(&ig)));
+        }
+    }
+    if let Some((_, common_dir)) = crate::repo::resolve_git_dirs(canon_root) {
+        let excl = common_dir.join("info/exclude");
+        out.push((excl.clone(), path_stamp(&excl)));
+    }
+    out
+}
+
+fn collect_dir_mtimes(canon_root: &Path) -> Option<Vec<(PathBuf, i64)>> {
+    let mut builder = WalkBuilder::new(canon_root);
+    builder.hidden(false);
+    builder.filter_entry(|entry| {
+        let name = entry.file_name().to_str().unwrap_or("");
+        name != ".git" && name != ".engram"
+    });
+    let mut out = Vec::new();
+    for entry in builder.build() {
+        let Ok(e) = entry else {
+            return None;
+        };
+        if e.file_type().is_some_and(|ft| ft.is_dir()) {
+            let p = e.into_path();
+            let mtime = crate::db::stat_mtime(&p)?;
+            out.push((p, mtime));
+        }
+    }
+    Some(out)
+}
+
+fn cached_git_visible_paths(root: &Path) -> Option<Vec<String>> {
+    let canon_root = std::fs::canonicalize(root).ok()?;
+    let idx_path = crate::db::index_file_path(&canon_root)?;
+    let idx_mtime = crate::db::stat_mtime(&idx_path)?;
+    let cell = WALK_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let guard = cell.lock().ok()?;
+    let cached = guard.as_ref()?;
+    if cached.root != canon_root || cached.git_index_mtime != idx_mtime {
+        return None;
+    }
+    for (p, expected) in &cached.ignore_stamps {
+        if path_stamp(p) != *expected {
+            return None;
+        }
+    }
+    for (d, expected) in &cached.dir_mtimes {
+        if crate::db::stat_mtime(d) != Some(*expected) {
+            return None;
+        }
+    }
+    Some(cached.rels.clone())
+}
+
+fn store_walk_cache(root: &Path, rels: &[String]) {
+    let Some(canon_root) = std::fs::canonicalize(root).ok() else {
+        return;
+    };
+    let Some(idx_path) = crate::db::index_file_path(&canon_root) else {
+        return;
+    };
+    let Some(idx_mtime) = crate::db::stat_mtime(&idx_path) else {
+        return;
+    };
+    let Some(dir_mtimes) = collect_dir_mtimes(&canon_root) else {
+        return;
+    };
+    let ignore_stamps = collect_ignore_stamps(&canon_root, &dir_mtimes);
+    let cell = WALK_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(CachedWalk {
+            root: canon_root,
+            git_index_mtime: idx_mtime,
+            ignore_stamps,
+            dir_mtimes,
+            rels: rels.to_vec(),
+        });
+    }
 }
 
 /// `git ls-files -co --exclude-standard -z`: tracked plus untracked-unignored
@@ -198,6 +308,7 @@ fn walk_git_visible(root: &Path, rels: &[String], exts: &[&str]) -> WalkStats {
     let mut skipped_large = 0usize;
     let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut parent_contained: HashMap<PathBuf, bool> = HashMap::new();
+    let mut crate_by_dir: HashMap<PathBuf, Option<String>> = HashMap::new();
     for rel in rels {
         let metadata = match walk_verdict(rel, root, exts, &root_canon, &mut parent_contained) {
             WalkVerdict::Index(metadata) => metadata,
@@ -210,11 +321,14 @@ fn walk_git_visible(root: &Path, rels: &[String], exts: &[&str]) -> WalkStats {
         // The single nanosecond arithmetic lives in db::metadata_mtime; the
         // walk passes its already-stat'ed metadata so no path is stat'ed twice.
         let mtime = crate::db::metadata_mtime(&metadata).unwrap_or(0);
+        let abs = root.join(rel);
+        let crate_name = crate_name_for_rs_cached(&abs, &mut crate_by_dir);
         files.push(WalkedFile {
-            abs: root.join(rel),
+            abs,
             rel: rel.clone(),
             size: metadata.len(),
             mtime,
+            crate_name,
         });
     }
     finish_walk(files, skipped_large)
@@ -238,7 +352,6 @@ pub(crate) fn open_regular_file(path: &Path) -> std::io::Result<Option<std::fs::
 /// prevents an unbounded allocation, and an over-cap result is an error rather
 /// than a truncated parse.
 pub fn read_bounded(path: &Path) -> Result<Vec<u8>> {
-    set_current_crate_name_for(path);
     use std::io::Read;
     let not_regular = || EgError::Internal(format!("not a regular file: {}", path.display()));
     let file = match open_regular_file(path)? {
@@ -341,11 +454,13 @@ fn walk_fallback(root: &Path, exts: &[&str]) -> Result<WalkStats> {
             continue;
         }
         let mtime = crate::db::metadata_mtime(&metadata).unwrap_or(0);
+        let crate_name = crate_name_for_rs_cached(path, &mut HashMap::new());
         files.push(WalkedFile {
             abs: path.to_path_buf(),
             rel,
             size,
             mtime,
+            crate_name,
         });
     }
     Ok(finish_walk(files, skipped_large))

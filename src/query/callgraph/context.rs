@@ -224,7 +224,7 @@ fn render_bodies(
                 }
             }
         }
-        let hubs = super::ego::find_two_hop_hubs(ctx.conn, &seed_ids, &exclude, 10)?;
+        let hubs = super::ego::find_two_hop_hubs(ctx, &seed_ids, &exclude, 10)?;
         if !hubs.is_empty() {
             body_lines.push(format!("2-hop hubs ({}):", hubs.len()));
             body_lines.extend(hubs);

@@ -113,12 +113,24 @@ pub fn try_open_index(root: &Path) -> std::result::Result<Connection, IndexOpenE
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct McpIndexStamp {
-    pub(super) path: std::path::PathBuf,
+pub(crate) struct McpIndexStamp {
+    pub(crate) path: std::path::PathBuf,
     dev: u64,
     ino: u64,
     mtime_ns: i128,
     len: u64,
+}
+
+static MCP_CACHE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn mcp_cache_epoch() -> u64 {
+    MCP_CACHE_EPOCH.load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub(crate) fn current_index_stamp(root: &Path) -> Option<McpIndexStamp> {
+    let path = db_path(root);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    Some(index_stamp(&path, &meta))
 }
 
 pub(super) fn index_stamp(path: &Path, meta: &fs::Metadata) -> McpIndexStamp {
@@ -211,9 +223,144 @@ pub fn open_cached_for_mcp(root: &Path) -> Result<CachedConnection> {
     })
 }
 
+struct CachedMem {
+    epoch: u64,
+    stamp: McpIndexStamp,
+    conn: Connection,
+}
+
+static MCP_MEM_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static MCP_LOCAL_MEM_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedMem>>> =
+    std::sync::OnceLock::new();
+static MCP_GLOBAL_MEM_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedMem>>> =
+    std::sync::OnceLock::new();
+
+pub struct CachedMemConnection {
+    epoch: u64,
+    stamp: McpIndexStamp,
+    is_global: bool,
+    conn: Option<Connection>,
+}
+
+impl std::ops::Deref for CachedMemConnection {
+    type Target = Connection;
+    fn deref(&self) -> &Self::Target {
+        self.conn.as_ref().expect("connection taken only on drop")
+    }
+}
+
+impl Drop for CachedMemConnection {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            if MCP_MEM_EPOCH.load(std::sync::atomic::Ordering::Acquire) == self.epoch {
+                let slot = if self.is_global {
+                    &MCP_GLOBAL_MEM_CACHE
+                } else {
+                    &MCP_LOCAL_MEM_CACHE
+                };
+                let cell = slot.get_or_init(|| std::sync::Mutex::new(None));
+                if let Ok(mut guard) = cell.lock() {
+                    *guard = Some(CachedMem {
+                        epoch: self.epoch,
+                        stamp: self.stamp.clone(),
+                        conn,
+                    });
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn evict_mcp_mem_cache() {
+    MCP_MEM_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    for slot in [&MCP_LOCAL_MEM_CACHE, &MCP_GLOBAL_MEM_CACHE] {
+        if let Some(cell) = slot.get() {
+            if let Ok(mut guard) = cell.lock() {
+                *guard = None;
+            }
+        }
+    }
+}
+
+fn open_cached_memory_in(
+    slot: &std::sync::OnceLock<std::sync::Mutex<Option<CachedMem>>>,
+    path: &Path,
+    loc: super::StoreLocation<'_>,
+    err_root: &Path,
+    is_global: bool,
+) -> Result<CachedMemConnection> {
+    let meta = fs::symlink_metadata(path).map_err(|_| {
+        if is_global {
+            super::no_global_memory_error(path)
+        } else {
+            super::no_memory_error(err_root)
+        }
+    })?;
+    if meta.file_type().is_symlink() {
+        let label = if is_global {
+            "global memory.db"
+        } else {
+            ".engram/memory.db"
+        };
+        return Err(EgError::Usage(format!("refusing symlinked {label}")));
+    }
+    let stamp = index_stamp(path, &meta);
+    let epoch = MCP_MEM_EPOCH.load(std::sync::atomic::Ordering::Acquire);
+    let cell = slot.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        if guard
+            .as_ref()
+            .is_some_and(|c| c.epoch == epoch && c.stamp == stamp)
+        {
+            if let Some(cached) = guard.take() {
+                return Ok(CachedMemConnection {
+                    epoch: cached.epoch,
+                    stamp: cached.stamp,
+                    is_global,
+                    conn: Some(cached.conn),
+                });
+            }
+        }
+    }
+    let conn = super::open_memory(loc, super::StoreMode::Query)?;
+    Ok(CachedMemConnection {
+        epoch,
+        stamp,
+        is_global,
+        conn: Some(conn),
+    })
+}
+
+pub(crate) fn open_cached_local_memory(root: &Path) -> Result<CachedMemConnection> {
+    let store_root = super::memory_store_root(root);
+    super::security::reject_symlink(&eg_dir(&store_root), ".engram directory")?;
+    super::security::reject_tracked_eg_dir(&store_root)?;
+    let path = eg_dir(&store_root).join("memory.db");
+    open_cached_memory_in(
+        &MCP_LOCAL_MEM_CACHE,
+        &path,
+        super::StoreLocation::Local(root),
+        &store_root,
+        false,
+    )
+}
+
+pub(crate) fn open_cached_global_memory() -> Result<CachedMemConnection> {
+    let gdir = super::global_eg_dir()?;
+    let path = gdir.join("memory.db");
+    open_cached_memory_in(
+        &MCP_GLOBAL_MEM_CACHE,
+        &path,
+        super::StoreLocation::Global,
+        &gdir,
+        true,
+    )
+}
+
 /// Evict the cached MCP index connection (all or for a specific root) before
 /// `build` or memory mutations.
 pub fn evict_mcp_cache(root: Option<&Path>) {
+    MCP_CACHE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let Some(cell) = MCP_INDEX_CACHE.get() else {
         return;
     };
@@ -274,5 +421,57 @@ mod cache_tests {
         drop(third);
         evict_mcp_cache(None);
         crate::db::test_support::remove_tree(&root);
+    }
+
+    #[test]
+    fn mcp_mem_cache_hits_and_invalidates_on_evict() {
+        let root = crate::db::test_support::temp_root("mcp-mem-cache");
+        {
+            let mut conn = crate::db::open_memory(
+                crate::db::StoreLocation::Local(&root),
+                crate::db::StoreMode::Store,
+            )
+            .unwrap();
+            let input = crate::db::MemNoteInput {
+                key: "k1",
+                kind: "fact",
+                tags: "",
+                refs: "",
+                ref_records: &[],
+                session: "",
+                body: "cached memory test",
+                source: "agent",
+                created_at: None,
+                updated_at: None,
+                initial_rev: None,
+            };
+            crate::db::memory_write(&mut conn, &input, 1).unwrap();
+        }
+        let c1 = open_cached_local_memory(&root).unwrap();
+        drop(c1);
+        assert!(MCP_LOCAL_MEM_CACHE.get().unwrap().lock().unwrap().is_some());
+
+        let c2 = open_cached_local_memory(&root).unwrap();
+        drop(c2);
+        evict_mcp_mem_cache();
+        assert!(MCP_LOCAL_MEM_CACHE.get().unwrap().lock().unwrap().is_none());
+        crate::db::test_support::remove_tree(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_cached_local_memory_refuses_symlinked_eg_dir() {
+        let root = crate::db::test_support::temp_root("mcp-mem-symlink");
+        let target = crate::db::test_support::temp_root("mcp-mem-symlink-target");
+        std::os::unix::fs::symlink(&target, root.join(".engram")).unwrap();
+        let err = open_cached_local_memory(&root)
+            .err()
+            .expect("must refuse symlink");
+        assert!(
+            err.to_string().contains("symlinked .engram directory"),
+            "{err}"
+        );
+        crate::db::test_support::remove_tree(&root);
+        crate::db::test_support::remove_tree(&target);
     }
 }

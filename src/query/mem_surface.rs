@@ -5,8 +5,7 @@
 use std::collections::HashSet;
 
 use crate::db::{
-    memory_anchored_for_targets, open_memory, resolve_ref_v6, MemRow, RefStatus, StoreLocation,
-    StoreMode,
+    memory_anchored_for_targets, open_cached_local_memory, resolve_ref_v6, MemRow, RefStatus,
 };
 
 use super::QueryCtx;
@@ -245,7 +244,7 @@ pub fn append_anchored_memories(
     if files.is_empty() && symbols.is_empty() {
         return;
     }
-    let Ok(mem_conn) = open_memory(StoreLocation::Local(ctx.root), StoreMode::Query) else {
+    let Ok(mem_conn) = open_cached_local_memory(ctx.root) else {
         return;
     };
     let expanded_syms = expand_target_symbols(symbols);

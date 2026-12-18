@@ -137,7 +137,7 @@ fn global_memory_store_path() -> Result<PathBuf> {
     reject_symlink(&path, "global memory.db")?;
     Ok(path)
 }
-fn no_global_memory_error(path: &Path) -> EgError {
+pub(crate) fn no_global_memory_error(path: &Path) -> EgError {
     EgError::NoMemory(format!(
         "no {} — write with eg mem write --global",
         path.display()

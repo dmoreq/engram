@@ -17,9 +17,12 @@ pub(super) fn run_with_judge(
             max_parse_error_rate,
             embed,
         } => {
-            crate::db::evict_mcp_cache(root_arg);
-            let (line, mut stderr, shown) =
-                crate::build::run_build(root_arg, *force, *max_parse_error_rate)?;
+            let (line, mut stderr, shown) = crate::build::run_build_for_surface(
+                root_arg,
+                *force,
+                *max_parse_error_rate,
+                surface == Surface::Mcp,
+            )?;
             if *embed {
                 if let Ok(root) = crate::walk::discover_root(root_arg) {
                     match crate::query::reuse::judge::ensure_session(judge) {
@@ -68,9 +71,9 @@ pub(super) fn run_with_judge(
             },
         ),
         Cmd::Mem { action } => match action {
-            MemAction::Write { .. } => run_mem_write(action, root_arg, surface),
+            MemAction::Write { .. } => run_mem_write(action, root_arg, surface, judge),
             MemAction::Touch { key, global } => run_mem_touch(key, *global, root_arg, surface),
-            MemAction::Query { .. } => run_mem_query(action, root_arg, surface),
+            MemAction::Query { .. } => run_mem_query(action, root_arg, surface, judge),
             MemAction::Get { key, global } => run_mem_get(key, *global, root_arg, surface),
             MemAction::Delete { key, global } => run_mem_delete(key, *global, root_arg),
             MemAction::Export { global } => run_mem_export(*global, root_arg),
@@ -78,7 +81,7 @@ pub(super) fn run_with_judge(
                 path,
                 force,
                 global,
-            } => run_mem_import(path, *force, *global, root_arg),
+            } => run_mem_import(path, *force, *global, root_arg, judge),
         },
         _ => run_query(cmd, root_arg, surface, judge),
     }
@@ -175,8 +178,13 @@ fn run_query(
             limit,
             max_bytes,
             semantic,
-        } => Ok(ArmOut::from_line_query(crate::query::search_with_opts(
-            &ctx, terms, *limit, *max_bytes, *semantic,
+        } => Ok(ArmOut::from_line_query(crate::query::search_with_session(
+            &ctx,
+            terms,
+            *limit,
+            *max_bytes,
+            *semantic,
+            judge_session,
         )?)),
         Cmd::Arch {
             focus,

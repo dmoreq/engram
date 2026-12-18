@@ -15,11 +15,20 @@ pub(super) fn write_index(
 ) -> Result<(MetaTotals, f64)> {
     let t0 = Instant::now();
     let pre_paths: Vec<String> = rows.iter().map(|r| r.rel.clone()).collect();
+    let unchanged_files: Vec<bool> = rows
+        .iter()
+        .map(|r| {
+            prep.old_map.get(&r.rel).is_some_and(|old| {
+                old.size == r.size && old.mtime == r.mtime && old.content_hash == r.content_hash
+            })
+        })
+        .collect();
     let pre_sym_ids: Vec<i64> = (1..=resolution.symbols.len() as i64).collect();
     let embed_rows = embed::carry_forward_embeddings(
         &prep.root,
         &resolution.symbols,
         &pre_paths,
+        &unchanged_files,
         &pre_sym_ids,
         carried_embeddings,
     );
@@ -29,15 +38,15 @@ pub(super) fn write_index(
     debug_assert_eq!(sym_ids, pre_sym_ids);
     crate::db::insert_symbol_embeddings(&conn, &embed_rows)?;
     insert_co_change_rows(&conn, co_rows)?;
-    crate::db::populate_symbols_fts(&conn)?;
+    crate::db::populate_symbols_fts_direct(&conn, &resolution.symbols, &_file_paths)?;
     crate::db::create_secondary_indexes(&conn)?;
     plan::record_resolved_reuse_outcomes(&prep.root, &conn);
-    let totals = write_meta_counts(&conn, source_rev)?;
-    write_meta_universe(&conn)?;
+    let totals = write_meta_from_ram(&conn, source_rev, rows, resolution)?;
     conn.execute_batch("COMMIT")?;
     conn.close()
         .map_err(|(_, e)| crate::error::EgError::from(e))?;
     crate::db::publish_new_index(&prep.root)?;
+    crate::db::evict_mcp_cache(Some(&prep.root));
     Ok((totals, t0.elapsed().as_secs_f64()))
 }
 

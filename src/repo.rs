@@ -267,6 +267,72 @@ pub(crate) fn git_cmd(root: &Path, args: &[&str]) -> Option<std::process::Output
         .filter(|o| o.status.success())
 }
 
+/// Resolve `HEAD` to its 40/64-char hex commit OID in pure Rust via
+/// `.git/HEAD` + loose/packed refs. Returns `None` on unborn `HEAD`, non-git
+/// directories, or unreadable/exotic ref layouts.
+pub(crate) fn resolve_head_oid(root: &Path) -> Option<String> {
+    let (git_dir, common_dir) = resolve_git_dirs(root)?;
+    let raw = crate::walk::read_capped(&git_dir.join("HEAD"), 1024)?;
+    let trimmed = raw.trim();
+    if let Some(ref_name) = trimmed.strip_prefix("ref:") {
+        let ref_name = ref_name.trim();
+        if !ref_name.starts_with("refs/") || ref_name.contains("..") {
+            return None;
+        }
+        for base in [&git_dir, &common_dir] {
+            if let Some(oid) = crate::walk::read_capped(&base.join(ref_name), 256) {
+                let s = oid.trim();
+                if (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Some(s.to_string());
+                }
+            }
+        }
+        let packed = crate::walk::read_capped(&common_dir.join("packed-refs"), 4 * 1024 * 1024)?;
+        for line in packed.lines() {
+            if line.starts_with('#') || line.starts_with('^') {
+                continue;
+            }
+            let mut parts = line.split_whitespace();
+            if let (Some(oid), Some(name)) = (parts.next(), parts.next()) {
+                if name == ref_name
+                    && (oid.len() == 40 || oid.len() == 64)
+                    && oid.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Some(oid.to_string());
+                }
+            }
+        }
+        return None;
+    }
+    if (trimmed.len() == 40 || trimmed.len() == 64)
+        && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Some(trimmed.to_string());
+    }
+    None
+}
+
+/// True when `HEAD` resolves to an existing commit (pure-Rust `.git/HEAD` +
+/// loose/packed ref check with `git rev-parse` fallback). Returns `false` on
+/// an unborn `HEAD` right after `git init`.
+pub(crate) fn has_head_commit(root: &Path) -> bool {
+    if resolve_git_dirs(root).is_some() {
+        if resolve_head_oid(root).is_some() {
+            return true;
+        }
+        // Unborn HEAD (symbolic ref to missing refs/heads/...) returns false
+        // without spawning git.
+        if let Some((git_dir, _)) = resolve_git_dirs(root) {
+            if crate::walk::read_capped(&git_dir.join("HEAD"), 1024)
+                .is_some_and(|raw| raw.trim().starts_with("ref: refs/"))
+            {
+                return false;
+            }
+        }
+    }
+    git_cmd(root, &["rev-parse", "--verify", "HEAD"]).is_some_and(|o| o.status.success())
+}
+
 /// True when `root` is the main git working tree (not a linked worktree or
 /// non-git directory), determined by comparing `--git-dir` and `--git-common-dir`.
 pub fn is_main_git_repo(root: &Path) -> bool {
@@ -313,8 +379,38 @@ pub(crate) fn git_status_source_entries(root: &Path) -> Vec<GitStatusEntry> {
     if !out.status.success() || out.stdout.is_empty() {
         return Vec::new();
     }
+    parse_git_status_source_entries(&out.stdout)
+}
+
+/// Scoped variant of [`git_status_source_entries`] restricting `git status`
+/// to `paths` (chunked by 200) to avoid a full working-tree walk.
+pub(crate) fn git_status_source_entries_for_paths(
+    root: &Path,
+    paths: &[String],
+) -> Vec<GitStatusEntry> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
     let mut entries = Vec::new();
-    let mut parts = out.stdout.split(|&b| b == 0);
+    for chunk in paths.chunks(200) {
+        let mut cmd = clean_git_command(
+            Some(root),
+            &["status", "--porcelain=v1", "-z", "-uall", "--"],
+        );
+        cmd.args(chunk);
+        let Ok(out) = cmd.output() else {
+            continue;
+        };
+        if out.status.success() && !out.stdout.is_empty() {
+            entries.extend(parse_git_status_source_entries(&out.stdout));
+        }
+    }
+    entries
+}
+
+fn parse_git_status_source_entries(stdout: &[u8]) -> Vec<GitStatusEntry> {
+    let mut entries = Vec::new();
+    let mut parts = stdout.split(|&b| b == 0);
     while let Some(raw) = parts.next() {
         if raw.len() < 4 {
             continue;

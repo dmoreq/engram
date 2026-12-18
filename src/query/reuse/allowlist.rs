@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use super::*;
 
 pub(super) fn load(ctx: &QueryCtx<'_>) -> HashSet<(String, String)> {
-    let Ok(conn) = crate::db::open_memory_query(ctx.root) else {
+    let Ok(conn) = crate::db::open_cached_local_memory(ctx.root) else {
         return HashSet::new();
     };
     let Ok(mut stmt) = conn.prepare(

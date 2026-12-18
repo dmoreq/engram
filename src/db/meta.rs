@@ -65,8 +65,12 @@ pub fn source_dirty(root: &Path) -> Option<bool> {
     crate::repo::git_cmd(root, &["status", "--porcelain"]).map(|o| !o.stdout.is_empty())
 }
 
-/// The repository's current revision via `git rev-parse HEAD`, or `"unknown"`.
+/// The repository's current revision via pure-Rust `.git/HEAD` lookup (with
+/// `git rev-parse HEAD` fallback), or `"unknown"`.
 pub fn read_head_sha(root: &Path) -> String {
+    if let Some(oid) = crate::repo::resolve_head_oid(root) {
+        return oid;
+    }
     crate::repo::git_cmd(root, &["rev-parse", "HEAD"])
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty())

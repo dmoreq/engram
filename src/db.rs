@@ -267,6 +267,7 @@ pub fn create_fresh(root: &Path) -> Result<Connection> {
         "PRAGMA journal_mode = OFF;
          PRAGMA synchronous = OFF;
          PRAGMA locking_mode = EXCLUSIVE;
+         PRAGMA temp_store = MEMORY;
          PRAGMA cache_size = -32768;",
     )?;
     conn.execute_batch(include_str!("../schema/index.sql"))?;
@@ -381,6 +382,10 @@ pub(crate) mod test_support {
         fs::write(path, bytes)
     }
 
+    pub(crate) fn unlink_file(path: impl AsRef<Path>) -> std::io::Result<()> {
+        fs::remove_file(path)
+    }
+
     /// A git command for fixtures with every `GIT_*` variable stripped.
     pub(crate) fn stripped_git() -> std::process::Command {
         crate::repo::clean_git_command(None, &[])
@@ -443,7 +448,9 @@ pub fn archive_and_reinit_memory_db(path: &Path) -> Result<PathBuf> {
     Ok(backup)
 }
 
+mod git_index;
 mod inserts;
+mod inserts_batch;
 #[cfg(feature = "judge")]
 mod memory_embed;
 mod memory_query;
@@ -458,14 +465,19 @@ mod query_state;
 mod security;
 mod sql;
 
-pub(crate) use open::open_readonly_hardened;
 pub use open::{
     check_schema_version, evict_mcp_cache, open_cached_for_mcp, open_for_query, try_open_index,
     CachedConnection, IndexOpenError,
 };
+pub(crate) use open::{
+    current_index_stamp, evict_mcp_mem_cache, mcp_cache_epoch, open_cached_global_memory,
+    open_cached_local_memory, open_readonly_hardened, CachedMemConnection, McpIndexStamp,
+};
 
+pub(crate) use git_index::{index_file_path, read_dirc_entries, DircEntry};
 pub use inserts::SymbolEmbeddingRow;
 pub(crate) use inserts::*;
+pub use inserts_batch::insert_symbols;
 #[cfg(feature = "judge")]
 pub(crate) use memory_embed::*;
 pub(crate) use memory_query::*;

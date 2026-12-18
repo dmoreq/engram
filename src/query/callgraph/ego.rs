@@ -168,7 +168,7 @@ pub(super) fn find_seed_bridges(conn: &Connection, seed_ids: &[i64]) -> Result<V
 /// `seed_ids` not already in `exclude_qns`, ranked by Adamic-Adar degree-damped
 /// seed affinity with production-over-test weighting.
 pub(super) fn find_two_hop_hubs(
-    conn: &Connection,
+    ctx: &QueryCtx<'_>,
     seed_ids: &[i64],
     exclude_qns: &HashSet<String>,
     limit: usize,
@@ -180,7 +180,7 @@ pub(super) fn find_two_hop_hubs(
         return Ok(Vec::new());
     }
     let cap = limit.min(10);
-    let csr = CsrGraph::load(conn)?;
+    let csr = CsrGraph::load_cached(ctx.root, ctx.conn)?;
     let is_het =
         |k: EdgeKind| matches!(k, EdgeKind::Calls | EdgeKind::Inherits | EdgeKind::TypeRef);
 

@@ -233,7 +233,7 @@ fn build(root: &Path) -> Result<()> {
 }
 
 fn build_with_force(root: &Path, force: bool) -> Result<()> {
-    crate::build::run_build(Some(root), force, MAX_PARSE_ERROR_RATE)?;
+    crate::build::run_build_quiet(Some(root), force, MAX_PARSE_ERROR_RATE)?;
     // The MCP process caches read-only connections; drop any entry stamped
     // before this build so the retry opens the new file.
     crate::db::evict_mcp_cache(Some(root));

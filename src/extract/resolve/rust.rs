@@ -257,57 +257,76 @@ pub(super) fn main_module_for(root: &str) -> String {
 
 /// Method names so common that a same-file match is not evidence of the
 /// receiver's type.
-pub(super) const UBIQUITOUS_METHODS: &[&str] = &[
-    "new",
-    "default",
-    "clone",
-    "into",
-    "from",
-    "iter",
-    "len",
-    "next",
-    "fmt",
-    "drop",
-    "eq",
-    "cmp",
-    "to_string",
-    "as_ref",
-    "as_mut",
-    "unwrap",
-    "expect",
-    "map",
-    "and_then",
-    "push",
-    "pop",
-    "get",
-    "insert",
-    "remove",
-    "contains",
-    "is_empty",
-    "write",
-    "read",
-    "send",
-    "recv",
-    "poll",
-    "main",
-    "name",
-    "kind",
-    "path",
-    "as_str",
-    "id",
-    "build",
-    "finish",
-    "open",
-    "close",
-    "parse",
-];
+fn is_ubiquitous_method(method: &str) -> bool {
+    matches!(
+        method,
+        "new"
+            | "default"
+            | "clone"
+            | "into"
+            | "from"
+            | "iter"
+            | "len"
+            | "next"
+            | "fmt"
+            | "drop"
+            | "eq"
+            | "cmp"
+            | "to_string"
+            | "as_ref"
+            | "as_mut"
+            | "unwrap"
+            | "expect"
+            | "map"
+            | "and_then"
+            | "push"
+            | "pop"
+            | "get"
+            | "insert"
+            | "remove"
+            | "contains"
+            | "is_empty"
+            | "write"
+            | "read"
+            | "send"
+            | "recv"
+            | "poll"
+            | "main"
+            | "name"
+            | "kind"
+            | "path"
+            | "as_str"
+            | "id"
+            | "build"
+            | "finish"
+            | "open"
+            | "close"
+            | "parse"
+    )
+}
+
+#[inline]
+fn has_dot_prefix(qualname: &str, prefix: &str) -> bool {
+    qualname
+        .strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with('.'))
+}
+
+#[inline]
+fn has_two_part_dot_prefix(qualname: &str, module: &str, name: &str) -> bool {
+    qualname
+        .strip_prefix(module)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_prefix(name))
+        .is_some_and(|rest| rest.starts_with('.'))
+}
 
 fn in_rust_import_or_crate_scope(t: &Tables, fctx: &FileCtx, qualname: &str) -> bool {
-    if !fctx.module.is_empty() && qualname.starts_with(&format!("{}.", fctx.module)) {
+    if !fctx.module.is_empty() && has_dot_prefix(qualname, &fctx.module) {
         return true;
     }
     for (star_mod, _) in &fctx.bindings.stars {
-        if qualname.starts_with(&format!("{star_mod}.")) {
+        if has_dot_prefix(qualname, star_mod) {
             return true;
         }
     }
@@ -315,10 +334,10 @@ fn in_rust_import_or_crate_scope(t: &Tables, fctx: &FileCtx, qualname: &str) -> 
         for (_, target) in entries {
             let hit = match target {
                 ImportTarget::Module { path } | ImportTarget::ModuleRoot { path } => {
-                    qualname.starts_with(&format!("{path}."))
+                    has_dot_prefix(qualname, path)
                 }
                 ImportTarget::Symbol { module, name } => {
-                    qualname.starts_with(&format!("{module}.{name}."))
+                    has_two_part_dot_prefix(qualname, module, name)
                 }
             };
             if hit {
@@ -345,7 +364,7 @@ fn unique_candidate(iter: impl Iterator<Item = usize>) -> Option<usize> {
 /// unknown: same-file unique -> import/crate-scoped unique -> workspace-unique
 /// (`AmbiguousTarget` with `dst_id` populated).
 pub(super) fn rust_unknown_receiver_outcome(t: &Tables, fi: usize, method: &str) -> Outcome {
-    if UBIQUITOUS_METHODS.contains(&method) {
+    if is_ubiquitous_method(method) {
         return Outcome::Unresolved;
     }
     let Some(idxs) = t.methods_by_name.get(method) else {

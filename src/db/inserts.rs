@@ -2,6 +2,30 @@
 
 use super::*;
 
+const INSERT_BATCH: usize = 64;
+
+pub(super) fn batch_insert_sql(prefix: &str, cols: usize, rows: usize) -> String {
+    use std::fmt::Write;
+    let mut sql = String::with_capacity(prefix.len() + rows * (cols * 4 + 4));
+    sql.push_str(prefix);
+    let mut param = 1usize;
+    for r in 0..rows {
+        if r > 0 {
+            sql.push(',');
+        }
+        sql.push('(');
+        for c in 0..cols {
+            if c > 0 {
+                sql.push(',');
+            }
+            let _ = write!(sql, "?{param}");
+            param += 1;
+        }
+        sql.push(')');
+    }
+    sql
+}
+
 /// Insert unresolved edge sites for the fresh rows (schema v6, Amendment 19).
 pub fn insert_unresolved_calls(
     conn: &Connection,
@@ -13,16 +37,48 @@ pub fn insert_unresolved_calls(
             "unresolved edge row has site_line 0".to_string(),
         ));
     }
-    let mut stmt = conn.prepare(
+    if unresolved.is_empty() {
+        return Ok(());
+    }
+    let prefix = "INSERT INTO unresolved_calls(file_id, dst_name, kind, site_line) VALUES ";
+    let mut batch_stmt = (unresolved.len() >= INSERT_BATCH)
+        .then(|| conn.prepare(&batch_insert_sql(prefix, 4, INSERT_BATCH)))
+        .transpose()?;
+    let mut single_stmt = conn.prepare(
         "INSERT INTO unresolved_calls(file_id, dst_name, kind, site_line) VALUES (?1, ?2, ?3, ?4)",
     )?;
-    for u in unresolved {
-        stmt.execute(rusqlite::params![
-            file_ids[u.file_idx],
-            u.name.as_str(),
-            u.kind.as_str(),
-            u.site_line as i64
-        ])?;
+    let mut vals: Vec<(i64, &str, &str, i64)> = Vec::with_capacity(INSERT_BATCH);
+    for chunk in unresolved.chunks(INSERT_BATCH) {
+        if chunk.len() == INSERT_BATCH {
+            if let Some(stmt) = batch_stmt.as_mut() {
+                vals.clear();
+                for u in chunk {
+                    vals.push((
+                        file_ids[u.file_idx],
+                        u.name.as_str(),
+                        u.kind.as_str(),
+                        u.site_line as i64,
+                    ));
+                }
+                let mut refs: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(INSERT_BATCH * 4);
+                for (fid, name, kind, line) in &vals {
+                    refs.push(fid);
+                    refs.push(name);
+                    refs.push(kind);
+                    refs.push(line);
+                }
+                stmt.execute(rusqlite::params_from_iter(refs.iter().copied()))?;
+                continue;
+            }
+        }
+        for u in chunk {
+            single_stmt.execute(rusqlite::params![
+                file_ids[u.file_idx],
+                u.name.as_str(),
+                u.kind.as_str(),
+                u.site_line as i64
+            ])?;
+        }
     }
     Ok(())
 }
@@ -63,45 +119,6 @@ pub fn insert_files(conn: &Connection, rows: &[FilesRow]) -> Result<Vec<i64>> {
             r.unresolved as i64,
             i64::from(r.is_test),
             r.churn
-        ])?;
-        ids.push(id);
-    }
-    Ok(ids)
-}
-
-/// Insert extracted symbols, returning assigned IDs in input order.
-pub fn insert_symbols(
-    conn: &Connection,
-    symbols: &[NewSymbol],
-    file_ids: &[i64],
-    file_paths: &[String],
-) -> Result<Vec<i64>> {
-    let mut ids = Vec::with_capacity(symbols.len());
-    let mut stmt = conn.prepare(
-        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, doc_summary, is_test, return_type, ast_minhash, stmt_hashes, ast_nodes, ast_flags, pagerank, cyclomatic)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
-    )?;
-    for (idx, s) in symbols.iter().enumerate() {
-        let id = (idx + 1) as i64;
-        stmt.execute(rusqlite::params![
-            id,
-            s.kind.as_str(),
-            s.name,
-            s.qualname,
-            file_ids[s.file_idx],
-            file_paths[s.file_idx].as_str(),
-            s.line_start as i64,
-            s.line_end as i64,
-            s.signature,
-            s.doc_summary,
-            i64::from(s.is_test),
-            s.return_type,
-            s.ast_minhash.as_slice(),
-            s.stmt_hashes.as_slice(),
-            i64::from(s.ast_nodes),
-            i64::from(s.ast_flags),
-            s.pagerank,
-            i64::from(s.cyclomatic),
         ])?;
         ids.push(id);
     }
@@ -183,19 +200,48 @@ pub struct EdgeRow<'a> {
 }
 
 pub fn insert_edge_rows(conn: &Connection, rows: &[EdgeRow<'_>]) -> Result<()> {
-    let mut stmt = conn.prepare(
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let prefix = "INSERT INTO edges(src_id, dst_id, dst_name, kind, confidence, site_line) VALUES ";
+    let mut batch_stmt = (rows.len() >= INSERT_BATCH)
+        .then(|| conn.prepare(&batch_insert_sql(prefix, 6, INSERT_BATCH)))
+        .transpose()?;
+    let mut single_stmt = conn.prepare(
         "INSERT INTO edges(src_id, dst_id, dst_name, kind, confidence, site_line)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?;
-    for e in rows {
-        stmt.execute(rusqlite::params![
-            e.src_id,
-            e.dst_id,
-            e.dst_name,
-            e.kind,
-            e.confidence.as_str(),
-            e.site_line as i64
-        ])?;
+    let mut scalars: Vec<(&'static str, i64)> = Vec::with_capacity(INSERT_BATCH);
+    for chunk in rows.chunks(INSERT_BATCH) {
+        if chunk.len() == INSERT_BATCH {
+            if let Some(stmt) = batch_stmt.as_mut() {
+                scalars.clear();
+                for e in chunk {
+                    scalars.push((e.confidence.as_str(), e.site_line as i64));
+                }
+                let mut refs: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(INSERT_BATCH * 6);
+                for (e, (conf, line)) in chunk.iter().zip(scalars.iter()) {
+                    refs.push(&e.src_id);
+                    refs.push(&e.dst_id);
+                    refs.push(&e.dst_name);
+                    refs.push(&e.kind);
+                    refs.push(conf);
+                    refs.push(line);
+                }
+                stmt.execute(rusqlite::params_from_iter(refs.iter().copied()))?;
+                continue;
+            }
+        }
+        for e in chunk {
+            single_stmt.execute(rusqlite::params![
+                e.src_id,
+                e.dst_id,
+                e.dst_name,
+                e.kind,
+                e.confidence.as_str(),
+                e.site_line as i64
+            ])?;
+        }
     }
     Ok(())
 }
@@ -212,40 +258,42 @@ pub(crate) fn write_fts_text(
     signature: &str,
     doc_summary: &str,
 ) {
-    use std::fmt::Write;
+    use crate::extract::split_ident_into;
     buf.clear();
-    let q = crate::extract::split_ident(qualname);
-    let n = crate::extract::split_ident(name);
-    let p = crate::extract::split_ident(path);
-    let s = crate::extract::split_ident(signature);
-    let d = crate::extract::split_ident(doc_summary);
-    let _ = write!(buf, "{q} {q} {n} {n} {p} {s} {d}");
+    split_ident_into(buf, qualname);
+    buf.push(' ');
+    split_ident_into(buf, qualname);
+    buf.push(' ');
+    split_ident_into(buf, name);
+    buf.push(' ');
+    split_ident_into(buf, name);
+    buf.push(' ');
+    split_ident_into(buf, path);
+    buf.push(' ');
+    split_ident_into(buf, signature);
+    buf.push(' ');
+    split_ident_into(buf, doc_summary);
 }
 
-/// Populate the FTS5 symbol-search index for every symbol that has no row yet.
-///
-/// Carried rows were copied by `carry_forward_prefix`. An edited symbol now
-/// keeps its previous `symbols.id`, which can be *below* the carried maximum, so
-/// an id-range predicate would silently skip it: the anti-join is the only
-/// correct shape.
-pub fn populate_symbols_fts(conn: &Connection) -> Result<()> {
+/// Populate the FTS5 symbol-search index directly from in-memory symbols
+/// and file paths without re-reading the freshly written `symbols` table.
+pub fn populate_symbols_fts_direct(
+    conn: &Connection,
+    symbols: &[NewSymbol],
+    file_paths: &[String],
+) -> Result<()> {
     let mut ins = conn.prepare("INSERT INTO symbols_fts(rowid, text) VALUES (?1, ?2)")?;
-    let mut stmt = conn.prepare(
-        "SELECT id, qualname, name, file_path, signature, doc_summary
-         FROM symbols
-         WHERE NOT EXISTS (SELECT 1 FROM symbols_fts WHERE rowid = symbols.id)
-         ORDER BY id",
-    )?;
     let mut buf = String::new();
-    let mut rows = stmt.query([])?;
-    while let Some(r) = rows.next()? {
-        let id: i64 = r.get(0)?;
-        let qualname = r.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
-        let name = r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
-        let path = r.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
-        let signature = r.get_ref(4)?.as_str().map_err(rusqlite::Error::from)?;
-        let doc_summary = r.get_ref(5)?.as_str().map_err(rusqlite::Error::from)?;
-        write_fts_text(&mut buf, qualname, name, path, signature, doc_summary);
+    for (idx, s) in symbols.iter().enumerate() {
+        let id = (idx + 1) as i64;
+        write_fts_text(
+            &mut buf,
+            &s.qualname,
+            &s.name,
+            file_paths[s.file_idx].as_str(),
+            &s.signature,
+            &s.doc_summary,
+        );
         ins.execute(rusqlite::params![id, buf.as_str()])?;
     }
     Ok(())

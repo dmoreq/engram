@@ -8,23 +8,17 @@ pub(super) fn finish_index(
     prep: &mut BuildPrep,
     fe: FreshExtract,
     resolution: crate::extract::Resolution,
+    source_rev: String,
+    co_result: (Vec<cochange::CoChangeRow>, HashMap<String, i64>),
     parse_secs: f64,
-    _resolve_secs: f64,
+    emit_reuse_hints: bool,
 ) -> Result<(String, String, usize)> {
     let FreshExtract {
         mut rows,
         secs: extract_secs,
         ..
     } = fe;
-    let source_rev = crate::db::read_head_sha(&prep.root);
-    let indexed_files: HashSet<&str> = prep.stats.files.iter().map(|f| f.rel.as_str()).collect();
-    let (co_rows, file_churn) = cochange::plan_co_changes(
-        &prep.root,
-        prep.old.as_ref(),
-        prep.opts.force,
-        &source_rev,
-        &indexed_files,
-    );
+    let (co_rows, file_churn) = co_result;
     let mut sym_counts: Vec<(usize, usize)> = vec![(0, 0); rows.len()];
     for s in &resolution.symbols {
         if s.file_idx < sym_counts.len() && s.kind != crate::extract::SymbolKind::Module {
@@ -50,7 +44,7 @@ pub(super) fn finish_index(
     // Own the old read connection and close it before any DB write: Windows
     // refuses the atomic rename in publish_new_index while a handle on
     // index.db is still open (ERROR_ACCESS_DENIED).
-    let is_incremental = !prep.opts.force && !prep.old_map.is_empty();
+    let is_incremental = emit_reuse_hints && !prep.opts.force && !prep.old_map.is_empty();
     let old_sym_qualnames = if is_incremental {
         prep.old
             .as_ref()

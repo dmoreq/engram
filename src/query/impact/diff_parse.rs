@@ -62,6 +62,11 @@ pub(super) fn read_git_file_at_ref(root: &Path, rev: &str, rel_path: &str) -> Op
 }
 
 pub(crate) fn run_git_diff(root: &Path, staged: bool, merge_base: Option<&str>) -> Result<String> {
+    if !staged && merge_base.is_none() {
+        if let Some(cached) = super::git_cache::cached_git_diff_head(root, None)? {
+            return Ok(cached);
+        }
+    }
     let range = merge_base.map(|b| format!("{b}..HEAD"));
     let mut args = vec![
         "diff",

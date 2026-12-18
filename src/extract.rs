@@ -422,7 +422,7 @@ pub fn extract_file_with_crate(
 ) -> FileExtraction {
     let root = parsed.tree.root_node();
     let lang = Lang::from_rel(rel).unwrap_or_else(|| panic!("unsupported source extension: {rel}"));
-    extract_file_nodes_inner(
+    extract_file_nodes_with_crate(
         FileInput {
             file_idx,
             rel,
@@ -436,13 +436,11 @@ pub fn extract_file_with_crate(
 
 /// Extraction from a parsed Tree-sitter root node.
 pub fn extract_file_nodes(input: FileInput<'_>, root: Node<'_>) -> FileExtraction {
-    let crate_name = (input.lang == Lang::Rust)
-        .then(crate::walk::take_current_crate_name)
-        .flatten();
-    extract_file_nodes_inner(input, root, crate_name)
+    extract_file_nodes_with_crate(input, root, None)
 }
 
-fn extract_file_nodes_inner(
+/// Extraction from a parsed Tree-sitter root node with a pre-resolved Cargo crate name.
+pub fn extract_file_nodes_with_crate(
     input: FileInput<'_>,
     root: Node<'_>,
     crate_name: Option<String>,
@@ -471,6 +469,8 @@ fn finalize_rust_impls(fx: &mut FileExtraction) {
             fx.unresolved_inherits.push((base.clone(), line));
         }
     }
+    fx.symbol_index.clear();
+    fx.symbol_index.shrink_to_fit();
 }
 
 /// True when `qualname` is exactly `module.name` (no extra nesting). Avoids a
@@ -492,7 +492,7 @@ pub use vocab::{
 /// Per-language metric tables computed once per file instead of once per
 /// callable (B2): the filtered decision kinds and the branch kinds.
 mod walk;
-pub use walk::split_ident;
+pub use walk::{split_ident, split_ident_into};
 use walk::{walk_children, WalkCtx};
 
 mod resolve;

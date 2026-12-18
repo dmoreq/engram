@@ -153,12 +153,14 @@ fn register_symbol(t: &mut Tables, sym: NewSymbol, module: &str, existing_id: Op
 /// intermediate state has no meaning outside this function; the phase comments
 /// below are the navigational boundary.
 pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolution {
+    let total_syms: usize =
+        files.iter().map(|f| f.symbols.len()).sum::<usize>() + carried.symbols.len();
     let mut t = Tables {
-        symbols: Vec::new(),
-        existing_ids: Vec::new(),
+        symbols: Vec::with_capacity(total_syms),
+        existing_ids: Vec::with_capacity(total_syms),
         edges: Vec::new(),
-        by_mod_name: HashMap::new(),
-        by_qualname: HashMap::new(),
+        by_mod_name: HashMap::with_capacity(files.len()),
+        by_qualname: HashMap::with_capacity(total_syms),
         class_methods: HashMap::new(),
         methods_by_name: HashMap::new(),
         class_bases: HashMap::new(),
@@ -169,9 +171,9 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
         carried_stars: HashMap::new(),
         rust_crates: HashMap::new(),
         trait_impls: HashMap::new(),
-        module_paths: HashSet::new(),
-        file_ctx: Vec::new(),
-        file_by_module: HashMap::new(),
+        module_paths: HashSet::with_capacity(files.len()),
+        file_ctx: Vec::with_capacity(files.len()),
+        file_by_module: HashMap::with_capacity(files.len()),
         callback_refs: HashSet::new(),
     };
     merge_fresh(&mut t, &mut files);
@@ -451,7 +453,9 @@ fn emit_inherit_phase(mut ctx: EmitCtx<'_>) {
 mod attr;
 mod bindings;
 mod calls;
+mod calls_par;
 mod carried;
+use carried::BindingSeen;
 mod emit;
 mod exports;
 mod imports;

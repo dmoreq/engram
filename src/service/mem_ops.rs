@@ -12,13 +12,10 @@ pub(super) fn run_mem_get(
 ) -> Result<ArmOut> {
     let (root, index_conn) = stale_ref_root_and_conn(root_arg, surface);
     let canon_root = root.as_deref().and_then(|r| std::fs::canonicalize(r).ok());
-    let pairs: Vec<(bool, Option<rusqlite::Connection>)> = if global {
-        vec![(
-            true,
-            Some(open_mem_conn(None, true, crate::db::StoreMode::Query)?),
-        )]
+    let pairs: Vec<(bool, Option<MemConn>)> = if global {
+        vec![(true, Some(open_mem_conn_for_surface(None, true, surface)?))]
     } else {
-        let stores = resolve_memory_stores(root_arg)?;
+        let stores = resolve_memory_stores(root_arg, surface)?;
         if stores.local.is_none() && stores.global.is_none() {
             return Err(no_memory_store_error(root_arg));
         }
@@ -56,6 +53,7 @@ pub(super) fn run_mem_delete(key: &str, global: bool, root_arg: Option<&Path>) -
     let Some(revs) = crate::db::memory_delete(&mut conn, key)? else {
         return Err(mem_unknown_key(key));
     };
+    crate::db::evict_mcp_mem_cache();
     crate::journal::record_result(
         crate::journal::OutcomeCounts::uniform(revs.max(0) as usize),
         false,
@@ -97,6 +95,7 @@ pub(super) fn run_mem_touch(
         Some(rev) => rev,
         None => return Err(mem_unknown_key(key)),
     };
+    crate::db::evict_mcp_mem_cache();
     crate::journal::set_mem_keys(vec![key.to_string()], "touch");
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
     Ok(ArmOut::plain(
@@ -266,10 +265,11 @@ pub(super) fn mem_ranked(
         std::collections::HashMap::new()
     };
 
-    let sem_map = if !args.stale && !joined_terms.trim().is_empty() {
-        semantic_memory_candidates(conn, joined_terms)
-    } else {
-        std::collections::HashMap::new()
+    let sem_map = match args.q_vec {
+        Some((qv, stamp)) if !args.stale => {
+            super::mem_embed::semantic_memory_candidates(conn, qv, stamp)
+        }
+        _ => std::collections::HashMap::new(),
     };
     let mut sem_missing = Vec::new();
     for (&id, &cos) in &sem_map {
@@ -300,14 +300,14 @@ pub(super) fn mem_ranked(
     } else {
         std::collections::HashMap::new()
     };
-    let canon_root = args.root.and_then(|r| std::fs::canonicalize(r).ok());
+    let canon_root = args.canon_root;
     let ctx = RankCtx {
         query_tokens: &query_tokens,
         filter: &args.filter,
         is_global,
         index_conn: args.index_conn,
         root: args.root,
-        canon_root: canon_root.as_deref(),
+        canon_root,
     };
     let candidates: Vec<crate::memory::Candidate> = hit_map
         .into_iter()
@@ -367,88 +367,6 @@ fn mem_candidate(
     })
 }
 
-pub(super) fn embed_missing_memories(conn: &rusqlite::Connection) {
-    #[cfg(feature = "judge")]
-    {
-        use crate::query::reuse::judge::client::{EmbedTaskKind, JudgeSession};
-        use crate::query::reuse::judge::f16::encode_f16_le;
-        use crate::query::reuse::judge::registry::Registry;
-
-        let Ok(reg) = Registry::discover() else {
-            return;
-        };
-        let lang = reg.core().default_language().to_string();
-        let Some(stamp) = reg.languages.get(&lang).map(|l| l.model_stamp.clone()) else {
-            return;
-        };
-        let Ok(rows) = crate::db::load_unembedded_memory_rows(conn, &stamp) else {
-            return;
-        };
-        if rows.is_empty() {
-            return;
-        }
-        let mut sess = JudgeSession::new(reg);
-        for chunk in rows.chunks(32) {
-            let texts: Vec<&str> = chunk.iter().map(|(_, _, t)| t.as_str()).collect();
-            let Some(vecs) = sess.embed_batch_with_task(&lang, EmbedTaskKind::Memory, &texts)
-            else {
-                break;
-            };
-            for ((id, hash, _), vec) in chunk.iter().zip(vecs) {
-                let bytes = encode_f16_le(&vec);
-                let _ = crate::db::upsert_memory_embedding(
-                    conn,
-                    *id,
-                    &stamp,
-                    *hash,
-                    vec.len() as i64,
-                    &bytes,
-                );
-            }
-        }
-    }
-    #[cfg(not(feature = "judge"))]
-    let _ = conn;
-}
-
-fn semantic_memory_candidates(
-    conn: &rusqlite::Connection,
-    joined_terms: &str,
-) -> std::collections::HashMap<i64, f64> {
-    #[cfg(feature = "judge")]
-    {
-        use crate::query::reuse::judge::client::{EmbedTaskKind, JudgeSession};
-        use crate::query::reuse::judge::f16::dot_f32_f16_le;
-        use crate::query::reuse::judge::registry::Registry;
-
-        let Ok(reg) = Registry::discover() else {
-            return std::collections::HashMap::new();
-        };
-        let lang = reg.core().default_language().to_string();
-        let Some(stamp) = reg.languages.get(&lang).map(|l| l.model_stamp.as_str()) else {
-            return std::collections::HashMap::new();
-        };
-        let Ok(rows) = crate::db::load_memory_embeddings(conn, stamp) else {
-            return std::collections::HashMap::new();
-        };
-        if rows.is_empty() {
-            return std::collections::HashMap::new();
-        }
-        let mut sess = JudgeSession::new(reg);
-        let Some(q_vec) = sess.embed_with_task(&lang, EmbedTaskKind::Query, joined_terms) else {
-            return std::collections::HashMap::new();
-        };
-        rows.into_iter()
-            .map(|(id, blob)| (id, f64::from(dot_f32_f16_le(&q_vec, &blob))))
-            .collect()
-    }
-    #[cfg(not(feature = "judge"))]
-    {
-        let _ = (conn, joined_terms);
-        std::collections::HashMap::new()
-    }
-}
-
 pub(super) enum QueryConn {
     Owned(rusqlite::Connection),
     Cached(crate::db::CachedConnection),
@@ -471,6 +389,36 @@ pub(super) fn open_query_for_surface(
     let root = crate::walk::discover_root(root_arg)?;
     let conn = open_conn_for_surface(&root, surface)?;
     Ok((root, conn))
+}
+
+pub(super) enum MemConn {
+    Owned(rusqlite::Connection),
+    Cached(crate::db::CachedMemConnection),
+}
+
+impl std::ops::Deref for MemConn {
+    type Target = rusqlite::Connection;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(c) => c,
+            Self::Cached(c) => c,
+        }
+    }
+}
+
+pub(super) fn open_mem_conn_for_surface(
+    root_arg: Option<&Path>,
+    global: bool,
+    surface: Surface,
+) -> Result<MemConn> {
+    if surface == Surface::Mcp {
+        if global {
+            return crate::db::open_cached_global_memory().map(MemConn::Cached);
+        }
+        let root = crate::walk::discover_root(root_arg)?;
+        return crate::db::open_cached_local_memory(&root).map(MemConn::Cached);
+    }
+    open_mem_conn(root_arg, global, crate::db::StoreMode::Query).map(MemConn::Owned)
 }
 
 pub(super) fn open_mem_conn(

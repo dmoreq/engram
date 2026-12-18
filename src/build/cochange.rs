@@ -20,29 +20,23 @@ pub(super) struct CoChangeRow {
     pub prob: f64,
 }
 
-/// Decide whether to reuse `co_changes` from the previous index (when
-/// `meta.co_change_head == source_rev`) or mine `git log` fresh.
-/// Runs before any SQLite write transaction opens.
-pub(super) fn plan_co_changes(
-    root: &Path,
+/// Reuse `co_changes` from the previous index when `meta.co_change_head == source_rev`.
+pub(super) fn try_reuse_co_changes(
     old: Option<&rusqlite::Connection>,
     force: bool,
     source_rev: &str,
-    indexed_files: &HashSet<&str>,
-) -> (Vec<CoChangeRow>, HashMap<String, i64>) {
-    if !force {
-        if let Some(old_conn) = old {
-            let old_head = crate::db::meta_get(old_conn, crate::db::meta_keys::CO_CHANGE_HEAD);
-            if old_head.as_deref() == Some(source_rev) {
-                if let (Ok(rows), Ok(churn)) =
-                    (load_old_co_changes(old_conn), load_old_file_churn(old_conn))
-                {
-                    return (rows, churn);
-                }
-            }
-        }
+) -> Option<(Vec<CoChangeRow>, HashMap<String, i64>)> {
+    if force {
+        return None;
     }
-    mine_co_changes(root, indexed_files)
+    let old_conn = old?;
+    let old_head = crate::db::meta_get(old_conn, crate::db::meta_keys::CO_CHANGE_HEAD);
+    if old_head.as_deref() != Some(source_rev) {
+        return None;
+    }
+    let rows = load_old_co_changes(old_conn).ok()?;
+    let churn = load_old_file_churn(old_conn).ok()?;
+    Some((rows, churn))
 }
 
 fn load_old_file_churn(conn: &rusqlite::Connection) -> crate::error::Result<HashMap<String, i64>> {
@@ -76,7 +70,7 @@ fn load_old_co_changes(conn: &rusqlite::Connection) -> crate::error::Result<Vec<
 
 /// Run read-only `git log -n 500` and aggregate co-change pairs plus per-file
 /// churn over indexed files. Non-git directories or empty repos succeed cleanly.
-fn mine_co_changes(
+pub(super) fn mine_co_changes(
     root: &Path,
     indexed_files: &HashSet<&str>,
 ) -> (Vec<CoChangeRow>, HashMap<String, i64>) {

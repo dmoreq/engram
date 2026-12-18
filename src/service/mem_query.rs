@@ -28,6 +28,7 @@ pub(super) fn run_mem_query(
     action: &MemAction,
     root_arg: Option<&Path>,
     surface: Surface,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<ArmOut> {
     let MemAction::Query {
         terms,
@@ -61,7 +62,8 @@ pub(super) fn run_mem_query(
     }
     let effective_all = all || clean_terms.is_empty();
     let (root, index_conn) = stale_ref_root_and_conn(root_arg, surface);
-    let args = MemQueryArgs {
+    let canon_root = root.as_deref().and_then(|r| std::fs::canonicalize(r).ok());
+    let mut args = MemQueryArgs {
         terms: &clean_terms,
         all: effective_all,
         limit: limit.clamp(1, crate::memory::MAX_MEM_LIMIT),
@@ -71,6 +73,7 @@ pub(super) fn run_mem_query(
         },
         index_conn: index_conn.as_deref(),
         root: root.as_deref(),
+        canon_root: canon_root.as_deref(),
         reference,
         max_bytes: max_bytes.map(|b| {
             b.clamp(
@@ -80,19 +83,27 @@ pub(super) fn run_mem_query(
         }),
         compact,
         stale,
+        q_vec: None,
     };
+    let joined = clean_terms.join(" ");
+    let q_vec = (!stale && !effective_all && !joined.trim().is_empty())
+        .then(|| super::mem_embed::embed_query_vector(&joined, judge))
+        .flatten();
+    args.q_vec = q_vec
+        .as_ref()
+        .map(|(vec, stamp)| (vec.as_slice(), stamp.as_str()));
 
     match store_scope {
         StoreScope::Local => {
-            let conn = open_mem_conn(root_arg, false, crate::db::StoreMode::Query)?;
+            let conn = open_mem_conn_for_surface(root_arg, false, surface)?;
             query_single_store(&conn, &args, false)
         }
         StoreScope::Global => {
-            let conn = open_mem_conn(root_arg, true, crate::db::StoreMode::Query)?;
+            let conn = open_mem_conn_for_surface(root_arg, true, surface)?;
             query_single_store(&conn, &args, true)
         }
         StoreScope::Merged => {
-            let stores = resolve_memory_stores(root_arg)?;
+            let stores = resolve_memory_stores(root_arg, surface)?;
             match (stores.local, stores.global) {
                 (None, None) => Err(no_memory_store_error(root_arg)),
                 (Some(local), None) => query_single_store(&local, &args, false),
@@ -260,16 +271,11 @@ fn render_mem_rows(
     args: &MemQueryArgs<'_>,
     empty_error: impl FnOnce() -> EgError,
 ) -> Result<ArmOut> {
-    let canon_root = args.root.and_then(|r| std::fs::canonicalize(r).ok());
+    let canon_root = args.canon_root;
     let mut rows = rows;
     let mut preloaded_refs: Option<RefsMap> = None;
     if args.stale && !rows.is_empty() {
-        preloaded_refs = Some(retain_stale_rows(
-            &mut rows,
-            local_conn,
-            args,
-            canon_root.as_deref(),
-        )?);
+        preloaded_refs = Some(retain_stale_rows(&mut rows, local_conn, args, canon_root)?);
     }
 
     let directives_active = !args.stale && args.reference.is_none() && args.filter.kind.is_none();
@@ -290,7 +296,7 @@ fn render_mem_rows(
         Some(map) => map,
         None => local_refs_map(local_conn, rows.iter().take(shown))?,
     };
-    let items = render_items(&rows[..shown], args, canon_root.as_deref(), &refs_map);
+    let items = render_items(&rows[..shown], args, canon_root, &refs_map);
     let directives_block = if directives_active {
         let keys = rows[..shown].iter().map(|(r, _)| r.key.clone()).collect();
         shown_directives(local_conn, global_conn, &query_text, &keys)

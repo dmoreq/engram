@@ -4,8 +4,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::Connection;
-
 use crate::error::Result;
 use crate::extract::fingerprint::{
     AST_FLAG_CALLBACK_REF, AST_FLAG_PUBLIC_VIS, AST_FLAG_ROOT_PUBLIC_EXPORT,
@@ -46,12 +44,16 @@ fn precompute_file_peers(csr: &CsrGraph) -> (FilePeersMap, FilePeersMap) {
     (file_in_peers, file_out_peers)
 }
 
-fn edge_peers(edges: &[crate::query::graph_csr::CsrEdge]) -> HashSet<u32> {
-    edges
-        .iter()
-        .filter(|e| e.kind == EdgeKind::Calls)
-        .map(|e| e.peer)
-        .collect()
+fn fill_call_peers(edges: &[crate::query::graph_csr::CsrEdge], buf: &mut Vec<u32>) {
+    buf.clear();
+    buf.extend(
+        edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Calls)
+            .map(|e| e.peer),
+    );
+    buf.sort_unstable();
+    buf.dedup();
 }
 
 fn detect_single_impl(
@@ -85,8 +87,8 @@ fn detect_pass_through(
     csr: &CsrGraph,
     sym: &crate::query::graph_csr::CsrNode,
     loc: i64,
-    callers: &HashSet<u32>,
-    callees: &HashSet<u32>,
+    callers: &[u32],
+    callees: &[u32],
     unres: &HashSet<String>,
 ) -> Option<SlimFinding> {
     let is_export = (sym.ast_flags & AST_FLAG_ROOT_PUBLIC_EXPORT) != 0;
@@ -101,7 +103,7 @@ fn detect_pass_through(
     {
         return None;
     }
-    let target_idx = *callees.iter().next().unwrap() as usize;
+    let target_idx = callees[0] as usize;
     Some(SlimFinding {
         kind: SlimKind::PassThrough,
         file_path: sym.file_path.clone(),
@@ -117,7 +119,7 @@ fn detect_test_only(
     sym: &crate::query::graph_csr::CsrNode,
     loc: i64,
     is_library_repo: bool,
-    callers: &HashSet<u32>,
+    callers: &[u32],
     unres: &HashSet<String>,
 ) -> Option<SlimFinding> {
     let is_export = (sym.ast_flags & AST_FLAG_ROOT_PUBLIC_EXPORT) != 0;
@@ -151,8 +153,8 @@ fn detect_feature_envy(
     csr: &CsrGraph,
     sym: &crate::query::graph_csr::CsrNode,
     loc: i64,
-    callers: &HashSet<u32>,
-    callees: &HashSet<u32>,
+    callers: &[u32],
+    callees: &[u32],
     file_in_peers: &FilePeersMap,
     file_out_peers: &FilePeersMap,
 ) -> Option<SlimFinding> {
@@ -217,12 +219,11 @@ fn detect_feature_envy(
 }
 
 pub(super) fn detect_slim(
-    conn: &Connection,
     csr: &CsrGraph,
     path_scope: Option<&str>,
     limit: usize,
 ) -> Result<(Vec<SlimFinding>, i64)> {
-    let unres = crate::db::load_unresolved_call_names(conn)?;
+    let unres = &csr.unresolved_call_names;
     let is_library_repo = csr.files.iter().any(|f| {
         f.is_arch_code
             && (f.path == "lib.rs"
@@ -234,6 +235,8 @@ pub(super) fn detect_slim(
     let (file_in_peers, file_out_peers) = precompute_file_peers(csr);
 
     let mut findings = Vec::new();
+    let mut callers = Vec::new();
+    let mut callees = Vec::new();
     for (idx, sym) in csr.nodes.iter().enumerate() {
         if sym.is_test || sym.file_idx >= csr.files.len() || !csr.files[sym.file_idx].is_arch_code {
             continue;
@@ -253,10 +256,10 @@ pub(super) fn detect_slim(
         if !matches!(sym.kind, SymbolKind::Function | SymbolKind::Method) {
             continue;
         }
-        let callers = edge_peers(csr.in_of(idx));
-        let callees = edge_peers(csr.out_of(idx));
-        if let Some(f) = detect_pass_through(csr, sym, loc, &callers, &callees, &unres)
-            .or_else(|| detect_test_only(csr, sym, loc, is_library_repo, &callers, &unres))
+        fill_call_peers(csr.in_of(idx), &mut callers);
+        fill_call_peers(csr.out_of(idx), &mut callees);
+        if let Some(f) = detect_pass_through(csr, sym, loc, &callers, &callees, unres)
+            .or_else(|| detect_test_only(csr, sym, loc, is_library_repo, &callers, unres))
             .or_else(|| {
                 detect_feature_envy(
                     csr,

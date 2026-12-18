@@ -24,15 +24,16 @@ pub(super) fn hybrid_rrf_pointers(
     terms: &str,
     fts_candidates: &[FtsCandidate],
     limit: usize,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<Vec<Pointer>> {
     #[cfg(not(feature = "judge"))]
     {
-        let _ = (conn, terms);
+        let _ = (conn, terms, judge);
         Ok(lexical_only(fts_candidates, limit))
     }
     #[cfg(feature = "judge")]
     {
-        hybrid_rrf_judge(conn, terms, fts_candidates, limit)
+        hybrid_rrf_judge(conn, terms, fts_candidates, limit, judge)
     }
 }
 
@@ -52,8 +53,9 @@ fn hybrid_rrf_judge(
     terms: &str,
     fts_candidates: &[FtsCandidate],
     limit: usize,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<Vec<Pointer>> {
-    let sem_ranked = score_semantic_candidates(conn, terms, limit)?;
+    let sem_ranked = score_semantic_candidates(conn, terms, limit, judge)?;
     if sem_ranked.is_empty() {
         return Ok(lexical_only(fts_candidates, limit));
     }
@@ -131,10 +133,11 @@ fn score_semantic_candidates(
     conn: &Connection,
     terms: &str,
     limit: usize,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<Vec<(i64, f32)>> {
-    use crate::query::reuse::judge::client::{EmbedTaskKind, JudgeSession};
+    use crate::query::reuse::judge::client::EmbedTaskKind;
+    use crate::query::reuse::judge::ensure_session;
     use crate::query::reuse::judge::f16::dot_f32_f16_le;
-    use crate::query::reuse::judge::registry::Registry;
 
     let mut stmt = conn.prepare(
         "SELECT se.symbol_id, se.lang, se.model_stamp, se.search_vec
@@ -159,11 +162,10 @@ fn score_semantic_candidates(
     if by_lang.is_empty() {
         return Ok(Vec::new());
     }
-    let Ok(reg) = Registry::discover() else {
+    let Ok(sess) = ensure_session(judge) else {
         return Ok(Vec::new());
     };
-    let default_lang = reg.core().default_language().to_string();
-    let mut sess = JudgeSession::new(reg);
+    let default_lang = sess.registry().core().default_language().to_string();
     let mut scored: Vec<(i64, f32)> = Vec::new();
     for (lang, items) in by_lang {
         let embed_lang = if sess.registry().languages.contains_key(&lang) {

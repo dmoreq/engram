@@ -454,7 +454,7 @@ pub(super) fn resolve_reexported_class(
 /// Follow package re-export chains (`from pkg import Base` where pkg/__init__
 /// re-exports it) to the defining class qualname.
 pub(super) fn follow_reexport(t: &Tables, module: &str, name: &str) -> Option<String> {
-    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut seen = super::BindingSeen::new();
     match follow_binding(t, (module, name), 0, &mut seen, name) {
         Some(Outcome::Extracted(idx)) if is_class_kind(t.symbols[idx].kind) => {
             Some(t.symbols[idx].qualname.to_string())

@@ -2,22 +2,20 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-thread_local! {
-    static CURRENT_CRATE_NAME: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
-
-pub(crate) fn take_current_crate_name() -> Option<String> {
-    CURRENT_CRATE_NAME.with(|c| c.borrow_mut().take())
-}
-
-pub(super) fn set_current_crate_name_for(path: &Path) {
-    let is_rs = path.extension().and_then(|e| e.to_str()) == Some("rs");
-    let name = if is_rs {
-        cargo_crate_name_for_file(path)
-    } else {
-        None
-    };
-    CURRENT_CRATE_NAME.with(|c| *c.borrow_mut() = name);
+pub(super) fn crate_name_for_rs_cached(
+    path: &Path,
+    dir_cache: &mut HashMap<PathBuf, Option<String>>,
+) -> Option<String> {
+    if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+        return None;
+    }
+    let parent = path.parent()?;
+    if let Some(cached) = dir_cache.get(parent) {
+        return cached.clone();
+    }
+    let resolved = cargo_crate_name_for_file(path);
+    dir_cache.insert(parent.to_path_buf(), resolved.clone());
+    resolved
 }
 
 fn cargo_crate_name_for_file(path: &Path) -> Option<String> {

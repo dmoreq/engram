@@ -3,8 +3,10 @@
 mod cochange;
 mod deep;
 mod diff;
+mod diff_cache;
 pub(crate) mod diff_parse;
 mod direct;
+pub(crate) mod git_cache;
 
 use super::*;
 use deep::impact_deep;

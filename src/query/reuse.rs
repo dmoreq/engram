@@ -4,6 +4,7 @@
 
 pub(crate) mod allowlist;
 mod ast_veto;
+mod cache;
 mod corpus;
 mod detectors;
 mod finalize;
@@ -25,14 +26,12 @@ use crate::error::{EgError, Result};
 pub(crate) use crate::query::sanitize;
 use crate::query::QueryCtx;
 
-use corpus::{load_callees, load_symbols, precompute_d1_callee_ids, select_targets};
+use corpus::select_targets;
 use detectors::{Corpus, DETECTORS};
-use index::CorpusIndex;
 
 pub(crate) use detectors::is_raw_client;
 pub use detectors::DetectorId;
 pub(crate) use guards::{language_family_for, LangFamily};
-use tokens::{build_name_stoplist, build_stoplist};
 pub(crate) use types::ReuseOpts;
 pub use types::{ReasonCode, ReuseConfidence, ReuseCounts, ReuseRunArgs};
 
@@ -249,7 +248,22 @@ pub fn run_reuse_with_session(
     }
     let scope = target::resolve_scope(ctx, &opts.paths)?;
     let mut diff = if !opts.paths.is_empty() && !opts.all {
-        yagni::resolve_diff_scope_for_files(ctx, &scope.files)?
+        if !cache::is_corpus_cached(ctx.root) {
+            let (fast_res, corpus_res) = std::thread::scope(|s| {
+                let h =
+                    s.spawn(|| yagni::resolve_diff_scope_for_files_fast(ctx.root, &scope.files));
+                let corpus_res = cache::load_cached_corpus(ctx.root, ctx.conn);
+                let fast_res = h.join().expect("reuse fast diff thread panicked");
+                (fast_res, corpus_res)
+            });
+            let _ = corpus_res?;
+            match fast_res {
+                Some(d) => d,
+                None => yagni::resolve_diff_scope_for_files(ctx, &scope.files)?,
+            }
+        } else {
+            yagni::resolve_diff_scope_for_files(ctx, &scope.files)?
+        }
     } else {
         None
     };
@@ -370,37 +384,16 @@ pub(crate) fn analyze_corpus(
     target_names: Option<&HashSet<String>>,
     limit: usize,
 ) -> Result<(Vec<ReuseCandidate>, usize, usize)> {
-    let mut symbols = load_symbols(conn)?;
-    if symbols.len() < 2 {
+    let cached = cache::load_cached_corpus(root, conn)?;
+    if cached.symbols.len() < 2 {
         return Ok((Vec::new(), 0, 0));
     }
 
-    let target_ids: Vec<i64> = select_targets(&symbols, path_filter, target_names)
-        .into_iter()
-        .map(|s| s.id)
-        .collect();
-    if target_ids.is_empty() {
+    let mut targets: Vec<&corpus::SymbolData> =
+        select_targets(&cached.symbols, path_filter, target_names);
+    if targets.is_empty() {
         return Ok((Vec::new(), 0, 0));
     }
-
-    let df_all_excl = load_callees(conn, &mut symbols)?;
-    let stopset = build_stoplist(&symbols);
-    let name_stopset = build_name_stoplist(&symbols);
-    for sym in symbols.values_mut() {
-        // `all_callees` stays unfiltered: D4 needs the true distinct-callee
-        // count, and a stoplisted constructor must still disqualify a
-        // pass-through wrapper.
-        sym.resolved_callees
-            .retain(|c| !stopset.contains(c.as_str()));
-        sym.name_tokens
-            .retain(|token| !name_stopset.contains(token));
-    }
-    precompute_d1_callee_ids(&mut symbols);
-
-    let mut targets: Vec<&corpus::SymbolData> = target_ids
-        .into_iter()
-        .filter_map(|id| symbols.get(&id))
-        .collect();
     // Duplicate qualnames across files race for the same deduped pair; sort by
     // the full identity so the surviving target (and its freshness) is stable.
     targets.sort_by(|a, b| {
@@ -409,12 +402,11 @@ pub(crate) fn analyze_corpus(
             .then_with(|| a.file_path.cmp(&b.file_path))
             .then_with(|| a.line_start.cmp(&b.line_start))
     });
-    let index = CorpusIndex::build(&symbols);
     let corpus = Corpus {
         root,
-        symbols: &symbols,
-        index: &index,
-        df_all_excl: &df_all_excl,
+        symbols: &cached.symbols,
+        index: &cached.index,
+        df_all_excl: &cached.df_all_excl,
         guarded_out: Cell::new(0),
         scoped: path_filter.is_some() || target_names.is_some(),
         veto_cache: ast_veto::VetoCache::default(),

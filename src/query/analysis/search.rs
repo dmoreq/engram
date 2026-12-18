@@ -66,12 +66,9 @@ fn search_expr(conn: &Connection, terms: &str) -> Result<(Vec<String>, String, O
         .map(|tok| format!("\"{}\"*", tok.replace('"', "")))
         .collect();
     let fts_has_hits = |expr: &str| -> Result<bool> {
-        let n: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM symbols_fts WHERE symbols_fts MATCH ?1",
-            [expr],
-            |r| r.get(0),
-        )?;
-        Ok(n > 0)
+        let mut stmt =
+            conn.prepare_cached("SELECT 1 FROM symbols_fts WHERE symbols_fts MATCH ?1 LIMIT 1")?;
+        Ok(stmt.exists([expr])?)
     };
     if terms.contains('.') || terms.contains('/') || terms.contains("::") {
         let phrase = format!("\"{}\"", toks.join(" ").replace('"', ""));
@@ -167,8 +164,8 @@ fn search_fts_candidates(
         return Ok((Vec::new(), total));
     }
     let fetch_limit = (limit * 2).clamp(50, crate::query::MAX_LIMIT);
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {}, sub.bm25_score, s.pagerank, s.id
+    let mut stmt = conn.prepare(
+        "SELECT s.file_path, s.line_start, s.line_end, s.kind, s.qualname, s.signature, sub.bm25_score, s.pagerank, s.id
          FROM (
              SELECT ft.rowid AS id, bm25(symbols_fts) AS bm25_score
              FROM symbols_fts ft
@@ -177,37 +174,94 @@ fn search_fts_candidates(
              ORDER BY bm25(symbols_fts), s.qualname, s.file_path, s.line_start LIMIT ?2
          ) sub
          JOIN symbols s ON s.id = sub.id",
-        search_page_columns()
-    ))?;
-    let candidates = stmt
+    )?;
+    struct RawFtsRow {
+        id: i64,
+        file_path: String,
+        line_start: i64,
+        line_end: i64,
+        kind: String,
+        qualname: String,
+        signature: String,
+        bm25_score: f64,
+        pagerank: f64,
+    }
+    let raw_rows: Vec<RawFtsRow> = stmt
         .query_map(rusqlite::params![expr, fetch_limit as i64], |r| {
-            let pointer = row_to_search_pointer(r)?;
-            let bm25_score: f64 = r.get(7)?;
-            let pagerank: f64 = r.get(8)?;
-            #[cfg(feature = "judge")]
-            let symbol_id: i64 = r.get(9)?;
-            let callers: i64 = r.get(6)?;
-            let lex_score = bm25_score
-                - 0.25 * (1.0 + callers as f64).ln()
-                - 0.15 * (1.0 + pagerank.max(0.0)).ln();
-            let file_path: String = r.get(0)?;
-            let line_start: i64 = r.get(1)?;
-            let qualname: String = r.get(4)?;
-            Ok(FtsCandidate {
-                #[cfg(feature = "judge")]
-                symbol_id,
-                pointer,
-                lex_score,
-                qualname,
-                file_path,
-                line_start,
-                #[cfg(feature = "judge")]
-                callers,
-                #[cfg(feature = "judge")]
-                pagerank,
+            Ok(RawFtsRow {
+                file_path: r.get(0)?,
+                line_start: r.get(1)?,
+                line_end: r.get(2)?,
+                kind: r.get(3)?,
+                qualname: r.get(4)?,
+                signature: r.get(5)?,
+                bm25_score: r.get(6)?,
+                pagerank: r.get(7)?,
+                id: r.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut callers_map: std::collections::HashMap<i64, i64> =
+        std::collections::HashMap::with_capacity(raw_rows.len());
+    if !raw_rows.is_empty() {
+        let ids: Vec<i64> = raw_rows.iter().map(|r| r.id).collect();
+        crate::db::for_each_chunk(conn, &ids, |conn, placeholders, chunk| {
+            let sql = format!(
+                "SELECT e.dst_id, COUNT(DISTINCT e.src_id)
+                 FROM edges e
+                 JOIN symbols src ON src.id = e.src_id
+                 JOIN symbols dst ON dst.id = e.dst_id
+                 WHERE e.kind = 'calls'
+                   AND e.dst_id IN ({placeholders})
+                   AND e.src_id != e.dst_id
+                   AND src.is_test = dst.is_test
+                 GROUP BY e.dst_id"
+            );
+            let mut cstmt = conn.prepare(&sql)?;
+            let crows = cstmt
+                .query_map(rusqlite::params_from_iter(id_params(chunk).iter()), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+                })?;
+            for cr in crows {
+                let (dst_id, cnt) = cr?;
+                callers_map.insert(dst_id, cnt);
+            }
+            Ok(())
+        })?;
+    }
+
+    let candidates = raw_rows
+        .into_iter()
+        .map(|r| {
+            let callers = callers_map.get(&r.id).copied().unwrap_or(0);
+            let pointer = search_pointer(
+                &r.file_path,
+                r.line_start,
+                r.line_end,
+                &r.kind,
+                &r.qualname,
+                &r.signature,
+                callers,
+            );
+            let lex_score = r.bm25_score
+                - 0.25 * (1.0 + callers as f64).ln()
+                - 0.15 * (1.0 + r.pagerank.max(0.0)).ln();
+            FtsCandidate {
+                #[cfg(feature = "judge")]
+                symbol_id: r.id,
+                pointer,
+                lex_score,
+                qualname: r.qualname,
+                file_path: r.file_path,
+                line_start: r.line_start,
+                #[cfg(feature = "judge")]
+                callers,
+                #[cfg(feature = "judge")]
+                pagerank: r.pagerank,
+            }
+        })
+        .collect();
     Ok((candidates, total))
 }
 
@@ -301,6 +355,18 @@ pub fn search_with_opts(
     max_bytes: Option<usize>,
     semantic: bool,
 ) -> Result<LineQuery> {
+    let mut none_session = None;
+    search_with_session(ctx, terms, limit, max_bytes, semantic, &mut none_session)
+}
+
+pub fn search_with_session(
+    ctx: &QueryCtx<'_>,
+    terms: &str,
+    limit: usize,
+    max_bytes: Option<usize>,
+    semantic: bool,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
+) -> Result<LineQuery> {
     let QueryCtx { conn, .. } = *ctx;
     let limit = clamp_limit(limit)?;
     let (_, expr, terms_cap) = search_expr(conn, terms)?;
@@ -313,7 +379,7 @@ pub fn search_with_opts(
     };
     let use_hybrid = semantic || (exact_total == 0 && fts_total == 0);
     let fts_ptrs = if use_hybrid {
-        super::search_semantic::hybrid_rrf_pointers(conn, terms, &fts_candidates, limit)?
+        super::search_semantic::hybrid_rrf_pointers(conn, terms, &fts_candidates, limit, judge)?
     } else {
         rank_fts_only(fts_candidates, limit)
     };
@@ -368,4 +434,47 @@ pub fn search_with_opts(
         result.stderr = format!("{notice}\n{}", result.stderr);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fts_batch_callers_match_exact_caller_count_on_self_and_test_calls() {
+        let root = crate::db::test_support::temp_root("search-caller-parity");
+        crate::db::test_support::write_file(
+            root.join("app.py"),
+            b"def target_fn():\n    return target_fn()\n\ndef prod_caller():\n    return target_fn()\n",
+        )
+        .unwrap();
+        crate::db::test_support::write_file(
+            root.join("test_app.py"),
+            b"from app import target_fn\n\ndef test_target():\n    return target_fn()\n",
+        )
+        .unwrap();
+        crate::build::run_build(Some(&root), false, 0.05).unwrap();
+        let conn = crate::db::open_for_query(&root).unwrap();
+        let ctx = QueryCtx {
+            conn: &conn,
+            root: &root,
+        };
+        let out = search(&ctx, "target_fn", 10, None).unwrap();
+        let matches: Vec<&String> = out
+            .lines
+            .iter()
+            .filter(|l| l.contains("app.target_fn"))
+            .collect();
+        assert_eq!(
+            matches.len(),
+            1,
+            "exact and FTS must dedup: {:?}",
+            out.lines
+        );
+        assert!(
+            matches[0].contains("[callers=1]"),
+            "self-call and test caller must be excluded: {}",
+            matches[0]
+        );
+    }
 }

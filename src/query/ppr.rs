@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::*;
 use crate::extract::SymbolKind;
-use crate::query::analysis::dir_has_files;
 use crate::query::graph_csr::{CsrGraph, CsrNode};
 use crate::query::impact::diff_parse::{parse_diff_hunks, run_git_diff};
 
@@ -22,46 +21,6 @@ pub struct PprMapOpts {
     pub diff: bool,
     pub seed: Option<String>,
     pub max_tokens: usize,
-}
-
-fn load_caller_counts(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, i64>> {
-    let mut counts = HashMap::new();
-    if ids.is_empty() {
-        return Ok(counts);
-    }
-    let ph = crate::db::sql_placeholders(ids.len());
-    let sql = format!(
-        "SELECT dst_id, COUNT(DISTINCT src_id)
-         FROM edges WHERE kind = 'calls' AND dst_id IN ({ph}) AND src_id != dst_id
-         GROUP BY dst_id"
-    );
-    let params = id_params(ids);
-    let mut stmt = conn.prepare(&sql)?;
-    for row in stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
-    })? {
-        let (id, cnt) = row?;
-        counts.insert(id, cnt);
-    }
-    Ok(counts)
-}
-
-fn load_signatures(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, String>> {
-    let mut sigs = HashMap::new();
-    if ids.is_empty() {
-        return Ok(sigs);
-    }
-    let ph = crate::db::sql_placeholders(ids.len());
-    let sql = format!("SELECT id, signature FROM symbols WHERE id IN ({ph})");
-    let params = id_params(ids);
-    let mut stmt = conn.prepare(&sql)?;
-    for row in stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-    })? {
-        let (id, sig) = row?;
-        sigs.insert(id, sig);
-    }
-    Ok(sigs)
 }
 
 fn add_diff_seeds(ctx: &QueryCtx<'_>, nodes: &[CsrNode], weights: &mut [f64]) -> Result<bool> {
@@ -136,12 +95,22 @@ pub fn ranked_symbols_map(
     let limit = clamp_limit(limit)?;
     let rel = normalize_repo_path(ctx.root, file_or_dir);
     let scope = if rel == "." { String::new() } else { rel };
-    let exact_file = indexed_file_opt(ctx.conn, &scope)?.is_some();
-    if !exact_file && !dir_has_files(ctx.conn, &scope)? {
+    let csr = CsrGraph::load_cached(ctx.root, ctx.conn)?;
+    let exact_file = csr.path_to_file.contains_key(&scope);
+    let dir_prefix = if scope.is_empty() {
+        String::new()
+    } else {
+        format!("{scope}/")
+    };
+    let has_dir = scope.is_empty()
+        || csr
+            .files
+            .iter()
+            .any(|f| f.path.starts_with(dir_prefix.as_str()));
+    if !exact_file && !has_dir {
         return Err(EgError::not_indexed(file_or_dir));
     }
 
-    let csr = CsrGraph::load(ctx.conn)?;
     let nodes = &csr.nodes;
     let scoped_idxs: Vec<usize> = nodes
         .iter()
@@ -201,36 +170,33 @@ pub fn ranked_symbols_map(
     let disp = if scope.is_empty() { "." } else { &scope };
 
     let top_idxs: Vec<usize> = ranked.iter().copied().take(limit.min(256)).collect();
-    let top_ids: Vec<i64> = top_idxs.iter().map(|&i| nodes[i].id).collect();
-    let sigs = load_signatures(ctx.conn, &top_ids)?;
-    let caller_counts = load_caller_counts(ctx.conn, &top_ids)?;
 
-    let mut admitted: Vec<usize> = Vec::new();
+    let mut admitted: Vec<(usize, String)> = Vec::new();
     let mut used_files: HashSet<&str> = HashSet::new();
     let mut used_bytes = 96usize;
     for idx in top_idxs {
-        let sig = sigs.get(&nodes[idx].id).map(String::as_str).unwrap_or("");
-        let cc = caller_counts.get(&nodes[idx].id).copied().unwrap_or(0);
-        let line_len = format_ranked_line(&nodes[idx], sig, cc).len() + 1;
-        let file_hdr = if used_files.contains(nodes[idx].file_path.as_str()) {
+        let node = &nodes[idx];
+        let line = format_ranked_line(node, &node.signature, node.inbound_callers as i64);
+        let line_len = line.len() + 1;
+        let file_hdr = if used_files.contains(node.file_path.as_str()) {
             0
         } else {
-            nodes[idx].file_path.len() + 1
+            node.file_path.len() + 1
         };
         if !admitted.is_empty() && used_bytes + line_len + file_hdr > byte_budget {
             break;
         }
         used_bytes += line_len + file_hdr;
-        used_files.insert(nodes[idx].file_path.as_str());
-        admitted.push(idx);
+        used_files.insert(node.file_path.as_str());
+        admitted.push((idx, line));
     }
 
-    let mut by_file: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for &idx in &admitted {
+    let mut by_file: BTreeMap<&str, Vec<(usize, String)>> = BTreeMap::new();
+    for (idx, line) in &admitted {
         by_file
-            .entry(nodes[idx].file_path.as_str())
+            .entry(nodes[*idx].file_path.as_str())
             .or_default()
-            .push(idx);
+            .push((*idx, line.clone()));
     }
     let displayed_paths: BTreeSet<String> = by_file.keys().map(|s| (*s).to_string()).collect();
     let (header, stale) = staleness_header(ctx, &displayed_paths);
@@ -248,24 +214,22 @@ pub fn ranked_symbols_map(
         scope_total
     ));
     for (file, mut idxs) in by_file {
-        idxs.sort_by(|&a, &b| {
-            nodes[a]
+        idxs.sort_by(|(a, _), (b, _)| {
+            nodes[*a]
                 .line_start
-                .cmp(&nodes[b].line_start)
-                .then_with(|| nodes[a].qualname.cmp(&nodes[b].qualname))
+                .cmp(&nodes[*b].line_start)
+                .then_with(|| nodes[*a].qualname.cmp(&nodes[*b].qualname))
         });
         out.push(sanitize(file));
-        for idx in idxs {
-            let sig = sigs.get(&nodes[idx].id).map(String::as_str).unwrap_or("");
-            let cc = caller_counts.get(&nodes[idx].id).copied().unwrap_or(0);
-            out.push(format_ranked_line(&nodes[idx], sig, cc));
+        for (_, line) in idxs {
+            out.push(line);
         }
     }
     let top_files: Vec<String> = displayed_paths.iter().take(5).cloned().collect();
     let top_syms: Vec<String> = admitted
         .iter()
         .take(5)
-        .map(|&i| nodes[i].qualname.clone())
+        .map(|(i, _)| nodes[*i].qualname.clone())
         .collect();
     crate::query::mem_surface::append_anchored_memories(ctx, &top_files, &top_syms, &mut out);
     crate::journal::set_src_bytes(crate::query::sum_src_bytes(ctx.conn, &displayed_paths));

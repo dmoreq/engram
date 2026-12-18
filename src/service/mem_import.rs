@@ -9,6 +9,7 @@ pub(super) fn run_mem_import(
     force: bool,
     global: bool,
     root_arg: Option<&Path>,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<ArmOut> {
     let text = read_input(path)?;
     let now = crate::db::unix_now();
@@ -36,7 +37,7 @@ pub(super) fn run_mem_import(
         .collect();
 
     let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Store)?;
-    commit_import(&parsed, &ref_vecs, &mut conn, now, force)
+    commit_import(&parsed, &ref_vecs, &mut conn, now, force, judge)
 }
 
 /// Reject oversized, empty, or `reuse-allow/` batches before any store access.
@@ -123,11 +124,13 @@ fn commit_import(
     conn: &mut rusqlite::Connection,
     now: i64,
     force: bool,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<ArmOut> {
     let session = crate::journal::session_tag();
     let inputs = note_inputs(parsed, ref_vecs, &session);
     let stats = crate::db::memory_write_batch(conn, &inputs, now, force)?;
-    super::mem_ops::embed_missing_memories(conn);
+    crate::db::evict_mcp_mem_cache();
+    super::mem_embed::embed_missing_memories(conn, judge);
 
     if stats.imported == 0 && stats.conflicts > 0 {
         return Err(EgError::Usage(format!(

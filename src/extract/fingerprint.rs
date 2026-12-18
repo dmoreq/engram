@@ -146,6 +146,7 @@ fn is_trivia_leaf(node: Node<'_>, src: &[u8]) -> bool {
 fn count_non_trivia(root: Node<'_>) -> u32 {
     let mut count = 0u32;
     let mut stack = vec![root];
+    let mut cur = root.walk();
     while let Some(n) = stack.pop() {
         if n.kind().contains("comment") {
             continue;
@@ -153,9 +154,14 @@ fn count_non_trivia(root: Node<'_>) -> u32 {
         if n.child_count() > 0 || n.is_named() {
             count = count.saturating_add(1);
         }
-        let mut cur = n.walk();
-        for ch in n.children(&mut cur) {
-            stack.push(ch);
+        cur.reset(n);
+        if cur.goto_first_child() {
+            loop {
+                stack.push(cur.node());
+                if !cur.goto_next_sibling() {
+                    break;
+                }
+            }
         }
     }
     count
@@ -246,18 +252,27 @@ fn is_branch_node(node: Node<'_>, src: &[u8]) -> bool {
 
 fn walk_merkle(root: Node<'_>, body: Node<'_>, src: &[u8]) -> (u32, Vec<u8>, Vec<u8>, u32) {
     let body_id = body.id();
-    let mut stack: Vec<(Node<'_>, bool)> = Vec::with_capacity(64);
+    let mut stack: Vec<(Node<'_>, Option<usize>)> = Vec::with_capacity(64);
     let mut vals: Vec<(usize, u32, u64)> = Vec::with_capacity(64);
+    let mut child_buf: Vec<Node<'_>> = Vec::with_capacity(16);
+    let mut cur = root.walk();
     let mut minhash = [u32::MAX; MINHASH_K];
     let mut stmt_seq: Vec<u64> = Vec::new();
     let mut ast_nodes = 0u32;
     let mut cyclomatic = 1u32;
 
-    stack.push((root, false));
+    stack.push((root, None));
     while let Some((node, visited)) = stack.pop() {
-        if visited {
+        if let Some(expected) = visited {
             ast_nodes = ast_nodes.saturating_add(1);
-            reduce_merkle_node(node, body_id, src, &mut vals, &mut minhash, &mut stmt_seq);
+            reduce_merkle_node(
+                node,
+                expected,
+                body_id,
+                &mut vals,
+                &mut minhash,
+                &mut stmt_seq,
+            );
             continue;
         }
         if is_trivia_leaf(node, src) {
@@ -271,7 +286,7 @@ fn walk_merkle(root: Node<'_>, body: Node<'_>, src: &[u8]) -> (u32, Vec<u8>, Vec
             vals.push((node.id(), 1, hash_leaf(node, src)));
             continue;
         }
-        push_merkle_children(&mut stack, node, src);
+        push_merkle_children(&mut stack, &mut cur, &mut child_buf, node, src);
     }
 
     (
@@ -282,30 +297,41 @@ fn walk_merkle(root: Node<'_>, body: Node<'_>, src: &[u8]) -> (u32, Vec<u8>, Vec
     )
 }
 
-fn push_merkle_children<'a>(stack: &mut Vec<(Node<'a>, bool)>, node: Node<'a>, src: &[u8]) {
-    stack.push((node, true));
-    let mut cur = node.walk();
-    let children: Vec<Node<'a>> = node.children(&mut cur).collect();
-    for ch in children.into_iter().rev() {
-        if !is_trivia_leaf(ch, src) {
-            stack.push((ch, false));
+fn push_merkle_children<'a>(
+    stack: &mut Vec<(Node<'a>, Option<usize>)>,
+    cur: &mut tree_sitter::TreeCursor<'a>,
+    child_buf: &mut Vec<Node<'a>>,
+    node: Node<'a>,
+    src: &[u8],
+) {
+    child_buf.clear();
+    cur.reset(node);
+    if cur.goto_first_child() {
+        loop {
+            let ch = cur.node();
+            if !is_trivia_leaf(ch, src) {
+                child_buf.push(ch);
+            }
+            if !cur.goto_next_sibling() {
+                break;
+            }
         }
+    }
+    let expected = child_buf.len();
+    stack.push((node, Some(expected)));
+    for &ch in child_buf.iter().rev() {
+        stack.push((ch, None));
     }
 }
 
 fn reduce_merkle_node(
     node: Node<'_>,
+    expected: usize,
     body_id: usize,
-    src: &[u8],
     vals: &mut Vec<(usize, u32, u64)>,
     minhash: &mut [u32; MINHASH_K],
     stmt_seq: &mut Vec<u64>,
 ) {
-    let mut cur = node.walk();
-    let expected = node
-        .children(&mut cur)
-        .filter(|c| !is_trivia_leaf(*c, src))
-        .count();
     let start = vals.len().saturating_sub(expected);
     let mut max_h = 0u32;
     let mut h = fnv1a_bytes(0xcbf2_9ce4_8422_2325, node.kind().as_bytes());

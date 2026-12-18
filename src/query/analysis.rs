@@ -7,8 +7,7 @@ mod search_semantic;
 mod symbols;
 mod unresolved;
 
-pub use self::search::{search, search_with_opts};
-pub(crate) use self::symbols::dir_has_files;
+pub use self::search::{search, search_with_opts, search_with_session};
 pub use self::symbols::{symbols, SymbolsOpts};
 pub use unresolved::{unresolved, unresolved_names};
 

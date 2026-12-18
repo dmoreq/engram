@@ -20,9 +20,9 @@ mod typescript;
 mod web_refs;
 
 use bindings::*;
-pub use chain::split_ident;
 use chain::*;
 pub(crate) use chain::{node_str, text};
+pub use chain::{split_ident, split_ident_into};
 pub(super) use dispatch::walk_children;
 use dispatch::*;
 pub(crate) use typescript::resolve_ts_module;

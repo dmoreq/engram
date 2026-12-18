@@ -214,15 +214,11 @@ pub(super) struct ArchDiffReport {
 }
 
 pub fn analyze_arch(ctx: &QueryCtx<'_>, opts: &ArchOpts) -> Result<ArchReport> {
-    let csr = CsrGraph::load(ctx.conn)?;
-    analyze_arch_with_csr(ctx, &csr, opts)
+    let csr = CsrGraph::load_cached(ctx.root, ctx.conn)?;
+    analyze_arch_with_csr(&csr, opts)
 }
 
-fn analyze_arch_with_csr(
-    ctx: &QueryCtx<'_>,
-    csr: &CsrGraph,
-    opts: &ArchOpts,
-) -> Result<ArchReport> {
+fn analyze_arch_with_csr(csr: &CsrGraph, opts: &ArchOpts) -> Result<ArchReport> {
     let scope = match opts.path.as_deref() {
         Some(p) => {
             validate_path_scope(p, false)?;
@@ -239,13 +235,37 @@ fn analyze_arch_with_csr(
     let prod_files = csr.files.iter().filter(|f| f.is_arch_code).count();
     let prod_symbols = cycles::count_prod_nodes(csr);
 
-    let mut cycles = cycles::detect_cycles(csr, opts.level, scope.as_deref(), limit);
-    if cycles.is_empty() && opts.level == ArchLevel::Package && scope.is_some() {
-        cycles = cycles::detect_cycles(csr, ArchLevel::File, scope.as_deref(), limit);
-    }
-    let (hubs, unstable) = coupling::detect_coupling(csr, scope.as_deref(), limit);
-    let hotspots = drspaces::detect_drspaces(csr, scope.as_deref(), limit);
-    let (slim, potential_cut_loc) = slim::detect_slim(ctx.conn, csr, scope.as_deref(), limit)?;
+    let (cycles, (hubs, unstable), hotspots, slim_res) = if prod_files >= 500 {
+        let scope_ref = scope.as_deref();
+        std::thread::scope(|s| {
+            let h_cycles = s.spawn(|| {
+                let mut c = cycles::detect_cycles(csr, opts.level, scope_ref, limit);
+                if c.is_empty() && opts.level == ArchLevel::Package && scope_ref.is_some() {
+                    c = cycles::detect_cycles(csr, ArchLevel::File, scope_ref, limit);
+                }
+                c
+            });
+            let h_coupling = s.spawn(|| coupling::detect_coupling(csr, scope_ref, limit));
+            let h_drspaces = s.spawn(|| drspaces::detect_drspaces(csr, scope_ref, limit));
+            let slim_res = slim::detect_slim(csr, scope_ref, limit);
+            (
+                h_cycles.join().expect("arch cycles thread panicked"),
+                h_coupling.join().expect("arch coupling thread panicked"),
+                h_drspaces.join().expect("arch drspaces thread panicked"),
+                slim_res,
+            )
+        })
+    } else {
+        let mut cycles = cycles::detect_cycles(csr, opts.level, scope.as_deref(), limit);
+        if cycles.is_empty() && opts.level == ArchLevel::Package && scope.is_some() {
+            cycles = cycles::detect_cycles(csr, ArchLevel::File, scope.as_deref(), limit);
+        }
+        let coupling = coupling::detect_coupling(csr, scope.as_deref(), limit);
+        let hotspots = drspaces::detect_drspaces(csr, scope.as_deref(), limit);
+        let slim_res = slim::detect_slim(csr, scope.as_deref(), limit);
+        (cycles, coupling, hotspots, slim_res)
+    };
+    let (slim, potential_cut_loc) = slim_res?;
     let large_files = collect_large_files(csr, scope.as_deref(), limit);
 
     Ok(ArchReport {
@@ -317,8 +337,8 @@ fn collect_referenced_paths(report: &ArchReport) -> BTreeSet<String> {
 
 pub fn run_arch(ctx: &QueryCtx<'_>, opts: ArchOpts) -> Result<LineQuery> {
     let max_bytes = opts.max_bytes.clamp(MIN_ARCH_MAX_BYTES, MAX_ARCH_MAX_BYTES);
-    let csr = CsrGraph::load(ctx.conn)?;
-    let report = analyze_arch_with_csr(ctx, &csr, &opts)?;
+    let csr = CsrGraph::load_cached(ctx.root, ctx.conn)?;
+    let report = analyze_arch_with_csr(&csr, &opts)?;
     let (lines, total_items, truncated, ref_paths) = if opts.diff {
         let diff_rep = diff::analyze_diff(ctx, &csr, &opts, &report)?;
         let paths: BTreeSet<String> = diff_rep.touched_files.iter().take(50).cloned().collect();
