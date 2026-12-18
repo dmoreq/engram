@@ -5,6 +5,7 @@ fn all_commands() -> Vec<Cmd> {
         Cmd::Build {
             force: false,
             max_parse_error_rate: 0.05,
+            embed: false,
         },
         Cmd::Callers {
             name: "x".into(),
@@ -69,6 +70,7 @@ fn all_commands() -> Vec<Cmd> {
             terms: "x".into(),
             limit: 50,
             max_bytes: None,
+            semantic: false,
         },
         Cmd::Stats { path: None },
         Cmd::Usage {
@@ -81,6 +83,8 @@ fn all_commands() -> Vec<Cmd> {
             compare: false,
             session: None,
             agent: None,
+            window: None,
+            engine_only: false,
         },
         Cmd::Mem {
             action: MemAction::Write {

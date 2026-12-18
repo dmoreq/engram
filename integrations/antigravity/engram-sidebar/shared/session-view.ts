@@ -15,7 +15,7 @@ import { discoveryCalls, impactCoverage, workflowCoverage } from './ledger.ts'
 import type { Entry, Share } from './ledger.ts'
 
 export type { Level }
-export const SESSION_SCHEMA = 'engram.session/1'
+export const SESSION_SCHEMA = 'engram.session/2'
 
 export const THRESHOLDS = {
   reliabilityPct: 95, // below: warn
@@ -24,20 +24,76 @@ export const THRESHOLDS = {
   minDeltaBase: 5, // smaller previous bases show a raw count, not a percent
 } as const
 
-export type WindowId = 'session' | '1h' | '24h' | '7d'
+export type WindowId = 'session' | '1h' | '24h' | '7d' | '30d'
 export const WINDOWS: { id: WindowId; label: string; secs: number | null }[] = [
   { id: 'session', label: 'Session', secs: null },
   { id: '1h', label: '1h', secs: 3600 },
   { id: '24h', label: '24h', secs: 86400 },
   { id: '7d', label: '7d', secs: 604800 },
+  { id: '30d', label: '30d', secs: 30 * 86400 },
 ]
 
-export type TabId = 'overview' | 'evidence' | 'tools'
+export type TabId = 'overview' | 'evidence' | 'engine' | 'tools'
 export const TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'evidence', label: 'Evidence' },
+  { id: 'engine', label: 'Engine' },
   { id: 'tools', label: 'Tools' },
 ]
+
+export type EngineState = {
+  index?: {
+    exists?: boolean
+    files?: number
+    symbols?: number
+    edges?: number
+    resolved_edges?: number
+    unresolved_internal?: number
+    parse_errors?: number
+    stale_files?: number
+    db_bytes?: number
+    built_at?: string | null
+    schema_version?: number
+    building?: boolean
+    corrupt?: boolean
+  }
+  judge?: {
+    available?: boolean
+    registry_ok?: boolean
+    embedded?: number
+    eligible?: number
+    stale?: number
+    cache_bytes?: number
+    by_lang?: Record<string, { embedded: number; eligible: number }>
+    embed_status?: {
+      state?: string
+      lang?: string | null
+      done?: number
+      total?: number
+      sym_per_sec?: number
+      last_error?: string | null
+    } | null
+  }
+  memory?: {
+    exists?: boolean
+    notes?: number
+    kind_mix?: Record<string, number>
+    db_bytes?: number
+    corrupt?: boolean
+  }
+}
+
+export type InflightState = {
+  active: number
+  tool?: string
+  started_ms?: number
+}
+export type PendingItem = {
+  id: string
+  k: string
+  startedMs: number
+  sub?: boolean
+}
 
 /** Start timestamp (Unix seconds) for a window; `session` starts at the session. */
 export function windowSince(id: WindowId, sessionStart: number, now: number): number {
@@ -73,6 +129,8 @@ export type SessionDoc = {
   p50_ms: number | null
   p95_ms: number | null
   saved_tokens: number
+  net_saved_tokens?: number
+  src_bytes?: number
   saved_dollars: { low: number; high: number }
   previous?: { calls: number; saved_tokens: number; reliability_pct: number; p95_ms: number | null } | null
   timeline?: { t: number; calls: number; errors: number; saved_tokens: number }[]
@@ -81,8 +139,9 @@ export type SessionDoc = {
   elsewhere?: { calls: number; repos: { name: string; calls: number }[] }
   outdated_servers?: number
   index?: { symbols?: number; stale_files?: number | null } | null
+  engine?: EngineState | null
   measured?: EgMeasured | null
-  scope?: { repo?: string; agent?: string | null; since?: number | null }
+  scope?: { repo?: string; agent?: string | null; since?: number | null; window?: string }
   /** Newest calls first; absent from an older `eg`. */
   recent?: Recent[]
   tools: ToolStat[]
@@ -129,6 +188,13 @@ export type ViewModel = {
   /** Impact-before-edit coverage when edits exist; null otherwise. */
   impactStep?: Step | null
   index?: { symbols: number; staleFiles: number | null } | null
+  engine?: EngineState | null
+  netSavedTokens?: number
+  srcBytes?: number
+  subagentCount?: number
+  pending?: PendingItem[]
+  directivesInjected?: number
+  recallsInjected?: number
   baseline: string
   tiles: Tile[]
   live: Live
@@ -149,6 +215,10 @@ export type ViewOptions = {
   maxTools?: number
   /** Omit stale-index warnings/breaches when the host runs with EG_AUTO_BUILD=1. */
   suppressStaleAttention?: boolean
+  pending?: PendingItem[]
+  subagentCount?: number
+  directivesInjected?: number
+  recallsInjected?: number
 }
 
 /** Parse `eg session --json` stdout; null when it is not this schema. */
@@ -432,6 +502,13 @@ export function toViewModel(doc: SessionDoc, opts: ViewOptions = {}): ViewModel 
     workflow,
     impactStep: impact,
     index,
+    engine: doc.engine ?? null,
+    netSavedTokens: doc.net_saved_tokens,
+    srcBytes: doc.src_bytes,
+    subagentCount: opts.subagentCount ?? ledger.filter(e => e.sub).length,
+    pending: opts.pending ?? [],
+    directivesInjected: opts.directivesInjected ?? 0,
+    recallsInjected: opts.recallsInjected ?? 0,
     tiles: tilesOf(doc, { reliable, fresh, fast }),
     live,
     proof: proofOf(ledger, since, doc.measured),

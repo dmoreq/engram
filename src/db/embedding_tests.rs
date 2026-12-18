@@ -30,6 +30,7 @@ fn query_has_busy_timeout_and_upsert_sets_trusted_schema_off() {
         body_hash: 1,
         dim: 2,
         vec: vec![0u8; 4],
+        search_vec: Vec::new(),
     };
     let row = VerifiedEmbeddingRow {
         row: emb,

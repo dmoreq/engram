@@ -402,6 +402,13 @@ pub(super) fn resolve_target_class(
         return None;
     }
     let fctx = &t.file_ctx[fi];
+    let mut trimmed = chain;
+    if fctx.lang == Lang::Rust {
+        while trimmed.len() >= 2 && is_rust_transparent_wrapper(trimmed.last().unwrap()) {
+            trimmed = &trimmed[..trimmed.len() - 1];
+        }
+    }
+    let chain = trimmed;
     let class_qn = scope_class.map(str::to_string).or_else(|| {
         t.by_qualname
             .get(scope)

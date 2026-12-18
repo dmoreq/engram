@@ -1,6 +1,6 @@
 [package]
 name = "engram"
-version = "1.5.0-rc"
+version = "1.5.0"
 edition = "2021"
 description = "Local deterministic code graph, real-time anti-reinvention engine, and zero-token persistent memory for AI coding agents."
 license = "MIT OR Apache-2.0"
@@ -57,7 +57,13 @@ path = "src/main.rs"
 name = "reuse_bench"
 path = "tests/bench/reuse_bench.rs"
 
+[features]
+default = []
+judge = ["dep:engram-judge"]
+
 [dependencies]
+engram-judge-core = { git = "https://github.com/dmoreq/engram-judge.git", tag = "v1.2.0", version = "1.2.0" }
+engram-judge = { git = "https://github.com/dmoreq/engram-judge.git", tag = "v1.2.0", version = "1.2.0", default-features = false, optional = true }
 clap = { version = "4.5", features = ["derive"] }
 tree-sitter = "0.25"
 tree-sitter-python = "0.25"

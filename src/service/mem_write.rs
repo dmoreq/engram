@@ -95,6 +95,8 @@ pub(super) fn run_mem_write(
     );
     let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Store)?;
     let outcome = write_note(&mut conn, &note, &ref_records, surface)?;
+    super::mem_ops::embed_missing_memories(&conn);
+    crate::journal::set_mem_keys(vec![note.key.clone()], "write");
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
     let line = outcome_line(&outcome, &note.key);
     let mut stdout = format!("{}\n{line}\n", crate::memory::MEMORY_CAVEAT);

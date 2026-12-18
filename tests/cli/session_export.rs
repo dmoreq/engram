@@ -33,7 +33,7 @@ fn session_json_counts_scope_and_prices_with_shared_table() {
     seed_journal(&repo);
 
     let all = session_json(&repo, &["--json"]);
-    assert_eq!(all["schema"], "engram.session/1");
+    assert_eq!(all["schema"], "engram.session/2");
     assert_eq!(all["calls"], 3);
 
     let since = session_json(&repo, &["--json", "--since", "200"]);

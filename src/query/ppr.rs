@@ -439,10 +439,13 @@ pub fn ranked_symbols_map(
         .map(|&i| nodes[i].qualname.clone())
         .collect();
     crate::query::mem_surface::append_anchored_memories(ctx, &top_files, &top_syms, &mut out);
+    crate::journal::set_src_bytes(crate::query::sum_src_bytes(ctx.conn, &displayed_paths));
     crate::journal::record_result(
         crate::journal::OutcomeCounts::of(admitted.len(), scope_total),
         stale,
         0,
     );
-    Ok(LineQuery::new(out, String::new(), admitted.len()))
+    let mut lq = LineQuery::new(out, String::new(), admitted.len());
+    lq.truncated = scope_total > admitted.len();
+    Ok(lq)
 }

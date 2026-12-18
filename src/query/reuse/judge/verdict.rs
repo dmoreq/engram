@@ -9,10 +9,129 @@ pub(crate) enum VerdictDecision {
     Distinct,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct ParsedVerdict {
     pub(crate) decision: VerdictDecision,
     pub(crate) similarity: f32,
+    #[allow(dead_code)]
+    pub(crate) raw_cosine: Option<f32>,
+    #[allow(dead_code)]
+    pub(crate) syntax_factor: Option<f32>,
+    #[allow(dead_code)]
+    pub(crate) veto_reason: Option<String>,
+    #[allow(dead_code)]
+    pub(crate) truncated_count: u8,
+    #[allow(dead_code)]
+    pub(crate) device: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct JudgeSummary {
+    pub(super) reviewed: usize,
+    pub(super) rejected: usize,
+    pub(super) promoted: usize,
+    pub(super) failed: usize,
+    pub(super) loc: usize,
+}
+
+pub(super) fn arbitrate_pairs(
+    sess: &mut super::JudgeSession,
+    pool: &mut Vec<ReuseCandidate>,
+    indices: &[usize],
+    pairs: &[(String, String, String)],
+    cache: &mut std::collections::HashMap<String, String>,
+    newly_cached: &mut Vec<(String, String)>,
+) -> JudgeSummary {
+    let mut summary = JudgeSummary::default();
+    if pairs.is_empty() {
+        return summary;
+    }
+    let no_batch =
+        std::env::var_os("EG_JUDGE_NO_BATCH").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let mut lines: Vec<Option<String>> = vec![None; pairs.len()];
+    let mut misses_by_lang: std::collections::BTreeMap<&str, Vec<(usize, String)>> =
+        std::collections::BTreeMap::new();
+    for (idx, (lang, left, right)) in pairs.iter().enumerate() {
+        if super::veto::single_site_veto(left, right, lang) {
+            lines[idx] = Some(super::VETOED_VERDICT.to_string());
+            continue;
+        }
+        let key = super::pair_key(sess.registry(), lang, left, right);
+        if let Some(cached) = cache.get(&key) {
+            lines[idx] = Some(cached.clone());
+            continue;
+        }
+        if no_batch {
+            let before = newly_cached.len();
+            let (raw, is_err) =
+                super::judge_pair_cached(sess, cache, newly_cached, lang, left, right);
+            if newly_cached.len() > before {
+                if let Some((k, v)) = newly_cached.last() {
+                    cache.insert(k.clone(), v.clone());
+                }
+            }
+            if is_err && raw.is_none() {
+                summary.reviewed += 1;
+                summary.failed += 1;
+            }
+            lines[idx] = raw;
+        } else {
+            misses_by_lang
+                .entry(lang.as_str())
+                .or_default()
+                .push((idx, key));
+        }
+    }
+    for (lang, items) in misses_by_lang {
+        let req_pairs: Vec<(&str, &str)> = items
+            .iter()
+            .map(|(i, _)| (pairs[*i].1.as_str(), pairs[*i].2.as_str()))
+            .collect();
+        if let Some(resps) = sess.similarity_batch(lang, &req_pairs) {
+            for ((idx, key), raw) in items.into_iter().zip(resps) {
+                if parse_verdict(&raw).is_some() {
+                    cache.insert(key.clone(), raw.clone());
+                    newly_cached.push((key, raw.clone()));
+                }
+                lines[idx] = Some(raw);
+            }
+        } else {
+            for (idx, _) in items {
+                let (_, left, right) = &pairs[idx];
+                let (raw, is_err) =
+                    super::judge_pair_cached(sess, cache, newly_cached, lang, left, right);
+                if is_err && raw.is_none() {
+                    summary.reviewed += 1;
+                    summary.failed += 1;
+                }
+                lines[idx] = raw;
+            }
+        }
+    }
+    let outcome = apply_verdicts(pool, indices, &lines);
+    summary.reviewed += outcome.reviewed;
+    summary.rejected += outcome.rejected;
+    summary.promoted += outcome.promoted;
+    summary.failed += outcome.failed;
+    summary.loc += outcome
+        .reject_indices
+        .iter()
+        .filter_map(|&i| pool.get(i))
+        .map(|c| {
+            if c.line_end >= c.line {
+                (c.line_end - c.line + 1) as usize
+            } else {
+                0
+            }
+        })
+        .sum::<usize>();
+    let mut index = 0usize;
+    pool.retain(|_| {
+        let keep = !outcome.reject_indices.contains(&index);
+        index += 1;
+        keep
+    });
+    summary
 }
 
 pub(super) struct BatchOutcome {
@@ -70,6 +189,16 @@ pub(super) fn apply_verdicts(
 struct RawVerdict {
     decision: String,
     similarity: f64,
+    #[serde(default)]
+    raw_cosine: Option<f32>,
+    #[serde(default)]
+    syntax_factor: Option<f32>,
+    #[serde(default)]
+    veto_reason: Option<String>,
+    #[serde(default)]
+    truncated_count: u8,
+    #[serde(default)]
+    device: Option<String>,
 }
 
 pub(crate) fn parse_verdict(raw: &str) -> Option<ParsedVerdict> {
@@ -83,6 +212,11 @@ pub(crate) fn parse_verdict(raw: &str) -> Option<ParsedVerdict> {
         ParsedVerdict {
             decision,
             similarity: parsed.similarity as f32,
+            raw_cosine: parsed.raw_cosine,
+            syntax_factor: parsed.syntax_factor,
+            veto_reason: parsed.veto_reason,
+            truncated_count: parsed.truncated_count,
+            device: parsed.device,
         },
     )
 }

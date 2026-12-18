@@ -324,3 +324,64 @@ fn rust_scoped_use_list_and_std_drop() {
         res.edges
     );
 }
+
+#[test]
+fn rust_unwrap_chain_try_and_macro_method_calls() {
+    let lib = r#"
+pub struct Matches;
+impl Matches {
+    pub fn target_method(&self) -> usize { 1 }
+    pub fn generic_method<T>(&self) -> usize { 1 }
+}
+pub struct Builder;
+impl Builder {
+    pub fn new() -> Self { Builder }
+    pub fn try_build(self) -> Result<Matches, ()> { Ok(Matches) }
+}
+#[test]
+fn test_macros_and_unwrap() {
+    let m = Builder::new().try_build().unwrap();
+    assert_eq!(m.target_method(), 1);
+    assert_eq!(m.generic_method::<String>(), 1);
+    let x = vec![1, 2];
+    assert_eq!(x.len(), 2);
+    assert_eq!(x.unknown_nonexistent(), 2);
+}
+pub fn try_chain() -> Result<usize, ()> {
+    Ok(Builder::new().clone().try_build()?.target_method())
+}
+"#;
+    let parsed = parse_source(lib.as_bytes(), Lang::Rust).unwrap();
+    let fx = extract_file(0, "src/lib.rs", lib.as_bytes(), &parsed);
+    let res = resolve(vec![fx], Default::default());
+
+    let targets: Vec<&str> = res
+        .edges
+        .iter()
+        .filter(|e| e.kind == EdgeKind::Calls && e.confidence == Confidence::Extracted)
+        .map(|e| e.dst_name.as_str())
+        .collect();
+    assert!(
+        targets.contains(&"src.Matches.target_method"),
+        "expected unwrap() + macro method to resolve target_method: {targets:?}"
+    );
+    assert!(
+        targets.contains(&"src.Matches.generic_method"),
+        "expected turbofish macro method to resolve generic_method: {targets:?}"
+    );
+    let target_count = targets
+        .iter()
+        .filter(|&&d| d == "src.Matches.target_method")
+        .count();
+    assert_eq!(
+        target_count, 2,
+        "expected both macro call and try `?` chain to resolve target_method: {targets:?}"
+    );
+    assert!(
+        !res.unresolved_calls
+            .iter()
+            .any(|u| u.name.contains("unknown_nonexistent") || u.name == "len"),
+        "macro method fallback must drop unknown/stdlib methods instead of inflating unresolved: {:?}",
+        res.unresolved_calls
+    );
+}

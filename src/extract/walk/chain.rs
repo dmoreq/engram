@@ -188,6 +188,10 @@ fn dotted_chain_inner(
         "call_expression" if node.language().name() == Some("rust") => node
             .child_by_field_name("function")
             .and_then(|func| dotted_chain_inner(func, src, false, depth + 1)),
+        // Rust postfix `?` propagation: `foo()?.bar()`.
+        "try_expression" if node.language().name() == Some("rust") => node
+            .named_child(0)
+            .and_then(|inner| dotted_chain_inner(inner, src, false, depth + 1)),
         // Rust macro-call receiver: `arg!(...).default_value_if(...)`.
         "macro_invocation" if node.language().name() == Some("rust") => {
             Some(vec!["__macro__".to_string()])

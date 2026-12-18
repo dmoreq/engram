@@ -38,8 +38,7 @@ Optional variables adjust runtime behaviour without flags. They apply to the CLI
 | Variable | Default | Description |
 |---|---|---|
 | `EG_AUTO_BUILD` | unset (`agent` auto) | `1` or `true` allows one synchronous `eg build` when a query finds no `.engram/index.db` (exit `1`), a schema-skewed `.engram/index.db` (exit `5`, atomic replace; `memory.db` skew stays exit `5`), or a stale/missed file or symbol, then retries the query once. When unset, agent environments (detected via launcher markers such as `ANTIGRAVITY_AGENT`, `CLAUDECODE`, `CODEX_TOOL_CALL_ID`, `ZCODE_*`, `OPENCODE_CLIENT`, `ZED_ENVIRONMENT=worktree-shell`) default to enabled; human shells remain opt-in. Set `0` to disable explicitly. |
-| `EG_JUDGE_BIN` | `~/.cargo/bin/eg-judge` | Path to the local `eg-judge` binary for `--deep` (and main-repo MCP background lazy-embed). |
-| `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `eg-judge` registry `index.json`. |
+| `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `engram-judge` registry `index.json` (used by `--features judge` for `eg build --embed`, `eg reuse --deep`, `eg search --semantic`, and `eg mem query`). |
 | `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
 
 A lazy-build failure never replaces the query answer: the original exit `1` (or `5` on `index.db` skew failure) stands. `EG_AUTO_BUILD=1` atomically replaces a schema-skewed `.engram/index.db` (`exit 5`; `memory.db` skew stays `exit 5`), does NOT rebuild a corrupt database (`exit 3`), and swallows a held build lock so the original exit stands. `eg doctor` never builds; it reports.
@@ -52,13 +51,14 @@ A lazy-build failure never replaces the query answer: the original exit `1` (or 
 Compile or incrementally update the local SQLite AST index (`.engram/index.db`). Uses content-addressed hashing to skip unchanged files and atomically swaps the database file upon completion.
 
 ```bash
-eg build [--force] [--max-parse-error-rate <FRACTION>]
+eg build [--force] [--max-parse-error-rate <FRACTION>] [--embed]
 ```
 
 | Option | Default | Description |
 |---|---|---|
 | `--force` | `false` | Re-extract all files from scratch (bypasses fast-path cache and parse abort). |
 | `--max-parse-error-rate` | `0.05` | Maximum allowable fraction of files with parse errors (0.0 to 1.0) before aborting. |
+| `--embed` | `false` | Populate all missing `symbol_embeddings` (full-body + `128d` `search_vec`) after building (`--features judge`). |
 
 - **Exit Codes**: `0` on success; `4` if build lock is held; `7` if parse error threshold is exceeded.
 
@@ -122,17 +122,17 @@ eg context <NAME>... [--limit <N>] [--body [--max-lines <N>]] [--hops <1|2>] [--
 Reverse dependency analysis: identify files that depend on or call into a specified target file, or analyze a git diff for modified symbols, signature changes, and affected tests.
 
 ```bash
-eg impact <FILE> [--symbol <NAME>] [--split-tests] [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
+eg impact [<FILE>] [--symbol <NAME>] [--split-tests] [--sites] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
 eg impact --diff [--staged | --base <REF>] [--depth <N>] [--edges <KINDS>] [--co-change] [--limit <N>]
 ```
 
 | Option / Argument | Default | Description |
 |---|---|---|
-| `<FILE>` | Required unless `--diff` | Repository-relative path of the indexed file. |
+| `<FILE>` | Required unless `--diff` or `--symbol` | Repository-relative path of the indexed file. |
 | `--diff` | `false` | Analyze git diff instead of a single file; classifies `[body-only]`, `[signature-changed]`, and `[added]` symbols and separates affected tests (`is_test = 1`), production callers, memory guards, and scoped reuse hints. |
 | `--staged` | `false` | Analyze staged git diff (requires `--diff`, conflicts with `--base`). |
 | `--base <REF>` | None | Compare `<REF>...HEAD` for branch/PR impact (requires `--diff`, conflicts with `--staged`). |
-| `--symbol <NAME>` | None | Restrict impact to one symbol resolved inside `<FILE>` (conflicts with `--diff`); sibling-symbol callers in the same file are excluded. Unknown symbol exits `1`; an ambiguous name inside the file exits `2`. |
+| `--symbol <NAME>` | None | Restrict impact to one resolved symbol (optional `<FILE>` narrows lookup; conflicts with `--diff`); sibling-symbol callers in the same file are excluded. Unknown symbol exits `1`; an ambiguous name exits `2`. |
 | `--split-tests` | `false` | Partition rows into `production:` and `tests:` sections using `symbols.is_test` (a file with both kinds appears in both sections). |
 | `--sites` | `false` | Display individual call-site pointers instead of grouping by file. |
 | `--depth <N>` | `1` (`3` for `--diff`) | Reverse traversal depth (1 to 10; capped at 3 for `--diff`). |
@@ -157,10 +157,10 @@ eg imports <FILE> [--limit <N>]
 ---
 
 ### 7. `eg search`
-Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, signatures, and indexed doc summaries (Python docstrings, Rust doc lines, TS/JS JSDoc), weighted by inbound caller popularity. Exact identifier matches always rank first, followed by FTS5 `AND -> OR` fallback.
+Symbol-level discovery using SQLite FTS5 BM25 search across symbol names, qualified names, file paths, signatures, and indexed doc summaries (Python docstrings, Rust doc lines, TS/JS JSDoc), weighted by inbound caller popularity. Exact identifier matches always rank first, followed by FTS5 `AND -> OR` fallback, and optional/auto-fallback hybrid RRF with `search_vec` (`128d` `f16`).
 
 ```bash
-eg search <TERMS> [--limit <N>] [--max-bytes <N>]
+eg search <TERMS> [--limit <N>] [--max-bytes <N>] [--semantic]
 ```
 
 | Option / Argument | Default | Description |
@@ -168,6 +168,7 @@ eg search <TERMS> [--limit <N>] [--max-bytes <N>]
 | `<TERMS>` | Required | Space-separated search query. camelCase and snake_case are automatically split. |
 | `--limit <N>` | `50` | Maximum results displayed (1 to 10000). |
 | `--max-bytes <N>` | None | Soft byte budget for rendered results (clamped 128 to 32768). |
+| `--semantic` | `false` | Force hybrid semantic + FTS5 RRF ranking (auto-activates when lexical hits = 0 and `search_vec` is populated). |
 
 - **Output Format (Concise Interface Cards)**:
   `{path}:{line} {kind} {qualname} {signature} [NL] [callers=N]`
@@ -215,7 +216,7 @@ Path targets are validated before the scan: absolute paths, `..`, backslashes, a
 
 Allowlist notes use the key `reuse-allow/<target>-><canonical>` in the local memory store; `--global` is rejected and imported notes cannot create allowlist keys. High-confidence pairs are never suppressed. A note with `--refs` is ignored after any referenced file changes or disappears from the index. `--show-suppressed` keeps the candidate visible and adds `N suppressed` to the summary.
 
-Deep mode (`--deep`) is best-effort. Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-ORPHAN`, `YAGNI-SINGLE-IMPL`, and `High` `D1`) bypass judge rejection; `--deep` arbitrates ambiguous `D2`, `D3`, and `Medium`/`Low`/`Provisional` `D1` candidates and lazily populates `symbol_embeddings` (schema v18) for **D5** semantic clone recall over supported registry languages (`python-6l`, `rust-6l`, `typescript-6l`). Both CLI and MCP communicate with `eg-judge serve` over NDJSON (up to 100 pairs, 256 KiB per-line cap, 20 s cold / 5 s warm deadline); `eg mcp` keeps the pipe warm across calls until EOF (with a 120 s idle reaper). A missing binary, registry, timeout, or malformed verdict leaves static results unchanged and prints `eg: judge unavailable:`. Set `EG_JUDGE_BIN` and `EG_ENGRAM_MODELS` to pin the executable and registry directory (`~/.engram/judge/models/index.json`). Verdicts are cached in `.engram/judge-cache.jsonl` keyed by `model_stamp` plus both source texts.
+Deep mode (`--deep`) is best-effort and runs in-process when built with `--features judge`. Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-ORPHAN`, `YAGNI-SINGLE-IMPL`, and `High` `D1`) bypass judge rejection; `--deep` arbitrates ambiguous `D2`, `D3`, and `Medium`/`Low`/`Provisional` `D1` candidates and lazily populates up to `64` missing `symbol_embeddings` (schema v21) per CLI call (`eg build --embed` populates the full repository) for **D5** semantic clone recall over supported registry languages (`python-6l-v4`, `rust-6l-v4`, `typescript-6l-v4`). A missing registry or `--no-default-features` build leaves static results unchanged. Set `EG_ENGRAM_MODELS` to pin the registry directory (`~/.engram/judge/models/index.json`). Verdicts are cached in `.engram/judge-cache.jsonl` keyed by `model_stamp` plus both source texts.
 
 #### Detectors
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Identifies functions sharing $\ge 80\%$ of their called functions (symmetric containment with size guard).
@@ -223,7 +224,7 @@ Deep mode (`--deep`) is best-effort. Layer 1 authoritative detectors (`D4`, `D_A
 - **D3: Raw Client Bypass**: Warns when callers invoke raw primitives rather than existing canonical wrappers.
 - **D4: 1-Caller Wrappers**: Surfaces redundant single-use forwarding functions.
 - **D_AST: Structural AST Clones**: Detects structural and zero-callee clones using MinHash Jaccard and winnowed k-gram matching over normalized AST tokens.
-- **D5: Semantic Clone (`--deep`)**: Lazily populates `f16` `symbol_embeddings` on demand and verifies top candidates via `eg-judge serve`.
+- **D5: Semantic Clone (`--deep`)**: Lazily populates `f16` `symbol_embeddings` on demand and verifies top candidates in-process via `engram-judge` (`score_precomputed`).
 - **YAGNI-ORPHAN**: Flags newly added production helpers in the git diff with zero callers.
 - **YAGNI-SINGLE-IMPL**: Flags newly added traits or interfaces in the git diff with $\le 1$ implementation.
 
@@ -299,7 +300,7 @@ Verify index integrity, versions, parse errors, and changed file ratios.
 ```bash
 eg doctor [--invalidate]
 ```
-Checks `.engram/index.db` integrity, stale file ratio, `symbol_embeddings` coverage (`embedded=N/M`), `eg-judge` version (`>= 1.1.3`), and `reuse-allow/` note status.
+Checks `.engram/index.db` integrity, stale file ratio, `symbol_embeddings` coverage (`embedded=N/M`), in-process `engram-judge` registry status, `memory.db` schema (`v7`), and `reuse-allow/` note status.
 
 - `--invalidate`: Resets derived `.engram/` data (removes `.engram/index.db`, journals, and orphan locks). Primary memory data (`.engram/memory.db`) is safely preserved.
 
@@ -334,11 +335,13 @@ eg usage [--global] [--quality]
 Export session-scoped telemetry from the repository journal for host sidebars and status lines. Numbers come from the same aggregation as `eg usage` and `eg dashboard`, so the three never disagree.
 
 ```bash
-eg session [--json] [--since <UNIX_SECONDS>] [--compare] [--agent <NAME>] [--session <ID>]
+eg session [--json] [--since <UNIX_SECONDS>] [--window <session|1h|24h|7d|30d>] [--engine-only] [--compare] [--agent <NAME>] [--session <ID>]
 ```
 
-- `--json`: Emits the `engram.session/1` document: `calls`, `errors`, `misses`, `stale`, `reliability_pct`, `miss_rate_pct`, `stale_rate_pct`, `p50_ms`, `p95_ms`, `saved_tokens`, `saved_dollars{low,high}`, per-tool `tools[]` (with `p50_ms`, `p95_ms`, `miss_rate_pct`, and `items`, the sum of items returned by successful calls), per-pillar `pillars[]`, a 24-bucket `timeline[]`, `recent[]` (the newest 12 calls in scope, newest first, each with `t`, `tool`, `outcome`, `latency_ms`, `items`, `saved_tokens`, and `stale`), the outcome `funnel`, `anomalies[]` with an action each, and the applied `scope`. Without `--json`, prints one summary line.
+- `--json`: Emits the `engram.session/2` document: `calls`, `errors`, `misses`, `stale`, `reliability_pct`, `miss_rate_pct`, `stale_rate_pct`, `p50_ms`, `p95_ms`, `saved_tokens`, `net_saved_tokens`, `src_bytes`, `saved_dollars{low,high}`, `engine{index,judge,memory}`, per-tool `tools[]` (with `p50_ms`, `p95_ms`, `miss_rate_pct`, and `items`, the sum of items returned by successful calls), per-pillar `pillars[]`, a 24-bucket `timeline[]`, `recent[]` (the newest 12 calls in scope, newest first, each with `t`, `tool`, `outcome`, `latency_ms`, `items`, `saved_tokens`, `net_saved_tokens`, `src_bytes`, `dup`, `autobuild_ms`, `mem_keys`, and `stale`), the outcome `funnel`, `anomalies[]` with an action each, and the applied `scope`. Without `--json`, prints one summary line.
 - `--since`: Keeps journal lines at or after the timestamp. A host passes its session start time.
+- `--window`: Selects a preset window (`session`, `1h`, `24h`, `7d`, `30d`) and merges 1-hour / 1-day rollups (`usage.rollup.jsonl`) for `7d` and `30d` windows.
+- `--engine-only`: Emits `{ schema, generated_at, engine }` without scanning the usage journal.
 - `--compare`: Adds `previous`, the same metrics for the window of equal length that ends at `--since`. Requires `--since`.
 - `--agent`: Keeps one canonical agent slug, for example `claude-code`.
 - `--session`: Keeps lines tagged with the id (set through `ENGRAM_SESSION` or the MCP session).

@@ -45,6 +45,7 @@ fn emit(out: crate::query::QueryOutput) -> Result<ArmOut> {
         shown: Some(out.shown),
         stdout: crate::query::render_output(&out),
         stderr,
+        truncated: false,
     })
 }
 
@@ -99,6 +100,7 @@ pub fn execute_with_judge(
         Ok(mut arm) => {
             if journal {
                 append_duplicate_note(&mut arm, resolved_root.as_deref());
+                crate::journal::set_truncated(arm.truncated);
                 crate::journal::set_output_bytes(arm.stdout.len());
                 crate::journal::finalize_repo(resolved_repo.as_ref(), 0, latency_us);
             }
@@ -108,6 +110,7 @@ pub fn execute_with_judge(
             let stdout = error_stdout(&e);
             let stderr = format!("{e}\n");
             if journal {
+                crate::journal::set_outcome_label(e.outcome_label());
                 crate::journal::finalize_repo(resolved_repo.as_ref(), e.exit_code(), latency_us);
             }
             (stdout, stderr, e.exit_code(), None)
@@ -210,6 +213,7 @@ pub struct ArmOut {
     pub stdout: String,
     pub stderr: String,
     pub shown: Option<usize>,
+    pub truncated: bool,
 }
 
 impl ArmOut {
@@ -219,6 +223,7 @@ impl ArmOut {
             stdout,
             stderr,
             shown: None,
+            truncated: false,
         }
     }
 
@@ -229,6 +234,7 @@ impl ArmOut {
             shown: Some(out.shown),
             stdout: join_lines(out.lines),
             stderr: out.stderr,
+            truncated: out.truncated,
         }
     }
 }

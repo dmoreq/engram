@@ -6,8 +6,7 @@ use std::path::Path;
 
 use super::super::guards::{beats_canonical, spans_overlap, CanonicalKey};
 use super::super::judge::f16::{decode_f16_le, dot_f32_f16_le};
-use super::super::judge::verdict::{parse_verdict, VerdictDecision};
-use super::super::judge::{judge_pair_cached, slice_safe_body, JudgeSession};
+use super::super::judge::{slice_safe_body, JudgeSession};
 use super::super::target::ResolvedScope;
 use super::super::tokens::signatures_compatible;
 use super::super::*;
@@ -73,8 +72,6 @@ struct VerifyCtx<'a> {
     canon_root: &'a Path,
     file_cache: &'a mut HashMap<String, Option<Vec<String>>>,
     sess: &'a mut JudgeSession,
-    cache: &'a HashMap<String, String>,
-    newly_cached: &'a mut Vec<(String, String)>,
     direct_callers: &'a HashMap<i64, HashSet<i64>>,
 }
 
@@ -82,9 +79,10 @@ pub(crate) fn detect(
     ctx: &QueryCtx<'_>,
     scope: &ResolvedScope,
     pool: &[ReuseCandidate],
+    allowed: &HashSet<(String, String)>,
     sess: &mut JudgeSession,
-    cache: &HashMap<String, String>,
-    newly_cached: &mut Vec<(String, String)>,
+    _cache: &HashMap<String, String>,
+    _newly_cached: &mut Vec<(String, String)>,
 ) -> D5Stats {
     let mut stats = D5Stats {
         candidates: Vec::new(),
@@ -120,14 +118,13 @@ pub(crate) fn detect(
         canon_root: &canon_root,
         file_cache: &mut file_cache,
         sess,
-        cache,
-        newly_cached,
         direct_callers: &direct_callers,
     };
     scan_targets(
         &targets,
         &embedded,
         &call_edges,
+        allowed,
         scope.is_scoped(),
         &mut vctx,
         &mut stats,
@@ -139,6 +136,7 @@ fn scan_targets(
     targets: &[TargetSymbol],
     embedded: &[EmbeddedSymbol],
     call_edges: &HashSet<(i64, i64)>,
+    allowed: &HashSet<(String, String)>,
     scoped: bool,
     vctx: &mut VerifyCtx<'_>,
     stats: &mut D5Stats,
@@ -149,7 +147,7 @@ fn scan_targets(
             continue;
         };
         let top = prefilter_top_k(target, &target_vec, embedded, call_edges, scoped);
-        let (sim, cand, v_count, f_count) = verify_top_k(vctx, target, &target_body, &top);
+        let (sim, cand, v_count, f_count) = verify_top_k(vctx, target, &target_body, &top, allowed);
         stats.verified += v_count;
         stats.failed += f_count;
         if let Some(cand) = cand {
@@ -251,10 +249,11 @@ fn verify_top_k<'a>(
     target: &TargetSymbol,
     target_body: &str,
     top: &[(f32, &'a EmbeddedSymbol)],
+    allowed: &HashSet<(String, String)>,
 ) -> (f32, Option<&'a EmbeddedSymbol>, usize, usize) {
     let (mut verified, mut failed) = (0usize, 0usize);
     let mut best: Option<(f32, &'a EmbeddedSymbol)> = None;
-    for &(_, cand) in top {
+    for &(raw_cos, cand) in top {
         let Some(cand_body) = slice_safe_body(
             vctx.root,
             vctx.canon_root,
@@ -268,27 +267,38 @@ fn verify_top_k<'a>(
         if sibling_veto::veto_d5_pair(target, cand, target_body, &cand_body, vctx.direct_callers) {
             continue;
         }
-        let (raw, is_err) = judge_pair_cached(
-            vctx.sess,
-            vctx.cache,
-            vctx.newly_cached,
-            &target.lang_name,
+        if crate::query::reuse::judge::veto::single_site_veto(
             target_body,
             &cand_body,
-        );
-        verified += 1;
-        if is_err {
-            failed += 1;
+            &target.lang_name,
+        ) {
+            verified += 1;
             continue;
         }
-        let Some(parsed) = raw.as_deref().and_then(parse_verdict) else {
+        let local_sim =
+            raw_cos * crate::query::reuse::judge::syntax::syntax_factor(target_body, &cand_body);
+        if local_sim < target.threshold - 0.02 {
+            verified += 1;
+            continue;
+        }
+        if allowed.contains(&(target.qualname.clone(), cand.qualname.clone()))
+            || allowed.contains(&(cand.qualname.clone(), target.qualname.clone()))
+        {
+            if local_sim >= target.threshold && best.is_none_or(|(b_sim, _)| local_sim > b_sim) {
+                best = Some((local_sim, cand));
+            }
+            continue;
+        }
+        verified += 1;
+        let Some((is_dup, sim)) =
+            vctx.sess
+                .score_precomputed(&target.lang_name, raw_cos, target_body, &cand_body)
+        else {
             failed += 1;
             continue;
         };
-        if parsed.decision == VerdictDecision::Duplicate
-            && best.is_none_or(|(b_sim, _)| parsed.similarity > b_sim)
-        {
-            best = Some((parsed.similarity, cand));
+        if is_dup && best.is_none_or(|(b_sim, _)| sim > b_sim) {
+            best = Some((sim, cand));
         }
     }
     (

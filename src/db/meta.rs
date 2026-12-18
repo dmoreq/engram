@@ -45,6 +45,8 @@ pub(crate) mod meta_keys {
     pub const EDGE_IMPORTS_SRC_FILES: &str = "edge_imports_src_files";
     pub const EDGE_INHERITS_SRC_FILES: &str = "edge_inherits_src_files";
     pub const EDGE_ALL_SRC_FILES: &str = "edge_all_src_files";
+    pub const INTERNAL_UNRESOLVED_COUNT: &str = "internal_unresolved_count";
+    pub const RESOLVED_EDGE_COUNT: &str = "resolved_edge_count";
 }
 
 /// Read one build-time meta counter, defaulting to `0` when absent.

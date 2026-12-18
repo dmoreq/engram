@@ -1,7 +1,7 @@
 // I/O helpers shared by the hook (hooks/) and the sidecar (sidecars/engram_sidebar/).
 // The plugin directory is installed whole, so both sides resolve this file by relative path.
 import { spawnSync } from 'node:child_process';
-import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { LEDGER_MAX } from '../shared/ledger.ts';
@@ -33,6 +33,44 @@ export function readLedgerRows(path, cutoffSec) {
     return rows.slice(-LEDGER_MAX);
   } catch {
     return [];
+  }
+}
+
+/** Read at most `maxBytes` from the tail of the hook ledger JSONL (skips partial leading line). */
+export function readLedgerTail(path, cutoffSec, maxBytes = 32768) {
+  let fd = -1;
+  try {
+    fd = openSync(path, 'r');
+    const { size } = fstatSync(fd);
+    if (size === 0) return [];
+    const len = Math.min(size, maxBytes);
+    const pos = Math.max(0, size - len);
+    const buf = Buffer.allocUnsafe(len);
+    const read = readSync(fd, buf, 0, len, pos);
+    let raw = buf.subarray(0, read).toString('utf8');
+    if (pos > 0) {
+      const nl = raw.indexOf('\n');
+      raw = nl >= 0 ? raw.slice(nl + 1) : '';
+    }
+    const rows = [];
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (entry && typeof entry.t === 'number' && typeof entry.k === 'string' && entry.t > cutoffSec) {
+          rows.push(entry);
+        }
+      } catch {
+        // Ignore torn line.
+      }
+    }
+    return rows.slice(-LEDGER_MAX);
+  } catch {
+    return [];
+  } finally {
+    if (fd >= 0) {
+      try { closeSync(fd); } catch {}
+    }
   }
 }
 
@@ -68,14 +106,17 @@ export function firstTranscriptTs(transcriptPath) {
 
 /**
  * Index of the closest unused item within `maxDiff` seconds that satisfies `accept`, else -1.
- * Ties go to the later index; a diff <= 1 stops the scan.
+ * `target` may be a timestamp or `{ start, end }` execution window; ties go to the later index.
  */
-export function nearestUnusedIndex(items, used, t, getT, accept, maxDiff = 20) {
+export function nearestUnusedIndex(items, used, target, getT, accept, maxDiff = 20) {
+  const end = typeof target === 'object' && target !== null ? target.end : target;
+  const start = typeof target === 'object' && target !== null ? target.start : target;
   let bestIdx = -1;
   let bestDiff = maxDiff;
   for (let i = 0; i < items.length; i++) {
     if (used.has(i) || !accept(items[i])) continue;
-    const diff = Math.abs(getT(items[i]) - t);
+    const itemT = getT(items[i]);
+    const diff = itemT < start ? start - itemT : itemT > end ? itemT - end : 0;
     if (diff <= bestDiff) {
       bestDiff = diff;
       bestIdx = i;

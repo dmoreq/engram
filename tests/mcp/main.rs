@@ -5,6 +5,7 @@
 
 mod autobuild;
 mod bg_embed;
+mod bg_embed_status;
 mod build_telemetry;
 mod common;
 mod impact_diff;

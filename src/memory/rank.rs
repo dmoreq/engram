@@ -4,6 +4,8 @@
 const W_LEX: f64 = 0.50;
 const W_REF: f64 = 0.30;
 const W_REC: f64 = 0.20;
+const W_SEM: f64 = 0.35;
+pub const SEM_ADMIT_FLOOR: f64 = 0.42;
 const MAX_GRAPH_BOOST: f64 = 0.20;
 const LOCAL_PRIOR: f64 = 0.12;
 const BROKEN_PENALTY: f64 = -0.15;
@@ -14,23 +16,30 @@ pub struct Candidate {
     pub lex_raw: Option<f64>,
     pub ref_cov: f64,
     pub graph_boost: f64,
+    pub sem_cos: Option<f64>,
     pub age_days: f64,
     pub score: f64,
     pub is_global: bool,
     pub is_broken: bool,
 }
 
-/// Filter to admitted candidates (`lex_raw.is_some() || ref_cov > 0.0 || graph_boost > 0.0`),
-/// score with saturating BM25 + ref coverage + recency + graph boost + store prior +
+/// Filter to admitted candidates (`lex_raw.is_some() || ref_cov > 0.0 || graph_boost > 0.0 || sem_cos >= SEM_ADMIT_FLOOR`),
+/// score with saturating BM25 + ref coverage + recency + semantic cosine + graph boost + store prior +
 /// health adjustment, and sort deterministically.
 pub fn fuse(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
-    candidates.retain(|c| c.lex_raw.is_some() || c.ref_cov > 0.0 || c.graph_boost > 0.0);
+    candidates.retain(|c| {
+        c.lex_raw.is_some()
+            || c.ref_cov > 0.0
+            || c.graph_boost > 0.0
+            || c.sem_cos.is_some_and(|s| s >= SEM_ADMIT_FLOOR)
+    });
     for c in &mut candidates {
         let lex = c.lex_raw.map_or(0.0, |bm25| {
             let a = bm25.abs();
             a / (a + 4.0)
         });
         let rec = 1.0 / (1.0 + c.age_days / 14.0);
+        let sem = c.sem_cos.unwrap_or(0.0).clamp(0.0, 1.0);
         let graph = c.graph_boost.clamp(0.0, MAX_GRAPH_BOOST);
         let store_prior = if !c.is_global { LOCAL_PRIOR } else { 0.0 };
         let health_adj = if !c.is_global && c.is_broken {
@@ -38,7 +47,13 @@ pub fn fuse(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
         } else {
             0.0
         };
-        c.score = W_LEX * lex + W_REF * c.ref_cov + W_REC * rec + graph + store_prior + health_adj;
+        c.score = W_LEX * lex
+            + W_REF * c.ref_cov
+            + W_REC * rec
+            + W_SEM * sem
+            + graph
+            + store_prior
+            + health_adj;
     }
     candidates.sort_by(|a, b| {
         b.score
@@ -127,6 +142,7 @@ mod tests {
             lex_raw,
             ref_cov,
             graph_boost: 0.0,
+            sem_cos: None,
             age_days: 0.0,
             score: 0.0,
             is_global,
@@ -164,5 +180,16 @@ mod tests {
             mk_cand(2, Some(-2.0), 0.5, false),
         ]);
         assert_eq!(fused[0].row.id, 2);
+    }
+
+    #[test]
+    fn sem_cos_admits_semantic_only_candidate_above_floor() {
+        let mut sem_hit = mk_cand(1, None, 0.0, false);
+        sem_hit.sem_cos = Some(0.75);
+        let mut sem_miss = mk_cand(2, None, 0.0, false);
+        sem_miss.sem_cos = Some(0.30);
+        let fused = fuse(vec![sem_hit, sem_miss]);
+        assert_eq!(fused.len(), 1);
+        assert_eq!(fused[0].row.id, 1);
     }
 }

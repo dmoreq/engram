@@ -25,4 +25,8 @@ if [ -n "$extra" ]; then
   echo "$extra" >&2
   exit 1
 fi
+if cargo tree --locked --no-default-features --prefix none 2>/dev/null | grep -Eq '^(candle-core|tokenizers)\b'; then
+  echo "G5 allowlist: default build must not depend on candle-core or tokenizers" >&2
+  exit 1
+fi
 echo "G5 allowlist: every locked package is allowlisted — PASS"

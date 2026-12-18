@@ -1,4 +1,4 @@
--- eg schema v19 — code index, FTS5 symbols, and opt-in `symbol_embeddings` for D5 semantic clone detection.
+-- eg schema v21 — code index, FTS5 symbols, and opt-in `symbol_embeddings` for D5 semantic clone detection.
 -- The binary opens a DB only when PRAGMA user_version equals its own
 -- compiled schema version; older AND newer both exit 5. The DB is never
 -- migrated in place.
@@ -108,5 +108,6 @@ CREATE TABLE symbol_embeddings(
     model_stamp TEXT NOT NULL,
     body_hash INTEGER NOT NULL,
     dim INTEGER NOT NULL,
-    vec BLOB NOT NULL
+    vec BLOB NOT NULL,
+    search_vec BLOB NOT NULL DEFAULT X''
 );

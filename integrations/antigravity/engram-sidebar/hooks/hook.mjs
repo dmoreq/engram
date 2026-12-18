@@ -14,7 +14,7 @@ import {
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { firstTranscriptTs, readJson, readLedgerRows, runEgSync } from './node_io.mjs';
+import { firstTranscriptTs, readJson, readLedgerTail, runEgSync } from './node_io.mjs';
 import { classifyTool, isCodeLookup, isCodePath, isRepoDiscovery, LEDGER_KEEP_SECS, LEDGER_MAX } from '../shared/ledger.ts';
 import {
   DIRECTIVE_CAPTURE_HINT,
@@ -83,7 +83,7 @@ function writeJsonAtomic(path, data) {
 }
 
 function readLedger(ledgerPath, now) {
-  return readLedgerRows(ledgerPath, now - LEDGER_KEEP_SECS);
+  return readLedgerTail(ledgerPath, now - LEDGER_KEEP_SECS, 32768);
 }
 
 const COMPACT_LOCK_STALE_MS = 10_000;
@@ -330,7 +330,9 @@ export function handleHook(payload, nowMs = Date.now()) {
     const ms = typeof pending?.startedMs === 'number' ? Math.max(0, nowMs - pending.startedMs) : undefined;
     const entry = {
       t: now,
+      ts_ms: nowMs,
       k: finalKind,
+      ...(repo ? { repo } : {}),
       ...(ms !== undefined ? { ms } : {}),
       ...(code !== undefined ? { code } : {}),
       ...(pending?.sym !== undefined

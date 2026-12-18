@@ -36,9 +36,18 @@ pub(super) fn render_mem_list(
         }
     }
 
+    let stale = stdout.contains("[stale-ref]");
+    let mem_keys: Vec<String> = stdout
+        .lines()
+        .filter_map(|line| {
+            let after = line.split("key=").nth(1)?;
+            after.split_whitespace().next().map(str::to_string)
+        })
+        .collect();
+    crate::journal::set_mem_keys(mem_keys, "query");
     crate::journal::record_result(
         crate::journal::OutcomeCounts::of(final_shown, total),
-        false,
+        stale,
         0,
     );
     let stderr = if budget_capped {

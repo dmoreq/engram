@@ -287,6 +287,7 @@ pub struct JudgeSummary {
     pub runs: usize,
     pub reviewed: usize,
     pub rejected: usize,
+    pub failed: usize,
     pub rejected_loc: usize,
 }
 

@@ -247,7 +247,9 @@ fn is_already_completed(
     root: &Path,
     completed_cache: &HashMap<PathBuf, (Option<String>, String)>,
 ) -> Option<bool> {
-    judge::find_bin()?;
+    if !cfg!(feature = "judge") {
+        return None;
+    }
     let reg = judge::registry::Registry::discover().ok()?;
     let reg_stamp = registry_stamp(&reg);
     let built_at = read_built_at(root)?;
@@ -297,8 +299,29 @@ fn worker_loop(shared: &WorkerShared) {
             retry_counts.remove(&root);
             continue;
         }
+        let started = std::time::Instant::now();
+        write_status_file(&root, "running", None, 0, 0, 0.0, None, None);
         let res = run_embed_pass(shared, &root);
         drop(claim);
+        let secs = started.elapsed().as_secs_f64().max(0.001);
+        let rate = ((res.done as f64 / secs) * 10.0).round() / 10.0;
+        let state = match res.status {
+            LazyEmbedStatus::Completed => "completed",
+            LazyEmbedStatus::StoppedOrPaused => "paused",
+            LazyEmbedStatus::LockBusy => "lock_busy",
+            LazyEmbedStatus::StaleSnapshot => "stale",
+            LazyEmbedStatus::JudgeFailed => "failed",
+        };
+        write_status_file(
+            &root,
+            state,
+            res.lang.as_deref(),
+            res.done,
+            res.total,
+            rate,
+            None,
+            res.last_error.as_deref(),
+        );
         if res.status == LazyEmbedStatus::Completed {
             // Cache a finished pass even when some symbols could not be embedded:
             // a symbol that fails once fails again, and an uncached pass would
@@ -320,6 +343,10 @@ fn run_embed_pass(shared: &WorkerShared, root: &Path) -> EmbedPassResult {
             status: LazyEmbedStatus::Completed,
             built_at: None,
             reg_stamp: String::new(),
+            done: 0,
+            total: 0,
+            lang: None,
+            last_error: None,
         };
     }
     let mut guard = shared.judge.lock().unwrap_or_else(|e| e.into_inner());
@@ -331,9 +358,43 @@ fn run_embed_pass(shared: &WorkerShared, root: &Path) -> EmbedPassResult {
             status: LazyEmbedStatus::JudgeFailed,
             built_at: None,
             reg_stamp: String::new(),
+            done: 0,
+            total: 0,
+            lang: None,
+            last_error: Some("eg-judge unavailable".to_string()),
         };
     };
     populate_missing_embeddings_from_root(root, sess, Some(&shared.stop), Some(&shared.pause))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_status_file(
+    root: &Path,
+    state: &str,
+    lang: Option<&str>,
+    done: usize,
+    total: usize,
+    sym_per_sec: f64,
+    device: Option<&str>,
+    last_error: Option<&str>,
+) {
+    let updated_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let payload = serde_json::json!({
+        "v": 1,
+        "state": state,
+        "pid": std::process::id(),
+        "updated_ms": updated_ms,
+        "lang": lang,
+        "done": done,
+        "total": total,
+        "sym_per_sec": sym_per_sec,
+        "device": device,
+        "last_error": last_error,
+    });
+    crate::journal::write_embed_status(root, &payload);
 }
 
 #[cfg(test)]
@@ -418,14 +479,13 @@ mod tests {
             .judge
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        *guard = Some(JudgeSession::new(root.join("missing-judge"), reg));
+        *guard = Some(JudgeSession::new(reg));
         let sess = guard.as_mut().unwrap();
         let res = populate_missing_embeddings_from_root(&root, sess, None, None);
         assert_eq!(res.status, LazyEmbedStatus::Completed);
         assert!(res.built_at.is_some());
         assert!(!res.reg_stamp.is_empty());
         drop(guard);
-
         poison_judge(&worker.shared);
         worker.reset_judge();
         assert!(worker
@@ -434,7 +494,6 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_none());
-
         remove_tree(&root);
     }
 }

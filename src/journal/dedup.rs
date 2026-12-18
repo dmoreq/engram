@@ -92,8 +92,40 @@ pub(crate) fn duplicate_query_note(root: &Path) -> Option<&'static str> {
             && e.index_snapshot.as_deref() == Some(snapshot.as_str())
             && same_query_args(e.args.as_ref(), &args)
         {
+            super::set_dup(true);
             return Some(DUPLICATE_QUERY_NOTE);
         }
     }
     None
+}
+
+/// Return recent surfaced `(symbol, canonical)` reuse pairs from the repo's local `usage.log`.
+pub fn recent_surfaced_reuse_pairs(root: &Path) -> Vec<(String, String)> {
+    let entries = entry::read_usage_log_tail(&usage_log_path(root), 256 * 1024, 200);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for e in &entries {
+        if e.tool != "reuse" {
+            continue;
+        }
+        let Some(list) = e
+            .args
+            .as_ref()
+            .and_then(|a| a.get("candidates"))
+            .and_then(serde_json::Value::as_str)
+        else {
+            continue;
+        };
+        for pair in list.split('\n').filter(|p| !p.is_empty()) {
+            if let Some((sym, canon)) = pair.split_once("->") {
+                if seen.insert((sym.to_string(), canon.to_string())) {
+                    out.push((sym.to_string(), canon.to_string()));
+                }
+            }
+        }
+        if out.len() >= 100 {
+            break;
+        }
+    }
+    out
 }
