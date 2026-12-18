@@ -26,7 +26,8 @@ pub(crate) use judge_cache::{load_judge_cache, store_judge_cache};
 pub(crate) use agent::canonical_agent;
 use agent::env_tag;
 pub use agent::{
-    detect_agent, has_agent_env_marker, session_tag, set_agent_context, set_mcp_session,
+    detect_agent, has_agent_context, has_agent_env_marker, session_tag, set_agent_context,
+    set_mcp_session,
 };
 pub(crate) use entry::{read_usage_log, record_result, repo_is_ephemeral, UsageEntry};
 pub use entry::{

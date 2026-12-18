@@ -350,7 +350,7 @@ pub fn upsert_symbol_embeddings(
         }
     }
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let valid_rows = filter_matching_symbol_rows(&tx, rows)?;
+    let valid_rows = inserts::filter_matching_symbol_rows(&tx, rows)?;
     let count = valid_rows.len();
     inserts::insert_symbol_embeddings(&tx, &valid_rows)?;
     tx.commit()?;
@@ -358,33 +358,6 @@ pub fn upsert_symbol_embeddings(
         evict_mcp_cache(Some(root));
     }
     Ok(UpsertEmbeddingsOutcome::Written(count))
-}
-
-fn filter_matching_symbol_rows(
-    tx: &rusqlite::Transaction<'_>,
-    rows: &[VerifiedEmbeddingRow],
-) -> Result<Vec<SymbolEmbeddingRow>> {
-    let mut check = tx.prepare_cached(
-        "SELECT 1 FROM symbols WHERE id = ?1 AND file_path = ?2 AND line_start = ?3 AND line_end = ?4",
-    )?;
-    let mut valid = Vec::with_capacity(rows.len());
-    for item in rows {
-        let ok = check
-            .query_row(
-                rusqlite::params![
-                    item.row.symbol_id,
-                    item.file_path,
-                    item.line_start,
-                    item.line_end
-                ],
-                |_| Ok(()),
-            )
-            .is_ok();
-        if ok {
-            valid.push(item.row.clone());
-        }
-    }
-    Ok(valid)
 }
 
 #[cfg(test)]
@@ -433,6 +406,42 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 pub(crate) use test_support::temp_root;
+
+/// Archive a corrupt or older-schema `memory.db` to `memory.db.bak.<epoch>`
+/// (preserving `-wal`/`-shm` sidecars) and initialize a fresh store.
+pub fn archive_and_reinit_memory_db(path: &Path) -> Result<PathBuf> {
+    reject_symlink(path, "memory.db")?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| EgError::Internal("memory.db has no parent".into()))?;
+    reject_symlink(parent, "memory directory")?;
+    let epoch = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let base = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("memory.db");
+    let mut backup = parent.join(format!("{base}.bak.{epoch}"));
+    for seq in 1u32.. {
+        if !backup.exists() {
+            break;
+        }
+        backup = parent.join(format!("{base}.bak.{epoch}.{seq}"));
+    }
+    fs::rename(path, &backup)?;
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = PathBuf::from(format!("{}{suffix}", path.display()));
+        if sidecar.exists() && reject_symlink(&sidecar, "memory sidecar").is_ok() {
+            let sidecar_bak = PathBuf::from(format!("{}{suffix}", backup.display()));
+            if fs::rename(&sidecar, &sidecar_bak).is_err() {
+                let _ = fs::remove_file(&sidecar);
+            }
+        }
+    }
+    memory_store::init_fresh_memory_db(path)?;
+    Ok(backup)
+}
 
 mod inserts;
 #[cfg(feature = "judge")]

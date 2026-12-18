@@ -155,6 +155,19 @@ pub fn has_agent_env_marker() -> bool {
     has_agent_env_marker_with(|key| std::env::var(key).ok())
 }
 
+/// True when the caller is a coding agent via MCP handshake (`clientInfo`),
+/// explicit `ENGRAM_AGENT` override (other than `"user"`), or an environment
+/// launcher marker.
+pub fn has_agent_context() -> bool {
+    CURRENT_AGENT.with(|a| a.borrow().as_deref().is_some_and(|n| n != "user"))
+        || std::env::var("ENGRAM_AGENT")
+            .ok()
+            .as_deref()
+            .and_then(canonical_agent)
+            .is_some_and(|n| n != "user")
+        || has_agent_env_marker()
+}
+
 fn has_agent_env_marker_with(lookup: impl Fn(&str) -> Option<String>) -> bool {
     AGENT_MARKERS.iter().any(|(key, _)| lookup(key).is_some())
         || lookup("ZED_ENVIRONMENT").as_deref() == Some(ZED_WORKTREE_SHELL)

@@ -86,8 +86,9 @@ pub fn execute_with_judge(
     let resolved_repo = crate::repo::RepoRef::resolve(root_arg).ok();
     let resolved_root = resolved_repo.as_ref().map(|r| r.root().to_path_buf());
     let target = resolved_root.as_deref().or(root_arg);
+    maybe_ttl_refresh(cmd, target);
     let outcome = run_with_judge(cmd, target, surface, judge);
-    let outcome = repair_stage(outcome, cmd, target, surface, judge);
+    let (outcome, repair_notices) = repair_stage(outcome, cmd, target, surface, judge);
     let outcome = refresh_stage(
         outcome,
         cmd,
@@ -98,6 +99,9 @@ pub fn execute_with_judge(
     let latency_us = started.elapsed().as_micros() as u64;
     let (stdout, stderr, exit_code, shown) = match outcome {
         Ok(mut arm) => {
+            if !repair_notices.is_empty() {
+                arm.stderr = format!("{repair_notices}{}", arm.stderr);
+            }
             if journal {
                 append_duplicate_note(&mut arm, resolved_root.as_deref());
                 crate::journal::set_truncated(arm.truncated);
@@ -108,7 +112,7 @@ pub fn execute_with_judge(
         }
         Err(e) => {
             let stdout = error_stdout(&e);
-            let stderr = format!("{e}\n");
+            let stderr = format!("{repair_notices}{e}\n");
             if journal {
                 crate::journal::set_outcome_label(e.outcome_label());
                 crate::journal::finalize_repo(resolved_repo.as_ref(), e.exit_code(), latency_us);
@@ -124,24 +128,53 @@ pub fn execute_with_judge(
     }
 }
 
-/// Opt-in lazy build: a missing or schema-skewed index is repaired once
-/// when EG_AUTO_BUILD=1 (doctor is excluded; memory.db skew is never rebuilt).
+/// Opt-in lazy repair: missing, schema-skewed, or corrupt `.engram/index.db`
+/// and older-schema/corrupt `memory.db` (archived to `.bak.<ts>` before reset)
+/// are repaired under agent context or `EG_AUTO_BUILD=1` (`doctor` excluded).
 fn repair_stage(
-    outcome: Result<ArmOut>,
+    mut outcome: Result<ArmOut>,
     cmd: &Cmd,
     target: Option<&Path>,
     surface: Surface,
     judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
-) -> Result<ArmOut> {
-    match outcome {
-        Err(e)
-            if (e.is_no_index() || e.is_schema_mismatch())
-                && !matches!(cmd, Cmd::Doctor { .. }) =>
-        {
-            repair_and_retry(cmd, target, surface, judge, e.is_no_index()).unwrap_or(Err(e))
-        }
-        other => other,
+) -> (Result<ArmOut>, String) {
+    let mut notices = String::new();
+    if matches!(cmd, Cmd::Doctor { .. }) {
+        return (outcome, notices);
     }
+    for _ in 0..2 {
+        match outcome {
+            Err(ref e) if e.is_no_index() || e.is_schema_mismatch() || e.is_corrupt_index() => {
+                let kind = if e.is_no_index() {
+                    IndexRepairKind::Missing
+                } else if e.is_schema_mismatch() {
+                    IndexRepairKind::Skew
+                } else {
+                    IndexRepairKind::Corrupt
+                };
+                if let Some(next) = repair_and_retry(cmd, target, surface, judge, kind) {
+                    outcome = next;
+                } else {
+                    break;
+                }
+            }
+            Err(ref e) => {
+                let Some(mem_path) = e.repairable_memory_path().map(Path::to_path_buf) else {
+                    break;
+                };
+                if let Some((next, notice)) =
+                    repair_memory_and_retry(cmd, target, surface, judge, &mem_path)
+                {
+                    notices.push_str(&notice);
+                    outcome = next;
+                } else {
+                    break;
+                }
+            }
+            Ok(_) => break,
+        }
+    }
+    (outcome, notices)
 }
 
 /// Opt-in refresh: an answer that shows a stale index, or a new source file or
@@ -259,7 +292,10 @@ use mem_import::*;
 use mem_ops::*;
 use mem_query::*;
 use mem_write::*;
-use refresh::{refresh_and_retry, refreshable, repair_and_retry};
+use refresh::{
+    maybe_ttl_refresh, refresh_and_retry, refreshable, repair_and_retry, repair_memory_and_retry,
+    IndexRepairKind,
+};
 use run::*;
 
 pub(crate) use args::from_tool_args;

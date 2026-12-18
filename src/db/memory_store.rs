@@ -26,11 +26,16 @@ pub fn memory_db_path(root: &Path) -> PathBuf {
 /// Map a rusqlite failure to the memory error contract: corruption -> exit 3,
 /// busy after the timeout -> exit 4, everything else internal (exit 6).
 pub(crate) fn map_memory_err(e: rusqlite::Error) -> EgError {
+    map_memory_err_at(None, e)
+}
+
+pub(crate) fn map_memory_err_at(path: Option<&Path>, e: rusqlite::Error) -> EgError {
     if let rusqlite::Error::SqliteFailure(ffi, _) = &e {
         if is_sqlite_corruption(&e) {
-            return EgError::CorruptMemory(format!(
-                "memory.db failed integrity check — {MEMORY_RESTORE_HINT}"
-            ));
+            return EgError::CorruptMemory {
+                detail: format!("memory.db failed integrity check — {MEMORY_RESTORE_HINT}"),
+                path: path.map(Path::to_path_buf),
+            };
         }
         // Both lock errors are the documented "retry" outcome (exit 4):
         // SQLITE_BUSY means another writer holds the lock, SQLITE_LOCKED
@@ -46,35 +51,38 @@ pub(crate) fn map_memory_err(e: rusqlite::Error) -> EgError {
     EgError::Internal(format!("memory database error: {e}"))
 }
 
-pub(crate) fn check_memory_version(conn: &Connection) -> Result<()> {
+pub(crate) fn check_memory_version(conn: &Connection, path: &Path) -> Result<()> {
     let have: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(map_memory_err)?;
+        .map_err(|e| map_memory_err_at(Some(path), e))?;
     if have != MEMORY_SCHEMA_VERSION {
         return Err(EgError::MemorySchema {
             detail: format!(
                 "memory.db schema v{have} does not match expected v{MEMORY_SCHEMA_VERSION} — {MEMORY_RESTORE_HINT}"
             ),
+            have,
+            want: MEMORY_SCHEMA_VERSION,
+            path: Some(path.to_path_buf()),
         });
     }
     Ok(())
 }
 
-fn memory_pragmas(conn: &Connection, read_only: bool) -> Result<()> {
+fn memory_pragmas(conn: &Connection, path: &Path, read_only: bool) -> Result<()> {
     conn.busy_timeout(std::time::Duration::from_millis(MEMORY_BUSY_TIMEOUT_MS))
-        .map_err(map_memory_err)?;
+        .map_err(|e| map_memory_err_at(Some(path), e))?;
     conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;")
-        .map_err(map_memory_err)?;
+        .map_err(|e| map_memory_err_at(Some(path), e))?;
     if !read_only {
         let mode: String = conn
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
             .unwrap_or_default();
         if !mode.eq_ignore_ascii_case("wal") {
             conn.execute_batch("PRAGMA journal_mode = WAL;")
-                .map_err(map_memory_err)?;
+                .map_err(|e| map_memory_err_at(Some(path), e))?;
         }
         conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
-            .map_err(map_memory_err)?;
+            .map_err(|e| map_memory_err_at(Some(path), e))?;
     }
     Ok(())
 }
@@ -229,18 +237,33 @@ fn open_memory_conn_path(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
     )
-    .map_err(map_memory_err)?;
-    memory_pragmas(&conn, false)?;
+    .map_err(|e| map_memory_err_at(Some(path), e))?;
+    memory_pragmas(&conn, path, false)?;
     let version: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(map_memory_err)?;
+        .map_err(|e| map_memory_err_at(Some(path), e))?;
     if version == 0 {
         create_memory_schema(&conn)?;
     }
-    check_memory_version(&conn)?;
+    check_memory_version(&conn, path)?;
     // Owner-only mode: notes are private primary data.
     let _ = crate::db::harden_mode(path, 0o600);
     Ok(conn)
+}
+
+/// Initialize a brand-new `memory.db` at `MEMORY_SCHEMA_VERSION` after the
+/// caller archived an incompatible or corrupt file.
+pub(super) fn init_fresh_memory_db(path: &Path) -> Result<()> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+    )
+    .map_err(|e| map_memory_err_at(Some(path), e))?;
+    memory_pragmas(&conn, path, false)?;
+    create_memory_schema(&conn)?;
+    check_memory_version(&conn, path)?;
+    let _ = crate::db::harden_mode(path, 0o600);
+    Ok(())
 }
 
 /// Create the memory schema under SQLite's write lock.
@@ -278,9 +301,9 @@ fn open_memory_query_path(
         return Err(missing_err());
     }
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(map_memory_err)?;
-    memory_pragmas(&conn, true)?;
-    check_memory_version(&conn)?;
+        .map_err(|e| map_memory_err_at(Some(path), e))?;
+    memory_pragmas(&conn, path, true)?;
+    check_memory_version(&conn, path)?;
     Ok(conn)
 }
 

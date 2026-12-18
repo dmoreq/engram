@@ -11,6 +11,7 @@ const dirs = [
   join(import.meta.dirname, '..', 'antigravity', 'engram-sidebar', 'hooks'),
   join(import.meta.dirname, '..', 'antigravity', 'engram-sidebar', 'sidecars', 'engram_sidebar'),
   join(import.meta.dirname, '..', 'antigravity', 'engram-sidebar', 'sidecars', 'engram_sidebar', 'public'),
+  join(import.meta.dirname, '..', 'opencode', 'engram-sidebar'),
 ]
 
 test('sources contain no animation, hover effect, or interactive Svg', () => {

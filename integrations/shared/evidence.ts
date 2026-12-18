@@ -46,6 +46,8 @@ export type Proof = {
   speedup: string
   /** Whether engram metrics came purely from host timing or combined with eg usage.log measurements. */
   source?: 'host' | 'mixed'
+  /** Per-tool breakdown of navigation lookups followed by discovery within FOLLOW_UP steps. */
+  secondLookByTool?: { tool: string; total: number; followed: number; pct: number }[]
   rows: ProofRow[]
 }
 
@@ -250,6 +252,10 @@ export function proofOf(all: Entry[], since: number, fallback?: EgMeasured | nul
     }
   }
   const extra = [secondLook(list), latency(list)].filter((r): r is ProofRow => r !== null)
+  const byToolMap = secondLookByTool(list)
+  const byToolList = Object.entries(byToolMap)
+    .map(([tool, s]) => ({ tool, ...s }))
+    .sort((a, b) => b.pct - a.pct || b.followed - a.followed || a.tool.localeCompare(b.tool))
   return {
     tiles,
     sizes: rows,
@@ -258,6 +264,7 @@ export function proofOf(all: Entry[], since: number, fallback?: EgMeasured | nul
     sizeRatio: sizeRatioOf(rows),
     speedup: spd,
     source: usedFallback ? 'mixed' : 'host',
+    ...(byToolList.length > 0 ? { secondLookByTool: byToolList } : {}),
     rows: [...extra, ...steering(list)],
   }
 }

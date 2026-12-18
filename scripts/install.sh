@@ -469,9 +469,16 @@ if os.path.exists(oc_dir):
             return True
         return False
     update_json(oc_json, _upd_oc)
+    oc_sidebar_src = os.path.join(repo_root, "integrations", "opencode", "engram-sidebar")
+    oc_plugins_dir = os.path.join(oc_dir, "plugins")
+    if os.path.isdir(oc_sidebar_src):
+        os.makedirs(oc_plugins_dir, exist_ok=True)
+        oc_sidebar_dst = os.path.join(oc_plugins_dir, "engram-sidebar")
+        if not os.path.lexists(oc_sidebar_dst):
+            os.symlink(oc_sidebar_src, oc_sidebar_dst)
     deploy_skill(os.path.join(oc_dir, "skills", "engram-first"))
     inject_rule(os.path.join(oc_dir, "AGENTS.md"))
-    print("  ├─ OpenCode: configured")
+    print("  ├─ OpenCode: configured (+ engram-sidebar plugin)")
 
 # Zed
 zed_cfg = os.path.expanduser("~/.config/zed/settings.json")
@@ -490,6 +497,17 @@ if os.path.exists(claude_json):
         with open(claude_md, "w", encoding="utf-8") as f:
             f.write("# Claude Code Global Rules\n")
     inject_rule(claude_md)
+    cc_sidebar_src = os.path.join(repo_root, "integrations", "claude-code", "engram-sidebar")
+    claude_cli = shutil.which("claude")
+    installed_json = os.path.join(claude_dir, "plugins", "installed_plugins.json")
+    if claude_cli and os.path.isdir(cc_sidebar_src) and os.path.exists(installed_json):
+        try:
+            with open(installed_json, "r", encoding="utf-8") as f:
+                inst = json.load(f)
+            if "engram-sidebar@engram-local" in inst.get("plugins", {}):
+                subprocess.run([claude_cli, "plugin", "update", "engram-sidebar@engram-local"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        except Exception:
+            pass
     print("  ├─ Claude Code: configured")
 
 claude_desktop_dir = os.path.expanduser("~/Library/Application Support/Claude")

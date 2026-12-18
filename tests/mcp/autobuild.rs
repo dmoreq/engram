@@ -82,3 +82,51 @@ fn gate_refreshes_a_stale_index_on_a_later_call() {
     assert!(body.contains("freshly_added"), "{body}");
     assert!(!body.contains("changed since build"), "{body}");
 }
+
+#[test]
+fn mcp_client_info_auto_repairs_missing_and_skewed_without_env_gate() {
+    let repo = fixture("autobuild-mcp-client-info");
+    let mut srv = spawn(&repo);
+    let init = rpc(
+        &mut srv,
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "clientInfo": {"name": "antigravity", "version": "1.0"}}),
+    );
+    assert_eq!(init["result"]["serverInfo"]["name"], "engram");
+    super::common::notification(&mut srv, "notifications/initialized");
+
+    let call = rpc(
+        &mut srv,
+        2,
+        "tools/call",
+        json!({"name": "symbols", "arguments": {"file": "utils.py"}}),
+    );
+    assert_eq!(
+        call["result"]["isError"],
+        false,
+        "MCP clientInfo must auto-build missing index: {}",
+        result_text(&call)
+    );
+
+    // Demote index schema version and verify next MCP call auto-rebuilds it.
+    let idx = repo.join(".engram/index.db");
+    let status = std::process::Command::new("sqlite3")
+        .args([idx.to_string_lossy().as_ref(), "PRAGMA user_version = 6;"])
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+
+    let after_skew = rpc(
+        &mut srv,
+        3,
+        "tools/call",
+        json!({"name": "symbols", "arguments": {"file": "utils.py"}}),
+    );
+    assert_eq!(
+        after_skew["result"]["isError"],
+        false,
+        "MCP clientInfo must auto-rebuild skewed index: {}",
+        result_text(&after_skew)
+    );
+}

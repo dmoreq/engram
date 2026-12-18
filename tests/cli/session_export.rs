@@ -35,6 +35,10 @@ fn session_json_counts_scope_and_prices_with_shared_table() {
     let all = session_json(&repo, &["--json"]);
     assert_eq!(all["schema"], "engram.session/2");
     assert_eq!(all["calls"], 3);
+    assert!(
+        all.get("anomalies").is_none(),
+        "anomalies removed from session JSON"
+    );
 
     let since = session_json(&repo, &["--json", "--since", "200"]);
     assert_eq!(since["calls"], 2, "--since must drop the earlier line");

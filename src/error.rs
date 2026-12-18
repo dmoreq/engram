@@ -66,7 +66,10 @@ pub enum EgError {
     NoMemory(String),
     /// `memory.db` reported corruption (SQLITE_NOTADB / SQLITE_CORRUPT): exit 3,
     /// same class of failure as a corrupt index but memory is not rebuildable.
-    CorruptMemory(String),
+    CorruptMemory {
+        detail: String,
+        path: Option<std::path::PathBuf>,
+    },
     /// `SQLITE_BUSY` after the memory `busy_timeout` expired: exit 4.
     MemoryLocked,
     /// Memory schema skew: `PRAGMA user_version != MEMORY_SCHEMA_VERSION`.
@@ -74,6 +77,9 @@ pub enum EgError {
     /// class prefix.
     MemorySchema {
         detail: String,
+        have: i32,
+        want: i32,
+        path: Option<std::path::PathBuf>,
     },
     Locked(u32),
     SchemaMismatch {
@@ -130,7 +136,7 @@ impl EgError {
             EgError::Ambiguous { .. } => (2, "usage"),
             EgError::CorruptIndex(_) => (3, "corrupt-index"),
             EgError::NoMemory(_) => (1, "no-memory"),
-            EgError::CorruptMemory(_) => (3, "corrupt-memory"),
+            EgError::CorruptMemory { .. } => (3, "corrupt-memory"),
             EgError::MemoryLocked => (4, "locked"),
             EgError::MemorySchema { .. } => (5, "memory-schema-mismatch"),
             EgError::Locked(_) => (4, "locked"),
@@ -160,6 +166,27 @@ impl EgError {
         matches!(self, EgError::SchemaMismatch { .. })
     }
 
+    /// Corrupt `.engram/index.db` (disposable; never `CorruptMemory`).
+    pub(crate) fn is_corrupt_index(&self) -> bool {
+        matches!(self, EgError::CorruptIndex(_))
+    }
+
+    /// Path to a corrupt or older-schema `memory.db` eligible for safe
+    /// archive-and-reinit under agent self-healing. Newer-schema `memory.db`
+    /// (`have > want`) is never overwritten.
+    pub(crate) fn repairable_memory_path(&self) -> Option<&std::path::Path> {
+        match self {
+            EgError::MemorySchema {
+                have,
+                want,
+                path: Some(p),
+                ..
+            } if have < want => Some(p.as_path()),
+            EgError::CorruptMemory { path: Some(p), .. } => Some(p.as_path()),
+            _ => None,
+        }
+    }
+
     pub fn exit_code(&self) -> i32 {
         self.code_class().0
     }
@@ -167,7 +194,7 @@ impl EgError {
     /// Granular outcome label for `usage.jsonl`.
     pub fn outcome_label(&self) -> &'static str {
         match self {
-            EgError::CorruptIndex(_) | EgError::CorruptMemory(_) => "corrupt_db",
+            EgError::CorruptIndex(_) | EgError::CorruptMemory { .. } => "corrupt_db",
             EgError::SchemaMismatch { .. } | EgError::MemorySchema { .. } => "schema_skew",
             EgError::Security(_) => "security_blocked",
             EgError::Hygiene { .. } => "hygiene_blocked",
@@ -207,8 +234,8 @@ impl fmt::Display for EgError {
             | EgError::Usage(detail)
             | EgError::CorruptIndex(detail)
             | EgError::NoMemory(detail)
-            | EgError::CorruptMemory(detail)
-            | EgError::MemorySchema { detail }
+            | EgError::CorruptMemory { detail, .. }
+            | EgError::MemorySchema { detail, .. }
             | EgError::Security(detail)
             | EgError::Internal(detail) => write!(f, "eg: {}: {}", self.class(), detail),
             EgError::Hygiene { reason, detail } => {

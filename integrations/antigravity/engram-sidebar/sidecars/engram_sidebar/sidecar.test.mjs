@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { describeEgFailure, inferLatestRepoFromGlobalLog, runEgSession } from './eg_runner.mjs';
-import { scopeSessionDocToConversation } from './session_scope.mjs';
-import { TailCache } from './tail_cache.mjs';
+import { describeEgFailure, inferLatestRepoFromGlobalLog, runEgSession } from '../../shared/eg-runner.mjs';
+import { scopeSessionDocToConversation } from '../../shared/session-scope.ts';
+import { TailCache } from '../../shared/tail-cache.mjs';
 import {
   brainPath,
   clearStateCache,
@@ -15,6 +15,19 @@ import {
   readConversationState,
   readTranscriptInfo,
 } from './state_reader.mjs';
+
+const readUsage = (p, since, agent) => {
+  try {
+    const entries = readFileSync(p, 'utf8')
+      .split('\n')
+      .filter((l) => l.trim())
+      .map((l) => JSON.parse(l))
+      .filter((e) => typeof e?.ts === 'number' && e.ts >= since && (!agent || e.agent === agent));
+    return { readable: true, entries };
+  } catch {
+    return { readable: false, entries: [] };
+  }
+};
 
 test('isValidConversationId accepts UUIDs and valid v1 ids and rejects traversal', () => {
   assert.equal(isValidConversationId('20eb4e85-77a4-47ba-aaa0-45355f7a3053'), true);
@@ -62,14 +75,14 @@ test('scopeSessionDocToConversation enforces strict S1 isolation and preserves i
     };
 
     // 0 conv calls -> returns 0 calls while preserving index
-    const empty = scopeSessionDocToConversation(repoDoc, logPath, [], now - 200, now);
+    const empty = scopeSessionDocToConversation(repoDoc, logPath, [], now - 200, now, readUsage);
     assert.equal(empty.calls, 0);
     assert.deepEqual(empty.index, { symbols: 100, stale_files: 0 });
 
     // Only 1 search call in this chat -> strips both foreign context calls
     const convCalls = convEgCallsFromLedger([{ t: now - 100, k: 'eg:search' }, { t: now - 80, k: 'eg:session' }], now - 200);
     assert.equal(convCalls.length, 1);
-    const scoped = scopeSessionDocToConversation(repoDoc, logPath, convCalls, now - 200, now);
+    const scoped = scopeSessionDocToConversation(repoDoc, logPath, convCalls, now - 200, now, readUsage);
     assert.equal(scoped.calls, 1);
     assert.equal(scoped.saved_tokens, 700);
     assert.equal(scoped.measured.calls, 1);
@@ -102,7 +115,7 @@ test('scopeSessionDocToConversation does not leak sibling session calls when doc
       pillars: [],
     };
     const convCalls = convEgCallsFromLedger([{ t: now - 100, k: 'eg:search' }], now - 200);
-    const scoped = scopeSessionDocToConversation(repoDoc, logPath, convCalls, now - 200, now);
+    const scoped = scopeSessionDocToConversation(repoDoc, logPath, convCalls, now - 200, now, readUsage);
     assert.equal(scoped.calls, 0);
     assert.deepEqual(scoped.index, { symbols: 100, stale_files: 0 });
   } finally {
@@ -146,7 +159,7 @@ test('scopeSessionDocToConversation matches nested worktree entries from global 
       ],
       now - 200,
     );
-    const scoped = scopeSessionDocToConversation(repoDoc, localLog, convCalls, now - 200, now, globalLog);
+    const scoped = scopeSessionDocToConversation(repoDoc, localLog, convCalls, now - 200, now, readUsage, globalLog);
     assert.equal(scoped.calls, 2);
     assert.equal(scoped.measured.calls, 2);
     assert.equal(scoped.measured.avg_bytes, 600);
@@ -187,7 +200,7 @@ test('scopeSessionDocToConversation matches long-running eg calls using ms execu
       pillars: [],
     };
     const convCalls = convEgCallsFromLedger([{ t: now - 33, k: 'eg:reuse', ms: 27_000 }], now - 200);
-    const scoped = scopeSessionDocToConversation(repoDoc, logPath, convCalls, now - 200, now);
+    const scoped = scopeSessionDocToConversation(repoDoc, logPath, convCalls, now - 200, now, readUsage);
     assert.equal(scoped.calls, 1);
     assert.equal(scoped.measured.calls, 1);
   } finally {
@@ -375,7 +388,7 @@ test('readConversationState merges pending items and subagent ledger entries', (
   }
 });
 
-test('scopeSessionDocToConversation matches by (ts_ms, repo, tool) and preserves anomalies', () => {
+test('scopeSessionDocToConversation matches by (ts_ms, repo, tool)', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'eg-scope-ms-'));
   try {
     const usagePath = join(tmp, 'usage.log');
@@ -388,7 +401,6 @@ test('scopeSessionDocToConversation matches by (ts_ms, repo, tool) and preserves
     );
     const baseDoc = {
       scope: { agent: 'antigravity', repo: '/tmp/target' },
-      anomalies: [{ kind: 'stale', message: 'keep me' }],
     };
     const scoped = scopeSessionDocToConversation(
       baseDoc,
@@ -396,11 +408,46 @@ test('scopeSessionDocToConversation matches by (ts_ms, repo, tool) and preserves
       [{ t: nowSec, ts_ms: tsMs + 100, repo: '/tmp/target', tool: 'search', ms: 100 }],
       nowSec - 60,
       nowSec + 60,
+      readUsage,
       '',
     );
     assert.equal(scoped.calls, 1);
     assert.equal(scoped.tools[0].items, 2);
-    assert.equal(scoped.anomalies.length, 1);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('readConversationState returns stamp-cached state on unchanged files and invalidates on ledger append', () => {
+  clearStateCache();
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-state-cache-'));
+  try {
+    const convId = 'cccccccc-dddd-4eee-8fff-000000000001';
+    const convDir = join(tmp, 'brain', convId);
+    mkdirSync(join(convDir, 'scratch', '.engram_sidebar'), { recursive: true });
+    mkdirSync(join(convDir, '.system_generated', 'logs'), { recursive: true });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const ledgerPath = join(convDir, 'scratch', '.engram_sidebar', 'ledger.jsonl');
+    writeFileSync(
+      join(convDir, 'scratch', '.engram_sidebar', 'meta.json'),
+      JSON.stringify({ repo: '/tmp/my-repo', startedAt: nowSec - 30 }),
+    );
+    writeFileSync(ledgerPath, `${JSON.stringify({ t: nowSec - 10, k: 'eg:search', ms: 12 })}\n`);
+    writeFileSync(join(convDir, '.system_generated', 'logs', 'transcript.jsonl'), '');
+
+    const first = readConversationState(convId, [tmp]);
+    const second = readConversationState(convId, [tmp]);
+    assert.equal(first.ledger.length, 1);
+    assert.equal(second.ledger, first.ledger);
+
+    writeFileSync(
+      ledgerPath,
+      `${JSON.stringify({ t: nowSec - 10, k: 'eg:search', ms: 12 })}\n` +
+        `${JSON.stringify({ t: nowSec - 5, k: 'eg:context', ms: 8 })}\n`,
+    );
+    const third = readConversationState(convId, [tmp]);
+    assert.equal(third.ledger.length, 2);
+    assert.notEqual(third.ledger, first.ledger);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

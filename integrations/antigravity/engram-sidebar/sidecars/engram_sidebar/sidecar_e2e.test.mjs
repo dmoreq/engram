@@ -103,6 +103,15 @@ test('sidecar E2E serves v2 design assets, session/2 payload, and enforces build
     assert.ok(sess.vm);
     assert.ok(sess.vm.engine?.index);
 
+    // Switch through all windows without force=1 and back to session
+    for (const win of ['session', '1h', '24h', '7d', '30d', 'session']) {
+      const r = await fetch(`${base}/api/session?conversationId=${convId}&window=${win}`);
+      assert.equal(r.status, 200);
+      const j = await r.json();
+      assert.equal(j.ok, true);
+      assert.equal(j.window, win);
+    }
+
     const badTokenRes = await fetch(`${base}/api/build`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': uiToken },
@@ -143,6 +152,7 @@ test('sidecar E2E serves v2 design assets, session/2 payload, and enforces build
       };
       return el;
     };
+    const fetchCalls = [];
     const appEl = makeEl();
     const ctx = {
       console,
@@ -162,7 +172,13 @@ test('sidecar E2E serves v2 design assets, session/2 payload, and enforces build
         scrollY: 0,
         scrollTo: noop,
         matchMedia: () => ({ matches: true }),
-        sidecar: { conversationId: convId, fetch: async () => ({ ok: true, json: async () => sess }) },
+        sidecar: {
+          conversationId: convId,
+          fetch: async (path) => {
+            fetchCalls.push(path);
+            return { ok: true, json: async () => sess };
+          },
+        },
       },
       document: {
         visibilityState: 'visible',
@@ -191,6 +207,15 @@ test('sidecar E2E serves v2 design assets, session/2 payload, and enforces build
     }
     const renderedTools = appEl.children.map((c) => c.innerHTML).join('');
     assert.match(renderedTools, /open bucket/);
+
+    // Window switch in VM must not send force=1 and must immediately mark the clicked window active
+    fetchCalls.length = 0;
+    clickHandler({ target: { closest: () => ({ dataset: { win: '7d' } }) } });
+    const renderedWin = appEl.children.map((c) => c.innerHTML).join('');
+    assert.match(renderedWin, /class="win-btn active" data-win="7d"/);
+    assert.equal(fetchCalls.length, 1);
+    assert.doesNotMatch(fetchCalls[0], /force=1/);
+    assert.match(fetchCalls[0], /window=7d/);
   } finally {
     child.kill('SIGTERM');
     rmSync(tmp, { recursive: true, force: true });

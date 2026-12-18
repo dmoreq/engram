@@ -40,7 +40,7 @@ pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs()) as f64;
-    let engine = engine::engine_snapshot(&root);
+    let (engine, index) = engine::engine_snapshot_with_health(&root);
     if p.engine_only {
         let doc = json!({
             "schema": SCHEMA,
@@ -78,7 +78,7 @@ pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<
         .map(|s| analyze(&base, s as f64 - (now - s as f64), s as f64, &filter));
     let doc = render_json(&Render {
         diagnostics: diagnostics(&base, &entries_global(), &root, lo, now, agent.as_deref()),
-        index: index_health(&root),
+        index,
         engine,
         measured: measured_summary(&base, lo, &filter),
         view: &view,
@@ -276,13 +276,6 @@ fn tool_row(name: &str, a: &ToolAggRow) -> Value {
     })
 }
 
-/// Best-effort read-only index summary (`symbols` and bounded `stale_files`).
-fn index_health(root: &Path) -> Option<Value> {
-    let conn = crate::db::try_open_index(root).ok()?;
-    let h = crate::doctor::index_health_bounded(&conn, root, 2000).ok()?;
-    Some(json!({"symbols": h.symbols, "stale_files": h.stale_files}))
-}
-
 fn is_diagnostic_tool(tool: &str) -> bool {
     matches!(
         tool,
@@ -374,11 +367,6 @@ fn render_json(r: &Render) -> Value {
         .map(|p| json!({"pillar": p.pillar, "calls": p.calls, "saved_tokens": p.saved_tokens, "share_pct": p.share_pct}))
         .collect();
     let f = &view.funnel;
-    let anomalies: Vec<Value> = view
-        .anomalies
-        .iter()
-        .map(|a| json!({"severity": a.severity, "signal": a.signal, "action": a.action}))
-        .collect();
     json!({
         "schema": SCHEMA,
         "engram_version": env!("CARGO_PKG_VERSION"),
@@ -401,7 +389,6 @@ fn render_json(r: &Render) -> Value {
         "timeline": r.timeline,
         "recent": r.recent,
         "funnel": {"ok": f.ok, "empty_miss": f.empty_miss, "ambiguous": f.usage_ambig, "errors": f.engine_err, "stale": f.stale, "truncated": f.truncated},
-        "anomalies": anomalies,
         "elsewhere": r.diagnostics["elsewhere"],
         "outdated_servers": r.diagnostics["outdated_servers"],
         "index": r.index,
@@ -457,7 +444,7 @@ mod tests {
     #[test]
     fn index_health_is_none_without_index() {
         let dir = std::env::temp_dir().join(format!("eg-sess-idx-{}", std::process::id()));
-        assert!(index_health(&dir).is_none());
+        assert!(engine::engine_snapshot_with_health(&dir).1.is_none());
     }
 
     #[test]

@@ -329,3 +329,147 @@ fn mem_works_without_index_db_and_survives_rebuilds() {
     let (code, _stdout, stderr) = mem_out(&repo, &["get", "standalone"]);
     assert_eq!(code, 0, "{stderr}");
 }
+
+#[test]
+fn mem_auto_archives_older_and_corrupt_under_agent_gate_never_newer() {
+    use rusqlite::Connection;
+
+    // 1. Older local schema (v1) under EG_AUTO_BUILD=1 -> archived to .bak.*, fresh v7, write succeeds.
+    let repo = temp_repo("mem-auto-older");
+    let _ = mem_write(&repo, "old", "body", "fact");
+    let db_path = repo.join(".engram/memory.db");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+    }
+    let out = eg(&repo)
+        .env("EG_AUTO_BUILD", "1")
+        .args([
+            "mem", "write", "fresh", "--body", "new body", "--kind", "fact",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "older schema must auto-recover: {stderr}"
+    );
+    assert!(
+        stderr.contains("archived incompatible memory.db to"),
+        "{stderr}"
+    );
+    assert!(
+        std::fs::read_dir(repo.join(".engram"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("memory.db.bak.")),
+        "backup file must exist"
+    );
+
+    // 2. Corrupt local memory.db under EG_AUTO_BUILD=1 -> archived + fresh v7.
+    let repo = temp_repo("mem-auto-corrupt");
+    std::fs::create_dir_all(repo.join(".engram")).unwrap();
+    std::fs::write(repo.join(".engram/memory.db"), b"corrupt bytes").unwrap();
+    let out = eg(&repo)
+        .env("EG_AUTO_BUILD", "1")
+        .args([
+            "mem",
+            "write",
+            "after",
+            "--body",
+            "recovered",
+            "--kind",
+            "fact",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "corrupt memory.db must auto-recover: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 3. Global memory.db older schema under EG_AUTO_BUILD=1 -> archived + fresh v7.
+    let repo = temp_repo("mem-auto-global");
+    let out_seed = eg(&repo)
+        .args([
+            "mem", "write", "gkey", "--global", "--body", "gbody", "--kind", "fact",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out_seed.status.code(), Some(0));
+    let global_db = repo.join(".test_global/memory.db");
+    {
+        let conn = Connection::open(&global_db).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+    }
+    let out_g = eg(&repo)
+        .env("EG_AUTO_BUILD", "1")
+        .args([
+            "mem", "write", "gnew", "--global", "--body", "gnew", "--kind", "fact",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_g.status.code(),
+        Some(0),
+        "older global memory.db must auto-recover: {}",
+        String::from_utf8_lossy(&out_g.stderr)
+    );
+
+    // 4. Newer schema (v99) under EG_AUTO_BUILD=1 -> MUST stay exit 5 and MUST NOT create backup.
+    let repo = temp_repo("mem-auto-newer");
+    let _ = mem_write(&repo, "k", "b", "fact");
+    {
+        let conn = Connection::open(repo.join(".engram/memory.db")).unwrap();
+        conn.execute_batch("PRAGMA user_version = 99;").unwrap();
+    }
+    let out_newer = eg(&repo)
+        .env("EG_AUTO_BUILD", "1")
+        .args(["mem", "query", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_newer.status.code(),
+        Some(5),
+        "newer schema must stay exit 5"
+    );
+    assert!(
+        !std::fs::read_dir(repo.join(".engram"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("memory.db.bak.")),
+        "newer schema must never be archived/overwritten"
+    );
+
+    // 5. `eg doctor` under EG_AUTO_BUILD=1 on older schema MUST NOT auto-archive.
+    let repo = temp_repo("mem-auto-doctor");
+    let _ = mem_write(&repo, "k", "b", "fact");
+    {
+        let conn = Connection::open(repo.join(".engram/memory.db")).unwrap();
+        conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+    }
+    let _ = eg(&repo)
+        .env("EG_AUTO_BUILD", "1")
+        .args(["doctor"])
+        .output()
+        .unwrap();
+    assert!(
+        !std::fs::read_dir(repo.join(".engram"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e
+                .file_name()
+                .to_string_lossy()
+                .starts_with("memory.db.bak.")),
+        "eg doctor must never auto-archive memory.db"
+    );
+}

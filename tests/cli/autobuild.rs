@@ -1,9 +1,8 @@
 //! Integration tests: opt-in lazy index build (`EG_AUTO_BUILD`).
 //!
-//! The gate turns the first missing-index exit 1 into one synchronous build and
-//! a single retry. Gate off must stay byte-identical to the pre-change tree, the
-//! size cap must keep the fast exit, and schema skew / corruption must never be
-//! repaired by a query.
+//! The gate turns missing, skewed, or corrupt index failures into one
+//! synchronous build and a single retry. Gate off must stay byte-identical to
+//! the pre-change tree, and the size cap must keep the fast exit.
 
 use super::common::*;
 
@@ -166,26 +165,35 @@ fn schema_skew_rebuilds_only_with_gate() {
 }
 
 #[test]
-fn corrupt_index_is_never_rebuilt() {
-    // Corruption is exit 3, not a missing index: the gate must not repair it and
-    // the on-disk bytes must survive byte-for-byte.
+fn corrupt_index_rebuilds_only_with_gate() {
+    // Gate off: a corrupt index stays exit 3 and the on-disk bytes survive.
+    // Gate on: disposable .engram/index.db is rebuilt atomically.
     let repo = fixture("autobuild-corrupt");
     build(&repo);
     let idx = repo.join(".engram/index.db");
     let garbage = b"this is not a sqlite database at all\n".repeat(4);
     fs::write(&idx, &garbage).unwrap();
 
-    let out = eg(&repo)
+    let out_off = eg(&repo).args(["stats"]).output().unwrap();
+    assert_eq!(out_off.status.code(), Some(3), "gate off must stay exit 3");
+    assert_eq!(
+        fs::read(&idx).unwrap(),
+        garbage,
+        "gate off must not rewrite a corrupt index"
+    );
+
+    let out_on = eg(&repo)
         .env("EG_AUTO_BUILD", "1")
         .args(["stats"])
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(3), "corruption must stay exit 3");
     assert_eq!(
-        fs::read(&idx).unwrap(),
-        garbage,
-        "the gate must not rewrite a corrupt index"
+        out_on.status.code(),
+        Some(0),
+        "gate on must rebuild corrupt index: {}",
+        String::from_utf8_lossy(&out_on.stderr)
     );
+    assert_ne!(fs::read(&idx).unwrap(), garbage);
 }
 
 #[test]
@@ -296,5 +304,59 @@ fn parse_quality_abort_is_swallowed() {
     assert!(
         !repo.join(".engram/index.db").exists(),
         "an aborted build must not publish an index"
+    );
+}
+
+#[test]
+fn engram_agent_env_triggers_autobuild_unless_opted_out() {
+    let repo = temp_repo("autobuild-engram-agent");
+    write(&repo, "app.py", "def agent_fn():\n    return 1\n");
+
+    let out = eg(&repo)
+        .env("ENGRAM_AGENT", "claude-code")
+        .args(["symbols", "app.py"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(repo.join(".engram/index.db").exists());
+}
+
+#[test]
+fn ttl_refresh_rebuilds_expired_index_and_zero_disables() {
+    let repo = temp_repo("autobuild-ttl");
+    write(&repo, "app.py", "def first_fn():\n    return 1\n");
+    build(&repo);
+
+    // Add a new symbol in a new file without rebuilding.
+    write(&repo, "extra.py", "def ttl_added_symbol():\n    return 2\n");
+    // Sleep 1.1s so build.lock mtime exceeds TTL=1s.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+
+    // TTL=0 disables proactive refresh for an unrelated query (`stats` won't see extra.py).
+    let out_disabled = eg(&repo)
+        .env("EG_AUTO_BUILD", "1")
+        .env("EG_AUTO_BUILD_TTL_SECS", "0")
+        .args(["stats"])
+        .output()
+        .unwrap();
+    assert_eq!(out_disabled.status.code(), Some(0));
+    let stats_disabled = String::from_utf8_lossy(&out_disabled.stdout);
+    assert!(
+        stats_disabled.contains("files=1"),
+        "TTL=0 must not trigger proactive refresh: {stats_disabled}"
+    );
+
+    // TTL=1 triggers proactive incremental refresh before `stats`.
+    let out_ttl = eg(&repo)
+        .env("EG_AUTO_BUILD", "1")
+        .env("EG_AUTO_BUILD_TTL_SECS", "1")
+        .args(["stats"])
+        .output()
+        .unwrap();
+    assert_eq!(out_ttl.status.code(), Some(0));
+    let stats_ttl = String::from_utf8_lossy(&out_ttl.stdout);
+    assert!(
+        stats_ttl.contains("files=2"),
+        "TTL=1 must refresh expired index before query: {stats_ttl}"
     );
 }

@@ -24,6 +24,8 @@ const V1_LEAF_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const TRANSCRIPT_TAIL_BYTES = 16 * 1024 * 1024;
 const META_TTL_MS = 2000;
 const PENDING_LIVE_TTL_MS = 300_000;
+const CONV_STATE_CACHE_MAX = 32;
+const CONV_STATE_TTL_SEC = 60;
 
 export function isValidConversationId(id) {
   if (typeof id !== 'string' || !id) return false;
@@ -122,10 +124,22 @@ export function resolveConversationDir(convId, appDataDirs = findAppDataDirs()) 
 }
 
 const transcriptCache = new Map();
+const convStateCache = new Map();
 
 export function clearStateCache() {
   transcriptCache.clear();
+  convStateCache.clear();
   appDataCache = { key: '', at: 0, dirs: [] };
+}
+
+function fileStampKey(path) {
+  if (!path) return '';
+  try {
+    const st = statSync(path);
+    return `${st.ino}:${st.size}:${st.mtimeMs}`;
+  } catch {
+    return '';
+  }
 }
 
 function findRepoRootFromPath(filePath) {
@@ -381,25 +395,46 @@ export function readConversationState(convId, appDataDirs = findAppDataDirs(), o
   const transcriptPath =
     fullTranscriptPath && existsSync(fullTranscriptPath) ? fullTranscriptPath : compactTranscriptPath;
 
-  const meta = metaPath ? readJson(metaPath, null) : null;
-  const hookEntries = ledgerPath ? readLedgerRows(ledgerPath, cutoff) : [];
   const transcript = transcriptPath
     ? readTranscriptInfo(transcriptPath)
     : { entries: [], firstTs: 0, inferredRepo: '', truncated: false, subagentIds: [] };
-  let ledger = mergeLedgers(hookEntries, transcript.entries.filter((e) => e.t > cutoff));
-  const pending = readPendingEntries(appData, convId, nowMs);
-
   const subIds = Array.isArray(transcript.subagentIds) ? transcript.subagentIds.filter((id) => id !== convId) : [];
+
+  const pending = readPendingEntries(appData, convId, nowMs);
+  const subLedgerPaths = [];
   if (includeSubagents && subIds.length > 0) {
-    const childEntries = [];
     for (const subId of subIds) {
       const subLedgerPath = brainPath(appData, subId, 'scratch', '.engram_sidebar', 'ledger.jsonl');
-      if (!subLedgerPath || !existsSync(subLedgerPath)) continue;
-      for (const row of readLedgerRows(subLedgerPath, cutoff)) {
-        childEntries.push({ ...row, sub: true });
+      if (subLedgerPath && existsSync(subLedgerPath)) {
+        subLedgerPaths.push(subLedgerPath);
       }
       for (const p of readPendingEntries(appData, subId, nowMs)) {
         pending.push({ ...p, sub: true });
+      }
+    }
+  }
+
+  const cacheKey = `${convDir}\0${includeSubagents ? 'all' : 'parent'}`;
+  const stamp = [
+    fileStampKey(metaPath),
+    fileStampKey(ledgerPath),
+    fileStampKey(transcriptPath),
+    ...subLedgerPaths.map((p) => fileStampKey(p)),
+  ].join('|');
+  const cached = convStateCache.get(cacheKey);
+  if (cached && cached.stamp === stamp && nowSec - cached.builtAtSec < CONV_STATE_TTL_SEC) {
+    return { ...cached.state, pending };
+  }
+
+  const meta = metaPath ? readJson(metaPath, null) : null;
+  const hookEntries = ledgerPath ? readLedgerRows(ledgerPath, cutoff) : [];
+  let ledger = mergeLedgers(hookEntries, transcript.entries.filter((e) => e.t > cutoff));
+
+  if (subLedgerPaths.length > 0) {
+    const childEntries = [];
+    for (const subLedgerPath of subLedgerPaths) {
+      for (const row of readLedgerRows(subLedgerPath, cutoff)) {
+        childEntries.push({ ...row, sub: true });
       }
     }
     if (childEntries.length > 0) {
@@ -423,18 +458,24 @@ export function readConversationState(convId, appDataDirs = findAppDataDirs(), o
       ? Object.keys(meta.injectedRecallCards).length
       : 0;
 
-  return {
+  const baseState = {
     found: true,
     convDir,
     repo,
     startedAt,
     ledger,
-    pending,
     subagentCount: subIds.length,
     injectedDirectiveCards,
     injectedRecallCards,
     transcriptTruncated: Boolean(transcript.truncated),
   };
+  if (convStateCache.size >= CONV_STATE_CACHE_MAX) {
+    const oldest = convStateCache.keys().next().value;
+    if (oldest !== undefined) convStateCache.delete(oldest);
+  }
+  convStateCache.set(cacheKey, { stamp, builtAtSec: nowSec, state: baseState });
+
+  return { ...baseState, pending };
 }
 
 export function convEgCallsFromLedger(ledger, since) {

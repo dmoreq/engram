@@ -12,11 +12,12 @@
     capsule: 'hidden', // 'hidden' | 'values' | 'rings'
     etag: '',
     payload: null,
+    windowCache: new Map(),
+    reqSeq: 0,
     pollTimer: null,
     inFlight: false,
     buildStatus: 'idle', // 'idle' | 'running' | 'error'
     buildMsg: '',
-    copiedMsg: '',
   };
 
   const root = document.getElementById('app');
@@ -202,27 +203,21 @@
 
   function renderCapsule(vm) {
     if (state.capsule === 'hidden' || !vm) return '';
-    const checkCount = vm.status?.count ?? 0;
     const adVal = vm.capsule?.find((s) => s.label === 'engram')?.value || `${Math.round(vm.adoption?.pct ?? 0)}%`;
     const savedVal = vm.capsule?.find((s) => s.label === 'saved')?.value || vm.saved?.value || '0';
     const lastVal = vm.capsule?.find((s) => s.label === 'last')?.value || '-';
     const idxVal = vm.capsule?.find((s) => s.label === 'idx')?.value || 'ok';
-    const checkBtn =
-      checkCount > 0
-        ? `<button type="button" class="mono capsule-check" data-act="jump-attention">check ${checkCount}</button>`
-        : '';
 
     if (state.capsule === 'rings') {
       const adPct = vm.adoption?.pct ?? 0;
       const hitTile = vm.tiles?.find((t) => t.label === 'Hit rate');
       const hitPct = parseFloat(hitTile?.value || '0') || 0;
-    return `
+      return `
         <div class="card capsule-bar rings" data-act="cycle-capsule" title="Click to switch capsule view">
           <span class="ring-slot n">${ringSvg(adPct, 'var(--accent)', `Adoption ${Math.round(adPct)}%`)}<span class="mono" style="color:var(--accent)">${Math.round(adPct)}%</span></span>
           <span class="ring-slot n capsule-hide-compact">${ringSvg(hitPct, 'var(--a2)', `First-try hit ${Math.round(hitPct)}%`)}<span class="mono">${esc(hitTile?.value || '-')}</span></span>
           <span class="mono n">${esc(savedVal)}</span>
           <span class="n capsule-hide-compact"><span class="sub">last</span> <span class="mono">${esc(lastVal)}</span></span>
-          ${checkBtn}
         </div>
       `;
     }
@@ -237,7 +232,6 @@
         <span class="n capsule-hide-compact"><span class="sub">last</span> <span class="mono">${esc(lastVal)}</span></span>
         <span class="capsule-sep"></span>
         <span class="mono" style="color:${idxColor}">${esc(idxVal === 'ok' ? 'idx ok' : idxVal)}</span>
-        ${checkBtn}
       </div>
     `;
   }
@@ -280,38 +274,6 @@
       <div class="win-bar">
         ${wins
           .map((id) => `<button type="button" class="win-btn ${state.win === id ? 'active' : ''}" data-win="${id}">${id}</button>`)
-          .join('')}
-      </div>
-    `;
-  }
-
-  function renderAttention(vm, meta) {
-    const items = vm.attention || [];
-    if (items.length === 0) return '';
-    const repo = meta?.repo || '';
-    return `
-      <div class="card attn-warn" data-attn-card>
-        <div class="row-between">
-          <span class="eb" style="color:var(--warn)">attention</span>
-          <span class="mono n" style="font-size:11.5px;color:var(--warn)">${items.length}</span>
-        </div>
-        ${items
-          .map((a, i) => {
-            const isStale = /stale|index|schema/i.test(a.signal);
-            const btn = isStale
-              ? `<button type="button" class="act act-card" data-act="rebuild-index" ${!repo || state.buildStatus === 'running' ? 'disabled' : ''}>${state.buildStatus === 'running' ? 'building...' : 'Rebuild Index'}</button>`
-              : `<button type="button" class="act act-card" data-act="copy-fix" data-cmd="eg doctor">${state.copiedMsg === 'eg doctor' ? 'Copied' : 'Copy Fix'}</button>`;
-    return `
-              ${i > 0 ? '<div class="attn-line"></div>' : ''}
-              <div class="row-center" style="gap:10px">
-                <div class="col-stack" style="flex:1;gap:2px">
-                  <span style="font-size:12.5px;font-weight:500">${esc(a.signal)}</span>
-                  <span class="sub">${esc(a.action)}</span>
-                </div>
-                ${btn}
-              </div>
-            `;
-          })
           .join('')}
       </div>
     `;
@@ -363,8 +325,6 @@
     const lastAge = feedRows.find((r) => r.source === 'engram')?.age || '-';
 
     return `
-      ${renderAttention(vm, meta)}
-
       <div class="card" style="flex-direction:row;align-items:stretch;gap:12px">
         <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px">
           <span class="eb">net saved</span>
@@ -501,19 +461,17 @@
 
   function renderEvidence(vm, meta) {
     const proof = vm.proof;
-    const egTok = proof?.sizes?.egTokens;
-    const shTok = proof?.sizes?.shellTokens;
-    const egLat = proof?.latency?.egMs;
-    const shLat = proof?.latency?.shellMs;
-    const maxTok = Math.max(1, egTok || 0, shTok || 0, proof?.sizes?.readTokens || 0);
+    const tokTile = proof?.tiles?.[0];
+    const latTile = proof?.tiles?.[1];
+    const egRow = (proof?.sizes || []).find((s) => s.key === 'engram');
+    const shRow = (proof?.sizes || []).find((s) => s.key === 'discover');
+    const rdRow = (proof?.sizes || []).find((s) => s.key === 'read');
+    const egTok = egRow && egRow.calls > 0 ? egRow.avg : null;
+    const shTok = shRow && shRow.calls > 0 ? shRow.avg : null;
+    const breakdown = (proof?.breakdown || []).filter((b) => b.calls > 0);
+    const maxTok = Math.max(1, ...breakdown.map((b) => b.avg || 0));
 
-    const sources = [
-      proof?.sizes?.egCalls ? ['engram graph', `${proof.sizes.egCalls} calls`, egTok ?? 0, 'var(--accent)'] : null,
-      proof?.sizes?.shellCalls ? ['Grep / shell', `${proof.sizes.shellCalls} calls`, shTok ?? 0, 'var(--sub)'] : null,
-      proof?.sizes?.readCalls ? ['Read', `${proof.sizes.readCalls} calls`, proof.sizes.readTokens ?? 0, 'var(--sub)'] : null,
-    ].filter(Boolean);
-
-    const outBytes = (vm.tools || []).reduce((s, t) => s + (t.avgBytes ? t.avgBytes * t.calls : 0), 0);
+    const outBytes = vm.outBytes || (vm.tools || []).reduce((s, t) => s + (t.avgBytes ? t.avgBytes * t.calls : 0), 0);
     const srcBytes = vm.srcBytes || 0;
     const compRatio = srcBytes > 0 && outBytes > 0 ? `${(srcBytes / outBytes).toFixed(1)}×` : null;
 
@@ -527,49 +485,53 @@
       stale: 'var(--warn)',
     };
 
-    const dupCount = (vm.live?.rows || []).filter((r) => r.dup).length;
-    const truncCount = (vm.outcomes || []).find((o) => o.key === 'trunc')?.count ?? 0;
+    const dupCount = vm.dupCount ?? (vm.live?.rows || []).filter((r) => r.dup).length;
+    const truncCount = vm.truncCount ?? (vm.outcomes || []).find((o) => o.key === 'trunc')?.count ?? 0;
+    const secondLookRow = (proof?.rows || []).find((r) => r.label === 'Needed a second look');
+    const secondLookByTool = proof?.secondLookByTool || [];
+    const remindersRow = (proof?.rows || []).find((r) => r.label === 'Reminders used');
+    const missedRow = (proof?.rows || []).find((r) => r.label === 'Lookups engram could answer');
 
     return `
       <div class="grid-2">
         <div class="card" style="gap:4px">
           <span class="eb">tokens / call</span>
           <div class="n" style="display:flex;align-items:baseline;gap:5px">
-            <span class="hero" style="color:var(--accent)">${egTok != null ? Math.round(egTok) : '-'}</span>
-            <span class="sub">tok</span>
+            <span class="hero" style="color:var(--accent)">${esc(tokTile?.value ?? (egTok != null ? String(Math.round(egTok)) : '-'))}</span>
+            <span class="sub">${esc(tokTile?.unit ?? 'tok')}</span>
           </div>
-          <span class="sub n">${shTok != null ? `shell search ${Math.round(shTok)} tok` : 'awaiting shell comparison'}</span>
+          <span class="sub n">${esc(tokTile?.caption || (shTok != null ? `shell search ${Math.round(shTok)} tok` : 'awaiting shell comparison'))}</span>
         </div>
         <div class="card" style="gap:4px">
           <span class="eb">latency p50</span>
           <div class="n" style="display:flex;align-items:baseline;gap:4px">
-            <span class="hero">${egLat != null ? egLat.toFixed(1) : '-'}</span>
-            <span class="sub">ms</span>
+            <span class="hero">${esc(latTile?.value ?? '-')}</span>
+            <span class="sub">${esc(latTile?.unit ?? 'ms')}</span>
           </div>
-          <span class="sub n">${shLat != null ? `shell search ${Math.round(shLat)} ms` : 'awaiting shell comparison'}</span>
+          <span class="sub n">${esc(latTile?.caption || 'awaiting shell comparison')}</span>
         </div>
       </div>
 
       ${
-        sources.length > 0
+        breakdown.length > 0
           ? `<div class="card">
               <div class="row-base"><span class="eb">breakdown by source</span><span class="eb">avg tokens / call</span></div>
-              ${sources
+              ${breakdown
                 .map(
-                  ([label, calls, val, color]) => `
+                  (b) => `
                 <div class="col-stack" style="gap:5px">
                   <div style="display:flex;align-items:baseline;gap:6px">
-                    <span style="font-size:12.5px;font-weight:500">${esc(label)}</span>
-                    <span class="sub n">${esc(calls)}</span>
-                    <span class="mono n" style="margin-left:auto;font-size:12px">${Math.round(val).toLocaleString()}</span>
+                    <span style="font-size:12.5px;font-weight:500">${esc(b.label)}</span>
+                    <span class="sub n">${b.calls} calls</span>
+                    <span class="mono n" style="margin-left:auto;font-size:12px">${Math.round(b.avg).toLocaleString()}</span>
                   </div>
-                  <div class="track"><div style="height:100%;background:${color};width:${Math.max(2, Math.round((100 * val) / maxTok))}%"></div></div>
+                  <div class="track"><div style="height:100%;background:${b.hue === 'accent' ? 'var(--accent)' : 'var(--sub)'};width:${Math.max(2, Math.round((100 * b.avg) / maxTok))}%"></div></div>
                 </div>
               `,
                 )
                 .join('')}
-              ${proof?.sizes?.ratio ? `<div class="callout n">engram answers are ${esc(proof.sizes.ratio)} smaller than shell search</div>` : ''}
-              ${proof?.latency?.speedup ? `<div class="callout n">${esc(proof.latency.speedup)} faster · ${egLat?.toFixed(1)} ms vs ${Math.round(shLat)} ms</div>` : ''}
+              ${proof?.sizeRatio ? `<div class="callout n">${esc(proof.sizeRatio)}</div>` : ''}
+              ${proof?.speedup ? `<div class="callout n">${esc(proof.speedup)}</div>` : ''}
             </div>`
           : ''
       }
@@ -592,20 +554,20 @@
       }
 
       ${
-        proof?.secondLook
+        secondLookRow
           ? `<div class="card">
-              <div class="row-base"><span class="eb">needed a second look</span><span class="eb n">${proof.secondLook.count} of ${proof.secondLook.total}</span></div>
+              <div class="row-base"><span class="eb">needed a second look</span><span class="eb n">${esc(secondLookRow.caption)}</span></div>
               <div class="n" style="display:flex;align-items:baseline;gap:6px">
-                <span class="hero" style="font-size:28px">${proof.secondLook.pct}%</span>
+                <span class="hero" style="font-size:28px">${esc(secondLookRow.value)}</span>
                 <span class="sub">followed by rg within 3 steps</span>
               </div>
-              ${(proof.secondLook.byTool || [])
+              ${secondLookByTool
                 .map(
                   (s) => `
                 <div class="row-center" style="gap:10px">
                   <span class="mono" style="width:70px;font-size:12px">${esc(s.tool)}</span>
                   <div class="track" style="flex:1"><div style="height:100%;background:var(--warn);width:${Math.min(100, s.pct * 3)}%"></div></div>
-                  <span class="mono n sub" style="width:64px;text-align:right;font-size:11.5px">${s.pct}%${s.count ? ` · ${s.count}` : ''}</span>
+                  <span class="mono n sub" style="width:64px;text-align:right;font-size:11.5px">${s.pct}%${s.followed ? ` · ${s.followed}` : ''}</span>
                 </div>
               `,
                 )
@@ -617,11 +579,11 @@
       <div class="card" style="gap:0;padding-top:4px;padding-bottom:4px">
         <div class="proof-row">
           <div class="col-stack" style="flex:1;gap:2px"><span style="font-size:12.5px;font-weight:500">Reminders used</span><span class="sub">steering nudges followed by an engram call</span></div>
-          <span class="mono n" style="font-size:13px">${proof?.steering ? `${proof.steering.followed} of ${proof.steering.total}` : '0 of 0'}</span>
+          <span class="mono n" style="font-size:13px">${esc(remindersRow?.value ?? '0 of 0')}</span>
         </div>
         <div class="proof-row">
           <div class="col-stack" style="flex:1;gap:2px"><span style="font-size:12.5px;font-weight:500">Missed lookups</span><span class="sub">host used rg where engram could answer</span></div>
-          <span class="mono n" style="font-size:13px;color:${(proof?.missedLookups ?? 0) > 0 ? 'var(--warn)' : 'var(--text)'}">${proof?.missedLookups ?? 0}</span>
+          <span class="mono n" style="font-size:13px;color:${Number(missedRow?.value || 0) > 0 ? 'var(--warn)' : 'var(--text)'}">${esc(missedRow?.value ?? '0')}</span>
         </div>
         <div class="proof-row">
           <div class="col-stack" style="flex:1;gap:2px"><span style="font-size:12.5px;font-weight:500">Duplicate query waste</span><span class="sub">same query, same index snapshot</span></div>
@@ -692,7 +654,6 @@
 
     const langs = Object.entries(j?.by_lang || {});
     const kindMix = Object.entries(m?.kind_mix || {});
-    const fixCmd = idx?.corrupt || !idx?.exists ? 'eg build' : 'eg doctor';
 
     return `
       <span class="grp">Code graph index</span>
@@ -760,7 +721,6 @@
       <div class="card">
         <div class="row-between">
           <span class="eb">memory store</span>
-          <button type="button" class="act" data-act="copy-fix" data-cmd="${esc(fixCmd)}">${state.copiedMsg === fixCmd ? 'Copied' : 'Copy Fix'}</button>
         </div>
         <div class="grid-2">
           <div class="stat"><span class="eb">active notes</span><span class="mono n stat-val">${m?.notes ?? 0}</span></div>
@@ -896,7 +856,7 @@
         : vm.kind === 'waiting'
           ? `<div class="card"><span class="mono sub" style="font-size:12.5px">&gt; waiting for first call_</span><span class="sub">Ask the agent to search or analyse code. Numbers appear after the first engram call.</span></div>`
           : `<div class="card" style="gap:0;padding-top:12px;padding-bottom:6px">
-              <span class="sub" style="padding-bottom:8px">This chat is working outside the current repo. Calls exist in other repositories:</span>
+              <span class="sub" style="padding-bottom:8px">This chat is working outside the current repo.${Array.isArray(vm.elsewhereRepos) && vm.elsewhereRepos.length > 0 ? ` Calls logged in: ${esc(vm.elsewhereRepos.join(', '))}.` : ' Calls exist in other repositories:'}</span>
               <div class="elsewhere-row"><span class="mono trunc" style="font-size:12px">No calls in this repository yet</span><span class="mono n sub" style="font-size:11px">0 calls</span></div>
             </div>`;
 
@@ -905,7 +865,7 @@
         { key: 'strip', html: renderLiveStrip(vm) },
         { key: 'capsule', html: renderCapsule(vm) },
         { key: 'win', html: renderMetaAndWindow(vm, meta) },
-        { key: `body-${vm.kind}`, html: `${stateHtml}${renderAttention(vm, meta)}${renderFooter(vm, meta)}` },
+        { key: `body-${vm.kind}`, html: `${stateHtml}${renderFooter(vm, meta)}` },
       ]);
       window.scrollTo(0, scrollY);
       return;
@@ -931,14 +891,17 @@
     window.scrollTo(0, scrollY);
   }
 
-  async function poll({ force = false, background = false } = {}) {
-    if (state.inFlight && !force) return;
+  async function poll({ force = false, immediate = false, background = false } = {}) {
+    if (state.inFlight && !force && !immediate) return;
+    const seq = ++state.reqSeq;
+    const reqWin = state.win;
+    const reqSub = state.subagents;
     state.inFlight = true;
     try {
       const conv = encodeURIComponent(currentConv());
-      const win = encodeURIComponent(state.win);
+      const win = encodeURIComponent(reqWin);
       const etag = force ? '' : encodeURIComponent(state.etag);
-      const sub = encodeURIComponent(state.subagents);
+      const sub = encodeURIComponent(reqSub);
       const path = `/api/session?conversationId=${conv}&window=${win}&subagents=${sub}&etag=${etag}${force ? '&force=1' : ''}`;
       const res = await sidecarFetch(path, {
         method: 'GET',
@@ -946,18 +909,21 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (seq !== state.reqSeq || state.win !== reqWin || state.subagents !== reqSub) return;
       if (data.etag) state.etag = data.etag;
       if (data.unchanged) {
         updateAgeOnly(data.generatedAt);
       } else {
+        if (data.ok) state.windowCache.set(`${reqWin}\0${reqSub}`, data);
         state.payload = data;
         render();
       }
     } catch (err) {
+      if (seq !== state.reqSeq || state.win !== reqWin || state.subagents !== reqSub) return;
       state.payload = { ok: false, error: err?.message || 'Failed to contact sidecar', vm: null };
       render();
     } finally {
-      state.inFlight = false;
+      if (seq === state.reqSeq) state.inFlight = false;
     }
   }
 
@@ -980,9 +946,17 @@
       return;
     }
     if (btn.dataset.win) {
+      if (btn.dataset.win === state.win) return;
       state.win = btn.dataset.win;
-      state.etag = '';
-      void poll({ force: true });
+      const cached = state.windowCache.get(`${state.win}\0${state.subagents}`);
+      if (cached) {
+        state.payload = cached;
+        state.etag = cached.etag || '';
+      } else {
+        state.etag = '';
+      }
+      render();
+      void poll({ immediate: true }).then(scheduleNext);
       return;
     }
     if (btn.dataset.tool) {
@@ -993,8 +967,9 @@
     }
     const act = btn.dataset.act;
     if (act === 'refresh') {
+      state.windowCache.clear();
       state.etag = '';
-      void poll({ force: true });
+      void poll({ force: true }).then(scheduleNext);
     } else if (act === 'toggle-capsule') {
       state.capsule = state.capsule === 'hidden' ? 'values' : 'hidden';
       render();
@@ -1004,25 +979,17 @@
     } else if (act === 'hist-mode') {
       state.activityMode = btn.dataset.mode === 'saved' ? 'saved' : 'calls';
       render();
-    } else if (act === 'jump-attention') {
-      state.tab = 'overview';
-      render();
-      root.querySelector('[data-attn-card]')?.scrollIntoView({ block: 'nearest' });
     } else if (act === 'toggle-subagents') {
       state.subagents = state.subagents === 'all' ? 'parent' : 'all';
-      state.etag = '';
-      void poll({ force: true });
-    } else if (act === 'copy-fix') {
-      const cmd = btn.dataset.cmd || 'eg doctor';
-      navigator.clipboard?.writeText(cmd).catch(() => {});
-      state.copiedMsg = cmd;
+      const cached = state.windowCache.get(`${state.win}\0${state.subagents}`);
+      if (cached) {
+        state.payload = cached;
+        state.etag = cached.etag || '';
+      } else {
+        state.etag = '';
+      }
       render();
-      setTimeout(() => {
-        if (state.copiedMsg === cmd) {
-          state.copiedMsg = '';
-          render();
-        }
-      }, 1500);
+      void poll({ immediate: true }).then(scheduleNext);
     } else if (act === 'rebuild-index') {
       const repo = state.payload?.meta?.repo || '';
       if (!repo || state.buildStatus === 'running') return;
@@ -1038,8 +1005,9 @@
         .then((res) => {
           state.buildStatus = res.ok ? 'idle' : 'error';
           state.buildMsg = res.ok ? '' : res.error || 'build failed';
+          state.windowCache.clear();
           state.etag = '';
-          void poll({ force: true });
+          void poll({ force: true }).then(scheduleNext);
         })
         .catch((err) => {
           state.buildStatus = 'error';
@@ -1053,5 +1021,5 @@
     if (isPaneVisible()) void poll({ force: false });
   });
 
-  void poll({ force: true }).then(scheduleNext);
+  void poll({ immediate: true }).then(scheduleNext);
 })();

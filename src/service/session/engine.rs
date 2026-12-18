@@ -7,51 +7,69 @@ use serde_json::{json, Value};
 
 const EMBED_STATUS_TTL_MS: u64 = 60_000;
 
-pub(super) fn engine_snapshot(root: &Path) -> Value {
+pub(super) fn engine_snapshot_with_health(root: &Path) -> (Value, Option<Value>) {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    json!({
-        "index": index_block(root),
-        "judge": judge_block(root, now_ms),
+    let db_path = crate::db::db_path(root);
+    let conn = if db_path.is_file() {
+        crate::db::try_open_index(root).ok()
+    } else {
+        None
+    };
+    let (index, health) = index_block(root, &db_path, conn.as_ref());
+    let snapshot = json!({
+        "index": index,
+        "judge": judge_block(root, conn.as_ref(), now_ms),
         "memory": memory_block(root),
-    })
+    });
+    (snapshot, health)
 }
 
-fn index_block(root: &Path) -> Value {
-    let db_path = crate::db::db_path(root);
+fn index_block(
+    root: &Path,
+    db_path: &Path,
+    conn: Option<&rusqlite::Connection>,
+) -> (Value, Option<Value>) {
     let exists = db_path.is_file();
-    let db_bytes = crate::db::file_size(&db_path);
+    let db_bytes = crate::db::file_size(db_path);
     let building = crate::doctor::build_lock_held(root);
     if !exists {
-        return json!({
-            "exists": false,
-            "db_bytes": 0,
-            "building": building,
-        });
+        return (
+            json!({
+                "exists": false,
+                "db_bytes": 0,
+                "building": building,
+            }),
+            None,
+        );
     }
-    let Ok(conn) = crate::db::try_open_index(root) else {
-        return json!({
-            "exists": true,
-            "corrupt": true,
-            "db_bytes": db_bytes,
-            "building": building,
-        });
+    let Some(conn) = conn else {
+        return (
+            json!({
+                "exists": true,
+                "corrupt": true,
+                "db_bytes": db_bytes,
+                "building": building,
+            }),
+            None,
+        );
     };
     let meta_i64 = |k: &str| {
-        crate::db::meta_get(&conn, k)
+        crate::db::meta_get(conn, k)
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(0)
     };
-    let stale_files = crate::doctor::index_health_bounded(&conn, root, 2000)
-        .ok()
-        .and_then(|h| h.stale_files)
-        .unwrap_or(0);
+    let bounded = crate::doctor::index_health_bounded(conn, root, 2000).ok();
+    let index_health = bounded
+        .as_ref()
+        .map(|h| json!({"symbols": h.symbols, "stale_files": h.stale_files}));
+    let stale_files = bounded.and_then(|h| h.stale_files).unwrap_or(0);
     let schema_version: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap_or(0);
-    json!({
+    let block = json!({
         "exists": true,
         "files": meta_i64(crate::db::meta_keys::FILE_COUNT),
         "symbols": meta_i64(crate::db::meta_keys::SYMBOL_COUNT),
@@ -61,13 +79,14 @@ fn index_block(root: &Path) -> Value {
         "parse_errors": meta_i64(crate::db::meta_keys::PARSE_ERROR_COUNT),
         "stale_files": stale_files,
         "db_bytes": db_bytes,
-        "built_at": crate::db::meta_get(&conn, crate::db::meta_keys::BUILT_AT),
+        "built_at": crate::db::meta_get(conn, crate::db::meta_keys::BUILT_AT),
         "schema_version": schema_version,
         "building": building,
-    })
+    });
+    (block, index_health)
 }
 
-fn judge_block(root: &Path, now_ms: u64) -> Value {
+fn judge_block(root: &Path, conn: Option<&rusqlite::Connection>, now_ms: u64) -> Value {
     let available = crate::query::reuse::judge::is_available();
     let cache_path = crate::db::eg_dir(root).join("judge-cache.jsonl");
     let cache_bytes = crate::db::file_size(&cache_path);
@@ -75,7 +94,7 @@ fn judge_block(root: &Path, now_ms: u64) -> Value {
     let reg = crate::query::reuse::judge::registry::Registry::discover().ok();
     let (mut embedded, mut stale, mut eligible) = (0i64, 0i64, 0i64);
     let mut by_lang: BTreeMap<String, Value> = BTreeMap::new();
-    if let Ok(conn) = crate::db::try_open_index(root) {
+    if let Some(conn) = conn {
         let mut emb_by_lang: BTreeMap<String, i64> = BTreeMap::new();
         if let Ok(mut stmt) = conn.prepare("SELECT lang, model_stamp FROM symbol_embeddings") {
             if let Ok(rows) =

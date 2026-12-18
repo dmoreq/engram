@@ -134,9 +134,7 @@ export type SessionDoc = {
   previous?: { calls: number; saved_tokens: number; reliability_pct: number; p95_ms: number | null } | null
   timeline?: { t: number; calls: number; errors: number; saved_tokens: number }[]
   funnel?: { ok: number; empty_miss: number; ambiguous: number; errors: number; stale: number; truncated: number }
-  anomalies?: { severity: string; signal: string; action: string }[]
   elsewhere?: { calls: number; repos: { name: string; calls: number }[] }
-  outdated_servers?: number
   index?: { symbols?: number; stale_files?: number | null } | null
   engine?: EngineState | null
   measured?: EgMeasured | null
@@ -160,7 +158,6 @@ export type Segment = { key: string; label: string; count: number; pct: number; 
 export type Row = { name: string; calls: number; saved: string; sharePct: number; level: Level }
 export type Chip = { label: string; value: string; level: Level }
 export type ToolRow = Row & { chips: Chip[]; detail: { label: string; value: string }[] }
-export type Attention = { level: Level; signal: string; action: string }
 export type Adoption = { pct: number | null; engram: number; discovery: number }
 /** One product pillar: the tools that serve it, summed. */
 export type Pillar = { key: string; label: string; hue: Hue; calls: number; sharePct: number; saved: string; savedTokens: number; items: number; level: Level }
@@ -175,7 +172,7 @@ export const TARGET_PCT = 75
 export type Kind = 'ready' | 'elsewhere' | 'waiting'
 export type ViewModel = {
   kind: Kind
-  /** `label` is OK or Check N; `pill` prefixes whether engram answered in the last two minutes: `Live · OK`. */
+  /** `label` is OK or empty; `pill` prefixes whether engram answered in the last two minutes: `Live · OK`. */
   status: { level: Level; count: number; label: string; pill: string }
   /** `updated 5s ago · 10 calls`: the freshness line under the tabs. */
   updated: string
@@ -190,6 +187,9 @@ export type ViewModel = {
   engine?: EngineState | null
   netSavedTokens?: number
   srcBytes?: number
+  outBytes?: number
+  dupCount?: number
+  truncCount?: number
   subagentCount?: number
   pending?: PendingItem[]
   directivesInjected?: number
@@ -201,7 +201,8 @@ export type ViewModel = {
   proof: Proof | null
   /** Capsule band slots, left to right. */
   capsule: Slot[]
-  attention: Attention[]
+  /** Other repositories where calls from this agent were logged (when kind === 'elsewhere'). */
+  elsewhereRepos: string[]
   activity: Activity
   outcomes: Segment[]
   tools: ToolRow[]
@@ -212,8 +213,6 @@ export type ViewOptions = {
   ledger?: Entry[]
   now?: number
   maxTools?: number
-  /** Omit stale-index warnings/breaches when the host runs with EG_AUTO_BUILD=1. */
-  suppressStaleAttention?: boolean
   pending?: PendingItem[]
   subagentCount?: number
   directivesInjected?: number
@@ -285,20 +284,6 @@ function toolDetail(t: ToolStat): { label: string; value: string }[] {
     { label: 'Errors', value: String(t.errors ?? 0) },
     { label: 'Stale', value: String(t.stale ?? 0) },
   ]
-}
-
-/** Why the numbers may be empty or wrong: calls journaled elsewhere, stale servers. */
-export function diagnostics(doc: SessionDoc): Attention[] {
-  const out: Attention[] = []
-  const el = doc.elsewhere
-  if (doc.calls === 0 && el && el.calls > 0) {
-    const names = el.repos.map(r => r.name).join(', ')
-    out.push({ level: 'warn', signal: `${el.calls} calls in other repos: ${names}`, action: 'Any session of this agent counts. Pass root on engram calls.' })
-  }
-  if ((doc.outdated_servers ?? 0) > 0) {
-    out.push({ level: 'warn', signal: `${doc.outdated_servers} calls from an older eg`, action: "Restart: pkill -f 'eg mcp'" })
-  }
-  return out
 }
 
 /** One-line scope: agent and window start. The project name stays out of the pane. */
@@ -454,40 +439,27 @@ export function toViewModel(doc: SessionDoc, opts: ViewOptions = {}): ViewModel 
   const ledger = opts.ledger ?? []
   const discovery = discoveryCalls(ledger, since)
   const reliable = doc.calls === 0 || doc.reliability_pct >= THRESHOLDS.reliabilityPct
-  const fresh = opts.suppressStaleAttention ? true : (doc.stale_rate_pct ?? 0) <= THRESHOLDS.stalePct
+  const fresh = (doc.stale_rate_pct ?? 0) <= THRESHOLDS.stalePct
   const fast = doc.p95_ms == null || doc.p95_ms <= THRESHOLDS.p95Ms
-  const anomalies = opts.suppressStaleAttention
-    ? (doc.anomalies ?? []).filter(a => !/stale/i.test(a.signal))
-    : (doc.anomalies ?? [])
-  const attention: Attention[] = [
-    ...anomalies.map(a => ({
-      level: (a.severity === 'ERR' ? 'bad' : 'warn') as Level, signal: a.signal, action: a.action,
-    })),
-    ...diagnostics(doc),
-  ]
-  const staleCovered = attention.some(a => /stale/i.test(a.signal))
-  const relCovered = attention.some(a => /error|reliab/i.test(a.signal))
-  const latCovered = attention.some(a => /p95|latency|slow/i.test(a.signal))
-  const unrepresentedBreaches = doc.calls === 0 ? 0 : [
-    !reliable && !relCovered,
-    !fresh && !staleCovered,
-    !fast && !latCovered,
-  ].filter(Boolean).length
-  const count = attention.length + unrepresentedBreaches
-  const level: Level = attention.some(a => a.level === 'bad') ? 'bad' : count > 0 ? 'warn' : doc.calls === 0 ? 'idle' : 'ok'
-  const label = level === 'idle' ? '' : count === 0 ? 'OK' : `Check ${count}`
+  const level: Level = doc.calls === 0 ? 'idle' : 'ok'
+  const label = level === 'idle' ? '' : 'OK'
   const prev = doc.previous ?? undefined
   const ad = adoption(doc.calls, discovery)
   const live = liveOf(doc.recent, ledger, now)
-  const status = { level, count, label, pill: [live.status.level === 'ok' ? 'Live' : 'Idle', label].filter(Boolean).join(' \u00B7 ') }
+  const status = { level, count: 0, label, pill: [live.status.level === 'ok' ? 'Live' : 'Idle', label].filter(Boolean).join(' \u00B7 ') }
   const kind: Kind = doc.calls > 0 ? 'ready' : (doc.elsewhere?.calls ?? 0) > 0 ? 'elsewhere' : 'waiting'
+  const elsewhereRepos = kind === 'elsewhere' ? (doc.elsewhere?.repos ?? []).map(r => r.name) : []
   const workflow = workflowOf(ledger, since)
   const impact = workflow === null ? null : share('Impact before edit', impactCoverage(ledger, since))
   const index = doc.index && typeof doc.index.symbols === 'number'
     ? { symbols: doc.index.symbols, staleFiles: doc.index.stale_files ?? null }
     : null
+  const recentRows = doc.recent ?? []
+  const outBytes = recentRows.reduce((s, r) => s + (typeof r.output_bytes === 'number' ? r.output_bytes : 0), 0)
+  const dupCount = recentRows.filter(r => Boolean(r.dup)).length
+  const truncCount = doc.funnel?.truncated ?? 0
   return {
-    kind, status, attention, baseline: BASELINE, updated: updatedOf(doc, now),
+    kind, status, elsewhereRepos, baseline: BASELINE, updated: updatedOf(doc, now),
     saved: {
       label: 'Saved', value: formatTokens(doc.saved_tokens), unit: 'tok', caption: dollars(doc.saved_dollars),
       delta: delta(doc.saved_tokens, prev?.saved_tokens),
@@ -504,6 +476,9 @@ export function toViewModel(doc: SessionDoc, opts: ViewOptions = {}): ViewModel 
     engine: doc.engine ?? null,
     netSavedTokens: doc.net_saved_tokens,
     srcBytes: doc.src_bytes,
+    outBytes,
+    dupCount,
+    truncCount,
     subagentCount: opts.subagentCount ?? ledger.filter(e => e.sub).length,
     pending: opts.pending ?? [],
     directivesInjected: opts.directivesInjected ?? 0,

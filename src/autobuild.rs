@@ -25,6 +25,11 @@ const CAP_ENV: &str = "EG_AUTO_BUILD_MAX_FILES";
 
 const DEFAULT_FILE_CAP: usize = 50_000;
 
+/// Proactive TTL (seconds) before an index-backed query runs a fast
+/// stat-only incremental refresh (`0` disables TTL checks).
+const TTL_ENV: &str = "EG_AUTO_BUILD_TTL_SECS";
+const DEFAULT_TTL_SECS: u64 = 300;
+
 /// Parse-error-rate abort identical to the CLI default, so an auto-build cannot
 /// publish an index a manual `eg build` would have rejected.
 const MAX_PARSE_ERROR_RATE: f64 = 0.05;
@@ -43,12 +48,21 @@ fn cap_value(raw: Option<&str>) -> usize {
         .unwrap_or(DEFAULT_FILE_CAP)
 }
 
+fn ttl_value(raw: Option<&str>) -> u64 {
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_TTL_SECS)
+}
+
+fn ttl_secs() -> u64 {
+    ttl_value(std::env::var(TTL_ENV).ok().as_deref())
+}
+
 /// True when the process was started with the lazy-build gate enabled, or
-/// implicitly inside a coding-agent environment unless opted out (`0`).
+/// implicitly inside a coding-agent context unless opted out (`0`).
 pub fn enabled() -> bool {
     gate_value(
         std::env::var(GATE_ENV).ok().as_deref(),
-        crate::journal::has_agent_env_marker(),
+        crate::journal::has_agent_context(),
     )
 }
 
@@ -158,9 +172,44 @@ pub fn refresh_if_stale(root_arg: Option<&Path>) -> bool {
     build(&root).is_ok()
 }
 
-/// Replace a schema-skewed `.engram/index.db` when `EG_AUTO_BUILD` is enabled.
-/// Uses `force = true` so the skewed DB is replaced atomically without probing.
-pub fn rebuild_if_skewed(root_arg: Option<&Path>) -> bool {
+/// Run one incremental build when the last build timestamp (`build.lock`
+/// mtime, falling back to `index.db`) is older than `EG_AUTO_BUILD_TTL_SECS`.
+pub fn refresh_if_expired(root_arg: Option<&Path>) -> bool {
+    let ttl = ttl_secs();
+    if ttl == 0 || !enabled() {
+        return false;
+    }
+    let Ok(root) = crate::walk::discover_root(root_arg) else {
+        return false;
+    };
+    let db = crate::db::db_path(&root);
+    if !db.exists() {
+        return false;
+    }
+    let stamp = crate::db::eg_dir(&root).join("build.lock");
+    let mtime = std::fs::metadata(&stamp)
+        .or_else(|_| std::fs::metadata(&db))
+        .and_then(|m| m.modified())
+        .ok();
+    let Some(mtime) = mtime else {
+        return false;
+    };
+    if !mtime.elapsed().is_ok_and(|d| d.as_secs() >= ttl) {
+        return false;
+    }
+    let Ok(stats) = crate::walk::walk(&root, &crate::walk::source_exts()) else {
+        return false;
+    };
+    if stats.files.len() > file_cap() {
+        return false;
+    }
+    build(&root).is_ok()
+}
+
+/// Replace a schema-skewed or corrupt `.engram/index.db` when `EG_AUTO_BUILD`
+/// is enabled. Uses `force = true` so the DB is replaced atomically without
+/// probing.
+pub fn rebuild_index_force(root_arg: Option<&Path>) -> bool {
     if !enabled() {
         return false;
     }
@@ -251,5 +300,14 @@ mod tests {
         assert_eq!(cap_value(Some("0")), DEFAULT_FILE_CAP);
         assert_eq!(cap_value(Some("-3")), DEFAULT_FILE_CAP);
         assert_eq!(cap_value(Some("many")), DEFAULT_FILE_CAP);
+    }
+
+    #[test]
+    fn ttl_falls_back_on_absent_or_invalid_values() {
+        assert_eq!(ttl_value(None), DEFAULT_TTL_SECS);
+        assert_eq!(ttl_value(Some("0")), 0);
+        assert_eq!(ttl_value(Some(" 60 ")), 60);
+        assert_eq!(ttl_value(Some("-5")), DEFAULT_TTL_SECS);
+        assert_eq!(ttl_value(Some("bad")), DEFAULT_TTL_SECS);
     }
 }

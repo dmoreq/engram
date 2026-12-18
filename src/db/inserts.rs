@@ -325,3 +325,30 @@ pub fn insert_symbol_embeddings(conn: &Connection, rows: &[SymbolEmbeddingRow]) 
     }
     Ok(())
 }
+
+pub(super) fn filter_matching_symbol_rows(
+    tx: &rusqlite::Transaction<'_>,
+    rows: &[super::VerifiedEmbeddingRow],
+) -> Result<Vec<SymbolEmbeddingRow>> {
+    let mut check = tx.prepare_cached(
+        "SELECT 1 FROM symbols WHERE id = ?1 AND file_path = ?2 AND line_start = ?3 AND line_end = ?4",
+    )?;
+    let mut valid = Vec::with_capacity(rows.len());
+    for item in rows {
+        let ok = check
+            .query_row(
+                rusqlite::params![
+                    item.row.symbol_id,
+                    item.file_path,
+                    item.line_start,
+                    item.line_end
+                ],
+                |_| Ok(()),
+            )
+            .is_ok();
+        if ok {
+            valid.push(item.row.clone());
+        }
+    }
+    Ok(valid)
+}
