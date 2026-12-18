@@ -21,7 +21,7 @@ pub(super) fn follow_binding<'a>(
     t: &'a Tables,
     binding: Binding<'a>,
     depth: usize,
-    seen: &mut HashSet<Binding<'a>>,
+    seen: &mut BindingSeen<'a>,
     display: &str,
 ) -> Option<Outcome> {
     let cx = BindCtx {
@@ -36,7 +36,7 @@ pub(super) fn follow_callable_binding<'a>(
     t: &'a Tables,
     binding: Binding<'a>,
     depth: usize,
-    seen: &mut HashSet<Binding<'a>>,
+    seen: &mut BindingSeen<'a>,
     display: &str,
 ) -> Option<Outcome> {
     let cx = BindCtx {
@@ -51,7 +51,7 @@ fn follow_binding_inner<'a>(
     cx: &BindCtx<'a, '_>,
     binding: Binding<'a>,
     depth: usize,
-    seen: &mut HashSet<Binding<'a>>,
+    seen: &mut BindingSeen<'a>,
 ) -> Option<Outcome> {
     let (t, display, allow_module) = (cx.t, cx.display, cx.allow_module);
     let (module, name) = binding;
@@ -107,7 +107,7 @@ fn star_follow<'a>(
     stars: impl IntoIterator<Item = &'a String>,
     name: &'a str,
     depth: usize,
-    seen: &mut HashSet<Binding<'a>>,
+    seen: &mut BindingSeen<'a>,
 ) -> Option<Outcome> {
     let mut hits: Vec<usize> = Vec::new();
     for star_mod in stars {
@@ -388,7 +388,7 @@ fn resolve_reexported_chain(t: &Tables, lang: Lang, m: &str, r: &[String]) -> Op
         return Some(mro_outcome(t, &class_qn, r.last().unwrap()));
     }
     // Re-exported class or submodule via `__init__.py`: `pkg.ReExportedCls.m()`.
-    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut seen = BindingSeen::new();
     let Some(Outcome::Extracted(idx)) = follow_binding(t, (m, r[0].as_str()), 0, &mut seen, &r[0])
     else {
         return None;
@@ -429,7 +429,7 @@ pub(super) fn chain_from_module(
         // fall back to `(parent_module, last_segment)` via non-module binding.
         if let Some((parent_mod, _)) = m.rsplit_once('.') {
             let last_seg = rest.last().unwrap();
-            let mut seen: HashSet<(&str, &str)> = HashSet::new();
+            let mut seen = BindingSeen::new();
             if let Some(out) =
                 follow_callable_binding(t, (parent_mod, last_seg.as_str()), 0, &mut seen, last_seg)
             {
@@ -445,7 +445,7 @@ pub(super) fn chain_from_module(
         // Module-qualified re-exports (`pub use inner::helper` in m's
         // mod file): chase the binding chain when the direct child
         // lookup misses, so the call resolves to the re-exported symbol.
-        let mut seen: HashSet<(&str, &str)> = HashSet::new();
+        let mut seen = BindingSeen::new();
         if let Some(out) =
             follow_callable_binding(t, (m.as_str(), r[0].as_str()), 0, &mut seen, &r[0])
         {

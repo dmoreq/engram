@@ -41,17 +41,6 @@ pub fn callers(ctx: &QueryCtx<'_>, name: &str, opts: GraphQueryOpts) -> Result<Q
     collect_output(ctx, callers.into_iter().map(Ok), limit, total)
 }
 
-fn escape_like(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 fn unresolved_call_hint(conn: &Connection, ids: &[i64]) -> Option<String> {
     let bare: String = conn
         .query_row("SELECT name FROM symbols WHERE id = ?1", [ids[0]], |r| {
@@ -61,7 +50,7 @@ fn unresolved_call_hint(conn: &Connection, ids: &[i64]) -> Option<String> {
     if bare.is_empty() {
         return None;
     }
-    let pat = format!("%.{}", escape_like(&bare));
+    let pat = format!("%.{}", crate::db::like_escape(&bare));
     let (sites, files): (i64, i64) = conn
         .query_row(
             "SELECT COUNT(*), COUNT(DISTINCT file_id)

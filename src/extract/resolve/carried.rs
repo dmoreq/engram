@@ -66,3 +66,39 @@ pub(super) fn merge_carried(t: &mut Tables, carried: CarriedIndex) {
         t.carried_stars.entry(mod_qn).or_default().push(star_mod);
     }
 }
+
+/// Stack-allocated cycle guard for binding resolution (`<= 8` hops avoids heap
+/// allocation on nearly every call site, spilling to `HashSet` only if deeper).
+pub(super) struct BindingSeen<'a> {
+    stack: [(&'a str, &'a str); 8],
+    len: usize,
+    overflow: Option<HashSet<(&'a str, &'a str)>>,
+}
+
+impl<'a> BindingSeen<'a> {
+    pub(super) fn new() -> Self {
+        Self {
+            stack: [("", ""); 8],
+            len: 0,
+            overflow: None,
+        }
+    }
+
+    pub(super) fn insert(&mut self, item: (&'a str, &'a str)) -> bool {
+        if let Some(set) = self.overflow.as_mut() {
+            return set.insert(item);
+        }
+        if self.stack[..self.len].contains(&item) {
+            return false;
+        }
+        if self.len < self.stack.len() {
+            self.stack[self.len] = item;
+            self.len += 1;
+            return true;
+        }
+        let mut set: HashSet<(&'a str, &'a str)> = self.stack.iter().copied().collect();
+        let inserted = set.insert(item);
+        self.overflow = Some(set);
+        inserted
+    }
+}

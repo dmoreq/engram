@@ -16,15 +16,15 @@ pub(super) fn resolve_call_sites(
         .filter(|e| e.kind == EdgeKind::TypeRef)
         .filter_map(|e| e.dst_idx.map(|d| (e.src_idx, d)))
         .collect();
-    // Call sites.
-    for fi in 0..ctx.t.file_ctx.len() {
-        let calls_len = ctx.t.file_ctx[fi].calls.len();
-        for ci in 0..calls_len {
-            let site = ctx.t.file_ctx[fi].calls[ci].clone();
-            let (outcome, receiver_class) = raw_resolve_call(ctx.t, fi, &site);
-            let src_idx = source_symbol_idx(ctx.t, &ctx.t.file_ctx[fi], &site);
-            // Type-only reference: a typed receiver `x.m()` depends on the
-            // class of `x`, not just on the method the call resolves to.
+    let all_calls: Vec<Vec<CallSite>> = ctx
+        .t
+        .file_ctx
+        .iter_mut()
+        .map(|fc| std::mem::take(&mut fc.calls))
+        .collect();
+    let per_file_results = super::calls_par::resolve_all_calls(ctx.t, &all_calls);
+    for (fi, (calls, outcomes)) in all_calls.iter().zip(per_file_results).enumerate() {
+        for (site, (src_idx, outcome, receiver_class)) in calls.iter().zip(outcomes) {
             maybe_emit_receiver_type_ref(
                 ctx.t,
                 &mut seen_type_refs,
@@ -35,7 +35,7 @@ pub(super) fn resolve_call_sites(
             emit_call_outcome(
                 &mut ctx,
                 fi,
-                &site,
+                site,
                 src_idx,
                 outcome,
                 unresolved_per_file,
@@ -303,7 +303,7 @@ pub(super) fn resolve_name_callee(ctx: &CallCtx<'_>, name: &str) -> Outcome {
         if !scope_visible(star_scope, lookup_scope) {
             continue;
         }
-        let mut seen: HashSet<(&str, &str)> = HashSet::new();
+        let mut seen = super::BindingSeen::new();
         if let Some(out) = follow_callable_binding(ctx.t, (m, name), 0, &mut seen, name) {
             match out {
                 Outcome::Extracted(idx) if !star_hits.contains(&idx) => star_hits.push(idx),
@@ -366,7 +366,7 @@ pub(super) fn alias_target_outcome(
 ) -> Option<Outcome> {
     match target {
         ImportTarget::Symbol { module, name: n } => {
-            let mut seen: HashSet<(&str, &str)> = HashSet::new();
+            let mut seen = super::BindingSeen::new();
             if let Some(out) = follow_callable_binding(t, (module, n), 0, &mut seen, name) {
                 return Some(out);
             }
@@ -402,6 +402,13 @@ pub(super) fn resolve_target_class(
         return None;
     }
     let fctx = &t.file_ctx[fi];
+    let mut trimmed = chain;
+    if fctx.lang == Lang::Rust {
+        while trimmed.len() >= 2 && is_rust_transparent_wrapper(trimmed.last().unwrap()) {
+            trimmed = &trimmed[..trimmed.len() - 1];
+        }
+    }
+    let chain = trimmed;
     let class_qn = scope_class.map(str::to_string).or_else(|| {
         t.by_qualname
             .get(scope)

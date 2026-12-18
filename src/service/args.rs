@@ -163,6 +163,7 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
                 "max_parse_error_rate",
                 crate::query::DEFAULT_MAX_PARSE_ERROR_RATE,
             )?,
+            embed: a.b_spec(tool, "embed")?,
         }),
         "callers" | "callees" => {
             let name = a.req("name")?;
@@ -200,9 +201,44 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
             terms: a.req("terms")?,
             limit: a.n_spec(tool, "limit", crate::query::DEFAULT_LIMIT)?,
             max_bytes: a.n_opt_spec(tool, "max_bytes")?,
+            semantic: a.b_spec(tool, "semantic")?,
         }),
+        "arch" => from_arch(tool, a),
         _ => Err(unknown_tool(tool)),
     }
+}
+
+fn from_arch(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
+    let focus = a
+        .s_opt_spec(tool, "focus")?
+        .unwrap_or_else(|| "all".to_string());
+    let level = a
+        .s_opt_spec(tool, "level")?
+        .unwrap_or_else(|| "package".to_string());
+    let path = a.s_opt_spec(tool, "path")?;
+    let diff = a.b_spec(tool, "diff")?;
+    let staged = a.b_spec(tool, "staged")?;
+    let base = a.s_opt_spec(tool, "base")?;
+    if diff && path.is_some() {
+        return Err(EgError::Usage(
+            "arch: pass either 'path' or 'diff', not both".to_string(),
+        ));
+    }
+    if staged && base.is_some() {
+        return Err(EgError::Usage(
+            "arch: pass either 'staged' or 'base', not both".to_string(),
+        ));
+    }
+    Ok(crate::cli::Cmd::Arch {
+        focus,
+        path,
+        diff,
+        staged,
+        base,
+        level,
+        limit: a.n_spec(tool, "limit", 10)?,
+        max_bytes: a.n_spec(tool, "max_bytes", crate::query::DEFAULT_ARCH_MAX_BYTES)?,
+    })
 }
 
 /// Resolve the `name` / `names` pair of `context` into one non-empty batch.
@@ -268,13 +304,10 @@ fn check_impact_selectors(
             "cannot pass both symbol and diff".to_string(),
         ));
     }
-    if !diff && file.is_none() {
+    if !diff && file.is_none() && symbol.is_none() {
         return Err(EgError::Usage(
-            "impact requires file or diff=true".to_string(),
+            "impact requires file, symbol, or diff=true".to_string(),
         ));
-    }
-    if symbol.is_some() && file.is_none() {
-        return Err(EgError::Usage("symbol requires file".to_string()));
     }
     if staged && !diff {
         return Err(EgError::Usage("staged requires diff=true".to_string()));
@@ -291,11 +324,11 @@ fn check_impact_selectors(
 }
 
 fn from_impact(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
-    let file = a.s_opt_spec(tool, "file")?;
+    let file = a.s_opt_spec(tool, "file")?.filter(|s| !s.is_empty());
     let diff = a.b_spec(tool, "diff")?;
     let staged = a.b_spec(tool, "staged")?;
     let base = a.s_opt_spec(tool, "base")?;
-    let symbol = a.s_opt_spec(tool, "symbol")?;
+    let symbol = a.s_opt_spec(tool, "symbol")?.filter(|s| !s.is_empty());
     check_impact_selectors(&file, &symbol, &base, (diff, staged))?;
     let edges_raw = a
         .s_opt_spec(tool, "edges")?

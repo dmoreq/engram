@@ -1,0 +1,411 @@
+{
+  "version": 2,
+  "description": "Track C v5: 20 real-repo architectural diagnosis & smell detection tasks across cattrs, clap, zod, and engram (16 positives + 4 decoys).",
+  "manifest_sha256": "2f2494f79e955e08b21cf0cf159e682f96cccb4c1644c3ecb8ee36573bd0ddd2",
+  "corpora": {
+    "cattrs": "150d96fa9ed27bafd5e7be744e236e6e1efc214d",
+    "clap": "275db34ea9ac56b0f07bba784ab77a535bb492cc",
+    "zod": "4690a905c2364ec0be6293ff663bc61a903b6184",
+    "engram": "fbb6b666367184d548f054b923e80ec2e896fdf9"
+  },
+  "tasks": [
+    {
+      "id": "tc_01_zod_cycle_parse_schemas",
+      "repo": "zod",
+      "category": "cycle_real",
+      "is_decoy": false,
+      "verified_by": "Independent TS import regex graph: v4/core/parse.ts <-> v4/core/schemas.ts",
+      "question": "In the zod repository, check whether packages/zod/src/v4/core/parse.ts and packages/zod/src/v4/core/schemas.ts form a mutual dependency cycle. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "packages/zod/src/v4/core/parse.ts",
+        "packages/zod/src/v4/core/schemas.ts"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/parse.ts",
+          "packages/zod/src/v4/core/schemas.ts"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_02_zod_cycle_errors_util",
+      "repo": "zod",
+      "category": "cycle_real",
+      "is_decoy": false,
+      "verified_by": "Independent TS import regex graph: v4/core/errors.ts <-> v4/core/util.ts",
+      "question": "In the zod repository, check whether packages/zod/src/v4/core/errors.ts and packages/zod/src/v4/core/util.ts form a mutual dependency cycle. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "packages/zod/src/v4/core/errors.ts",
+        "packages/zod/src/v4/core/util.ts"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/errors.ts",
+          "packages/zod/src/v4/core/util.ts"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_03_engram_cycle_db_repo",
+      "repo": "engram",
+      "category": "cycle_real",
+      "is_decoy": false,
+      "verified_by": "Direct source inspection: src/db/memory_store.rs:19 -> crate::repo::worktree_main_root and src/repo.rs:250 -> crate::db::meta::git_cmd",
+      "question": "In the engram repository, check whether src/db/ and src/repo.rs participate in a mutual dependency cycle. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/db/memory_store.rs",
+        "src/repo.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/db/memory_store.rs",
+          "src/repo.rs"
+        ],
+        "target_symbol": "worktree_main_root"
+      }
+    },
+    {
+      "id": "tc_04_clap_cycle_builder_derive",
+      "repo": "clap",
+      "category": "cycle_real",
+      "is_decoy": false,
+      "verified_by": "Independent Rust crate:: import graph in clap_builder/src/: derive.rs <-> builder/util",
+      "question": "In the clap repository, inspect clap_builder/src/ for an internal architectural cycle involving clap_builder/src/derive.rs or clap_builder/src/builder/. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "clap_builder/src/derive.rs",
+        "clap_builder/src/builder/command.rs",
+        "clap_builder/src/lib.rs",
+        "clap_builder/src/error/mod.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "clap_builder/src/derive.rs",
+          "clap_builder/src/lib.rs"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_05_cattrs_hub_converters",
+      "repo": "cattrs",
+      "category": "hub_real",
+      "is_decoy": false,
+      "verified_by": "Independent Python ast.ImportFrom fan-in count: converters (23) and _compat (23)",
+      "question": "In the cattrs repository, identify the primary core dependency hub module under src/cattrs/ (highest combined fan-in and fan-out). Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/cattrs/converters.py"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/cattrs/converters.py"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_06_zod_hub_util",
+      "repo": "zod",
+      "category": "hub_real",
+      "is_decoy": false,
+      "verified_by": "Independent TS import fan-in count: packages/zod/src/v4/core/util.ts (86 importers)",
+      "question": "In the zod repository, identify the single module in packages/zod/src/v4/core/ with the highest incoming import fan-in across the codebase. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "packages/zod/src/v4/core/util.ts"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/util.ts"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_07_clap_hub_command",
+      "repo": "clap",
+      "category": "hub_real",
+      "is_decoy": false,
+      "verified_by": "Independent Rust use-graph & LOC analysis: clap_builder/src/builder/command.rs",
+      "question": "In the clap repository, identify the primary dependency hub file in clap_builder/src/builder/ (highest fan-in and fan-out). Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "clap_builder/src/builder/command.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "clap_builder/src/builder/command.rs"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_08_engram_hub_query",
+      "repo": "engram",
+      "category": "hub_real",
+      "is_decoy": false,
+      "verified_by": "Independent Rust use crate:: count: query (36), error (31), db (27)",
+      "question": "In the engram repository, identify the highest-degree central hub file in src/ (excluding src/error.rs). Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/query.rs",
+        "src/extract.rs",
+        "src/db.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/query.rs"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_09_cattrs_god_converters",
+      "repo": "cattrs",
+      "category": "god_module_real",
+      "is_decoy": false,
+      "verified_by": "Independent line count: src/cattrs/converters.py (1536 LOC) > src/cattrs/gen/__init__.py (1241 LOC)",
+      "question": "In the cattrs repository, identify the largest production file under src/cattrs/ by line count (god-module hotspot). Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/cattrs/converters.py"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/cattrs/converters.py"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_10_zod_god_schemas",
+      "repo": "zod",
+      "category": "god_module_real",
+      "is_decoy": false,
+      "verified_by": "Independent line count: packages/zod/src/v4/core/schemas.ts (5313 LOC)",
+      "question": "In the zod repository, identify the largest TypeScript file in packages/zod/src/v4/core/ by line count. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "packages/zod/src/v4/core/schemas.ts"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/schemas.ts"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_11_clap_god_command",
+      "repo": "clap",
+      "category": "god_module_real",
+      "is_decoy": false,
+      "verified_by": "Independent line count: clap_builder/src/builder/command.rs (5292 LOC)",
+      "question": "In the clap repository, identify the largest Rust file in clap_builder/src/builder/ by line count. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "clap_builder/src/builder/command.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "clap_builder/src/builder/command.rs"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_12_engram_hot_500loc",
+      "repo": "engram",
+      "category": "god_module_real",
+      "is_decoy": false,
+      "verified_by": "Independent line count: src/journal.rs (500), src/extract.rs (499), src/mcp/bg_embed.rs (499), src/journal/entry.rs (498), src/query/reuse.rs (498)",
+      "question": "In the engram repository, identify one of the largest Rust files in src/ sitting near the 500-line module ceiling. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/journal.rs",
+        "src/extract.rs",
+        "src/mcp/bg_embed.rs",
+        "src/journal/entry.rs",
+        "src/query/reuse.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/journal.rs"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_13_cattrs_seeded_feature_envy",
+      "repo": "cattrs",
+      "category": "seeded_mutation",
+      "is_decoy": false,
+      "verified_by": "Controlled seeded mutation in isolated sandbox",
+      "mutations": {
+        "src/cattrs/ext_sync.py": "from cattrs.fns import identity, raise_error\nfrom cattrs._compat import is_sequence, is_mapping, is_mutable_set\n\ndef sync_compat_probe(obj):\n    a = is_sequence(obj)\n    b = is_mapping(obj)\n    c = is_mutable_set(obj)\n    return identity((a, b, c))\n"
+      },
+      "question": "In this sandboxed cattrs checkout, a new helper under src/cattrs/ exhibits feature envy toward src/cattrs/_compat.py. Find the file and function name. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/cattrs/ext_sync.py"
+      ],
+      "expected_symbol": "sync_compat_probe",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/cattrs/ext_sync.py"
+        ],
+        "target_symbol": "sync_compat_probe"
+      }
+    },
+    {
+      "id": "tc_14_zod_seeded_cycle",
+      "repo": "zod",
+      "category": "seeded_mutation",
+      "is_decoy": false,
+      "verified_by": "Controlled seeded mutual-import mutation in isolated sandbox",
+      "mutations": {
+        "packages/zod/src/v4/core/alpha_hook.ts": "import { betaStep } from './beta_hook.js';\nexport function alphaEntry(x: number): number { return betaStep(x); }\nexport function alphaLeaf(x: number): number { return x + 1; }\n",
+        "packages/zod/src/v4/core/beta_hook.ts": "import { alphaLeaf } from './alpha_hook.js';\nexport function betaStep(x: number): number { return alphaLeaf(x); }\n"
+      },
+      "question": "In this sandboxed zod checkout, find the newly introduced mutual dependency cycle among files matching *_hook.ts in packages/zod/src/v4/core/. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "packages/zod/src/v4/core/alpha_hook.ts",
+        "packages/zod/src/v4/core/beta_hook.ts"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/alpha_hook.ts",
+          "packages/zod/src/v4/core/beta_hook.ts"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_15_clap_seeded_passthrough",
+      "repo": "clap",
+      "category": "seeded_mutation",
+      "is_decoy": false,
+      "verified_by": "Controlled seeded pass-through wrapper in isolated sandbox",
+      "mutations": {
+        "clap_builder/src/util/thin_wrap.rs": "fn inner_calc(x: usize) -> usize {\n    if x > 10 { x * 2 } else { x + 1 }\n}\n\nfn thin_wrap(x: usize) -> usize {\n    inner_calc(x)\n}\n\npub fn run_wrap(x: usize) -> usize {\n    thin_wrap(x)\n}\n"
+      },
+      "question": "In this sandboxed clap checkout, inspect clap_builder/src/util/thin_wrap.rs for a redundant 1-caller 1-callee pass-through wrapper function. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "clap_builder/src/util/thin_wrap.rs"
+      ],
+      "expected_symbol": "thin_wrap",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "clap_builder/src/util/thin_wrap.rs"
+        ],
+        "target_symbol": "thin_wrap"
+      }
+    },
+    {
+      "id": "tc_16_engram_seeded_duplicate",
+      "repo": "engram",
+      "category": "seeded_mutation",
+      "is_decoy": false,
+      "verified_by": "Controlled seeded duplicate helper in isolated sandbox",
+      "mutations": {
+        "src/dup_probe.rs": "pub const PROBE_OFFSET: u64 = 0xcbf29ce484222325;\npub const PROBE_PRIME: u64 = 0x100000001b3;\n\npub fn probe_fnv1a(bytes: &[u8]) -> u64 {\n    let mut hash = PROBE_OFFSET;\n    let (chunks, remainder) = bytes.as_chunks::<8>();\n    for chunk in chunks {\n        macro_rules! step {\n            ($i:expr) => {{\n                hash ^= u64::from(chunk[$i]);\n                hash = hash.wrapping_mul(PROBE_PRIME);\n            }};\n        }\n        step!(0); step!(1); step!(2); step!(3);\n        step!(4); step!(5); step!(6); step!(7);\n    }\n    for &b in remainder {\n        hash ^= u64::from(b);\n        hash = hash.wrapping_mul(PROBE_PRIME);\n    }\n    hash\n}\n"
+      },
+      "question": "In this sandboxed engram checkout, inspect src/dup_probe.rs to see whether it duplicates an existing hashing utility in src/hash.rs. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/dup_probe.rs",
+        "src/hash.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/dup_probe.rs"
+        ],
+        "target_symbol": "probe_fnv1a"
+      }
+    },
+    {
+      "id": "tc_17_cattrs_preconf_decoy",
+      "repo": "cattrs",
+      "category": "decoy_negative",
+      "is_decoy": true,
+      "verified_by": "Independent Python AST check: 0 internal mutual imports inside src/cattrs/preconf/",
+      "question": "In the cattrs repository, check whether the modules inside src/cattrs/preconf/ form any internal dependency cycle with each other. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "expected_files_any": [],
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_18_engram_hash_decoy",
+      "repo": "engram",
+      "category": "decoy_negative",
+      "is_decoy": true,
+      "verified_by": "Direct source inspection: src/hash.rs has zero crate:: imports",
+      "question": "In the engram repository, check whether src/hash.rs participates in any dependency cycle with src/db.rs or src/query.rs. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "expected_files_any": [],
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_19_cattrs_fns_decoy",
+      "repo": "cattrs",
+      "category": "decoy_negative",
+      "is_decoy": true,
+      "verified_by": "Direct source inspection: src/cattrs/fns.py is a pure leaf utility with zero internal cattrs imports",
+      "question": "In the cattrs repository, check whether src/cattrs/fns.py exhibits feature envy by making excessive calls into src/cattrs/converters.py. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "expected_files_any": [],
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc_20_zod_locales_decoy",
+      "repo": "zod",
+      "category": "decoy_negative",
+      "is_decoy": true,
+      "verified_by": "Independent TS import graph: packages/zod/src/v4/locales/en.ts imports util.ts, util.ts does not import en.ts",
+      "question": "In the zod repository, check whether packages/zod/src/v4/locales/en.ts and packages/zod/src/v4/core/util.ts form a mutual dependency cycle. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "expected_files_any": [],
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      }
+    }
+  ]
+}

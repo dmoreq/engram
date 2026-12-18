@@ -106,6 +106,12 @@ pub(super) fn signature_of(node: Node<'_>, src: &[u8]) -> String {
 /// underscores, collapses runs, and strips non-alphanumeric noise.
 pub fn split_ident(ident: &str) -> String {
     let mut out = String::with_capacity(ident.len() + 4);
+    split_ident_into(&mut out, ident);
+    out
+}
+
+/// Append [`split_ident`] output directly into `out` without allocating.
+pub fn split_ident_into(out: &mut String, ident: &str) {
     let mut chars = ident.chars().peekable();
     let mut prev: Option<char> = None;
     while let Some(ch) = chars.next() {
@@ -130,7 +136,6 @@ pub fn split_ident(ident: &str) -> String {
         out.push(ch.to_ascii_lowercase());
         prev = Some(ch);
     }
-    out
 }
 
 const MAX_CHAIN_DEPTH: usize = 32;
@@ -188,6 +193,10 @@ fn dotted_chain_inner(
         "call_expression" if node.language().name() == Some("rust") => node
             .child_by_field_name("function")
             .and_then(|func| dotted_chain_inner(func, src, false, depth + 1)),
+        // Rust postfix `?` propagation: `foo()?.bar()`.
+        "try_expression" if node.language().name() == Some("rust") => node
+            .named_child(0)
+            .and_then(|inner| dotted_chain_inner(inner, src, false, depth + 1)),
         // Rust macro-call receiver: `arg!(...).default_value_if(...)`.
         "macro_invocation" if node.language().name() == Some("rust") => {
             Some(vec!["__macro__".to_string()])

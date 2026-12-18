@@ -14,11 +14,12 @@ use crate::journal::UsageEntry;
 
 use super::ArmOut;
 
+mod engine;
 mod recent;
 use recent::recent_calls;
 
 /// Stable schema tag. Fields are only ever added within one version.
-const SCHEMA: &str = "engram.session/1";
+const SCHEMA: &str = "engram.session/2";
 /// Timeline resolution: enough bars for a narrow pane, few enough to read.
 const TIMELINE_BUCKETS: usize = 24;
 
@@ -28,12 +29,32 @@ pub(super) struct SessionParams<'a> {
     pub session: Option<&'a str>,
     pub agent: Option<&'a str>,
     pub compare: bool,
+    pub window: Option<&'a str>,
+    pub engine_only: bool,
 }
 
 pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<ArmOut> {
     let root =
         crate::walk::discover_root(root_arg).map_err(|e| EgError::NoResults(e.to_string()))?;
     crate::db::reject_unsafe_journal(&root)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs()) as f64;
+    let (engine, index) = engine::engine_snapshot_with_health(&root);
+    if p.engine_only {
+        let doc = json!({
+            "schema": SCHEMA,
+            "engram_version": env!("CARGO_PKG_VERSION"),
+            "generated_at": now as u64,
+            "engine": engine,
+        });
+        let stdout = if p.json {
+            format!("{doc}\n")
+        } else {
+            "eg session: engine snapshot\n".to_string()
+        };
+        return Ok(ArmOut::plain(stdout, String::new()));
+    }
     // A missing journal is an empty session, not an error: a sidebar must
     // render a valid zero state before the first engram call.
     let entries =
@@ -46,10 +67,7 @@ pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<
         ..Default::default()
     };
     let base = scope_entries(&entries, None, p.session);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs()) as f64;
-    let lo = p.since.map_or(0.0, |s| s as f64);
+    let lo = window_lo(p.since, p.window, now);
     let view = analyze(&base, lo, f64::MAX, &filter);
     let start = timeline_start(&base, lo, now);
     let timeline = timeline(&base, start, now, &filter);
@@ -60,7 +78,8 @@ pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<
         .map(|s| analyze(&base, s as f64 - (now - s as f64), s as f64, &filter));
     let doc = render_json(&Render {
         diagnostics: diagnostics(&base, &entries_global(), &root, lo, now, agent.as_deref()),
-        index: index_health(&root),
+        index,
+        engine,
         measured: measured_summary(&base, lo, &filter),
         view: &view,
         previous: previous.as_ref(),
@@ -77,6 +96,19 @@ pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<
         text_summary(&doc)
     };
     Ok(ArmOut::plain(stdout, String::new()))
+}
+
+fn window_lo(since: Option<i64>, window: Option<&str>, now: f64) -> f64 {
+    if let Some(s) = since {
+        return s as f64;
+    }
+    match window {
+        Some("1h") => (now - 3600.0).max(0.0),
+        Some("24h") => (now - 86_400.0).max(0.0),
+        Some("7d") => (now - 7.0 * 86_400.0).max(0.0),
+        Some("30d") => (now - 30.0 * 86_400.0).max(0.0),
+        _ => 0.0,
+    }
 }
 
 fn analyze(entries: &[UsageEntry], lo: f64, hi: f64, filter: &AnalyticsFilter) -> AnalyticsView {
@@ -103,18 +135,35 @@ fn timeline_start(entries: &[UsageEntry], lo: f64, now: f64) -> f64 {
 
 fn timeline(entries: &[UsageEntry], start: f64, now: f64, filter: &AnalyticsFilter) -> Vec<Value> {
     let step = ((now - start) / TIMELINE_BUCKETS as f64).max(1.0);
+    let mut calls = [0usize; TIMELINE_BUCKETS];
+    let mut errors = [0usize; TIMELINE_BUCKETS];
+    let mut saved = [0usize; TIMELINE_BUCKETS];
+    for e in entries {
+        let Some(ts) = e.ts else { continue };
+        if ts < start || !crate::dashboard::data::analytics::entry_matches_filter(e, filter) {
+            continue;
+        }
+        let idx = (((ts - start) / step).floor() as isize).clamp(0, (TIMELINE_BUCKETS - 1) as isize)
+            as usize;
+        calls[idx] += 1;
+        let cls = crate::error::ExitClass::of(e.exit_code);
+        if cls == crate::error::ExitClass::Error {
+            errors[idx] += 1;
+        } else if cls == crate::error::ExitClass::Ok {
+            let result_count = e.result_count.max(0) as usize;
+            let shown = e.shown.unwrap_or(e.result_count).max(0) as usize;
+            saved[idx] += crate::journal::estimated_tokens_saved(&e.tool, shown, result_count, 1);
+        }
+    }
     (0..TIMELINE_BUCKETS)
         .map(|i| {
             let lo = start + step * i as f64;
-            // The last bucket is closed so a call stamped `now` is counted.
-            let hi = if i + 1 == TIMELINE_BUCKETS {
-                f64::MAX
-            } else {
-                lo + step
-            };
-            let s = analyze(entries, lo, hi, filter).summary;
-            json!({"t": lo as i64, "calls": s.total_calls, "errors": s.error_count,
-                   "saved_tokens": s.saved_tokens})
+            json!({
+                "t": lo as i64,
+                "calls": calls[i],
+                "errors": errors[i],
+                "saved_tokens": saved[i],
+            })
         })
         .collect()
 }
@@ -227,13 +276,6 @@ fn tool_row(name: &str, a: &ToolAggRow) -> Value {
     })
 }
 
-/// Best-effort read-only index summary (`symbols` and bounded `stale_files`).
-fn index_health(root: &Path) -> Option<Value> {
-    let conn = crate::db::try_open_index(root).ok()?;
-    let h = crate::doctor::index_health_bounded(&conn, root, 2000).ok()?;
-    Some(json!({"symbols": h.symbols, "stale_files": h.stale_files}))
-}
-
 fn is_diagnostic_tool(tool: &str) -> bool {
     matches!(
         tool,
@@ -285,10 +327,7 @@ fn measured_summary(entries: &[UsageEntry], lo: f64, filter: &AnalyticsFilter) -
     let avg_bytes = (sized_calls > 0).then(|| sum_bytes / sized_calls);
     let (p50_ms, _, _) = crate::journal::percentiles_ms(&mut lats);
     json!({
-        "calls": calls,
-        "sized_calls": sized_calls,
-        "avg_bytes": avg_bytes,
-        "p50_ms": p50_ms,
+        "calls": calls, "sized_calls": sized_calls, "avg_bytes": avg_bytes, "p50_ms": p50_ms,
         "graph": measured_group(&rows, |t| matches!(t, "callers" | "callees" | "context" | "impact" | "imports" | "symbols")),
         "search": measured_group(&rows, |t| matches!(t, "search" | "reuse")),
         "memory": measured_group(&rows, |t| t.starts_with("mem_")),
@@ -298,6 +337,7 @@ fn measured_summary(entries: &[UsageEntry], lo: f64, filter: &AnalyticsFilter) -
 struct Render<'a> {
     diagnostics: Value,
     index: Option<Value>,
+    engine: Value,
     measured: Value,
     view: &'a AnalyticsView,
     previous: Option<&'a AnalyticsView>,
@@ -324,27 +364,14 @@ fn render_json(r: &Render) -> Value {
     let pillars: Vec<Value> = view
         .pillars
         .iter()
-        .map(|p| {
-            json!({"pillar": p.pillar, "calls": p.calls, "saved_tokens": p.saved_tokens,
-                   "share_pct": p.share_pct})
-        })
+        .map(|p| json!({"pillar": p.pillar, "calls": p.calls, "saved_tokens": p.saved_tokens, "share_pct": p.share_pct}))
         .collect();
     let f = &view.funnel;
-    let anomalies: Vec<Value> = view
-        .anomalies
-        .iter()
-        .map(|a| json!({"severity": a.severity, "signal": a.signal, "action": a.action}))
-        .collect();
     json!({
         "schema": SCHEMA,
         "engram_version": env!("CARGO_PKG_VERSION"),
         "generated_at": r.now as u64,
-        "scope": {
-            "repo": r.root.to_string_lossy(),
-            "agent": r.agent,
-            "session": r.p.session,
-            "since": r.p.since,
-        },
+        "scope": {"repo": r.root.to_string_lossy(), "agent": r.agent, "session": r.p.session, "since": r.p.since, "window": r.p.window.unwrap_or("session")},
         "calls": s.total_calls,
         "errors": s.error_count,
         "misses": s.miss_count,
@@ -355,21 +382,17 @@ fn render_json(r: &Render) -> Value {
         "p50_ms": s.p50_ms,
         "p95_ms": s.p95_ms,
         "saved_tokens": s.saved_tokens,
-        "saved_dollars": {
-            "low": s.cache_weighted_dollars_low,
-            "high": s.cache_weighted_dollars_high,
-        },
+        "net_saved_tokens": r.recent.iter().filter_map(|v| v["net_saved_tokens"].as_u64()).sum::<u64>(),
+        "src_bytes": r.recent.iter().filter_map(|v| v["src_bytes"].as_u64()).sum::<u64>(),
+        "saved_dollars": {"low": s.cache_weighted_dollars_low, "high": s.cache_weighted_dollars_high},
         "previous": previous_json(r.previous),
         "timeline": r.timeline,
         "recent": r.recent,
-        "funnel": {
-            "ok": f.ok, "empty_miss": f.empty_miss, "ambiguous": f.usage_ambig,
-            "errors": f.engine_err, "stale": f.stale, "truncated": f.truncated,
-        },
-        "anomalies": anomalies,
+        "funnel": {"ok": f.ok, "empty_miss": f.empty_miss, "ambiguous": f.usage_ambig, "errors": f.engine_err, "stale": f.stale, "truncated": f.truncated},
         "elsewhere": r.diagnostics["elsewhere"],
         "outdated_servers": r.diagnostics["outdated_servers"],
         "index": r.index,
+        "engine": r.engine,
         "measured": r.measured,
         "tools": tools,
         "pillars": pillars,
@@ -421,7 +444,7 @@ mod tests {
     #[test]
     fn index_health_is_none_without_index() {
         let dir = std::env::temp_dir().join(format!("eg-sess-idx-{}", std::process::id()));
-        assert!(index_health(&dir).is_none());
+        assert!(engine::engine_snapshot_with_health(&dir).1.is_none());
     }
 
     #[test]

@@ -5,46 +5,81 @@ use super::*;
 
 /// per-kind counters.
 pub(super) struct ImportEmitter<'a> {
-    pub(super) t: &'a mut Tables,
-    pub(super) unresolved_calls: &'a mut Vec<UnresolvedSite>,
+    pub(super) t: &'a Tables,
+    pub(super) edges: Vec<NewEdge>,
+    pub(super) unresolved: Vec<UnresolvedSite>,
     pub(super) fi: usize,
     pub(super) module_sym_idx: usize,
-    pub(super) stars: Vec<(String, usize)>,
 }
 
 pub(super) fn emit_import_edges(ctx: EmitCtx<'_>) {
-    // Take each file's import work one file at a time so the emitter can own
-    // `&mut Tables` without a whole-corpus snapshot. `import_edges` is never
-    // read again; `stars` is needed later by call resolution, so it is put
-    // back after the file's edges are emitted.
-    for fi in 0..ctx.t.file_ctx.len() {
-        let (module_sym_idx, stars, edges) = {
-            let f = &mut ctx.t.file_ctx[fi];
-            (
-                f.module_sym_idx,
-                std::mem::take(&mut f.bindings.stars),
-                std::mem::take(&mut f.import_edges)
-                    .into_iter()
-                    .map(|c| (c.target, c.line))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let mut emitter = ImportEmitter {
-            t: &mut *ctx.t,
-            unresolved_calls: &mut *ctx.unresolved_calls,
-            fi,
-            module_sym_idx,
-            stars,
-        };
-        for (target, line) in edges {
-            match &target {
-                ImportTarget::Symbol { module, name } => emitter.symbol(module, name, line),
-                ImportTarget::Module { path } => emitter.module(path, line),
-                ImportTarget::ModuleRoot { path } => emitter.module_root(path, line),
+    let all_imports: Vec<Vec<ImportEdgeCandidate>> = ctx
+        .t
+        .file_ctx
+        .iter_mut()
+        .map(|f| std::mem::take(&mut f.import_edges))
+        .collect();
+    let workers = crate::parse::default_worker_count()
+        .min(8)
+        .min(all_imports.len());
+    if all_imports.len() >= 1024 && workers > 1 {
+        let t_ref: &Tables = ctx.t;
+        let chunk_size = all_imports.len().div_ceil(workers);
+        let chunks: Vec<Vec<(Vec<NewEdge>, Vec<UnresolvedSite>)>> = std::thread::scope(|s| {
+            let handles: Vec<_> = all_imports
+                .chunks(chunk_size)
+                .enumerate()
+                .map(|(ci, chunk)| {
+                    let base_fi = ci * chunk_size;
+                    s.spawn(move || {
+                        chunk
+                            .iter()
+                            .enumerate()
+                            .map(|(off, cands)| emit_file_imports(t_ref, base_fi + off, cands))
+                            .collect()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("emit_import_edges worker panicked"))
+                .collect()
+        });
+        for chunk in chunks {
+            for (edges, unres) in chunk {
+                ctx.t.edges.extend(edges);
+                ctx.unresolved_calls.extend(unres);
             }
         }
-        ctx.t.file_ctx[fi].bindings.stars = emitter.stars;
+        return;
     }
+    for (fi, cands) in all_imports.iter().enumerate() {
+        let (edges, unres) = emit_file_imports(ctx.t, fi, cands);
+        ctx.t.edges.extend(edges);
+        ctx.unresolved_calls.extend(unres);
+    }
+}
+
+fn emit_file_imports(
+    t: &Tables,
+    fi: usize,
+    cands: &[ImportEdgeCandidate],
+) -> (Vec<NewEdge>, Vec<UnresolvedSite>) {
+    let mut emitter = ImportEmitter {
+        t,
+        edges: Vec::new(),
+        unresolved: Vec::new(),
+        fi,
+        module_sym_idx: t.file_ctx[fi].module_sym_idx,
+    };
+    for c in cands {
+        match &c.target {
+            ImportTarget::Symbol { module, name } => emitter.symbol(module, name, c.line),
+            ImportTarget::Module { path } => emitter.module(path, c.line),
+            ImportTarget::ModuleRoot { path } => emitter.module_root(path, c.line),
+        }
+    }
+    (emitter.edges, emitter.unresolved)
 }
 
 impl ImportEmitter<'_> {
@@ -56,7 +91,7 @@ impl ImportEmitter<'_> {
         confidence: Confidence,
         line: usize,
     ) {
-        self.t.edges.push(NewEdge {
+        self.edges.push(NewEdge {
             src_idx: self.module_sym_idx,
             dst_idx: dst,
             dst_name: dst_name.to_string(),
@@ -68,7 +103,7 @@ impl ImportEmitter<'_> {
 
     /// Record one import site that resolved to no symbol.
     fn push_unresolved(&mut self, name: &str, line: usize) {
-        self.unresolved_calls.push(UnresolvedSite {
+        self.unresolved.push(UnresolvedSite {
             file_idx: self.fi,
             name: name.to_string(),
             kind: EdgeSiteKind::Import,
@@ -119,7 +154,7 @@ impl ImportEmitter<'_> {
             }
             return;
         }
-        let mut seen: HashSet<(&str, &str)> = HashSet::new();
+        let mut seen = super::BindingSeen::new();
         match super::follow_binding(self.t, (module, name), 0, &mut seen, dst_name) {
             Some(Outcome::Extracted(dst)) if dst != self.module_sym_idx => {
                 self.push_edge(Some(dst), dst_name, Confidence::Extracted, line);
@@ -137,7 +172,9 @@ impl ImportEmitter<'_> {
     }
 
     fn is_star(&self, path: &str, site_line: usize) -> bool {
-        self.stars
+        self.t.file_ctx[self.fi]
+            .bindings
+            .stars
             .iter()
             .any(|(m, line)| m == path && *line == site_line)
     }

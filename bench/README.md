@@ -55,7 +55,7 @@ Each corpus is a separate `eg` root. The query record names its corpus:
 ## What it does not check
 
 - Agent utility, token savings, or tool-call reduction. Those measurements live
-  in [the evaluation summary](../docs/evaluation.md) and have separate limits.
+  in [the evaluation summary](../docs/benchmarks/evaluation.md) and have separate limits.
 - Dynamic dispatch, reflection, or external-library resolution.
 - Behavior on large or private repositories.
 

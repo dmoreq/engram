@@ -88,10 +88,10 @@ and is never reset by `eg doctor --invalidate`. Preserving raw human/agent notes
 avoids the destructive information loss of write-time LLM summarization while
 maintaining sub-2ms query latency.
 
-## Schema (v6)
+## Schema (v7)
 
 [`schema/memory.sql`](../../schema/memory.sql) defines `memories`, `memory_refs`,
-and the `memories_fts` FTS5 virtual table:
+`memory_embeddings`, and the `memories_fts` FTS5 virtual table:
 
 - `memories`: 1 row per `key` (`key TEXT NOT NULL UNIQUE`, `<= 200` chars, no control characters).
   - `rev` — 1-based revision counter; updating a key with different content increments `rev = old rev + 1` in place under one transaction.
@@ -102,11 +102,12 @@ and the `memories_fts` FTS5 virtual table:
   - `content_hash` — FNV-1a 64 over `(kind, body, tags, refs)`, so an identical replay is an idempotent no-op instead of a revision bump.
 - `memory_refs`: normalized per-reference provenance rows `(memory_id, ref_raw, file_path, symbol_name, anchor_hash)` with `ON DELETE CASCADE`, indexed on `file_path` and `symbol_name`.
 - `memories_fts` — `unicode61 remove_diacritics 2` FTS5 over `mem_fts_text(key, tags, body)`, so Vietnamese tones fold and `đ` maps to `d`.
+- `memory_embeddings` — optional dense vector `(memory_id, model_stamp, content_hash, dim, vec)` populated automatically on `eg mem write` / `eg mem import` when `--features judge` and a local model registry are available.
 
 `refs` stay out of the FTS text; the reference signal covers them separately.
 
-`PRAGMA user_version` is strictly gated against `MEMORY_SCHEMA_VERSION = 6`:
-only `user_version == 6` opens (after `user_version == 0` initializes
+`PRAGMA user_version` is strictly gated against `MEMORY_SCHEMA_VERSION = 7`:
+only `user_version == 7` opens (after `user_version == 0` initializes
 `schema/memory.sql` on write open). Any other version exits `5` with restore
 or reset guidance (`eg mem export` / remove `.engram/memory.db`).
 
@@ -115,13 +116,14 @@ writes are single-row transactions with no bulk-insert phase to post-index.
 
 ## Retrieval & Ranking
 
-Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. Candidate notes are admitted when `lex_raw.is_some() || ref_cov > 0.0 || graph_boost > 0.0` and scored across local and global stores using saturating cross-store fusion:
+Grounded in [Zero-Mem](https://arxiv.org/abs/2607.29377), `eg mem query` consumes **0 LLM tokens**. Candidate notes are admitted when `lex_raw.is_some() || ref_cov > 0.0 || graph_boost > 0.0 || sem_cos >= SEM_ADMIT_FLOOR` (`0.42`) and scored across local and global stores using saturating cross-store fusion in `memory::rank::fuse`:
 
 | Signal | Weight / Adjustment | Formula / Meaning |
 |---|---|---|
 | Lexical | `0.50` | Saturating FTS5 BM25: `|bm25| / (|bm25| + 4.0)` over `key`, `tags`, and `body` |
 | Reference | `0.30` | Token overlap (`ref_cov`) between `--ref` / query terms and `refs` |
 | Recency | `0.20` | 14-day half-life decay: `1.0 / (1.0 + age_days / 14.0)` |
+| Semantic cosine | `0.35` (`W_SEM`) | Dense cosine over `memory_embeddings` (`SEM_ADMIT_FLOOR = 0.42`, fused when `--features judge` + registry are active; gracefully omitted otherwise) |
 | Graph association | `<= 0.20` | 1-hop `index.db` neighbor boost (`0.20` `calls`, `0.16` `inherits`, `0.12` `imports`, `0.16 * prob` `co_changes`) |
 | Local prior | `+0.12` | Added to local repository notes so project context outranks global notes at equal relevance |
 | Broken penalty | `-0.15` | Applied to local notes whose `memory_refs` resolve as `[broken-ref]` |
@@ -186,5 +188,5 @@ repository inject attacker-authored notes into every agent that reads it.
 ## Related
 
 - [Code index architecture](code-index.md)
-- [Usage: project memory](../usage.md#project-memory)
-- [Agent integration](../agent-integration.md)
+- [Usage: project memory](../guides/usage.md#project-memory)
+- [Agent integration](../guides/agent-integration.md)

@@ -103,13 +103,22 @@ use staleness::*;
 pub(crate) use staleness::{file_changed, file_meta_changed};
 
 mod analysis;
+pub mod arch;
 mod callgraph;
+pub(crate) mod graph_csr;
 mod impact;
 pub(crate) mod mem_surface;
 mod ppr;
 pub mod reuse;
 
-pub use analysis::{search, symbols, unresolved, unresolved_names, SymbolsOpts};
+pub use analysis::{
+    search, search_with_opts, search_with_session, symbols, unresolved, unresolved_names,
+    SymbolsOpts,
+};
+pub use arch::{
+    analyze_arch, run_arch, ArchFocus, ArchLevel, ArchOpts, ArchReport, DEFAULT_ARCH_MAX_BYTES,
+    MAX_ARCH_MAX_BYTES, MIN_ARCH_MAX_BYTES,
+};
 pub use callgraph::{
     callees, callers, context, context_many, imports, ContextOpts, GraphQueryOpts,
 };
@@ -147,6 +156,7 @@ pub fn confidence_tag(confidence: &str) -> &'static str {
     }
 }
 
+#[derive(Clone)]
 pub struct Pointer {
     pub file: String,
     pub line: i64,
@@ -304,6 +314,35 @@ pub struct QueryCtx<'a> {
 /// `collect_output` caps `pointers` to `shown`, so the two are equal by
 /// construction. Each caller keeps its own stdout render and passes its
 /// ambiguous-site count.
+/// Sum distinct `files.size` bytes from `index.db` for referenced file paths.
+pub(crate) fn sum_src_bytes<'a, I>(conn: &Connection, paths: I) -> u64
+where
+    I: IntoIterator<Item = &'a String>,
+{
+    let mut uniq: Vec<&str> = paths.into_iter().map(String::as_str).collect();
+    uniq.sort_unstable();
+    uniq.dedup();
+    if uniq.is_empty() {
+        return 0;
+    }
+    let mut total = 0u64;
+    for chunk in uniq.chunks(200) {
+        let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
+        let sql = format!(
+            "SELECT COALESCE(SUM(size), 0) FROM files WHERE path IN ({})",
+            placeholders.join(",")
+        );
+        let params: Vec<rusqlite::types::Value> =
+            chunk.iter().map(|&p| p.to_string().into()).collect();
+        if let Ok(n) = conn.query_row(&sql, rusqlite::params_from_iter(params.iter()), |r| {
+            r.get::<_, i64>(0)
+        }) {
+            total = total.saturating_add(n.max(0) as u64);
+        }
+    }
+    total
+}
+
 pub(crate) fn journal_output(out: &QueryOutput, ambiguous: usize) -> String {
     crate::journal::record_result(
         crate::journal::OutcomeCounts::of(out.shown, out.total),

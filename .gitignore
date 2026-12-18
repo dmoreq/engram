@@ -14,3 +14,7 @@ data/eval-harness/corpora/
 data/eval-harness/sandboxes/
 data/eval-harness/tmp_work/
 data/eval-harness/tmp_global/
+.worktrees/
+.env
+*.bak*
+node_modules/

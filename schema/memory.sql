@@ -1,4 +1,4 @@
--- eg memory schema (user_version 6) — the project-memory store `.engram/memory.db`
+-- eg memory schema (user_version 7) — the project-memory store `.engram/memory.db`
 -- (companion design: docs/architecture/memory-store.md). Separate
 -- file from index.db on purpose: memory is primary data, the index is derived.
 -- The binary gates this store strictly on MEMORY_SCHEMA_VERSION: any
@@ -39,3 +39,11 @@ CREATE INDEX memory_refs_symbol ON memory_refs(symbol_name) WHERE symbol_name !=
 CREATE VIRTUAL TABLE memories_fts USING fts5(text, tokenize='unicode61 remove_diacritics 2');
 -- Single Unicode FTS5 index: rowid = memories.id; text = mem_fts_text(key, tags, body).
 -- The SQLite tokenizer folds Vietnamese tones; mem_tokens maps đ -> d.
+
+CREATE TABLE memory_embeddings(
+    memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+    model_stamp TEXT NOT NULL,
+    content_hash INTEGER NOT NULL,
+    dim INTEGER NOT NULL,
+    vec BLOB NOT NULL
+);

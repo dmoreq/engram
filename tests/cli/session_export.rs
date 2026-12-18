@@ -33,8 +33,12 @@ fn session_json_counts_scope_and_prices_with_shared_table() {
     seed_journal(&repo);
 
     let all = session_json(&repo, &["--json"]);
-    assert_eq!(all["schema"], "engram.session/1");
+    assert_eq!(all["schema"], "engram.session/2");
     assert_eq!(all["calls"], 3);
+    assert!(
+        all.get("anomalies").is_none(),
+        "anomalies removed from session JSON"
+    );
 
     let since = session_json(&repo, &["--json", "--since", "200"]);
     assert_eq!(since["calls"], 2, "--since must drop the earlier line");
@@ -203,4 +207,36 @@ fn session_json_ignores_cli_and_stale_history_for_outdated_servers() {
     // With --since 400, only the MCP call counts (1, not 2).
     let doc = session_json(&repo, &["--json", "--since", "400"]);
     assert_eq!(doc["outdated_servers"], 1);
+}
+
+#[test]
+fn session_json_reports_memory_notes_and_kind_mix() {
+    let repo = temp_repo("session-export-memory");
+    let w1 = eg(&repo)
+        .args([
+            "mem", "write", "k-dec", "--kind", "decision", "--body", "use csr",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(w1.status.code(), Some(0), "{:?}", w1);
+    let w2 = eg(&repo)
+        .args([
+            "mem",
+            "write",
+            "k-got",
+            "--kind",
+            "gotcha",
+            "--body",
+            "watch lock",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(w2.status.code(), Some(0), "{:?}", w2);
+
+    let doc = session_json(&repo, &["--json"]);
+    let mem = &doc["engine"]["memory"];
+    assert_eq!(mem["exists"], true);
+    assert_eq!(mem["notes"], 2);
+    assert_eq!(mem["kind_mix"]["decision"], 1);
+    assert_eq!(mem["kind_mix"]["gotcha"], 1);
 }

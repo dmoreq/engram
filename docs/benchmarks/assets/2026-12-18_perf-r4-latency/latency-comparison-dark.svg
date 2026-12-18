@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 340" role="img" aria-label="Warm MCP p50 Latency: db6c4a2 vs baded7a">
+  <rect width="760" height="340" rx="12" fill="#181715"/>
+  <rect x="16" y="16" width="728" height="308" rx="10" fill="#22201D" stroke="#36322D" stroke-width="1"/>
+  <text x="36" y="46" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="16" font-weight="600" fill="#EFECE6">Warm In-Process MCP p50 Latency (db6c4a2 vs baded7a, N=21)</text>
+  <rect x="520" y="34" width="12" height="12" rx="2" fill="#5E5850"/>
+  <text x="538" y="45" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#A39B91">Pre-Wave1</text>
+  <rect x="615" y="34" width="12" height="12" rx="2" fill="#4DB887"/>
+  <text x="633" y="45" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" fill="#A39B91">R4 (HEAD)</text>
+  <text x="36" y="100" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12" fill="#EFECE6">impact (diff)</text>
+  <rect x="175" y="86" width="140.9" height="10" rx="3" fill="#5E5850"/>
+  <rect x="175" y="98" width="10.2" height="10" rx="3" fill="#4DB887"/>
+  <text x="325.9" y="101" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" fill="#A39B91">21.43ms -&gt; 1.55ms (13.83x)</text>
+  <text x="36" y="138" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12" fill="#EFECE6">context (hops=2)</text>
+  <rect x="175" y="124" width="52.3" height="10" rx="3" fill="#5E5850"/>
+  <rect x="175" y="136" width="6.2" height="10" rx="3" fill="#4DB887"/>
+  <text x="237.3" y="139" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" fill="#A39B91">7.96ms -&gt; 0.94ms (8.47x)</text>
+  <text x="36" y="176" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12" fill="#EFECE6">arch</text>
+  <rect x="175" y="162" width="73.4" height="10" rx="3" fill="#5E5850"/>
+  <rect x="175" y="174" width="15.4" height="10" rx="3" fill="#4DB887"/>
+  <text x="258.4" y="177" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" fill="#A39B91">11.16ms -&gt; 2.34ms (4.77x)</text>
+  <text x="36" y="214" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12" fill="#EFECE6">symbols (ranked)</text>
+  <rect x="175" y="200" width="66.5" height="10" rx="3" fill="#5E5850"/>
+  <rect x="175" y="212" width="19.8" height="10" rx="3" fill="#4DB887"/>
+  <text x="251.5" y="215" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" fill="#A39B91">10.12ms -&gt; 3.01ms (3.36x)</text>
+  <text x="36" y="252" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12" fill="#EFECE6">mem_query</text>
+  <rect x="175" y="238" width="16.8" height="10" rx="3" fill="#5E5850"/>
+  <rect x="175" y="250" width="8.6" height="10" rx="3" fill="#4DB887"/>
+  <text x="201.8" y="253" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" fill="#A39B91">2.55ms -&gt; 1.31ms (1.95x)</text>
+  <text x="36" y="290" font-family="ui-monospace, SFMono-Regular, monospace" font-size="12" fill="#EFECE6">reuse</text>
+  <rect x="175" y="276" width="420.0" height="10" rx="3" fill="#5E5850"/>
+  <rect x="175" y="288" width="313.5" height="10" rx="3" fill="#4DB887"/>
+  <text x="605.0" y="291" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" fill="#A39B91">63.88ms -&gt; 47.68ms (1.34x)</text>
+</svg>

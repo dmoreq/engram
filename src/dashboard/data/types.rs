@@ -105,11 +105,33 @@ pub struct AnalyticsFilter {
     pub surface: SurfaceFilter,
 }
 
+#[derive(Debug, Clone)]
+pub struct ArchFindingRow {
+    pub category: String,
+    pub target: String,
+    pub metric: String,
+    pub summary: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ArchSnapshot {
+    pub prod_files: usize,
+    pub cycle_count: usize,
+    pub hotspot_count: usize,
+    pub hub_count: usize,
+    pub unstable_count: usize,
+    pub slim_count: usize,
+    pub potential_cut_loc: i64,
+    pub rows: Vec<ArchFindingRow>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DashboardSnapshot {
     pub summary: SummaryData,
     pub reuse: ReuseData,
     pub memories: MemoriesData,
+    pub arch: Option<ArchSnapshot>,
     pub(crate) entries: Arc<Vec<crate::journal::UsageEntry>>,
 }
 
@@ -287,6 +309,7 @@ pub struct JudgeSummary {
     pub runs: usize,
     pub reviewed: usize,
     pub rejected: usize,
+    pub failed: usize,
     pub rejected_loc: usize,
 }
 

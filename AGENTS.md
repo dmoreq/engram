@@ -34,18 +34,18 @@ Read the governing specifications before changing schemas, resolution semantics,
 | CLI & Entrypoint | [`src/cli.rs`](src/cli.rs), [`src/main.rs`](src/main.rs), [`src/error.rs`](src/error.rs) | `clap` subcommands, exit-code mapping, latency/result journaling |
 | Shared Service Layer | [`src/service.rs`](src/service.rs) | Unified request dispatch, CLI/MCP byte-parity formatting, token-savings estimation, tool schemas |
 | Discovery & Parsing | [`src/walk.rs`](src/walk.rs), [`src/parse.rs`](src/parse.rs), [`src/hash.rs`](src/hash.rs) | Git-visible / ignore-aware file enumeration, 1 MiB cap, Tree-sitter parsing, FNV-1a hashing |
-| Extraction & Resolution | [`src/extract.rs`](src/extract.rs), [`src/extract/walk/`](src/extract/walk/), [`src/extract/resolve.rs`](src/extract/resolve.rs) | Language-specific AST extraction (`python`, `ts_js`, `rust`, `html`, `css`) and static call, import, inheritance, and cross-language DOM/CSS resolution |
+| Extraction & Resolution | [`src/extract.rs`](src/extract.rs), [`src/extract/walk/`](src/extract/walk), [`src/extract/resolve.rs`](src/extract/resolve.rs) | Language-specific AST extraction (`python`, `ts_js`, `rust`, `html`, `css`) and static call, import, inheritance, and cross-language DOM/CSS resolution |
 | Storage & Schemas | [`src/build.rs`](src/build.rs), [`src/db.rs`](src/db.rs), [`schema/index.sql`](schema/index.sql), [`schema/indexes.sql`](schema/indexes.sql), [`schema/memory.sql`](schema/memory.sql) | Advisory `flock` (`build.lock`), no-op fast path, atomic `.engram/index.db.new` swap, local/global `memory.db` |
-| Query, Reuse & Memory | [`src/query.rs`](src/query.rs), [`src/query/ppr.rs`](src/query/ppr.rs), [`src/query/callgraph.rs`](src/query/callgraph.rs), [`src/query/impact.rs`](src/query/impact.rs), [`src/query/analysis.rs`](src/query/analysis.rs), [`src/query/reuse.rs`](src/query/reuse.rs), [`src/query/scope.rs`](src/query/scope.rs), [`src/insights.rs`](src/insights.rs), [`src/memory.rs`](src/memory.rs) | Graph traversal, PPR architectural map, FTS5 symbol search, D1–D5 anti-reinvention detectors, layered local/global memory retrieval |
+| Query, Reuse & Memory | [`src/query.rs`](src/query.rs), [`src/query/graph_csr.rs`](src/query/graph_csr.rs), [`src/query/ppr.rs`](src/query/ppr.rs), [`src/query/arch.rs`](src/query/arch.rs), [`src/query/callgraph.rs`](src/query/callgraph.rs), [`src/query/impact.rs`](src/query/impact.rs), [`src/query/analysis.rs`](src/query/analysis.rs), [`src/query/reuse.rs`](src/query/reuse.rs), [`src/query/scope.rs`](src/query/scope.rs), [`src/insights.rs`](src/insights.rs), [`src/memory.rs`](src/memory.rs) | Shared flat CSR graph, PPR architectural map, `eg arch` network diagnostics, graph traversal, FTS5 symbol search, anti-reinvention detectors, layered local/global memory retrieval |
 | Diagnostics & Telemetry | [`src/doctor.rs`](src/doctor.rs), [`src/journal.rs`](src/journal.rs), [`src/repo.rs`](src/repo.rs) | Integrity/staleness checks, `--invalidate`, dual-write usage/payload JSONL journals, canonical worktree/repo identity |
-| Native Dashboard | [`src/dashboard.rs`](src/dashboard.rs), [`src/dashboard/tui.rs`](src/dashboard/tui.rs), [`src/dashboard/tui/`](src/dashboard/tui/), [`src/dashboard/data.rs`](src/dashboard/data.rs) | Native Ratatui/Crossterm terminal dashboard (`eg dashboard`) and typed data aggregation |
+| Native Dashboard | [`src/dashboard.rs`](src/dashboard.rs), [`src/dashboard/tui.rs`](src/dashboard/tui.rs), [`src/dashboard/tui/`](src/dashboard/tui), [`src/dashboard/data.rs`](src/dashboard/data.rs) | Native Ratatui/Crossterm terminal dashboard (`eg dashboard`) and typed data aggregation |
 | Agent Surfaces & Setup | [`src/mcp.rs`](src/mcp.rs), [`skills/engram-first/SKILL.md`](skills/engram-first/SKILL.md), [`scripts/install.sh`](scripts/install.sh) | Newline-delimited JSON-RPC 2.0 MCP stdio server, 3-pillar agent routing policy, multi-agent installer |
 
 ## 3. Storage, SQL & Output Contracts
 
 - **Dual-Database Schema Evolution**:
-  - **Code Index (`.engram/index.db`, `SCHEMA_VERSION = 19`)**: Evolve [`schema/index.sql`](schema/index.sql) and [`schema/indexes.sql`](schema/indexes.sql) additively. Never migrate `.engram/index.db` in place. Any schema mismatch (`PRAGMA user_version != SCHEMA_VERSION`) must exit `5`; `eg build` replaces the database atomically after `fsync`. Keep secondary indexes in [`schema/indexes.sql`](schema/indexes.sql) so fresh builds create them after bulk inserts.
-  - **Memory Store (`.engram/memory.db` & `~/.engram/memory.db`, `MEMORY_SCHEMA_VERSION = 6`)**: Defined in [`schema/memory.sql`](schema/memory.sql). Preserves primary agent-authored notes across index rebuilds with Unicode FTS5 indexing (`memories_fts`), revision chains, content-hash deduplication, and JSONL backup (`eg mem export`). Enforces strict version gating: `PRAGMA user_version != MEMORY_SCHEMA_VERSION` exits `5` (never migrate in place; reset `.engram/memory.db` or restore from `eg mem export`).
+  - **Code Index (`.engram/index.db`, `SCHEMA_VERSION = 23`)**: Evolve [`schema/index.sql`](schema/index.sql) and [`schema/indexes.sql`](schema/indexes.sql) additively. Never migrate `.engram/index.db` in place. Any schema mismatch (`PRAGMA user_version != SCHEMA_VERSION`) must exit `5`; `eg build` replaces the database atomically after `fsync`. Keep secondary indexes in [`schema/indexes.sql`](schema/indexes.sql) so fresh builds create them after bulk inserts.
+  - **Memory Store (`.engram/memory.db` & `~/.engram/memory.db`, `MEMORY_SCHEMA_VERSION = 7`)**: Defined in [`schema/memory.sql`](schema/memory.sql). Preserves primary agent-authored notes across index rebuilds with Unicode FTS5 indexing (`memories_fts`), revision chains, content-hash deduplication, and JSONL backup (`eg mem export`). Enforces strict version gating: `PRAGMA user_version != MEMORY_SCHEMA_VERSION` exits `5` (never migrate in place; reset `.engram/memory.db` or restore from `eg mem export`).
 - **CLI & MCP Parity**:
   - Route all shared query, analysis, and memory operations through [`src/service.rs`](src/service.rs) so CLI and MCP outputs remain byte-identical.
 - **SQL Safety & Deterministic Ordering**:
@@ -57,7 +57,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 
 ## 4. Dashboard & UI Hygiene
 
-- **Pure-Rust Terminal UI**: The dashboard under [`src/dashboard/tui/`](src/dashboard/tui/) renders directly via `ratatui` and `crossterm` with ASCII-only borders (`+ - |`) and zero network sockets.
+- **Pure-Rust Terminal UI**: The dashboard under [`src/dashboard/tui/`](src/dashboard/tui) renders directly via `ratatui` and `crossterm` with ASCII-only borders (`+ - |`) and zero network sockets.
 - **Visual & Terminal Discipline**: Follow Zen Minimalism (Shibumi Utilitarian light/dark/`--no-color` tokens). Maintain zero emojis and zero Unicode sparkline/bar characters across the TUI and CLI output.
 
 ## 5. Cross-Surface Synchronization Gate
@@ -71,8 +71,8 @@ When adding, removing, or modifying any subcommand, flag, MCP tool, output forma
    - *Pillar 2 (Anti-Reinvention)*: Pre-write `search` (prioritizing `[callers=N]`) and post-edit `reuse`.
    - *Pillar 3 (Project Memory)*: Pre-task `mem query` and post-fix `mem write`.
    - Keep human-audit commands (`stats`, `unresolved`, `usage`, `doctor`) out of mandatory agent routing.
-4. **Public Docs**: [`README.md`](README.md), [`docs/getting-started.md`](docs/getting-started.md), [`docs/usage.md`](docs/usage.md), [`docs/cli-reference.md`](docs/cli-reference.md), [`docs/agent-integration.md`](docs/agent-integration.md), and [`CHANGELOG.md`](CHANGELOG.md).
-5. **Packaging**: [`Cargo.toml`](Cargo.toml) (`include` list), [`tests/scripts/allowlist.txt`](tests/scripts/allowlist.txt), [`scripts/install.sh`](scripts/install.sh), and [`.github/workflows/`](.github/workflows/).
+4. **Public Docs**: [`README.md`](README.md), [`docs/guides/getting-started.md`](docs/guides/getting-started.md), [`docs/guides/usage.md`](docs/guides/usage.md), [`docs/reference/cli-reference.md`](docs/reference/cli-reference.md), [`docs/guides/agent-integration.md`](docs/guides/agent-integration.md), and [`CHANGELOG.md`](CHANGELOG.md).
+5. **Packaging**: [`Cargo.toml`](Cargo.toml) (`include` list), [`tests/scripts/allowlist.txt`](tests/scripts/allowlist.txt), [`scripts/install.sh`](scripts/install.sh), and [`.github/workflows/`](.github/workflows).
 
 ## 6. Documentation & Public-Release Hygiene
 

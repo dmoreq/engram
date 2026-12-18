@@ -299,22 +299,15 @@ pub fn render_directive_card(row: &MemRow) -> String {
     truncate_chars(&card, 220)
 }
 
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric()
-        || matches!(
-            c as u32,
-            0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0xFE20..=0xFE2F
-        )
-}
-
 fn contains_keyword_bounded(lower: &str, facet: &str, kw: &str) -> bool {
+    let is_word = super::tokens::is_unicode_word_char;
     for (start, _) in lower.match_indices(kw) {
         let before_ok = lower[..start]
             .chars()
             .next_back()
-            .is_none_or(|c| !is_word_char(c));
+            .is_none_or(|c| !is_word(c));
         let end = start + kw.len();
-        let after_ok = lower[end..].chars().next().is_none_or(|c| !is_word_char(c));
+        let after_ok = lower[end..].chars().next().is_none_or(|c| !is_word(c));
         if !before_ok || !after_ok {
             continue;
         }
@@ -324,7 +317,7 @@ fn contains_keyword_bounded(lower: &str, facet: &str, kw: &str) -> bool {
                 && rest["màu".len()..]
                     .chars()
                     .next()
-                    .is_none_or(|c| !is_word_char(c))
+                    .is_none_or(|c| !is_word(c))
             {
                 continue;
             }

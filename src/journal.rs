@@ -2,40 +2,55 @@
 //! `.engram/usage.log`. Best-effort by contract: a failed journal write is
 //! silently ignored and can never alter a command's output or exit code.
 
-use std::cell::RefCell;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-
-use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod agent;
+mod aggregate;
 mod dedup;
 mod entry;
+mod judge_cache;
+mod pending;
 mod render;
+pub(crate) mod rollup;
 mod tokens;
+
+use pending::{derive_outcome, Pending, PendingRecord, DISABLED, PENDING};
 
 pub(crate) use dedup::duplicate_query_note;
 use dedup::{index_snapshot_tag, is_index_query_tool};
+pub(crate) use judge_cache::{load_judge_cache, store_judge_cache};
 
 pub(crate) use agent::canonical_agent;
 use agent::env_tag;
 pub use agent::{
-    detect_agent, has_agent_env_marker, session_tag, set_agent_context, set_mcp_session,
+    detect_agent, has_agent_context, has_agent_env_marker, session_tag, set_agent_context,
+    set_mcp_session,
 };
 pub(crate) use entry::{read_usage_log, record_result, repo_is_ephemeral, UsageEntry};
 pub use entry::{
-    set_candidate_ids, set_freshness, set_judge_counts, set_judged, set_mode, set_outcome,
-    set_reuse_counts, JudgeJournalCounts, OutcomeCounts, ReuseFreshness, ReuseJournalCounts,
+    set_autobuild, set_candidate_ids, set_dup, set_freshness, set_judge_counts, set_judged,
+    set_mem_keys, set_mode, set_outcome, set_outcome_label, set_resolved_pairs, set_reuse_counts,
+    set_src_bytes, set_truncated, JudgeJournalCounts, OutcomeCounts, ReuseFreshness,
+    ReuseJournalCounts,
 };
 pub use render::{global_summary, summary};
 pub use tokens::*;
 
+pub(crate) const USAGE_LOG_VERSION: u8 = 2;
 /// Rotate `usage.log` to `usage.log.1` past this size (one prior generation).
 pub(crate) const ROTATE_BYTES: u64 = 5 * 1024 * 1024;
+const COMPACT_BYTES: u64 = 1024 * 1024;
+static LOG_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn usage_log_path(root: &Path) -> PathBuf {
     crate::db::eg_dir(root).join("usage.log")
+}
+
+pub(crate) fn usage_rollup_path(root: &Path) -> PathBuf {
+    crate::db::eg_dir(root).join("usage.rollup.jsonl")
 }
 
 /// `reuse --deep` verdict cache. A judge call is a child process with a
@@ -44,124 +59,51 @@ pub(crate) fn judge_cache_path(root: &Path) -> PathBuf {
     crate::db::eg_dir(root).join("judge-cache.jsonl")
 }
 
-/// Load `key -> verdict JSON` from the cache. Best-effort by contract: a
-/// missing or malformed line is skipped, never an error.
-pub(crate) fn load_judge_cache(root: &Path) -> std::collections::HashMap<String, String> {
-    let mut cache = std::collections::HashMap::new();
+pub(crate) fn embed_status_path(root: &Path) -> PathBuf {
+    crate::db::eg_dir(root).join("embed-status.json")
+}
+
+/// Atomically write `bytes` to `target` via a sibling `.tmp.<pid>` file + rename.
+pub(crate) fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let Some(dir) = target.parent() else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "missing parent directory",
+        ));
+    };
+    let _ = fs::create_dir_all(dir);
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("state");
+    let tmp = dir.join(format!(".{name}.tmp.{}", std::process::id()));
+    let mut f = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(&tmp, target)
+}
+
+/// Best-effort write of `.engram/embed-status.json` (`<= 256` bytes target).
+pub(crate) fn write_embed_status(root: &Path, payload: &serde_json::Value) {
     if crate::db::reject_symlink(&crate::db::eg_dir(root), ".engram directory").is_err() {
-        return cache;
-    }
-    let path = judge_cache_path(root);
-    if crate::db::reject_symlink(&path, "judge cache").is_err() {
-        return cache;
-    }
-    let Some(raw) = crate::walk::read_capped(&path, ROTATE_BYTES) else {
-        return cache;
-    };
-    for line in raw.lines() {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        let (Some(key), Some(verdict)) = (
-            value.get("key").and_then(|v| v.as_str()),
-            value.get("verdict").and_then(|v| v.as_str()),
-        ) else {
-            continue;
-        };
-        cache.insert(key.to_string(), verdict.to_string());
-    }
-    cache
-}
-
-/// Append freshly judged verdicts. Best-effort: a failed cache write must
-/// never change the command's output or exit code.
-pub(crate) fn store_judge_cache(root: &Path, entries: &[(String, String)]) {
-    if entries.is_empty() || crate::db::reject_tracked_eg_dir(root).is_err() {
         return;
     }
-    let mut text = String::new();
-    for (key, verdict) in entries {
-        let Ok(line) = serde_json::to_string(&serde_json::json!({"key": key, "verdict": verdict}))
-        else {
-            continue;
-        };
-        text.push_str(&line);
-        text.push('\n');
-    }
-    let Ok(dir) = crate::db::ensure_eg_dir(root) else {
+    let path = embed_status_path(root);
+    if crate::db::reject_symlink(&path, "embed status").is_err() {
         return;
-    };
-    append_line(&dir.join("judge-cache.jsonl"), &text);
+    }
+    if let Ok(mut bytes) = serde_json::to_vec(payload) {
+        bytes.push(b'\n');
+        let _ = atomic_write_file(&path, &bytes);
+    }
 }
 
-pub(super) struct Pending {
-    surface: &'static str,
-    tool: String,
-    pub(super) args: serde_json::Map<String, serde_json::Value>,
-    pub(super) outcome: Option<&'static str>,
-    pub(super) result_count: usize,
-    pub(super) shown: usize,
-    pub(super) total: usize,
-    pub(super) ambiguous: usize,
-    pub(super) stale: bool,
-    session: String,
-    arm: String,
-    agent: String,
-    pub(super) judged: bool,
-    pub(super) judge: Option<JudgeJournalCounts>,
-    pub(super) mode: &'static str,
-    pub(super) truncated: bool,
-    pub(super) reuse_counts: Option<ReuseJournalCounts>,
-    pub(super) freshness: Option<ReuseFreshness>,
-    pub(super) output_bytes: Option<usize>,
-    pub(super) resolved_candidates: usize,
-}
-
-#[derive(Serialize)]
-struct PendingRecord<'a> {
-    ts: i64,
-    surface: &'static str,
-    tool: &'a str,
-    args: &'a serde_json::Map<String, serde_json::Value>,
-    mode: &'static str,
-    truncated: bool,
-    reuse: Option<ReuseJournalCounts>,
-    freshness: Option<ReuseFreshness>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    output_bytes: Option<usize>,
-    outcome: &'static str,
-    result_count: usize,
-    shown: usize,
-    total: usize,
-    ambiguous: usize,
-    exit_code: i32,
-    latency_us: u64,
-    stale: bool,
-    engram_version: &'static str,
-    session: &'a str,
-    arm: &'a str,
-    agent: &'a str,
-    repo: &'a str,
-    repo_name: Option<&'a str>,
-    worktree: bool,
-    judged: bool,
-    judge: Option<JudgeJournalCounts>,
-    #[serde(skip_serializing_if = "is_zero_usize")]
-    resolved_candidates: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    index_snapshot: Option<&'a str>,
-}
-
-fn is_zero_usize(v: &usize) -> bool {
-    *v == 0
-}
-
-thread_local! {
-    pub(super) static PENDING: RefCell<Option<Pending>> = const { RefCell::new(None) };
-    static DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(super) fn with_pending(f: impl FnOnce(&mut Pending)) {
+pub(in crate::journal) fn with_pending(f: impl FnOnce(&mut Pending)) {
     PENDING.with(|p| {
         if let Some(pending) = p.borrow_mut().as_mut() {
             f(pending);
@@ -211,6 +153,14 @@ pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
             freshness: None,
             output_bytes: None,
             resolved_candidates: 0,
+            outcome_label: None,
+            dup: false,
+            src_bytes: 0,
+            autobuild_us: None,
+            autobuild_why: None,
+            mem_keys: Vec::new(),
+            mem_channel: None,
+            resolved_pairs: Vec::new(),
         });
     });
 }
@@ -220,37 +170,7 @@ pub fn set_resolved_candidates(count: usize) {
     with_pending(|p| p.resolved_candidates = count);
 }
 
-/// Return recent surfaced `(symbol, canonical)` reuse pairs from the repo's
-/// local `usage.log`.
-pub fn recent_surfaced_reuse_pairs(root: &Path) -> Vec<(String, String)> {
-    let entries = entry::read_usage_log_tail(&usage_log_path(root), 256 * 1024, 200);
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for e in &entries {
-        if e.tool != "reuse" {
-            continue;
-        }
-        let Some(list) = e
-            .args
-            .as_ref()
-            .and_then(|a| a.get("candidates"))
-            .and_then(serde_json::Value::as_str)
-        else {
-            continue;
-        };
-        for pair in list.split('\n').filter(|p| !p.is_empty()) {
-            if let Some((sym, canon)) = pair.split_once("->") {
-                if seen.insert((sym.to_string(), canon.to_string())) {
-                    out.push((sym.to_string(), canon.to_string()));
-                }
-            }
-        }
-        if out.len() >= 100 {
-            break;
-        }
-    }
-    out
-}
+pub use dedup::recent_surfaced_reuse_pairs;
 
 /// Record rendered stdout byte length on the pending journal entry.
 pub fn set_output_bytes(bytes: usize) {
@@ -260,17 +180,6 @@ pub fn set_output_bytes(bytes: usize) {
 pub fn finalize(root: Option<&Path>, exit_code: i32, latency_us: u64) {
     let repo = root.map(crate::repo::RepoRef::from_root);
     finalize_repo(repo.as_ref(), exit_code, latency_us);
-}
-
-/// Exit-code outcome when a command set no explicit classification.
-fn derive_outcome(exit_code: i32, result_count: usize) -> &'static str {
-    match exit_code {
-        0 if result_count > 0 => "data",
-        0 => "empty_ok",
-        1 => "miss",
-        2 => "ambiguous",
-        _ => "unknown",
-    }
 }
 
 pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32, latency_us: u64) {
@@ -284,19 +193,49 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
     let snap = (is_index_query_tool(&pending.tool) || pending.tool == "build")
         .then(|| root.and_then(index_snapshot_tag))
         .flatten();
+    let ts_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let seq = LOG_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+    let noop_build = pending.tool == "build" && pending.mode == "noop";
+    let net_saved_tokens = if exit_code == 0 {
+        tokens::net_tokens_saved(
+            &pending.tool,
+            pending.shown,
+            pending.result_count,
+            pending.output_bytes.unwrap_or(0),
+            pending.dup,
+            noop_build,
+        )
+    } else {
+        0
+    };
     let record = PendingRecord {
+        v: USAGE_LOG_VERSION,
         ts: crate::db::unix_now(),
+        ts_ms,
+        seq,
         surface: pending.surface,
         tool: &pending.tool,
         args: &pending.args,
         mode: pending.mode,
         truncated: pending.truncated,
+        dup: pending.dup,
+        src_bytes: pending.src_bytes,
+        net_saved_tokens,
+        autobuild_us: pending.autobuild_us,
+        autobuild_why: pending.autobuild_why,
+        mem_keys: &pending.mem_keys,
+        mem_channel: pending.mem_channel,
+        resolved_pairs: &pending.resolved_pairs,
         reuse: pending.reuse_counts,
         freshness: pending.freshness,
         output_bytes: pending.output_bytes,
         outcome: pending
             .outcome
             .unwrap_or_else(|| derive_outcome(exit_code, pending.result_count)),
+        outcome_label: pending.outcome_label,
         result_count: pending.result_count,
         shown: pending.shown,
         total: pending.total,
@@ -324,11 +263,12 @@ pub(crate) fn finalize_repo(repo: Option<&crate::repo::RepoRef>, exit_code: i32,
         return;
     }
     if let Some(root) = root {
-        append_line(&usage_log_path(root), &line_str);
+        let log_path = usage_log_path(root);
+        append_usage_v2(&log_path, &line_str, seq);
     }
     if !repo_is_ephemeral(&repo_path) {
         if let Some(global_log) = global_log_if_writable() {
-            append_line(&global_log, &line_str);
+            append_usage_v2(&global_log, &line_str, seq);
         }
     }
 }
@@ -350,14 +290,115 @@ pub fn record_global_error(surface: &'static str, tool: &str, exit_code: i32) {
     let Some(global_log) = global_log_if_writable() else {
         return;
     };
+    let ts_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let seq = LOG_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     let line = serde_json::json!({
+        "v": USAGE_LOG_VERSION,
         "ts": crate::db::unix_now(),
+        "ts_ms": ts_ms,
+        "seq": seq,
         "surface": surface,
         "tool": tool,
+        "repo": "__global__",
         "exit_code": exit_code,
         "engram_version": env!("CARGO_PKG_VERSION"),
     });
-    append_line(&global_log, &format!("{line}\n"));
+    append_usage_v2(&global_log, &format!("{line}\n"), seq);
+}
+
+fn is_v1_log(path: &Path) -> bool {
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut reader = BufReader::new(file);
+    let mut first = String::new();
+    while reader.read_line(&mut first).unwrap_or(0) > 0 {
+        let trimmed = first.trim();
+        if !trimmed.is_empty() {
+            let v = serde_json::from_str::<serde_json::Value>(trimmed)
+                .ok()
+                .and_then(|val| val.get("v").and_then(|n| n.as_u64()));
+            return v != Some(u64::from(USAGE_LOG_VERSION));
+        }
+        first.clear();
+    }
+    false
+}
+
+fn append_usage_v2(path: &Path, line: &str, seq: u64) {
+    if is_v1_log(path) {
+        let _ = fs::remove_file(path);
+        let mut rot = path.as_os_str().to_owned();
+        rot.push(".1");
+        let _ = fs::remove_file(PathBuf::from(rot));
+    }
+    append_line(path, line);
+    if std::env::var_os("EG_NO_ROLLUP").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        return;
+    }
+    let over_cap = fs::symlink_metadata(path)
+        .map(|m| m.len() > COMPACT_BYTES)
+        .unwrap_or(false);
+    if over_cap || seq.is_multiple_of(100) {
+        maybe_compact_usage(path);
+    }
+}
+
+fn maybe_compact_usage(log_path: &Path) {
+    let Some(dir) = log_path.parent() else {
+        return;
+    };
+    let lock_path = dir.join("usage.lock");
+    let Ok(lock_file) = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+    else {
+        return;
+    };
+    if lock_file.try_lock().is_err() {
+        return;
+    }
+    let Ok(raw_text) = fs::read_to_string(log_path) else {
+        return;
+    };
+    let mut raw_lines = Vec::new();
+    for line in raw_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if val.get("v").and_then(|n| n.as_u64()) != Some(u64::from(USAGE_LOG_VERSION)) {
+                continue;
+            }
+            let ts = val.get("ts").and_then(|n| n.as_i64()).unwrap_or(0);
+            raw_lines.push((ts, trimmed.to_string()));
+        }
+    }
+    let now = crate::db::unix_now();
+    let min_raw = now - rollup::RAW_RETENTION_SECS;
+    let total_bytes: usize = raw_lines.iter().map(|(_, l)| l.len() + 1).sum();
+    let has_old = raw_lines.iter().any(|(ts, _)| *ts < min_raw);
+    if !has_old && total_bytes <= COMPACT_BYTES as usize {
+        return;
+    }
+    let rollup_path = dir.join("usage.rollup.jsonl");
+    let existing = rollup::read_rollups(&rollup_path);
+    let (buckets, remaining) =
+        rollup::compact_entries(now, existing, raw_lines, COMPACT_BYTES as usize);
+    let rollup_bytes = rollup::serialize_rollups(&buckets);
+    let _ = atomic_write_file(&rollup_path, &rollup_bytes);
+    let mut new_raw = String::new();
+    for line in remaining {
+        new_raw.push_str(&line);
+        new_raw.push('\n');
+    }
+    let _ = atomic_write_file(log_path, new_raw.as_bytes());
 }
 
 fn append_line(path: &Path, line: &str) {

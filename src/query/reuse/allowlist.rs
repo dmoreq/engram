@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use super::*;
 
 pub(super) fn load(ctx: &QueryCtx<'_>) -> HashSet<(String, String)> {
-    let Ok(conn) = crate::db::open_memory_query(ctx.root) else {
+    let Ok(conn) = crate::db::open_cached_local_memory(ctx.root) else {
         return HashSet::new();
     };
     let Ok(mut stmt) = conn.prepare(
@@ -106,7 +106,7 @@ fn ref_is_fresh(ctx: &QueryCtx<'_>, raw: &str, anchor: i64) -> bool {
         && crate::db::check_ref_status(ctx.conn, raw, anchor) == crate::db::RefStatus::Valid
 }
 
-pub(super) fn is_allowed(pairs: &HashSet<(String, String)>, candidate: &ReuseCandidate) -> bool {
+pub(crate) fn is_allowed(pairs: &HashSet<(String, String)>, candidate: &ReuseCandidate) -> bool {
     candidate.confidence != ReuseConfidence::High
         && is_allowed_pair(pairs, &candidate.symbol, &candidate.canonical)
 }

@@ -40,11 +40,14 @@ pub(crate) mod meta_keys {
     pub const EDGE_CALLS: &str = "edge_calls";
     pub const EDGE_IMPORTS: &str = "edge_imports";
     pub const EDGE_INHERITS: &str = "edge_inherits";
+    pub const EDGE_TYPE_REFS: &str = "edge_type_refs";
     pub const UNRESOLVED_CALLEE_COUNT: &str = "unresolved_callee_count";
     pub const EDGE_CALLS_SRC_FILES: &str = "edge_calls_src_files";
     pub const EDGE_IMPORTS_SRC_FILES: &str = "edge_imports_src_files";
     pub const EDGE_INHERITS_SRC_FILES: &str = "edge_inherits_src_files";
     pub const EDGE_ALL_SRC_FILES: &str = "edge_all_src_files";
+    pub const INTERNAL_UNRESOLVED_COUNT: &str = "internal_unresolved_count";
+    pub const RESOLVED_EDGE_COUNT: &str = "resolved_edge_count";
 }
 
 /// Read one build-time meta counter, defaulting to `0` when absent.
@@ -54,40 +57,21 @@ pub(crate) fn meta_count(conn: &Connection, key: &str) -> Result<i64> {
         .unwrap_or(0))
 }
 
-/// Build a `git` command with every `GIT_*` environment variable stripped so a
-/// caller running inside a git hook or nested worktree cannot hijack `root`.
-pub(crate) fn clean_git_command(root: Option<&Path>, args: &[&str]) -> std::process::Command {
-    let mut command = std::process::Command::new("git");
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(&key);
-        }
-    }
-    command.env("GIT_OPTIONAL_LOCKS", "0").args(args);
-    if let Some(dir) = root {
-        command.current_dir(dir);
-    }
-    command
-}
-
-pub(crate) fn git_cmd(root: &Path, args: &[&str]) -> Option<std::process::Output> {
-    clean_git_command(Some(root), args)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-}
-
 /// Probe whether the source repo's git working tree has uncommitted changes.
 /// `None` when the probe itself fails (not a repository, no `git` binary), so a
 /// caller can omit the line instead of claiming a clean tree it never read.
 /// Callers inside a SQLite write transaction should compute this before `BEGIN`.
 pub fn source_dirty(root: &Path) -> Option<bool> {
-    git_cmd(root, &["status", "--porcelain"]).map(|o| !o.stdout.is_empty())
+    crate::repo::git_cmd(root, &["status", "--porcelain"]).map(|o| !o.stdout.is_empty())
 }
 
-/// The repository's current revision via `git rev-parse HEAD`, or `"unknown"`.
+/// The repository's current revision via pure-Rust `.git/HEAD` lookup (with
+/// `git rev-parse HEAD` fallback), or `"unknown"`.
 pub fn read_head_sha(root: &Path) -> String {
-    git_cmd(root, &["rev-parse", "HEAD"])
+    if let Some(oid) = crate::repo::resolve_head_oid(root) {
+        return oid;
+    }
+    crate::repo::git_cmd(root, &["rev-parse", "HEAD"])
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string())

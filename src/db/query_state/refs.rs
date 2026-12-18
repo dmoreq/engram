@@ -217,17 +217,29 @@ fn map_sym_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SymMatch> {
 }
 
 fn query_symbol_matches(iconn: &Connection, file_path: &str, symbol_name: &str) -> SymbolLookup {
+    let norm = symbol_name.replace("::", ".");
     let mut out = Vec::new();
     if file_path.is_empty() {
-        let Ok(mut stmt) = iconn.prepare_cached(
+        if let Ok(mut stmt) = iconn.prepare_cached(
             "SELECT f.path, s.qualname, s.name, s.line_start, s.line_end
              FROM symbols s JOIN files f ON s.file_id = f.id
              WHERE s.qualname = ?1 OR s.name = ?1",
-        ) else {
-            return SymbolLookup::Missing;
-        };
-        if let Ok(rows) = stmt.query_map(rusqlite::params![symbol_name], map_sym_row) {
-            out.extend(rows.flatten());
+        ) {
+            if let Ok(rows) = stmt.query_map(rusqlite::params![&norm], map_sym_row) {
+                out.extend(rows.flatten());
+            }
+        }
+        if out.is_empty() && norm.contains('.') {
+            let pat = format!("%.{}", crate::db::like_escape(&norm));
+            if let Ok(mut stmt) = iconn.prepare_cached(
+                "SELECT f.path, s.qualname, s.name, s.line_start, s.line_end
+                 FROM symbols s JOIN files f ON s.file_id = f.id
+                 WHERE s.qualname LIKE ?1 ESCAPE '\\'",
+            ) {
+                if let Ok(rows) = stmt.query_map(rusqlite::params![&pat], map_sym_row) {
+                    out.extend(rows.flatten());
+                }
+            }
         }
         return match out.len() {
             0 => SymbolLookup::Missing,
@@ -236,15 +248,26 @@ fn query_symbol_matches(iconn: &Connection, file_path: &str, symbol_name: &str) 
         };
     }
 
-    let Ok(mut stmt) = iconn.prepare_cached(
+    if let Ok(mut stmt) = iconn.prepare_cached(
         "SELECT f.path, s.qualname, s.name, s.line_start, s.line_end
          FROM symbols s JOIN files f ON s.file_id = f.id
          WHERE f.path = ?1 AND (s.qualname = ?2 OR s.name = ?2)",
-    ) else {
-        return SymbolLookup::Missing;
-    };
-    if let Ok(rows) = stmt.query_map(rusqlite::params![file_path, symbol_name], map_sym_row) {
-        out.extend(rows.flatten());
+    ) {
+        if let Ok(rows) = stmt.query_map(rusqlite::params![file_path, &norm], map_sym_row) {
+            out.extend(rows.flatten());
+        }
+    }
+    if out.is_empty() && norm.contains('.') {
+        let pat = format!("%.{}", crate::db::like_escape(&norm));
+        if let Ok(mut stmt) = iconn.prepare_cached(
+            "SELECT f.path, s.qualname, s.name, s.line_start, s.line_end
+             FROM symbols s JOIN files f ON s.file_id = f.id
+             WHERE f.path = ?1 AND s.qualname LIKE ?2 ESCAPE '\\'",
+        ) {
+            if let Ok(rows) = stmt.query_map(rusqlite::params![file_path, &pat], map_sym_row) {
+                out.extend(rows.flatten());
+            }
+        }
     }
     if out.is_empty() {
         return SymbolLookup::Missing;
@@ -252,19 +275,11 @@ fn query_symbol_matches(iconn: &Connection, file_path: &str, symbol_name: &str) 
     if out.len() == 1 {
         return SymbolLookup::Unique(out.into_iter().next().unwrap());
     }
-    let exact_q: Vec<SymMatch> = out
-        .iter()
-        .filter(|m| m.qualname == symbol_name)
-        .cloned()
-        .collect();
+    let exact_q: Vec<SymMatch> = out.iter().filter(|m| m.qualname == norm).cloned().collect();
     if exact_q.len() == 1 {
         return SymbolLookup::Unique(exact_q.into_iter().next().unwrap());
     }
-    let exact_n: Vec<SymMatch> = out
-        .iter()
-        .filter(|m| m.name == symbol_name)
-        .cloned()
-        .collect();
+    let exact_n: Vec<SymMatch> = out.iter().filter(|m| m.name == norm).cloned().collect();
     if exact_n.len() == 1 {
         return SymbolLookup::Unique(exact_n.into_iter().next().unwrap());
     }
@@ -333,6 +348,13 @@ pub(crate) fn resolve_ref_v6(
         return RefStatus::Unverified;
     }
     let parsed = parse_ref_spec(&rec.ref_raw);
+    if let Some(repo) = root {
+        if !parsed.file_path.is_empty()
+            && validate_contained_file(repo, canon_root, &parsed.file_path).is_none()
+        {
+            return RefStatus::Broken;
+        }
+    }
     if !parsed.symbol_name.is_empty() {
         let Some(iconn) = index_conn else {
             return RefStatus::Unverified;
@@ -383,5 +405,49 @@ pub(crate) fn resolve_ref_v6(
         RefStatus::Valid
     } else {
         RefStatus::Modified
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbol_anchor_matches_rust_colon_suffix_and_rejects_missing() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL, content_hash INTEGER NOT NULL);
+             CREATE TABLE symbols (id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL, file_path TEXT NOT NULL, qualname TEXT NOT NULL, name TEXT NOT NULL, line_start INTEGER NOT NULL, line_end INTEGER NOT NULL);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files (id, path, content_hash) VALUES (1, 'src/parser.rs', 42)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO symbols (id, file_id, file_path, qualname, name, line_start, line_end) VALUES (1, 1, 'src/parser.rs', 'src.parser.Parser.resolve_pending', 'resolve_pending', 3, 3)",
+            [],
+        )
+        .unwrap();
+
+        match query_symbol_matches(&conn, "src/parser.rs", "Parser::resolve_pending") {
+            SymbolLookup::Unique(m) => {
+                assert_eq!(m.qualname, "src.parser.Parser.resolve_pending");
+                assert_eq!(m.line_start, 3);
+            }
+            _ => panic!("expected Parser::resolve_pending suffix match to resolve uniquely"),
+        }
+
+        let missing = MemoryRefRecord {
+            ref_raw: "src/parser.rs#Parser::nonexistent".to_string(),
+            file_path: "src/parser.rs".to_string(),
+            symbol_name: "Parser::nonexistent".to_string(),
+            anchor_hash: 0,
+        };
+        assert_eq!(
+            resolve_ref_v6(Some(&conn), None, None, &missing, false),
+            RefStatus::Broken
+        );
     }
 }

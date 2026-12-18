@@ -1,19 +1,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  CUE, TABS, adoption, ageLabel, diagnostics, parseSessionDoc, scopeLabel, toViewModel, windowSince,
+  TABS, adoption, ageLabel, parseSessionDoc, scopeLabel, toViewModel, windowSince,
   type SessionDoc,
 } from './session-view.ts'
 
 const base: SessionDoc = {
-  schema: 'engram.session/1', calls: 10, errors: 1, misses: 1, stale: 0,
+  schema: 'engram.session/2', calls: 10, errors: 1, misses: 1, stale: 0,
   reliability_pct: 100, miss_rate_pct: 10, stale_rate_pct: 0, p50_ms: 20, p95_ms: 120,
   saved_tokens: 12_345, saved_dollars: { low: 0.04, high: 0.12 },
   generated_at: 1000, scope: { repo: '/w/engram', agent: 'claude-code', since: 400 },
   previous: { calls: 8, saved_tokens: 6000, reliability_pct: 100, p95_ms: 240 },
   timeline: [{ t: 0, calls: 4, errors: 1, saved_tokens: 1 }, { t: 1, calls: 6, errors: 0, saved_tokens: 2 }],
   funnel: { ok: 8, empty_miss: 1, ambiguous: 0, errors: 1, stale: 0, truncated: 0 },
-  anomalies: [],
   tools: [
     { tool: 'search', calls: 6, errors: 0, misses: 1, stale: 0, miss_rate_pct: 16.7, p50_ms: 10, p95_ms: 50, saved_tokens: 9000 },
     { tool: 'callers', calls: 4, errors: 1, misses: 0, stale: 0, miss_rate_pct: 0, p50_ms: 30, p95_ms: 90, saved_tokens: 3345 },
@@ -39,22 +38,16 @@ test('adoption counts only discovery calls inside the window', () => {
   assert.equal(adoption(0, 0).pct, null)
 })
 
-test('healthy metrics stay quiet and breaches surface with a count', () => {
+test('healthy metrics stay quiet and status stays OK without Check N alarms', () => {
   const ok = toViewModel(base)
   assert.deepEqual(ok.tiles.map(s => s.label), ['Hit rate', 'p95', 'Errors'])
   assert.equal(ok.status.label, 'OK')
+  assert.equal(ok.status.count, 0)
   const sick = toViewModel({ ...base, reliability_pct: 90, stale_rate_pct: 20 })
   assert.deepEqual(sick.tiles.map(s => s.label), ['Hit rate', 'p95', 'Errors', 'Reliability', 'Stale'])
-  assert.equal(sick.status.label, 'Check 2')
-  assert.equal(sick.status.level, 'warn')
-  assert.equal(CUE[sick.status.level], '!')
-})
-
-test('an ERR anomaly makes the status bad and leads the attention list', () => {
-  const vm = toViewModel({ ...base, anomalies: [{ severity: 'ERR', signal: 's', action: 'a' }] })
-  assert.equal(vm.status.level, 'bad')
-  assert.equal(vm.attention[0].level, 'bad')
-  assert.equal(vm.status.label, 'Check 1')
+  assert.equal(sick.status.label, 'OK')
+  assert.equal(sick.status.level, 'ok')
+  assert.equal(sick.status.count, 0)
 })
 
 test('small previous bases show a raw count, not a percent', () => {
@@ -87,11 +80,11 @@ test('empty states are three distinct kinds', () => {
   const waiting = toViewModel({ ...base, calls: 0 })
   assert.equal(waiting.kind, 'waiting')
   assert.equal(waiting.status.label, '')
-  const away = toViewModel({ ...base, calls: 0, elsewhere: { calls: 3, repos: [{ name: 'other', calls: 3 }] }, outdated_servers: 2 })
+  assert.deepEqual(waiting.elsewhereRepos, [])
+  const away = toViewModel({ ...base, calls: 0, elsewhere: { calls: 3, repos: [{ name: 'other', calls: 3 }] } })
   assert.equal(away.kind, 'elsewhere')
-  assert.equal(away.status.label, 'Check 2')
-  assert.match(away.attention[0].signal, /3 calls in other repos: other/)
-  assert.equal(diagnostics(base).length, 0)
+  assert.equal(away.status.label, '')
+  assert.deepEqual(away.elsewhereRepos, ['other'])
 })
 
 test('footer joins scope, version and age', () => {
@@ -200,8 +193,8 @@ test('the pill names live or idle beside the status, and updated names the age a
   assert.equal(toViewModel({ ...base, generated_at: undefined }).updated, '10 calls')
 })
 
-test('three tabs, tools count comes from the ranked rows', () => {
-  assert.deepEqual(TABS.map(t => t.id), ['overview', 'evidence', 'tools'])
+test('four tabs, tools count comes from the ranked rows', () => {
+  assert.deepEqual(TABS.map(t => t.id), ['overview', 'evidence', 'engine', 'tools'])
   assert.equal(toViewModel(base).tools.length, 2)
 })
 
@@ -215,49 +208,19 @@ test('proof comes from measured ledger entries and is null without them', () => 
   assert.equal(proof.sizes[1].avg, 300)
 })
 
-test('elsewhere only surfaces when calls === 0, and stale index stays out of attention', () => {
+test('elsewhereRepos only populates when calls === 0', () => {
   const active = toViewModel({
     ...base,
     calls: 5,
     elsewhere: { calls: 12, repos: [{ name: 'other', calls: 12 }] },
     index: { symbols: 100, stale_files: 7 },
   })
-  assert.equal(active.attention.length, 0)
+  assert.deepEqual(active.elsewhereRepos, [])
   assert.deepEqual(active.index, { symbols: 100, staleFiles: 7 })
   const empty = toViewModel({
     ...base,
     calls: 0,
     elsewhere: { calls: 12, repos: [{ name: 'other', calls: 12 }] },
   })
-  assert.equal(empty.attention.length, 1)
-  assert.match(empty.attention[0].signal, /12 calls in other repos/)
-})
-
-test('Check N deduplicates stale anomaly and stale_rate_pct breach', () => {
-  const vm = toViewModel({
-    ...base,
-    calls: 5,
-    stale: 1,
-    stale_rate_pct: 20,
-    anomalies: [{ severity: 'ERR', signal: 'engram stale 20.0%', action: 'eg build' }],
-  })
-  assert.equal(vm.status.count, 1)
-  assert.equal(vm.status.label, 'Check 1')
-})
-
-test('suppressStaleAttention clears stale anomaly and stale breach when auto-build is active', () => {
-  const vm = toViewModel(
-    {
-      ...base,
-      calls: 3,
-      stale: 1,
-      stale_rate_pct: 33.3,
-      anomalies: [{ severity: 'ERR', signal: 'engram stale 33.3%', action: 'eg build (engram)' }],
-    },
-    { suppressStaleAttention: true },
-  )
-  assert.equal(vm.attention.length, 0)
-  assert.equal(vm.status.count, 0)
-  assert.equal(vm.status.label, 'OK')
-  assert.equal(vm.tiles.some(t => t.label === 'Stale'), false)
+  assert.deepEqual(empty.elsewhereRepos, ['other'])
 })

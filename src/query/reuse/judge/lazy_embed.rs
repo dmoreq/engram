@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::client::EmbedTaskKind;
 use super::f16::encode_f16_le;
 use super::{is_embeddable_span, read_safe_lines, slice_lines, JudgeSession};
 use crate::db::{
@@ -13,6 +14,7 @@ use crate::db::{
 use crate::query::reuse::{language_family_for, QueryCtx};
 
 pub(crate) const EMBED_BATCH_SIZE: usize = 32;
+const MAX_CLI_LAZY_EMBED: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LazyEmbedStatus {
@@ -23,6 +25,8 @@ pub(crate) enum LazyEmbedStatus {
     JudgeFailed,
 }
 
+const SEARCH_VEC_DIM: usize = 128;
+
 struct PendingEmbed {
     symbol_id: i64,
     file_path: String,
@@ -31,6 +35,7 @@ struct PendingEmbed {
     lang: String,
     model_stamp: String,
     body: String,
+    card: String,
     body_hash: i64,
 }
 
@@ -40,6 +45,8 @@ pub(crate) struct DbSymbolRow {
     line_start: i64,
     line_end: i64,
     ast_flags: u32,
+    qualname: String,
+    signature: String,
     se_lang: Option<String>,
     se_stamp: Option<String>,
     se_hash: Option<i64>,
@@ -76,12 +83,19 @@ pub(crate) fn load_snapshot_and_candidates(root: &Path) -> Option<CandidateSnaps
     Some(CandidateSnapshot { built_at, rows })
 }
 
-/// Foreground entry point for `eg reuse --deep`.
+/// Foreground entry point for `eg reuse --deep` (bounded to 64 symbols).
 pub(super) fn populate_missing_embeddings(ctx: &QueryCtx<'_>, sess: &mut JudgeSession) {
     let built_at = meta_get(ctx.conn, meta_keys::BUILT_AT);
     // Collect lightweight row metadata and drop the SQLite statement before
     // streaming batches so `ctx.conn` holds no SHARED lock during writes.
-    let db_rows = load_candidate_rows(ctx.conn);
+    let mut db_rows = load_candidate_rows(ctx.conn);
+    let total = db_rows.len();
+    if total > MAX_CLI_LAZY_EMBED {
+        db_rows.truncate(MAX_CLI_LAZY_EMBED);
+        eprintln!(
+            "[eg] embedded up to {MAX_CLI_LAZY_EMBED}/{total} symbols; run `eg build --embed` for full repo vector coverage"
+        );
+    }
     let _ = run_embed_batches(ctx.root, built_at.as_deref(), db_rows, sess, None, None);
 }
 
@@ -89,6 +103,10 @@ pub(crate) struct EmbedPassResult {
     pub(crate) status: LazyEmbedStatus,
     pub(crate) built_at: Option<Option<String>>,
     pub(crate) reg_stamp: String,
+    pub(crate) done: usize,
+    pub(crate) total: usize,
+    pub(crate) lang: Option<String>,
+    pub(crate) last_error: Option<String>,
 }
 
 /// Background worker entry point: opens and closes `index.db` before embedding.
@@ -104,6 +122,10 @@ pub(crate) fn populate_missing_embeddings_from_root(
             status: LazyEmbedStatus::StoppedOrPaused,
             built_at: None,
             reg_stamp,
+            done: 0,
+            total: 0,
+            lang: None,
+            last_error: None,
         };
     }
     let Some(snap) = load_snapshot_and_candidates(root) else {
@@ -111,13 +133,23 @@ pub(crate) fn populate_missing_embeddings_from_root(
             status: LazyEmbedStatus::Completed,
             built_at: None,
             reg_stamp,
+            done: 0,
+            total: 0,
+            lang: None,
+            last_error: None,
         };
     };
-    let status = run_embed_batches(root, snap.built_at.as_deref(), snap.rows, sess, stop, pause);
+    let total = snap.rows.len();
+    let (status, done, last_lang, last_error) =
+        run_embed_batches(root, snap.built_at.as_deref(), snap.rows, sess, stop, pause);
     EmbedPassResult {
         status,
         built_at: Some(snap.built_at),
         reg_stamp,
+        done,
+        total,
+        lang: last_lang,
+        last_error,
     }
 }
 
@@ -128,34 +160,68 @@ fn run_embed_batches(
     sess: &mut JudgeSession,
     stop: Option<&AtomicBool>,
     pause: Option<&AtomicBool>,
-) -> LazyEmbedStatus {
+) -> (LazyEmbedStatus, usize, Option<String>, Option<String>) {
     let Ok(canon_root) = std::fs::canonicalize(root) else {
-        return LazyEmbedStatus::Completed;
+        return (LazyEmbedStatus::Completed, 0, None, None);
     };
     let mut current_file: Option<(String, Option<Vec<String>>)> = None;
     let mut buffers: BTreeMap<String, Vec<PendingEmbed>> = BTreeMap::new();
+    let mut done = 0usize;
+    let mut last_lang: Option<String> = None;
+    let mut consecutive_failures = 0usize;
+    let mut had_failure = false;
     for row in db_rows {
         if should_yield(stop, pause) {
-            return LazyEmbedStatus::StoppedOrPaused;
+            return (LazyEmbedStatus::StoppedOrPaused, done, last_lang, None);
         }
         let Some(item) = prepare_pending(root, &canon_root, sess, &mut current_file, row) else {
             continue;
         };
         let lang = item.lang.clone();
+        last_lang = Some(lang.clone());
         let buf = buffers.entry(lang.clone()).or_default();
         buf.push(item);
         if buf.len() >= EMBED_BATCH_SIZE {
             let batch = std::mem::take(buf);
-            let status = flush_batch(root, built_at, sess, &lang, &batch);
-            if status != LazyEmbedStatus::Completed {
-                return status;
+            let batch_len = batch.len();
+            let status = flush_batch(root, built_at, sess, &lang, &batch, stop, pause);
+            match status {
+                LazyEmbedStatus::Completed => {
+                    done += batch_len;
+                    consecutive_failures = 0;
+                }
+                LazyEmbedStatus::JudgeFailed => {
+                    had_failure = true;
+                    consecutive_failures += 1;
+                    if consecutive_failures >= 2 {
+                        return (
+                            LazyEmbedStatus::JudgeFailed,
+                            done,
+                            last_lang,
+                            Some("consecutive embed_batch transport failures".to_string()),
+                        );
+                    }
+                }
+                other => return (other, done, last_lang, None),
             }
         }
     }
 
-    flush_remaining_batches(root, built_at, sess, buffers, stop, pause)
+    flush_remaining_batches(
+        root,
+        built_at,
+        sess,
+        buffers,
+        stop,
+        pause,
+        done,
+        last_lang,
+        consecutive_failures,
+        had_failure,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn flush_remaining_batches(
     root: &Path,
     built_at: Option<&str>,
@@ -163,30 +229,61 @@ fn flush_remaining_batches(
     buffers: BTreeMap<String, Vec<PendingEmbed>>,
     stop: Option<&AtomicBool>,
     pause: Option<&AtomicBool>,
-) -> LazyEmbedStatus {
+    mut done: usize,
+    mut last_lang: Option<String>,
+    mut consecutive_failures: usize,
+    mut had_failure: bool,
+) -> (LazyEmbedStatus, usize, Option<String>, Option<String>) {
     for (lang, batch) in buffers {
         if batch.is_empty() {
             continue;
         }
         if should_yield(stop, pause) {
-            return LazyEmbedStatus::StoppedOrPaused;
+            return (LazyEmbedStatus::StoppedOrPaused, done, last_lang, None);
         }
-        let status = flush_batch(root, built_at, sess, &lang, &batch);
-        if status != LazyEmbedStatus::Completed {
-            return status;
+        last_lang = Some(lang.clone());
+        let batch_len = batch.len();
+        let status = flush_batch(root, built_at, sess, &lang, &batch, stop, pause);
+        match status {
+            LazyEmbedStatus::Completed => {
+                done += batch_len;
+                consecutive_failures = 0;
+            }
+            LazyEmbedStatus::JudgeFailed => {
+                had_failure = true;
+                consecutive_failures += 1;
+                if consecutive_failures >= 2 {
+                    return (
+                        LazyEmbedStatus::JudgeFailed,
+                        done,
+                        last_lang,
+                        Some("consecutive embed_batch transport failures".to_string()),
+                    );
+                }
+            }
+            other => return (other, done, last_lang, None),
         }
     }
-    LazyEmbedStatus::Completed
+    if had_failure {
+        (
+            LazyEmbedStatus::JudgeFailed,
+            done,
+            last_lang,
+            Some("embed_batch transport failure".to_string()),
+        )
+    } else {
+        (LazyEmbedStatus::Completed, done, last_lang, None)
+    }
 }
 
 fn load_candidate_rows(conn: &rusqlite::Connection) -> Vec<DbSymbolRow> {
     let Ok(mut stmt) = conn.prepare(
         "SELECT s.id, s.file_path, s.line_start, s.line_end, s.ast_flags,
-                se.lang, se.model_stamp, se.body_hash
+                s.qualname, s.signature, se.lang, se.model_stamp, se.body_hash
          FROM symbols s
          LEFT JOIN symbol_embeddings se ON se.symbol_id = s.id
          WHERE s.is_test = 0 AND s.kind IN ('function', 'method')
-         ORDER BY s.file_path, s.line_start, s.id",
+         ORDER BY se.lang, s.file_path, s.line_start, s.id",
     ) else {
         return Vec::new();
     };
@@ -203,9 +300,11 @@ fn map_db_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DbSymbolRow> {
         line_start: r.get(2)?,
         line_end: r.get(3)?,
         ast_flags: r.get::<_, i64>(4)?.max(0) as u32,
-        se_lang: r.get(5)?,
-        se_stamp: r.get(6)?,
-        se_hash: r.get(7)?,
+        qualname: r.get(5)?,
+        signature: r.get(6)?,
+        se_lang: r.get(7)?,
+        se_stamp: r.get(8)?,
+        se_hash: r.get(9)?,
     })
 }
 
@@ -233,7 +332,15 @@ fn prepare_pending(
     let up_to_date = row.se_lang.as_deref() == Some(spec.name.as_str())
         && row.se_stamp.as_deref() == Some(spec.model_stamp.as_str())
         && row.se_hash == Some(body_hash);
-    (!up_to_date).then(|| PendingEmbed {
+    if up_to_date {
+        return None;
+    }
+    let card = if row.signature.is_empty() {
+        format!("{}\n{}", row.qualname, body)
+    } else {
+        format!("{} {}\n{}", row.qualname, row.signature, body)
+    };
+    Some(PendingEmbed {
         symbol_id: row.id,
         file_path: row.file_path,
         line_start: row.line_start,
@@ -241,6 +348,7 @@ fn prepare_pending(
         lang: spec.name.clone(),
         model_stamp: spec.model_stamp.clone(),
         body,
+        card,
         body_hash,
     })
 }
@@ -267,17 +375,32 @@ fn flush_batch(
     sess: &mut JudgeSession,
     lang: &str,
     batch: &[PendingEmbed],
+    stop: Option<&AtomicBool>,
+    pause: Option<&AtomicBool>,
 ) -> LazyEmbedStatus {
-    let refs: Vec<&str> = batch.iter().map(|p| p.body.as_str()).collect();
+    if batch.is_empty() {
+        return LazyEmbedStatus::Completed;
+    }
+    let body_refs: Vec<&str> = batch.iter().map(|p| p.body.as_str()).collect();
+    let card_refs: Vec<&str> = batch.iter().map(|p| p.card.as_str()).collect();
     let mut rows = Vec::with_capacity(batch.len());
-    if let Some(vecs) = sess.embed_batch(lang, &refs) {
-        for (item, vec) in batch.iter().zip(vecs) {
-            rows.push(build_verified_row(item, &vec));
+    if let Some(vecs) = sess.embed_batch(lang, &body_refs) {
+        let card_vecs = sess.embed_batch_with_task(lang, EmbedTaskKind::Code, &card_refs);
+        for (idx, (item, vec)) in batch.iter().zip(vecs).enumerate() {
+            let card_vec = card_vecs
+                .as_ref()
+                .and_then(|all| all.get(idx))
+                .map(Vec::as_slice);
+            rows.push(build_verified_row(item, &vec, card_vec));
         }
     } else {
         for item in batch {
+            if should_yield(stop, pause) {
+                return LazyEmbedStatus::StoppedOrPaused;
+            }
             if let Some(vec) = sess.embed(lang, &item.body) {
-                rows.push(build_verified_row(item, &vec));
+                let card_vec = sess.embed_with_task(lang, EmbedTaskKind::Code, &item.card);
+                rows.push(build_verified_row(item, &vec, card_vec.as_deref()));
             }
         }
     }
@@ -305,7 +428,15 @@ fn flush_batch(
     }
 }
 
-fn build_verified_row(item: &PendingEmbed, vec: &[f32]) -> VerifiedEmbeddingRow {
+fn build_verified_row(
+    item: &PendingEmbed,
+    vec: &[f32],
+    card_vec: Option<&[f32]>,
+) -> VerifiedEmbeddingRow {
+    let search_vec = card_vec
+        .and_then(|v| engram_judge_core::f16::truncate_and_renorm(v, SEARCH_VEC_DIM.min(v.len())))
+        .map(|v| encode_f16_le(&v))
+        .unwrap_or_default();
     VerifiedEmbeddingRow {
         row: SymbolEmbeddingRow {
             symbol_id: item.symbol_id,
@@ -314,6 +445,7 @@ fn build_verified_row(item: &PendingEmbed, vec: &[f32]) -> VerifiedEmbeddingRow 
             body_hash: item.body_hash,
             dim: vec.len() as i64,
             vec: encode_f16_le(vec),
+            search_vec,
         },
         file_path: item.file_path.clone(),
         line_start: item.line_start,

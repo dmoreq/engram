@@ -26,6 +26,8 @@ impl Drop for Server {
 const SCRUBBED_ENVS: &[&str] = &[
     "EG_AUTO_BUILD",
     "EG_AUTO_BUILD_MAX_FILES",
+    "EG_AUTO_BUILD_TTL_SECS",
+    "ENGRAM_AGENT",
     "CLAUDECODE",
     "CODEX_TOOL_CALL_ID",
     "ZCODE_MANAGED_PACKAGE",

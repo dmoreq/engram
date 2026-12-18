@@ -53,7 +53,16 @@ test('SessionStart, PreToolUse, PostToolUse, and PreInvocation track ledger with
     assert.equal(ledgerRaw.includes('secret_token'), false);
     const entries = ledgerRaw.trim().split('\n').map((l) => JSON.parse(l));
     assert.equal(entries.length, 1);
-    assert.deepEqual(entries[0], { t: 1_700_000_005, k: 'discover', ms: 42, code: true, sym: true, h: true });
+    assert.deepEqual(entries[0], {
+      t: 1_700_000_005,
+      ts_ms: 1_700_000_005_042,
+      k: 'discover',
+      repo: '/tmp/demo-repo',
+      ms: 42,
+      code: true,
+      sym: true,
+      h: true,
+    });
 
     // PreInvocation injects hint once and clears pendingHint.
     const preInv1 = handleHook({ ...base, hookEventName: 'PreInvocation', invocationNum: 1 }, t0 + 5_050);
@@ -93,9 +102,11 @@ test('PreToolUse heals startedAt from transcriptPath line 0 when plugin is enabl
   }
 });
 
-test('edit_file on source code triggers edit hint while non-code edit and out-of-repo discover do not', () => {
+test('edit_file on source code triggers edit hint while non-code edit and out-of-repo discover do not (A0)', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'eg-hook-code-'));
+  const prevArm = process.env.ENGRAM_STEER_ARM;
   try {
+    process.env.ENGRAM_STEER_ARM = 'A0';
     const base = {
       conversationId: 'conv-code',
       workspacePaths: ['/workspace/demo-repo'],
@@ -127,6 +138,8 @@ test('edit_file on source code triggers edit hint while non-code edit and out-of
     const inv = handleHook({ ...base, hookEventName: 'PreInvocation', invocationNum: 3 }, t0 + 3100);
     assert.match(inv.injectSteps?.[0]?.systemMessage?.systemMessage || '', /impact.*reuse/);
   } finally {
+    if (prevArm === undefined) delete process.env.ENGRAM_STEER_ARM;
+    else process.env.ENGRAM_STEER_ARM = prevArm;
     rmSync(tmp, { recursive: true, force: true });
   }
 });
@@ -288,9 +301,11 @@ esac
   }
 });
 
-test('contextual discovery hint includes terms/root without storing command text, and edit burst fires', () => {
+test('contextual discovery hint includes terms/root without storing command text, and edit burst fires (A0)', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'eg-hook-steer-'));
+  const prevArm = process.env.ENGRAM_STEER_ARM;
   try {
+    process.env.ENGRAM_STEER_ARM = 'A0';
     const base = {
       conversationId: 'conv-steer',
       workspacePaths: ['/workspace/demo-repo'],
@@ -325,6 +340,8 @@ test('contextual discovery hint includes terms/root without storing command text
     const inv2 = handleHook({ ...base, hookEventName: 'PreInvocation', invocationNum: 2 }, t0 + 250_100);
     assert.match(inv2.injectSteps?.[0]?.systemMessage?.systemMessage || '', /3 source edits since last reuse check/);
   } finally {
+    if (prevArm === undefined) delete process.env.ENGRAM_STEER_ARM;
+    else process.env.ENGRAM_STEER_ARM = prevArm;
     rmSync(tmp, { recursive: true, force: true });
   }
 });
@@ -448,6 +465,255 @@ esac
     else process.env.ENGRAM_GLOBAL_DIR = prevGlobal;
     if (prevBin === undefined) delete process.env.ENGRAM_BIN;
     else process.env.ENGRAM_BIN = prevBin;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Arm A1 injects Turn-0 routing card once when index.db exists', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-hook-a1-'));
+  const prevArm = process.env.ENGRAM_STEER_ARM;
+  const prevGlobal = process.env.ENGRAM_GLOBAL_DIR;
+  try {
+    process.env.ENGRAM_STEER_ARM = 'A1';
+    process.env.ENGRAM_GLOBAL_DIR = join(tmp, 'global-engram');
+    const repo = join(tmp, 'repo');
+    mkdirSync(join(repo, '.engram'), { recursive: true });
+    writeFileSync(join(repo, '.engram', 'index.db'), 'stub');
+    const base = { conversationId: 'conv-a1', workspacePaths: [repo], artifactDirectoryPath: tmp, cwd: repo };
+    const t0 = 1_700_000_000_000;
+
+    const s0 = handleHook({ ...base, hookEventName: 'SessionStart' }, t0);
+    const msg = s0.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.match(msg, /call_mcp_tool\(ServerName="engram"/);
+    assert.match(msg, new RegExp(repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+    // Subsequent PreInvocation invocationNum=0 does not re-inject routing card.
+    const p0 = handleHook({ ...base, hookEventName: 'PreInvocation', invocationNum: 0 }, t0 + 500);
+    assert.deepEqual(p0, {});
+  } finally {
+    if (prevArm === undefined) delete process.env.ENGRAM_STEER_ARM;
+    else process.env.ENGRAM_STEER_ARM = prevArm;
+    if (prevGlobal === undefined) delete process.env.ENGRAM_GLOBAL_DIR;
+    else process.env.ENGRAM_GLOBAL_DIR = prevGlobal;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Arm A2 defers post-edit reminder until verification command and tracks edited paths', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-hook-a2-'));
+  const prevArm = process.env.ENGRAM_STEER_ARM;
+  try {
+    process.env.ENGRAM_STEER_ARM = 'A2';
+    const repo = join(tmp, 'repo');
+    mkdirSync(join(repo, '.engram'), { recursive: true });
+    writeFileSync(join(repo, '.engram', 'index.db'), 'stub');
+    const base = { conversationId: 'conv-a2', workspacePaths: [repo], artifactDirectoryPath: tmp, cwd: repo };
+    const t0 = 1_700_000_000_000;
+
+    handleHook({ ...base, hookEventName: 'SessionStart' }, t0);
+    // Mid-edit burst does NOT fire hint immediately.
+    handleHook(
+      { ...base, hookEventName: 'PostToolUse', toolCall: { id: 'e1', name: 'edit_file', args: { Path: `${repo}/src/a.ts` } } },
+      t0 + 1000,
+    );
+    assert.deepEqual(handleHook({ ...base, hookEventName: 'PreInvocation', invocationNum: 1 }, t0 + 1100), {});
+
+    // Running verification command (`cargo test`) triggers copy-ready post-edit hint with exact file path.
+    handleHook(
+      { ...base, hookEventName: 'PostToolUse', toolCall: { id: 'v1', name: 'run_command', args: { CommandLine: 'cargo test' } } },
+      t0 + 2000,
+    );
+    const inv = handleHook({ ...base, hookEventName: 'PreInvocation', invocationNum: 2 }, t0 + 2100);
+    const msg = inv.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+    assert.match(msg, /"src\/a\.ts"/);
+    assert.match(msg, /ToolName="reuse"/);
+    assert.match(msg, /ToolName="impact"/);
+  } finally {
+    if (prevArm === undefined) delete process.env.ENGRAM_STEER_ARM;
+    else process.env.ENGRAM_STEER_ARM = prevArm;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Arm A3 Stop backstop fires once for unverified edits and respects continuationActive and reuse+impact clearance', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-hook-a3-'));
+  const prevArm = process.env.ENGRAM_STEER_ARM;
+  try {
+    process.env.ENGRAM_STEER_ARM = 'A3';
+    const repo = join(tmp, 'repo');
+    mkdirSync(join(repo, '.engram'), { recursive: true });
+    writeFileSync(join(repo, '.engram', 'index.db'), 'stub');
+    const base = { conversationId: 'conv-a3', workspacePaths: [repo], artifactDirectoryPath: tmp, cwd: repo };
+    const t0 = 1_700_000_000_000;
+
+    handleHook({ ...base, hookEventName: 'SessionStart' }, t0);
+    handleHook(
+      { ...base, hookEventName: 'PostToolUse', toolCall: { id: 'e1', name: 'edit_file', args: { Path: `${repo}/src/b.py` } } },
+      t0 + 1000,
+    );
+
+    const s1 = handleHook({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', continuationActive: false }, t0 + 2000);
+    assert.equal(s1.decision, 'continue');
+    assert.match(s1.reason, /src\/b\.py/);
+
+    // Same editSeq does not fire twice; continuationActive also blocks re-trigger.
+    assert.deepEqual(
+      handleHook({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', continuationActive: true }, t0 + 2500),
+      {},
+    );
+    assert.deepEqual(
+      handleHook({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', continuationActive: false }, t0 + 3000),
+      {},
+    );
+
+    // New edit followed by reuse + impact clears Stop gate completely.
+    handleHook(
+      { ...base, hookEventName: 'PostToolUse', toolCall: { id: 'e2', name: 'edit_file', args: { Path: `${repo}/src/c.py` } } },
+      t0 + 4000,
+    );
+    handleHook(
+      { ...base, hookEventName: 'PostToolUse', toolCall: { id: 'r1', name: 'call_mcp_tool', args: { ServerName: 'engram', ToolName: 'reuse' } } },
+      t0 + 5000,
+    );
+    handleHook(
+      { ...base, hookEventName: 'PostToolUse', toolCall: { id: 'i1', name: 'call_mcp_tool', args: { ServerName: 'engram', ToolName: 'impact' } } },
+      t0 + 6000,
+    );
+    assert.deepEqual(
+      handleHook({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', continuationActive: false }, t0 + 7000),
+      {},
+    );
+  } finally {
+    if (prevArm === undefined) delete process.env.ENGRAM_STEER_ARM;
+    else process.env.ENGRAM_STEER_ARM = prevArm;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Arm A4 PreToolUse redirects pure symbol rg with hits, allows 0-hit rg, and allows immediate retry', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-hook-a4-'));
+  const prevArm = process.env.ENGRAM_STEER_ARM;
+  const prevBin = process.env.ENGRAM_BIN;
+  try {
+    process.env.ENGRAM_STEER_ARM = 'A4';
+    const repo = join(tmp, 'repo');
+    mkdirSync(join(repo, '.engram'), { recursive: true });
+    writeFileSync(join(repo, '.engram', 'index.db'), 'stub');
+
+    const fakeEg = join(tmp, 'fake-eg.sh');
+    writeFileSync(
+      fakeEg,
+      `#!/bin/sh
+case "$*" in
+  *"KnownSym"*)
+    printf 'eg: search 1 hit\\n'
+    printf 'src/lib.rs:12 KnownSym [callers=3]\\n'
+    ;;
+  *"MissingSym"*)
+    printf 'eg: no-results\\n'
+    ;;
+esac
+`,
+    );
+    chmodSync(fakeEg, 0o755);
+    process.env.ENGRAM_BIN = fakeEg;
+
+    const base = { conversationId: 'conv-a4', workspacePaths: [repo], artifactDirectoryPath: tmp, cwd: repo };
+    const t0 = 1_700_000_000_000;
+    handleHook({ ...base, hookEventName: 'SessionStart' }, t0);
+
+    // Hit -> deny with inline results
+    const d1 = handleHook(
+      { ...base, hookEventName: 'PreToolUse', toolCall: { id: 'rg1', name: 'run_command', args: { CommandLine: 'rg KnownSym src/' } } },
+      t0 + 1000,
+    );
+    assert.equal(d1.decision, 'deny');
+    assert.match(d1.reason, /src\/lib\.rs:12 KnownSym/);
+
+    // Immediate retry of same symbol -> allowed!
+    const d1Retry = handleHook(
+      { ...base, hookEventName: 'PreToolUse', toolCall: { id: 'rg2', name: 'run_command', args: { CommandLine: 'rg KnownSym src/' } } },
+      t0 + 2000,
+    );
+    assert.deepEqual(d1Retry, {});
+
+    // 0-hit symbol -> allowed immediately!
+    const dMiss = handleHook(
+      { ...base, hookEventName: 'PreToolUse', toolCall: { id: 'rg3', name: 'run_command', args: { CommandLine: 'rg MissingSym src/' } } },
+      t0 + 3000,
+    );
+    assert.deepEqual(dMiss, {});
+  } finally {
+    if (prevArm === undefined) delete process.env.ENGRAM_STEER_ARM;
+    else process.env.ENGRAM_STEER_ARM = prevArm;
+    if (prevBin === undefined) delete process.env.ENGRAM_BIN;
+    else process.env.ENGRAM_BIN = prevBin;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Chained eg build && eg reuse && eg impact clears Stop gate and logs all eg kinds', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-hook-chain-'));
+  const prevArm = process.env.ENGRAM_STEER_ARM;
+  try {
+    process.env.ENGRAM_STEER_ARM = 'A3';
+    const repo = join(tmp, 'repo');
+    mkdirSync(join(repo, '.engram'), { recursive: true });
+    writeFileSync(join(repo, '.engram', 'index.db'), 'stub');
+    const base = { conversationId: 'conv-chain', workspacePaths: [repo], artifactDirectoryPath: tmp, cwd: repo };
+    const t0 = 1_700_000_000_000;
+
+    handleHook({ ...base, hookEventName: 'SessionStart' }, t0);
+    handleHook(
+      { ...base, hookEventName: 'PostToolUse', toolCall: { id: 'e1', name: 'edit_file', args: { Path: `${repo}/src/b.py` } } },
+      t0 + 1000,
+    );
+    handleHook(
+      {
+        ...base,
+        hookEventName: 'PostToolUse',
+        toolCall: { id: 'c1', name: 'run_command', args: { CommandLine: './target/release/eg build && ./target/release/eg reuse src/b.py --deep && ./target/release/eg impact --diff' } },
+      },
+      t0 + 2000,
+    );
+    assert.deepEqual(
+      handleHook({ ...base, hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', continuationActive: false }, t0 + 3000),
+      {},
+    );
+    const rows = readFileSync(join(tmp, 'scratch/.engram_sidebar/ledger.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    assert.deepEqual(
+      rows.filter((r) => r.k.startsWith('eg:')).map((r) => r.k),
+      ['eg:build', 'eg:reuse', 'eg:impact'],
+    );
+  } finally {
+    if (prevArm === undefined) delete process.env.ENGRAM_STEER_ARM;
+    else process.env.ENGRAM_STEER_ARM = prevArm;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Default steerArm is A4 when ENGRAM_STEER_ARM and steer_arm file are unset', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'eg-hook-default-arm-'));
+  const prevArm = process.env.ENGRAM_STEER_ARM;
+  const prevGlobal = process.env.ENGRAM_GLOBAL_DIR;
+  try {
+    delete process.env.ENGRAM_STEER_ARM;
+    process.env.ENGRAM_GLOBAL_DIR = join(tmp, 'global-engram');
+    const repo = join(tmp, 'repo');
+    mkdirSync(join(repo, '.engram'), { recursive: true });
+    writeFileSync(join(repo, '.engram', 'index.db'), 'stub');
+    const s0 = handleHook({ conversationId: 'conv-def', workspacePaths: [repo], artifactDirectoryPath: tmp, cwd: repo, hookEventName: 'SessionStart' });
+    assert.match(s0.injectSteps?.[0]?.systemMessage?.systemMessage || '', /call_mcp_tool\(ServerName="engram"/);
+    const meta = JSON.parse(readFileSync(join(tmp, 'scratch/.engram_sidebar/meta.json'), 'utf8'));
+    assert.equal(meta.steerArm, 'A4');
+  } finally {
+    if (prevArm === undefined) delete process.env.ENGRAM_STEER_ARM;
+    else process.env.ENGRAM_STEER_ARM = prevArm;
+    if (prevGlobal === undefined) delete process.env.ENGRAM_GLOBAL_DIR;
+    else process.env.ENGRAM_GLOBAL_DIR = prevGlobal;
     rmSync(tmp, { recursive: true, force: true });
   }
 });

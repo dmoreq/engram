@@ -44,6 +44,7 @@ def main() -> int:
         assert "clap_lex/src" in sb.dispatch("find_files", {"pattern": "*.rs", "path": "clap_lex/src"})
 
         # Graph tools on the Rust workspace.
+        assert len(v2.EG_TOOLS_DOC) + len(v2.ROUTING_DOC) <= 750
         assert "clap_builder" in sb.dispatch("eg_search", {"terms": "Command arg", "limit": 10})
         assert sb.dispatch("eg_context", {"names": ["clap_builder/src/builder/arg.rs:1"]}).strip()
         assert "arg" in sb.dispatch("eg_symbols", {"path": "clap_builder/src/builder/arg.rs", "limit": 20})
@@ -56,11 +57,24 @@ def main() -> int:
             },
         )
         assert "symbol resolved" in scoped, scoped[:200]
+        indices_impact = sb.dispatch(
+            "eg_impact",
+            {
+                "file": "",
+                "symbol": "clap_builder.src.parser.matches.arg_matches.ArgMatches.indices_of",
+                "split_tests": True,
+                "depth": 2,
+            },
+        )
+        for expected_file in ("examples/find.rs", "tests/builder/action.rs", "tests/builder/indices.rs"):
+            assert expected_file in indices_impact, f"missing {expected_file} in:\n{indices_impact}"
         assert sb.seq[-1] == "eg_impact", sb.seq
         assert sb.dispatch("eg_callers", {"name": "clap_builder::builder::command::Command::arg"}).strip()
 
-        # Memory rows carry the `key=` prefix.
-        assert "key=" in sb.dispatch("eg_mem_query", {"terms": "parser", "limit": 5})
+        # Memory rows carry the `key=` prefix and zero broken-ref.
+        mem_out = sb.dispatch("eg_mem_query", {"terms": "parser", "limit": 5})
+        assert "key=" in mem_out
+        assert "[broken-ref]" not in mem_out, mem_out
 
         # Mutation applied to the materialized workspace.
         edit = rc_row["mutation"]["edits"][0]

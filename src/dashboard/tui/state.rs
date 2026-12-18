@@ -14,10 +14,17 @@ pub enum Tab {
     Efficiency,
     Reuse,
     Memories,
+    Arch,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Pulse, Tab::Efficiency, Tab::Reuse, Tab::Memories];
+    pub const ALL: [Tab; 5] = [
+        Tab::Pulse,
+        Tab::Efficiency,
+        Tab::Reuse,
+        Tab::Memories,
+        Tab::Arch,
+    ];
 
     pub fn index(self) -> usize {
         match self {
@@ -25,6 +32,7 @@ impl Tab {
             Tab::Efficiency => 1,
             Tab::Reuse => 2,
             Tab::Memories => 3,
+            Tab::Arch => 4,
         }
     }
 
@@ -34,6 +42,7 @@ impl Tab {
             Tab::Efficiency => "2 Efficiency",
             Tab::Reuse => "3 Reuse",
             Tab::Memories => "4 Memories",
+            Tab::Arch => "5 Arch",
         }
     }
 
@@ -72,7 +81,7 @@ pub struct AppState {
     pub error_banner: Option<String>,
     pub snapshot: DashboardSnapshot,
     pub analytics: AnalyticsView,
-    pub selected: [usize; 4],
+    pub selected: [usize; 5],
     pub detail_scroll: u16,
 }
 
@@ -96,7 +105,7 @@ impl AppState {
             error_banner: None,
             snapshot: DashboardSnapshot::default(),
             analytics: AnalyticsView::default(),
-            selected: [0; 4],
+            selected: [0; 5],
             detail_scroll: 0,
         }
     }
@@ -251,6 +260,7 @@ impl AppState {
             Tab::Efficiency => self.analytics.summary.tool_aggs.len(),
             Tab::Reuse => self.filtered_candidates().len(),
             Tab::Memories => self.filtered_notes().len(),
+            Tab::Arch => self.snapshot.arch.as_ref().map_or(0, |a| a.rows.len()),
         }
     }
 
@@ -307,11 +317,14 @@ impl AppState {
             KeyCode::Char('2') => self.switch_tab(Tab::Efficiency),
             KeyCode::Char('3') => self.switch_tab(Tab::Reuse),
             KeyCode::Char('4') => self.switch_tab(Tab::Memories),
+            KeyCode::Char('5') => self.switch_tab(Tab::Arch),
             KeyCode::Tab => self.switch_tab(self.tab.next()),
             KeyCode::BackTab => self.switch_tab(self.tab.prev()),
             KeyCode::Char('j') | KeyCode::Down => self.move_selection(1),
             KeyCode::Char('k') | KeyCode::Up => self.move_selection(-1),
-            KeyCode::Enter | KeyCode::Char(' ') if self.tab == Tab::Memories => {
+            KeyCode::Enter | KeyCode::Char(' ')
+                if matches!(self.tab, Tab::Memories | Tab::Arch) =>
+            {
                 self.detail_open = !self.detail_open;
                 self.detail_scroll = 0;
             }

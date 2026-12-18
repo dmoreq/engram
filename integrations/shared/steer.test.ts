@@ -4,28 +4,13 @@ import {
   DIRECTIVE_CAPTURE_HINT,
   DOMAIN_FACETS,
   HINT,
-  ROUTING,
   WRITE_HINT,
   detectPromptDomains,
   extractPromptKeywords,
   hasPreferenceCue,
   hintAfter,
-  offersEngram,
   writeHintAfter,
 } from './steer.ts'
-
-test('the routing section names the tools and stays short', () => {
-  assert.ok(ROUTING.split('\n').length <= 6)
-  for (const word of ['search', 'callers', 'reuse', 'mem_query', 'mem_write', 'directive', 'ToolSearch']) {
-    assert.match(ROUTING, new RegExp(word))
-  }
-})
-
-test('the section applies when engram or ToolSearch is offered', () => {
-  assert.equal(offersEngram(['Bash', 'ToolSearch']), true)
-  assert.equal(offersEngram(['Bash', 'mcp__engram__search']), true)
-  assert.equal(offersEngram(['Bash', 'Read']), false)
-})
 
 test('hint appears after discovery when engram was not used lately', () => {
   assert.equal(hintAfter([], 0, 1000, 'rg foo src'), HINT)

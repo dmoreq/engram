@@ -15,14 +15,37 @@ pub(super) fn run_with_judge(
         Cmd::Build {
             force,
             max_parse_error_rate,
+            embed,
         } => {
-            crate::db::evict_mcp_cache(root_arg);
-            let (line, stderr, shown) =
-                crate::build::run_build(root_arg, *force, *max_parse_error_rate)?;
+            let (line, mut stderr, shown) = crate::build::run_build_for_surface(
+                root_arg,
+                *force,
+                *max_parse_error_rate,
+                surface == Surface::Mcp,
+            )?;
+            if *embed {
+                if let Ok(root) = crate::walk::discover_root(root_arg) {
+                    match crate::query::reuse::judge::ensure_session(judge) {
+                        Ok(sess) => {
+                            let res = crate::query::reuse::judge::lazy_embed::populate_missing_embeddings_from_root(
+                                &root, sess, None, None,
+                            );
+                            stderr.push_str(&format!(
+                                "[eg] embedded {}/{} symbols\n",
+                                res.done, res.total
+                            ));
+                        }
+                        Err(note) => {
+                            stderr.push_str(&format!("[eg] build --embed skipped: {note}\n"));
+                        }
+                    }
+                }
+            }
             Ok(ArmOut {
                 stdout: format!("{line}\n"),
                 stderr,
                 shown: Some(shown),
+                truncated: false,
             })
         }
         Cmd::Doctor { invalidate } => run_doctor(root_arg, *invalidate),
@@ -33,6 +56,8 @@ pub(super) fn run_with_judge(
             compare,
             session,
             agent,
+            window,
+            engine_only,
         } => super::session::run_session(
             root_arg,
             &super::session::SessionParams {
@@ -41,12 +66,14 @@ pub(super) fn run_with_judge(
                 session: session.as_deref(),
                 agent: agent.as_deref(),
                 compare: *compare,
+                window: window.as_deref(),
+                engine_only: *engine_only,
             },
         ),
         Cmd::Mem { action } => match action {
-            MemAction::Write { .. } => run_mem_write(action, root_arg, surface),
+            MemAction::Write { .. } => run_mem_write(action, root_arg, surface, judge),
             MemAction::Touch { key, global } => run_mem_touch(key, *global, root_arg, surface),
-            MemAction::Query { .. } => run_mem_query(action, root_arg, surface),
+            MemAction::Query { .. } => run_mem_query(action, root_arg, surface, judge),
             MemAction::Get { key, global } => run_mem_get(key, *global, root_arg, surface),
             MemAction::Delete { key, global } => run_mem_delete(key, *global, root_arg),
             MemAction::Export { global } => run_mem_export(*global, root_arg),
@@ -54,7 +81,7 @@ pub(super) fn run_with_judge(
                 path,
                 force,
                 global,
-            } => run_mem_import(path, *force, *global, root_arg),
+            } => run_mem_import(path, *force, *global, root_arg, judge),
         },
         _ => run_query(cmd, root_arg, surface, judge),
     }
@@ -150,9 +177,49 @@ fn run_query(
             terms,
             limit,
             max_bytes,
-        } => Ok(ArmOut::from_line_query(crate::query::search(
-            &ctx, terms, *limit, *max_bytes,
+            semantic,
+        } => Ok(ArmOut::from_line_query(crate::query::search_with_session(
+            &ctx,
+            terms,
+            *limit,
+            *max_bytes,
+            *semantic,
+            judge_session,
         )?)),
+        Cmd::Arch {
+            focus,
+            path,
+            diff,
+            staged,
+            base,
+            level,
+            limit,
+            max_bytes,
+        } => {
+            let focus = crate::query::ArchFocus::parse(focus).ok_or_else(|| {
+                EgError::Usage("arch: focus must be all|cycles|coupling|drspaces|slim".to_string())
+            })?;
+            let level = crate::query::ArchLevel::parse(level)
+                .ok_or_else(|| EgError::Usage("arch: level must be package|file".to_string()))?;
+            if (*staged || base.is_some()) && !*diff {
+                return Err(EgError::Usage(
+                    "arch: --staged and --base require --diff".to_string(),
+                ));
+            }
+            Ok(ArmOut::from_line_query(crate::query::run_arch(
+                &ctx,
+                crate::query::ArchOpts {
+                    focus,
+                    path: path.clone(),
+                    diff: *diff,
+                    staged: *staged,
+                    base: base.clone(),
+                    level,
+                    limit: *limit,
+                    max_bytes: *max_bytes,
+                },
+            )?))
+        }
         Cmd::Stats { path } => {
             let line = crate::insights::stats(&ctx, path.as_deref())?;
             crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
@@ -160,6 +227,7 @@ fn run_query(
                 stdout: format!("{line}\n"),
                 stderr: String::new(),
                 shown: Some(1),
+                truncated: false,
             })
         }
         _ => run_graph_query(&ctx, cmd),
@@ -289,9 +357,22 @@ fn run_impact(
     if *staged {
         return Err(EgError::Usage("--staged requires --diff".into()));
     }
-    let target = file
-        .as_deref()
-        .ok_or_else(|| EgError::Usage("impact requires <file> or --diff".into()))?;
+    let file_target = file.as_deref().filter(|s| !s.is_empty());
+    let sym_target = symbol.as_deref().filter(|s| !s.is_empty());
+    if file_target.is_none() && sym_target.is_none() {
+        return Err(EgError::Usage(
+            "impact requires <file>, --symbol, or --diff".into(),
+        ));
+    }
+    let opts = crate::query::ImpactOpts {
+        sites: opts.sites,
+        depth: opts.depth,
+        kinds: opts.kinds,
+        co_change: opts.co_change,
+        symbol: sym_target.map(str::to_string),
+        split_tests: opts.split_tests,
+    };
+    let target = file_target.unwrap_or("");
     let out = if *co_change {
         crate::query::impact_cochange(ctx, target, *limit, opts)?
     } else {

@@ -9,7 +9,7 @@ from eg output.
 
 Usage:
     python3 tests/scripts/import_recall.py \
-      --pairs docs/baselines/import-gt.jsonl \
+      --pairs bench/baselines/import-gt.jsonl \
       --eg-root <eg> --vihap-root <vihap> --finguard-root <finguard> <binary>
 """
 from __future__ import annotations

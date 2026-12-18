@@ -31,7 +31,7 @@ stateDiagram-v2
     Fresh --> Stale: source file edited
     Stale --> Rebuilding: eg build / EG_AUTO_BUILD
     Rebuilding --> Fresh: atomic rename swap
-    Fresh --> CorruptOrSkew: PRAGMA user_version != 19
+    Fresh --> CorruptOrSkew: PRAGMA user_version != 23
     CorruptOrSkew --> Fresh: eg build (clean replace)
 ```
 
@@ -45,7 +45,7 @@ sequenceDiagram
     participant DB as .engram/index.db
 
     CLI->>Lock: acquire exclusive flock
-    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=19)
+    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=23)
     CLI->>Tmp: create secondary indexes + fsync
     CLI->>DB: atomic rename swap
     CLI->>Lock: release flock
@@ -98,11 +98,11 @@ partially migrated tree.
    computes 15-iteration damped PageRank (`d = 0.85`) over resolved edges into
    `symbols.pagerank`, writes fixed-width batches inside one caller-owned
    transaction, then runs one FTS pass over the inserted symbols.
-7. **Co-change mining** (`src/build/cochange.rs`, schema v13) — when `HEAD`
+7. **Co-change mining** (`src/build/cochange.rs`, schema v13+) — when `HEAD`
    changed since `meta.co_change_head` (or on `--force`/fresh builds), mines the
-   last 200 commits (`<= 20` files per commit) for indexed file pairs with
-   `co_count >= 3` and `P(dst | src) >= 0.35`; carries forward existing
-   `co_changes` rows when `HEAD` is unchanged.
+   last 500 commits (`<= 20` files per commit) for indexed file pairs with
+   `co_count >= 3` and `P(dst | src) >= 0.35`, and records per-file `files.churn`;
+   carries forward existing `co_changes` rows when `HEAD` is unchanged.
 8. **Publish** (`src/db.rs`) — create secondary indexes, write the meta
    manifest, fsync the new file, then rename it onto `index.db`. A concurrent
    reader sees the old database or the new one, never a partial file.
@@ -222,9 +222,10 @@ sequenceDiagram
 
 | Surface | Module | Mechanism |
 |---|---|---|
-| `callers`, `callees`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges (`depth 1..10`); `context` supports `--body`, `--hops 1\|2` 2-hop hubs, inter-seed `bridges:`, and same-file qualified overloads; `callers` adds `did you mean:` + unresolved `.method` counts on empty results |
+| `callers`, `callees`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges (`depth 1..10`); `context` supports `--body`, `--hops 1\|2` Adamic-Adar 2-hop hubs + heterogeneous `related types / traits`, inter-seed `bridges:`, and same-file qualified overloads; `callers` adds `did you mean:` + unresolved `.method` counts on empty results |
 | `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with `--diff [--staged]` test/caller separation and optional `--co-change` git history augmentation |
-| `imports`, `symbols`, `unresolved` | `src/query/analysis/`, `src/query/ppr.rs` | Direct table scans (`symbols` emits `[NL]` line counts) plus Personalized PageRank (`--ranked`, `--diff`, `--seed`, `--max-tokens`) token-budgeted architectural maps |
+| `imports`, `symbols`, `unresolved` | `src/query/analysis/`, `src/query/ppr/`, `src/query/graph_csr.rs` | Direct table scans (`symbols` emits `[NL]` line counts) plus CSR-backed Hybrid PPR (`--ranked`, `--diff`, `--seed`, `--max-tokens`) with BM25 teleport, `Class/Struct <-> Method` containment, and convex `co_changes` (`beta = 0.25`) |
+| `arch` | `src/query/arch/` | Production-scoped (`is_arch_code_file`, `AST_FLAG_PUBLIC_VIS`) network analysis: contracted Tarjan SCC + minimal Feedback Arc Set (auto `--level file` under `--path`), Robert Martin coupling, `crossing hotspots` (with static `churn + 1` fallback), `largest files` god-modules, and structural slimming (`pass-through`, `single-impl`, `feature-envy`, `test-only`) |
 | `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, caller-count + `symbols.pagerank` ranking |
 | `reuse` | `src/query/reuse/` | Layer 1 deterministic detectors (D1–D4, D_AST, diff-scoped YAGNI) plus opt-in `--deep` arbitration and D5 semantic clone recall with `pagerank_q` canonical tie-breaking, co-branch/domain-role vetoes, and anchored `decisions` surfacing |
 | `stats`, `doctor` | `src/insights.rs`, `src/doctor.rs` | Meta counters and integrity/staleness probes |
@@ -232,9 +233,18 @@ sequenceDiagram
 Every ordering ends with deterministic tie-breakers (`qualname`, `file_path`,
 `line_start`) so two binaries over the same database agree byte for byte.
 
+### In-Process Caching & Pure-Rust Git Fast-Paths
+
+Long-lived `eg mcp` processes and repeated CLI invocations avoid redundant SQLite/git work while preserving deterministic parity with cold runs:
+
+- **In-Process Read & Graph Caches**: `JudgeSession` keeps model weights across calls with idle reaping (`120s` TTL); `CsrGraph`, `ReuseCorpus`, `FileExtraction`, and dual local/global `memory.db` handles invalidate by `(db_stamp, built_at)`.
+- **Pure-Rust Git Fast-Paths**: `src/db/git_index.rs` parses `.git/HEAD` and `.git/index` (DIRC) directly in Rust for `has_head_commit`, `git ls-files`, and diff/YAGNI scoping, eliminating subprocess overhead.
+- **Parallel Build & Zero-SQL Queries**: `eg build` runs parallel `extract` and `resolve_call_sites`, batches symbol/edge inserts, and commits concurrent `co_changes`; `eg symbols --ranked` evaluates Personalized PageRank directly on the in-memory CSR graph.
+- **Agent Self-Healing (`EG_AUTO_BUILD`)**: Automatically rebuilds missing/skewed/stale indexes with a 5-minute TTL backoff on parse failures so agents never loop on broken files.
+
 ### Reuse detectors
 
-Grounded in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*) and AST clone detection algorithms (Deckard), `eg reuse` prevents duplicate logic accumulation across sessions:
+Grounded in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*) and [DECKARD](https://doi.org/10.1109/ICSE.2007.30) (*Jiang et al., ICSE 2007*) AST clone detection algorithms, `eg reuse` prevents duplicate logic accumulation across sessions:
 
 | Id | Detector | Signal & Formulation |
 |---|---|---|
@@ -242,7 +252,7 @@ Grounded in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*) an
 | D2 | Interface & signature overlap | $\ge 60\%$ Jaccard overlap on parameter names, types, and return tokens |
 | D3 | Raw client / abstraction bypass | Callers invoke uncurated driver/raw primitives instead of established wrappers |
 | D4 | Guarded pass-through wrapper | Single-caller forwarder adding trivial checks over a canonical function |
-| D5 | Semantic clone (`--deep`) | `f16` cosine prefilter over lazily populated `symbol_embeddings` (schema v18, carried forward on `eg build` when `body_hash` matches) verified via `eg-judge serve` |
+| D5 | Semantic clone (`--deep`) | `f16` cosine prefilter + `score_precomputed` over `symbol_embeddings` (schema v21 with `128d` `f16` `search_vec`, carried forward on `eg build`, populated via `eg build --embed` or capped lazy-embed) verified in-process via `engram-judge` |
 
 For corpora larger than 1,000 symbols, `analyze_corpus` builds an in-memory **Inverted Posting Index** (`by_callee`, `by_token_pair`, `by_raw_client`), reducing pairwise detection from $O(N \times M)$ to a sparse posting lookup while preserving 100% byte parity with the linear scan.
 
@@ -262,5 +272,5 @@ security refusal · `3` corrupt database · `4` build lock held · `5` schema sk
 ## Related
 
 - [Memory store architecture](memory-store.md)
-- [Concepts](../concepts.md) — symbols, edges, confidence, and pointer output
-- [Evaluation](../evaluation.md) — measured recall, latency, and limits
+- [Concepts](concepts.md) — symbols, edges, confidence, and pointer output
+- [Evaluation](../benchmarks/evaluation.md) — measured recall, latency, and limits

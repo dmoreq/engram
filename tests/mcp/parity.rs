@@ -34,26 +34,12 @@ fn g10_initialize_tools_list_and_parity() {
         .unwrap();
     let mut srv = spawn(&repo);
     let names = init_and_list_tools(&mut srv);
-    assert_eq!(
-        names,
-        [
-            "build",
-            "callers",
-            "callees",
-            "context",
-            "imports",
-            "impact",
-            "unresolved",
-            "symbols",
-            "reuse",
-            "search",
-            "mem_write",
-            "mem_query",
-            "mem_touch",
-            "mem_get",
-        ]
-        .map(str::to_string)
-    );
+    let expected: Vec<String> =
+        "build callers callees context imports impact unresolved symbols reuse search arch mem_write mem_query mem_touch mem_get"
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+    assert_eq!(names, expected);
     assert!(
         !names.iter().any(|name| name == "doctor"),
         "doctor is not exposed (Amendment 8)"
@@ -311,6 +297,7 @@ fn default_mcp_exposes_core_navigation_tools() {
         "symbols",
         "reuse",
         "search",
+        "arch",
         "mem_write",
         "mem_query",
         "mem_touch",

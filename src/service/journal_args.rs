@@ -9,9 +9,11 @@ pub(super) fn journal_args(cmd: &Cmd) -> JournalArgs {
         Cmd::Mem { action } => mem_args(action, &mut out),
         Cmd::Impact { .. } => impact_args(cmd, &mut out),
         Cmd::Reuse { .. } | Cmd::Unresolved { .. } => reuse_args(cmd, &mut out),
-        Cmd::Search { .. } | Cmd::Stats { .. } | Cmd::Usage { .. } | Cmd::Session { .. } => {
-            admin_args(cmd, &mut out)
-        }
+        Cmd::Search { .. }
+        | Cmd::Arch { .. }
+        | Cmd::Stats { .. }
+        | Cmd::Usage { .. }
+        | Cmd::Session { .. } => admin_args(cmd, &mut out),
         Cmd::Doctor { .. } | Cmd::Mcp { .. } | Cmd::Dashboard { .. } => {}
         _ => nav_args(cmd, &mut out),
     }
@@ -26,8 +28,12 @@ fn nav_args(cmd: &Cmd, out: &mut JournalArgs) {
         }
         Cmd::Callers { name, limit, depth } | Cmd::Callees { name, limit, depth } => {
             out.push(("name", name.clone()));
-            out.push(("limit", limit.to_string()));
-            out.push(("depth", depth.to_string()));
+            if *limit != 10 {
+                out.push(("limit", limit.to_string()));
+            }
+            if *depth != 1 {
+                out.push(("depth", depth.to_string()));
+            }
         }
         Cmd::Context {
             names,
@@ -38,9 +44,15 @@ fn nav_args(cmd: &Cmd, out: &mut JournalArgs) {
             hops,
         } => {
             out.push(("name", names.join(",")));
-            out.push(("limit", limit.to_string()));
-            out.push(("body", body.to_string()));
-            out.push(("max_lines", max_lines.to_string()));
+            if *limit != 10 {
+                out.push(("limit", limit.to_string()));
+            }
+            if *body {
+                out.push(("body", "true".to_string()));
+            }
+            if *max_lines != 120 {
+                out.push(("max_lines", max_lines.to_string()));
+            }
             if let Some(b) = max_bytes {
                 out.push(("max_bytes", b.to_string()));
             }
@@ -50,7 +62,9 @@ fn nav_args(cmd: &Cmd, out: &mut JournalArgs) {
         }
         Cmd::Imports { file, limit } => {
             out.push(("file", file.clone()));
-            out.push(("limit", limit.to_string()));
+            if *limit != 10 {
+                out.push(("limit", limit.to_string()));
+            }
         }
         Cmd::Symbols {
             file,
@@ -62,7 +76,9 @@ fn nav_args(cmd: &Cmd, out: &mut JournalArgs) {
             limit,
         } => {
             out.push(("file", file.clone()));
-            out.push(("outline", outline.to_string()));
+            if *outline {
+                out.push(("outline", "true".to_string()));
+            }
             if *ranked {
                 out.push(("ranked", "true".to_string()));
             }
@@ -75,7 +91,9 @@ fn nav_args(cmd: &Cmd, out: &mut JournalArgs) {
             if let Some(mt) = max_tokens {
                 out.push(("max_tokens", mt.to_string()));
             }
-            out.push(("limit", limit.to_string()));
+            if *limit != 10 {
+                out.push(("limit", limit.to_string()));
+            }
         }
         _ => {}
     }
@@ -88,11 +106,33 @@ fn admin_args(cmd: &Cmd, out: &mut JournalArgs) {
             terms,
             limit,
             max_bytes,
+            semantic,
         } => {
             out.push(("terms", terms.clone()));
             out.push(("limit", limit.to_string()));
             if let Some(b) = max_bytes {
                 out.push(("max_bytes", b.to_string()));
+            }
+            if *semantic {
+                out.push(("semantic", "true".to_string()));
+            }
+        }
+        Cmd::Arch {
+            focus,
+            path,
+            diff,
+            level,
+            ..
+        } => {
+            out.push(("focus", focus.clone()));
+            if let Some(p) = path {
+                out.push(("path", p.clone()));
+            }
+            if *diff {
+                out.push(("diff", "true".to_string()));
+            }
+            if level != "package" {
+                out.push(("level", level.clone()));
             }
         }
         Cmd::Stats { path } => out.push(("path", path.clone().unwrap_or_default())),

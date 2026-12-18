@@ -1,0 +1,276 @@
+{
+  "manifest_sha256": "2f2494f79e955e08b21cf0cf159e682f96cccb4c1644c3ecb8ee36573bd0ddd2",
+  "eg_binary": "/Users/quy.doan/Workspace/personal/engram/target/release/eg",
+  "budget_halted": false,
+  "quota_before": {
+    "daily": {
+      "period": "Daily",
+      "used": "$8.35",
+      "remaining": "$1.65",
+      "total": "$10.00",
+      "refillAt": "2026-12-18T08:49:43.354000"
+    },
+    "monthly": {
+      "period": "Monthly",
+      "used": "$62.16",
+      "remaining": "$37.84",
+      "total": "$100.00",
+      "refillAt": "2027-01-08T04:29:50.830000"
+    }
+  },
+  "quota_after": {
+    "daily": {
+      "period": "Daily",
+      "used": "$9.30",
+      "remaining": "$0.70",
+      "total": "$10.00",
+      "refillAt": "2026-12-18T08:49:43.355000"
+    },
+    "monthly": {
+      "period": "Monthly",
+      "used": "$63.11",
+      "remaining": "$36.89",
+      "total": "$100.00",
+      "refillAt": "2027-01-08T04:29:50.831000"
+    }
+  },
+  "spend_usd": {
+    "daily_usd": 0.95,
+    "monthly_usd": 0.95
+  },
+  "total_episodes": 120,
+  "summary": {
+    "google/gemini-3.1-flash-lite-preview": {
+      "baseline-fs": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.5,
+          0.2993,
+          0.7007
+        ],
+        "pos_recall_wilson95": [
+          0.4375,
+          0.231,
+          0.6682
+        ],
+        "decoy_reject_wilson95": [
+          0.75,
+          0.3006,
+          0.9544
+        ],
+        "parse_ok_rate": 0.65,
+        "mean_tool_calls": 3.55,
+        "mean_prompt_tokens": 7169.9,
+        "mean_completion_tokens": 887.4,
+        "mean_latency_ms": 6208.2
+      },
+      "engram-nav": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.6,
+          0.3866,
+          0.7812
+        ],
+        "pos_recall_wilson95": [
+          0.5,
+          0.28,
+          0.72
+        ],
+        "decoy_reject_wilson95": [
+          1.0,
+          0.5101,
+          1.0
+        ],
+        "parse_ok_rate": 0.7,
+        "mean_tool_calls": 3.55,
+        "mean_prompt_tokens": 7892.6,
+        "mean_completion_tokens": 966.5,
+        "mean_latency_ms": 6562.3
+      },
+      "engram-arch": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.65,
+          0.4329,
+          0.8188
+        ],
+        "pos_recall_wilson95": [
+          0.625,
+          0.3864,
+          0.8152
+        ],
+        "decoy_reject_wilson95": [
+          0.75,
+          0.3006,
+          0.9544
+        ],
+        "parse_ok_rate": 0.75,
+        "mean_tool_calls": 3.4,
+        "mean_prompt_tokens": 7539.6,
+        "mean_completion_tokens": 977.6,
+        "mean_latency_ms": 6420.3
+      }
+    },
+    "anthropic/claude-sonnet-5@default": {
+      "baseline-fs": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.8,
+          0.584,
+          0.9193
+        ],
+        "pos_recall_wilson95": [
+          0.75,
+          0.505,
+          0.8982
+        ],
+        "decoy_reject_wilson95": [
+          1.0,
+          0.5101,
+          1.0
+        ],
+        "parse_ok_rate": 0.9,
+        "mean_tool_calls": 2.9,
+        "mean_prompt_tokens": 5588.4,
+        "mean_completion_tokens": 232.4,
+        "mean_latency_ms": 5326.7
+      },
+      "engram-nav": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.7,
+          0.481,
+          0.8545
+        ],
+        "pos_recall_wilson95": [
+          0.625,
+          0.3864,
+          0.8152
+        ],
+        "decoy_reject_wilson95": [
+          1.0,
+          0.5101,
+          1.0
+        ],
+        "parse_ok_rate": 0.8,
+        "mean_tool_calls": 3.1,
+        "mean_prompt_tokens": 6781.3,
+        "mean_completion_tokens": 245.8,
+        "mean_latency_ms": 5657.4
+      },
+      "engram-arch": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.75,
+          0.5313,
+          0.8881
+        ],
+        "pos_recall_wilson95": [
+          0.6875,
+          0.444,
+          0.8584
+        ],
+        "decoy_reject_wilson95": [
+          1.0,
+          0.5101,
+          1.0
+        ],
+        "parse_ok_rate": 0.85,
+        "mean_tool_calls": 2.55,
+        "mean_prompt_tokens": 4738.6,
+        "mean_completion_tokens": 207.6,
+        "mean_latency_ms": 4912.4
+      }
+    }
+  },
+  "comparisons": {
+    "google/gemini-3.1-flash-lite-preview": {
+      "engram-arch_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.15,
+          "ci95": [
+            -0.1,
+            0.4
+          ],
+          "win": 5,
+          "tie": 13,
+          "loss": 2
+        },
+        "exact_mcnemar_p": 0.4531
+      },
+      "engram-arch_vs_engram-nav": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.05,
+          "ci95": [
+            -0.15,
+            0.25
+          ],
+          "win": 3,
+          "tie": 15,
+          "loss": 2
+        },
+        "exact_mcnemar_p": 1.0
+      },
+      "engram-nav_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.1,
+          "ci95": [
+            -0.1,
+            0.3
+          ],
+          "win": 3,
+          "tie": 16,
+          "loss": 1
+        },
+        "exact_mcnemar_p": 0.625
+      }
+    },
+    "anthropic/claude-sonnet-5@default": {
+      "engram-arch_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": -0.05,
+          "ci95": [
+            -0.25,
+            0.15
+          ],
+          "win": 2,
+          "tie": 15,
+          "loss": 3
+        },
+        "exact_mcnemar_p": 1.0
+      },
+      "engram-arch_vs_engram-nav": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.05,
+          "ci95": [
+            -0.15,
+            0.25
+          ],
+          "win": 3,
+          "tie": 15,
+          "loss": 2
+        },
+        "exact_mcnemar_p": 1.0
+      },
+      "engram-nav_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": -0.1,
+          "ci95": [
+            -0.25,
+            0.0
+          ],
+          "win": 0,
+          "tie": 18,
+          "loss": 2
+        },
+        "exact_mcnemar_p": 0.5
+      }
+    }
+  }
+}

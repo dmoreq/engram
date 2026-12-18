@@ -46,6 +46,8 @@ export type Proof = {
   speedup: string
   /** Whether engram metrics came purely from host timing or combined with eg usage.log measurements. */
   source?: 'host' | 'mixed'
+  /** Per-tool breakdown of navigation lookups followed by discovery within FOLLOW_UP steps. */
+  secondLookByTool?: { tool: string; total: number; followed: number; pct: number }[]
   rows: ProofRow[]
 }
 
@@ -201,6 +203,29 @@ function applyEgSizeFallback(rows: SizeRow[], breakdown: SizeRow[], fb: EgMeasur
   return true
 }
 
+export function secondLookByTool(list: Entry[]): Record<string, { total: number; followed: number; pct: number }> {
+  const out: Record<string, { total: number; followed: number; pct: number }> = {}
+  list.forEach((x, i) => {
+    if (!x.k.startsWith('eg:')) return
+    const tool = x.k.slice(3)
+    if (!NAVIGATION.has(tool)) return
+    const after = list.slice(i + 1, i + 1 + FOLLOW_UP)
+    const hit = after.some(y => y.k === 'discover')
+    if (!hit && after.length < FOLLOW_UP) return
+    const slot = out[tool] ?? { total: 0, followed: 0, pct: 0 }
+    slot.total++
+    if (hit) slot.followed++
+    slot.pct = Math.round((100 * slot.followed) / slot.total)
+    out[tool] = slot
+  })
+  return out
+}
+
+export function compressionRatio(srcBytes: number, outBytes: number): number | null {
+  if (srcBytes <= 0 || outBytes <= 0) return null
+  return Math.round((srcBytes / outBytes) * 10) / 10
+}
+
 /** Null until the host measured at least one call, so the pane shows nothing it cannot back. */
 export function proofOf(all: Entry[], since: number, fallback?: EgMeasured | null): Proof | null {
   const list = all.filter(x => x.t >= since)
@@ -227,6 +252,10 @@ export function proofOf(all: Entry[], since: number, fallback?: EgMeasured | nul
     }
   }
   const extra = [secondLook(list), latency(list)].filter((r): r is ProofRow => r !== null)
+  const byToolMap = secondLookByTool(list)
+  const byToolList = Object.entries(byToolMap)
+    .map(([tool, s]) => ({ tool, ...s }))
+    .sort((a, b) => b.pct - a.pct || b.followed - a.followed || a.tool.localeCompare(b.tool))
   return {
     tiles,
     sizes: rows,
@@ -235,6 +264,7 @@ export function proofOf(all: Entry[], since: number, fallback?: EgMeasured | nul
     sizeRatio: sizeRatioOf(rows),
     speedup: spd,
     source: usedFallback ? 'mixed' : 'host',
+    ...(byToolList.length > 0 ? { secondLookByTool: byToolList } : {}),
     rows: [...extra, ...steering(list)],
   }
 }

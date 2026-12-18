@@ -8,30 +8,43 @@ pub(super) fn finish_index(
     prep: &mut BuildPrep,
     fe: FreshExtract,
     resolution: crate::extract::Resolution,
+    source_rev: String,
+    co_result: (Vec<cochange::CoChangeRow>, HashMap<String, i64>),
     parse_secs: f64,
-    _resolve_secs: f64,
+    emit_reuse_hints: bool,
 ) -> Result<(String, String, usize)> {
     let FreshExtract {
         mut rows,
         secs: extract_secs,
         ..
     } = fe;
-    let source_rev = crate::db::read_head_sha(&prep.root);
-    let indexed_files: HashSet<&str> = prep.stats.files.iter().map(|f| f.rel.as_str()).collect();
-    let co_rows = cochange::plan_co_changes(
-        &prep.root,
-        prep.old.as_ref(),
-        prep.opts.force,
-        &source_rev,
-        &indexed_files,
-    );
-    for (row, unresolved) in rows.iter_mut().zip(&resolution.unresolved_per_file) {
+    let (co_rows, file_churn) = co_result;
+    let mut sym_counts: Vec<(usize, usize)> = vec![(0, 0); rows.len()];
+    for s in &resolution.symbols {
+        if s.file_idx < sym_counts.len() && s.kind != crate::extract::SymbolKind::Module {
+            if s.is_test {
+                sym_counts[s.file_idx].1 += 1;
+            } else {
+                sym_counts[s.file_idx].0 += 1;
+            }
+        }
+    }
+    for (idx, (row, unresolved)) in rows
+        .iter_mut()
+        .zip(&resolution.unresolved_per_file)
+        .enumerate()
+    {
         row.unresolved = *unresolved;
+        row.churn = file_churn.get(&row.rel).copied().unwrap_or(0);
+        let (prod, test) = sym_counts[idx];
+        if prod == 0 && test > 0 {
+            row.is_test = true;
+        }
     }
     // Own the old read connection and close it before any DB write: Windows
     // refuses the atomic rename in publish_new_index while a handle on
     // index.db is still open (ERROR_ACCESS_DENIED).
-    let is_incremental = !prep.opts.force && !prep.old_map.is_empty();
+    let is_incremental = emit_reuse_hints && !prep.opts.force && !prep.old_map.is_empty();
     let old_sym_qualnames = if is_incremental {
         prep.old
             .as_ref()
@@ -160,38 +173,50 @@ fn has_deleted(
 }
 
 pub(super) fn record_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Connection) {
-    if let Some(resolved) = count_resolved_reuse_outcomes(root, conn) {
-        crate::journal::set_resolved_candidates(resolved);
+    let resolved_pairs = collect_resolved_reuse_pairs(root, conn);
+    if !resolved_pairs.is_empty() {
+        crate::journal::set_resolved_pairs(resolved_pairs);
     }
 }
 
+#[cfg(test)]
 fn count_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Connection) -> Option<usize> {
     let pairs = crate::journal::recent_surfaced_reuse_pairs(root);
     if pairs.is_empty() {
         return None;
     }
-    let mut exists_stmt = conn
-        .prepare("SELECT EXISTS(SELECT 1 FROM symbols WHERE qualname = ?1)")
-        .ok()?;
-    let mut calls_stmt = conn
-        .prepare(
-            "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s1 ON s1.id = e.src_id \
-             JOIN symbols s2 ON s2.id = e.dst_id WHERE s1.qualname = ?1 AND s2.qualname = ?2 AND e.kind = 'calls')",
-        )
-        .ok()?;
-    let mut inbound_stmt = conn
-        .prepare(
-            "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s ON s.id = e.dst_id \
-             WHERE s.qualname = ?1 AND e.src_id != e.dst_id AND e.kind IN ('calls', 'inherits'))",
-        )
-        .ok()?;
-    let mut resolved = 0usize;
+    Some(collect_resolved_reuse_pairs(root, conn).len())
+}
+
+fn collect_resolved_reuse_pairs(root: &Path, conn: &rusqlite::Connection) -> Vec<(String, String)> {
+    let pairs = crate::journal::recent_surfaced_reuse_pairs(root);
+    if pairs.is_empty() {
+        return Vec::new();
+    }
+    let Ok(mut exists_stmt) =
+        conn.prepare("SELECT EXISTS(SELECT 1 FROM symbols WHERE qualname = ?1)")
+    else {
+        return Vec::new();
+    };
+    let Ok(mut calls_stmt) = conn.prepare(
+        "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s1 ON s1.id = e.src_id \
+         JOIN symbols s2 ON s2.id = e.dst_id WHERE s1.qualname = ?1 AND s2.qualname = ?2 AND e.kind = 'calls')",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(mut inbound_stmt) = conn.prepare(
+        "SELECT EXISTS(SELECT 1 FROM edges e JOIN symbols s ON s.id = e.dst_id \
+         WHERE s.qualname = ?1 AND e.src_id != e.dst_id AND e.kind IN ('calls', 'inherits'))",
+    ) else {
+        return Vec::new();
+    };
+    let mut resolved = Vec::new();
     for (sym, canon) in pairs {
         let sym_exists: bool = exists_stmt
             .query_row([sym.as_str()], |r| r.get(0))
             .unwrap_or(true);
         if !sym_exists {
-            resolved += 1;
+            resolved.push((sym, canon));
             continue;
         }
         let ok: bool = if sym == canon {
@@ -206,10 +231,10 @@ fn count_resolved_reuse_outcomes(root: &Path, conn: &rusqlite::Connection) -> Op
                 .unwrap_or(false)
         };
         if ok {
-            resolved += 1;
+            resolved.push((sym, canon));
         }
     }
-    Some(resolved)
+    resolved
 }
 
 pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
@@ -232,6 +257,7 @@ pub(super) fn no_op_line(prep: &mut BuildPrep) -> Result<Option<String>> {
         }
         prep.carried_count = prep.stats.files.len();
         let totals = old_meta_totals(c)?;
+        crate::journal::set_mode("noop");
         crate::journal::record_result(
             crate::journal::OutcomeCounts::uniform(prep.stats.files.len()),
             false,

@@ -9,6 +9,7 @@ use super::diff_parse::{
 };
 use super::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 const MAX_DIFF_DEPTH: usize = 3;
 const REUSE_SUMMARY_LIMIT: usize = 5;
@@ -66,12 +67,12 @@ struct ModifiedSymbol {
 }
 
 #[derive(Debug)]
-struct CallerHit {
-    hop: usize,
-    file_path: String,
-    line_start: i64,
-    qualname: String,
-    is_test: bool,
+pub(super) struct CallerHit {
+    pub(super) hop: usize,
+    pub(super) file_path: String,
+    pub(super) line_start: i64,
+    pub(super) qualname: String,
+    pub(super) is_test: bool,
 }
 
 pub fn impact_diff(
@@ -92,10 +93,24 @@ pub fn impact_diff(
     } else {
         opts.kinds
     };
-    let kind_sql = db::edge_kind_sql(&kinds);
 
     let merge_base = base.map(|b| resolve_merge_base(qctx.root, b)).transpose()?;
-    let diff_text = run_git_diff(qctx.root, staged, merge_base.as_deref())?;
+    let overlap_csr = !crate::query::graph_csr::CsrGraph::is_cached(qctx.root)
+        && (staged || merge_base.is_some() || !super::git_cache::is_verified_clean_tree(qctx.root));
+    let (diff_text, preloaded_csr) = if overlap_csr {
+        let (diff_res, csr_res) = std::thread::scope(|s| {
+            let diff_h = s.spawn(|| run_git_diff(qctx.root, staged, merge_base.as_deref()));
+            let csr_res = crate::query::graph_csr::CsrGraph::load_cached(qctx.root, qctx.conn);
+            let diff_res = diff_h.join().expect("impact git diff thread panicked");
+            (diff_res, csr_res)
+        });
+        (diff_res?, Some(csr_res?))
+    } else {
+        (
+            run_git_diff(qctx.root, staged, merge_base.as_deref())?,
+            None,
+        )
+    };
     let diff_files = parse_diff_hunks(&diff_text);
     if diff_files.is_empty() {
         return Err(EgError::NoResults("no git diff changes found".to_string()));
@@ -109,8 +124,12 @@ pub fn impact_diff(
     }
 
     let seed_ids: Vec<i64> = modified.iter().map(|m| m.row.id).collect();
-    let callers = traverse_reverse_callers(qctx.conn, &seed_ids, depth, &kind_sql)?;
-    let mod_files = collect_indexed_modified_files(qctx.conn, &modified)?;
+    let csr = match preloaded_csr {
+        Some(c) => c,
+        None => crate::query::graph_csr::CsrGraph::load_cached(qctx.root, qctx.conn)?,
+    };
+    let callers = super::diff_cache::traverse_reverse_callers_csr(&csr, &seed_ids, depth, &kinds);
+    let mod_files = collect_modified_files(&modified);
     let reuse_hints =
         crate::query::reuse::reuse_hints_for_paths(qctx, &mod_files, REUSE_SUMMARY_LIMIT);
     let co_hits = if opts.co_change {
@@ -128,8 +147,11 @@ pub fn impact_diff(
     let mod_syms: Vec<String> = modified.iter().map(|m| m.row.qualname.clone()).collect();
     let (mut lines, shown) = format_diff_output(&modified, &callers, &reuse_hints, &co_hits, limit);
     crate::query::mem_surface::append_anchored_memories(qctx, &mod_files, &mod_syms, &mut lines);
+    crate::journal::set_src_bytes(crate::query::sum_src_bytes(qctx.conn, &mod_files));
     crate::journal::record_result(crate::journal::OutcomeCounts::of(shown, shown), false, 0);
-    Ok(LineQuery::new(lines, String::new(), shown))
+    let mut lq = LineQuery::new(lines, String::new(), shown);
+    lq.truncated = callers.len() >= limit;
+    Ok(lq)
 }
 
 fn map_hunks_to_symbols(
@@ -141,6 +163,9 @@ fn map_hunks_to_symbols(
     let mut seen_ids = HashSet::new();
 
     for df in diff_files {
+        if indexed_file_opt(qctx.conn, &df.rel_path)?.is_none() {
+            continue;
+        }
         let stale = df.deleted || file_changed(qctx, &df.rel_path);
         let ranges = if stale {
             &df.old_ranges
@@ -155,18 +180,23 @@ fn map_hunks_to_symbols(
             continue;
         }
         let sigs = if let Some(rev) = merge_base {
-            extract_sigs_from_git(qctx.root, rev, &df.rel_path, df.deleted)
+            extract_sigs_from_git(qctx.root, rev, &df.rel_path, df.deleted).map(Arc::new)
         } else {
-            classify_file_symbols(qctx.root, &df.rel_path, df.deleted)
+            super::diff_cache::classify_file_symbols_cached(
+                qctx.root,
+                &df.rel_path,
+                df.deleted,
+                extract_sigs_from_bytes,
+            )
         };
         for row in syms {
             if !seen_ids.insert(row.id) {
                 continue;
             }
             let class = if merge_base.is_some() {
-                classify_base_symbol(&row, df.deleted, sigs.as_ref())
+                classify_base_symbol(&row, df.deleted, sigs.as_deref())
             } else {
-                classify_symbol(&row, sigs.as_ref())
+                classify_symbol(&row, sigs.as_deref())
             };
             out.push(ModifiedSymbol { row, class });
         }
@@ -319,102 +349,14 @@ fn extract_sigs_from_git(
     extract_sigs_from_bytes(rel_path, &src)
 }
 
-fn classify_file_symbols(
-    root: &Path,
-    rel_path: &str,
-    deleted: bool,
-) -> Option<HashMap<String, String>> {
-    if deleted || !crate::query::staleness::safe_index_path(rel_path) {
-        return None;
-    }
-    let src = std::fs::read(root.join(rel_path)).ok()?;
-    extract_sigs_from_bytes(rel_path, &src)
-}
-
-fn query_hop_callers(
-    conn: &Connection,
-    frontier: &[i64],
-    hop: usize,
-    kind_sql: &str,
-    visited: &mut HashSet<i64>,
-    hits: &mut Vec<CallerHit>,
-) -> Result<Vec<i64>> {
-    let mut next_frontier = Vec::new();
-    crate::db::for_each_chunk(conn, frontier, |conn, placeholders, chunk| {
-        let sql = format!(
-            "SELECT DISTINCT e.src_id, s.file_path, s.line_start, s.qualname, s.is_test
-             FROM edges e
-             {EDGE_SRC_JOIN}
-             WHERE e.dst_id IN ({placeholders}) AND e.kind IN ({kind_sql})"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let params = id_params(chunk);
-        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)? != 0,
-            ))
-        })?;
-        for row in rows {
-            let (src_id, file_path, line_start, qualname, is_test) = row?;
-            if visited.insert(src_id) {
-                next_frontier.push(src_id);
-                hits.push(CallerHit {
-                    hop,
-                    file_path,
-                    line_start,
-                    qualname,
-                    is_test,
-                });
-            }
-        }
-        Ok(())
-    })?;
-    Ok(next_frontier)
-}
-
-fn traverse_reverse_callers(
-    conn: &Connection,
-    seed_ids: &[i64],
-    depth: usize,
-    kind_sql: &str,
-) -> Result<Vec<CallerHit>> {
-    let mut visited: HashSet<i64> = seed_ids.iter().copied().collect();
-    let mut frontier: Vec<i64> = seed_ids.to_vec();
-    let mut hits = Vec::new();
-
-    for hop in 1..=depth {
-        if frontier.is_empty() {
-            break;
-        }
-        frontier = query_hop_callers(conn, &frontier, hop, kind_sql, &mut visited, &mut hits)?;
-    }
-
-    hits.sort_by(|a, b| {
-        a.hop
-            .cmp(&b.hop)
-            .then(a.file_path.cmp(&b.file_path))
-            .then(a.line_start.cmp(&b.line_start))
-            .then(a.qualname.cmp(&b.qualname))
-    });
-    Ok(hits)
-}
-
-fn collect_indexed_modified_files(
-    conn: &Connection,
-    modified: &[ModifiedSymbol],
-) -> Result<Vec<String>> {
+fn collect_modified_files(modified: &[ModifiedSymbol]) -> Vec<String> {
     let mut files = Vec::new();
     for m in modified {
-        if !files.contains(&m.row.file_path) && indexed_file_opt(conn, &m.row.file_path)?.is_some()
-        {
+        if !files.contains(&m.row.file_path) {
             files.push(m.row.file_path.clone());
         }
     }
-    Ok(files)
+    files
 }
 
 fn format_modified_section(

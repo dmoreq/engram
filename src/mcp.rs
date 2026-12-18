@@ -460,10 +460,33 @@ fn call_tool(
         }
         Err(e) => {
             if !no_journal {
-                crate::journal::begin("mcp", tool, &Vec::new());
+                let err_args = arg_parse_error_journal_args(args, &e);
+                crate::journal::begin("mcp", tool, &err_args);
                 crate::journal::set_outcome("error");
             }
             (format!("{e}\n"), true, e.exit_code(), None, false)
         }
     }
+}
+
+/// Capture argument key names (no raw values) and a bounded error message for
+/// failed `from_tool_args` calls so `usage.log` reveals why exit=2 occurred.
+fn arg_parse_error_journal_args(
+    args: &Value,
+    err: &crate::error::EgError,
+) -> crate::journal::JournalArgs {
+    let mut out = Vec::new();
+    if let Some(obj) = args.as_object() {
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        out.push(("raw_keys", keys.join(",")));
+    }
+    let msg = err.to_string();
+    let end = msg
+        .char_indices()
+        .nth(160)
+        .map(|(idx, _)| idx)
+        .unwrap_or(msg.len());
+    out.push(("error", msg[..end].to_string()));
+    out
 }

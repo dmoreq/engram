@@ -11,7 +11,7 @@ is manual and owner-controlled. eg does not install skills or write host configu
 
 ## Register the skill
 
-1. Install eg and build the target repository's index using [Getting started](../docs/getting-started.md).
+1. Install eg and build the target repository's index using [Getting started](../docs/guides/getting-started.md).
 2. Read the skill and confirm that its routing policy fits your workflow.
 3. Check your host version's documentation for its supported skill discovery or registration mechanism.
 4. Manually register the `engram-first/` directory through that mechanism, preserving `SKILL.md` and its frontmatter.
@@ -19,7 +19,7 @@ is manual and owner-controlled. eg does not install skills or write host configu
 6. Ask about a known symbol. Confirm that the agent queries eg and opens the returned source location.
 
 No host-specific installation path or configuration syntax is verified here.
-See [Agent integration](../docs/agent-integration.md) for verification status, MCP setup, fallback, and removal.
+See [Agent integration](../docs/guides/agent-integration.md) for verification status, MCP setup, fallback, and removal.
 
 ## Skill routing is not MCP access
 
@@ -30,9 +30,9 @@ MCP exposes eg operations as tools through `eg mcp`. Registering MCP does not lo
 
 ## Keep instructions aligned
 
-Check command names and flags against the [CLI reference](../docs/cli-reference.md)
+Check command names and flags against the [CLI reference](../docs/reference/cli-reference.md)
 and the installed binary's `eg --help` and relevant subcommand help.
 For source-only documentation review, compare `src/cli.rs` and `src/mcp.rs`; state that runtime compatibility remains unverified.
 
-Keep routing decisions separate from metric wording changes. Read [Evaluation](../docs/evaluation.md)
+Keep routing decisions separate from metric wording changes. Read [Evaluation](../docs/benchmarks/evaluation.md)
 for measurement scope and limitations; do not interpret benchmark results as complete repository coverage.

@@ -14,14 +14,15 @@ mod html;
 mod jsdoc;
 mod python;
 mod rust;
+mod rust_macro;
 mod rust_use;
 mod typescript;
 mod web_refs;
 
 use bindings::*;
-pub use chain::split_ident;
 use chain::*;
 pub(crate) use chain::{node_str, text};
+pub use chain::{split_ident, split_ident_into};
 pub(super) use dispatch::walk_children;
 use dispatch::*;
 pub(crate) use typescript::resolve_ts_module;
@@ -206,6 +207,7 @@ impl NewSymbol {
             ast_nodes: fp.ast_nodes,
             ast_flags: fp.ast_flags,
             pagerank: 0.0,
+            cyclomatic: fp.cyclomatic,
         }
     }
 }

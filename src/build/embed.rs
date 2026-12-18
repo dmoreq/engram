@@ -18,6 +18,7 @@ pub(super) fn carry_forward_embeddings(
     root: &Path,
     symbols: &[NewSymbol],
     file_paths: &[String],
+    unchanged_files: &[bool],
     sym_ids: &[i64],
     carried: &[CarriedEmbedding],
 ) -> Vec<SymbolEmbeddingRow> {
@@ -28,22 +29,55 @@ pub(super) fn carry_forward_embeddings(
         .iter()
         .map(|c| ((c.file_path.as_str(), c.qualname.as_str()), c))
         .collect();
-    let Ok(canon_root) = std::fs::canonicalize(root) else {
-        return Vec::new();
-    };
+    let mut canon_root: Option<std::path::PathBuf> = None;
     let by_file = group_eligible_symbols(symbols, sym_ids);
     let mut out = Vec::new();
     for (file_idx, file_syms) in by_file {
         let path = &file_paths[file_idx];
-        carry_file_embeddings(
-            (root, &canon_root),
-            path,
-            &file_syms,
-            &carried_map,
-            &mut out,
-        );
+        if unchanged_files.get(file_idx).copied().unwrap_or(false) {
+            carry_unchanged_file_embeddings(path, &file_syms, &carried_map, &mut out);
+            continue;
+        }
+        let canon = match canon_root.as_ref() {
+            Some(c) => c,
+            None => {
+                let Ok(c) = std::fs::canonicalize(root) else {
+                    return out;
+                };
+                canon_root.insert(c)
+            }
+        };
+        carry_file_embeddings((root, canon), path, &file_syms, &carried_map, &mut out);
     }
     out
+}
+
+fn carry_unchanged_file_embeddings(
+    path: &str,
+    file_syms: &[(&NewSymbol, i64)],
+    carried_map: &HashMap<(&str, &str), &CarriedEmbedding>,
+    out: &mut Vec<SymbolEmbeddingRow>,
+) {
+    for &(sym, sym_id) in file_syms {
+        let Some(lang_name) = language_name(language_family_for(path, sym.ast_flags)) else {
+            continue;
+        };
+        let Some(c) = carried_map.get(&(path, sym.qualname.as_str())).copied() else {
+            continue;
+        };
+        if c.lang != lang_name {
+            continue;
+        }
+        out.push(SymbolEmbeddingRow {
+            symbol_id: sym_id,
+            lang: c.lang.clone(),
+            model_stamp: c.model_stamp.clone(),
+            body_hash: c.body_hash,
+            dim: c.dim,
+            vec: c.vec.clone(),
+            search_vec: c.search_vec.clone(),
+        });
+    }
 }
 
 fn group_eligible_symbols<'a>(
@@ -103,6 +137,7 @@ fn carry_file_embeddings(
                 body_hash,
                 dim: c.dim,
                 vec: c.vec.clone(),
+                search_vec: c.search_vec.clone(),
             });
         }
     }

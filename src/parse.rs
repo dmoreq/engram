@@ -56,6 +56,20 @@ impl Lang {
             .map(|(_, lang)| *lang)
     }
 
+    /// Fixed slot index for per-language parser caching in `ParserSlot`.
+    pub const fn slot_index(self) -> usize {
+        match self {
+            Lang::Python => 0,
+            Lang::TypeScript => 1,
+            Lang::Tsx => 2,
+            Lang::JavaScript => 3,
+            Lang::Rust => 4,
+            Lang::Html => 5,
+            Lang::Svg => 6,
+            Lang::Css => 7,
+        }
+    }
+
     /// True for the TS/JS family: import resolution and `index.*` package
     /// markers treat these extensions as one group.
     pub fn is_ts_js(self) -> bool {
@@ -113,11 +127,10 @@ pub struct SyntaxStats {
     pub status: &'static str,
 }
 
-/// Worker-local parser (B3): one `Parser` per build worker instead of one per
-/// file; the language is reset only when the chunk changes language.
+/// Worker-local parser cache: one `Parser` per language per build worker so
+/// switching between `.rs`/`.py`/`.ts` files never reloads a Tree-sitter grammar.
 pub struct ParserSlot {
-    parser: Parser,
-    lang: Option<Lang>,
+    parsers: [Option<Parser>; 8],
 }
 
 impl Default for ParserSlot {
@@ -129,18 +142,21 @@ impl Default for ParserSlot {
 impl ParserSlot {
     pub fn new() -> ParserSlot {
         ParserSlot {
-            parser: Parser::new(),
-            lang: None,
+            parsers: [const { None }; 8],
         }
     }
 
     pub fn parse(&mut self, src: &[u8], lang: Lang) -> Result<Tree> {
-        if self.lang != Some(lang) {
-            self.parser
-                .set_language(&lang.grammar()?)
-                .map_err(|e| EgError::Internal(format!("grammar load failed: {e}")))?;
-            self.lang = Some(lang);
-        }
+        let slot = &mut self.parsers[lang.slot_index()];
+        let parser = match slot {
+            Some(p) => p,
+            None => {
+                let mut p = Parser::new();
+                p.set_language(&lang.grammar()?)
+                    .map_err(|e| EgError::Internal(format!("grammar load failed: {e}")))?;
+                slot.insert(p)
+            }
+        };
         // The HTML grammar has no processing-instruction rule, so a standard
         // SVG prologue (`<?xml ...?>` and the SVG DOCTYPE) would be recorded
         // as parse errors and could trip the build's parse-error-rate abort.
@@ -148,7 +164,7 @@ impl ParserSlot {
         // position and line number still matches the source on disk.
         let sanitized = (lang == Lang::Svg).then(|| sanitize_svg(src)).flatten();
         let bytes = sanitized.as_deref().unwrap_or(src);
-        self.parser
+        parser
             .parse(bytes, None)
             .ok_or_else(|| EgError::Internal("tree-sitter returned no tree".to_string()))
     }
@@ -211,6 +227,20 @@ fn find_doctype_end(src: &[u8]) -> Option<usize> {
         }
     }
     None
+}
+
+/// Default worker count for parallel extraction and resolution.
+pub(crate) fn default_worker_count() -> usize {
+    if let Some(n) = std::env::var("ENGRAM_WORKERS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        return n.clamp(1, 16);
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 16)
 }
 
 /// Test/fixture helper: parse and count error nodes in one call.

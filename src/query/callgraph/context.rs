@@ -92,23 +92,19 @@ pub fn context_many(
     let batch = resolve_batch(ctx, &unique_names(names)?, limit)?;
 
     let (header, stale) = staleness_header(ctx, &batch.files);
-    crate::journal::record_result(
-        crate::journal::OutcomeCounts::of(batch.shown, batch.total),
-        stale,
-        batch.ambiguous,
-    );
-
+    crate::journal::set_src_bytes(crate::query::sum_src_bytes(ctx.conn, &batch.files));
     let mut header_lines = vec![CONTEXT_CAVEAT.to_string()];
     if let Some(h) = header {
         header_lines.extend(h.lines().map(str::to_string));
     }
     let body_lines = render_bodies(ctx, &batch.items, opts)?;
-    Ok(finish_context(
-        header_lines,
-        body_lines,
-        (batch.shown, batch.total),
-        opts,
-    ))
+    let lq = finish_context(header_lines, body_lines, (batch.shown, batch.total), opts);
+    crate::journal::record_result(
+        crate::journal::OutcomeCounts::of(lq.shown, batch.total),
+        stale,
+        batch.ambiguous,
+    );
+    Ok(lq)
 }
 
 fn check_batch_size(names: &[String]) -> Result<()> {
@@ -228,10 +224,15 @@ fn render_bodies(
                 }
             }
         }
-        let hubs = super::ego::find_two_hop_hubs(ctx.conn, &seed_ids, &exclude, 10)?;
+        let hubs = super::ego::find_two_hop_hubs(ctx, &seed_ids, &exclude, 10)?;
         if !hubs.is_empty() {
             body_lines.push(format!("2-hop hubs ({}):", hubs.len()));
             body_lines.extend(hubs);
+        }
+        let related_types = super::ego::find_related_types(ctx.conn, &seed_ids, &exclude, 10)?;
+        if !related_types.is_empty() {
+            body_lines.push(format!("related types / traits ({}):", related_types.len()));
+            body_lines.extend(related_types);
         }
     }
     crate::query::mem_surface::append_anchored_memories(

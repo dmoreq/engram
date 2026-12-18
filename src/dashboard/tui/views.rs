@@ -1,5 +1,6 @@
 //! Shared TUI chrome (theme, formatters, header, KPI cards, table helper, footer) and view dispatch.
 
+pub mod arch;
 pub mod efficiency;
 pub mod memories;
 pub mod pulse;
@@ -151,6 +152,7 @@ pub fn render(frame: &mut Frame, state: &AppState) {
         Tab::Efficiency => efficiency::render(frame, chunks[2], state, &theme),
         Tab::Reuse => reuse::render(frame, chunks[2], state, &theme),
         Tab::Memories => memories::render(frame, chunks[2], state, &theme),
+        Tab::Arch => arch::render(frame, chunks[2], state, &theme),
     }
 
     render_footer(frame, chunks[3], state, &theme);
@@ -230,9 +232,10 @@ fn render_footer(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme)
             Tab::Efficiency => "",
             Tab::Reuse => "  [d] detector",
             Tab::Memories => "  [Enter] detail  [/] search  [g] global",
+            Tab::Arch => "  [Enter] detail",
         };
         format!(
-            " [1-4/Tab] view  [t] win({})  [f] repo  [a] agent  [s] surf  [j/k] row{extra}  [c] clear  [r] refresh  [q] quit",
+            " [1-5/Tab] view  [t] win({})  [f] repo  [a] agent  [s] surf  [j/k] row{extra}  [c] clear  [r] refresh  [q] quit",
             state.window.label()
         )
     };

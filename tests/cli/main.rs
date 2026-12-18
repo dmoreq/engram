@@ -1,6 +1,7 @@
 //! Integration tests: CUJs 1-8, G4 staleness, and the read-only tree
 //! snapshot invariant, exercised against a throwaway fixture repo.
 
+mod arch;
 mod autobuild;
 mod autobuild_refresh;
 mod common;
@@ -17,6 +18,7 @@ mod impact_diff;
 mod impact_symbol;
 mod incremental;
 mod invalidation;
+mod journal_rollup;
 mod judge_batch;
 mod judge_d5;
 mod memory_anchors_adversarial;
@@ -42,6 +44,7 @@ mod reuse_phase1_guards;
 mod robustness;
 mod security_guards;
 mod session_export;
+mod session_v2;
 mod stats;
 mod symbols;
 mod unresolved_internal;

@@ -86,11 +86,17 @@ pub(crate) fn reject_tracked_eg_dir(root: &Path) -> Result<()> {
     }
 
     let key = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let idx_mtime = stat_mtime(&key.join(".git/index"));
+    let index_path = super::git_index::index_file_path(&key);
+    let idx_mtime = index_path.as_deref().and_then(stat_mtime);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock() {
         if let Some((at, cached_mtime, tracked)) = guard.get(&key) {
-            if at.elapsed() < TTL && *cached_mtime == idx_mtime {
+            let valid = if idx_mtime.is_some() {
+                *cached_mtime == idx_mtime
+            } else {
+                at.elapsed() < TTL && cached_mtime.is_none()
+            };
+            if valid {
                 return if *tracked {
                     Err(EgError::Security(tracked_detail()))
                 } else {
@@ -100,7 +106,10 @@ pub(crate) fn reject_tracked_eg_dir(root: &Path) -> Result<()> {
         }
     }
 
-    let tracked = git_tracked_engram(root).is_some();
+    let tracked = index_path
+        .as_deref()
+        .and_then(|p| super::git_index::probe_tracked_engram_dirc(root, p))
+        .unwrap_or_else(|| git_tracked_engram(root).is_some());
     if let Ok(mut guard) = cache.lock() {
         if guard.len() >= MAX_ENTRIES && !guard.contains_key(&key) {
             guard.retain(|_, (at, _, _)| at.elapsed() < TTL);
@@ -129,10 +138,8 @@ pub(crate) fn reject_tracked_eg_dir(root: &Path) -> Result<()> {
 /// would otherwise hijack this probe and attribute another repository's
 /// index to `root`, rejecting unrelated directories as tracked.
 fn git_tracked_engram(root: &Path) -> Option<String> {
-    let mut command = crate::db::meta::clean_git_command(
-        Some(root),
-        &["ls-files", "-z", "--", ":(icase).engram"],
-    );
+    let mut command =
+        crate::repo::clean_git_command(Some(root), &["ls-files", "-z", "--", ":(icase).engram"]);
     let out = command.output().ok()?;
     if !out.status.success() || out.stdout.is_empty() {
         return None;

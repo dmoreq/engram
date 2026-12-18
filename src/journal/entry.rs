@@ -1,6 +1,7 @@
 //! Usage journal record schema, thread-local mutators, repository liveness,
 //! and bounded single-pass JSONL log reader shared by CLI and dashboard.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -53,13 +54,18 @@ pub struct JudgeJournalCounts {
     pub rejected_loc: usize,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(crate) struct UsageEntry {
+    #[serde(default)]
+    pub(crate) v: u8,
     pub(crate) tool: String,
     #[serde(default)]
     pub(crate) surface: Option<String>,
     #[serde(default = "unknown_outcome")]
     pub(crate) outcome: String,
+    #[serde(default)]
+    pub(crate) outcome_label: Option<String>,
     #[serde(default)]
     pub(crate) exit_code: i64,
     #[serde(default)]
@@ -77,6 +83,10 @@ pub(crate) struct UsageEntry {
     #[serde(default)]
     pub(crate) ts: Option<f64>,
     #[serde(default)]
+    pub(crate) ts_ms: Option<u64>,
+    #[serde(default)]
+    pub(crate) seq: Option<u64>,
+    #[serde(default)]
     pub(crate) repo: Option<String>,
     #[serde(default)]
     pub(crate) repo_name: Option<String>,
@@ -90,6 +100,22 @@ pub(crate) struct UsageEntry {
     pub(crate) mode: Option<String>,
     #[serde(default)]
     pub(crate) truncated: bool,
+    #[serde(default)]
+    pub(crate) dup: bool,
+    #[serde(default)]
+    pub(crate) src_bytes: u64,
+    #[serde(default)]
+    pub(crate) net_saved_tokens: Option<u64>,
+    #[serde(default)]
+    pub(crate) autobuild_us: Option<u64>,
+    #[serde(default)]
+    pub(crate) autobuild_why: Option<String>,
+    #[serde(default)]
+    pub(crate) mem_keys: Vec<String>,
+    #[serde(default)]
+    pub(crate) mem_channel: Option<String>,
+    #[serde(default)]
+    pub(crate) resolved_pairs: Vec<(String, String)>,
     #[serde(default)]
     pub(crate) args: Option<Value>,
     #[serde(default)]
@@ -194,6 +220,55 @@ pub fn set_reuse_counts(counts: ReuseJournalCounts) {
     });
 }
 
+pub fn set_src_bytes(bytes: u64) {
+    super::with_pending(|e| e.src_bytes = e.src_bytes.saturating_add(bytes));
+}
+
+pub fn set_dup(is_dup: bool) {
+    super::with_pending(|e| e.dup = is_dup);
+}
+
+pub fn set_autobuild(us: u64, why: &'static str) {
+    super::with_pending(|e| {
+        e.autobuild_us = Some(e.autobuild_us.unwrap_or(0).saturating_add(us));
+        if e.autobuild_why.is_none() {
+            e.autobuild_why = Some(why);
+        }
+    });
+}
+
+pub fn set_mem_keys(keys: Vec<String>, channel: &'static str) {
+    if !keys.is_empty() {
+        super::with_pending(|e| {
+            for k in keys {
+                if !e.mem_keys.contains(&k) {
+                    e.mem_keys.push(k);
+                }
+            }
+            e.mem_channel = Some(channel);
+        });
+    }
+}
+
+pub fn set_resolved_pairs(pairs: Vec<(String, String)>) {
+    if !pairs.is_empty() {
+        super::with_pending(|e| {
+            e.resolved_candidates = e.resolved_candidates.max(pairs.len());
+            e.resolved_pairs = pairs;
+        });
+    }
+}
+
+pub fn set_outcome_label(label: &'static str) {
+    super::with_pending(|e| e.outcome_label = Some(label));
+}
+
+pub fn set_truncated(truncated: bool) {
+    if truncated {
+        super::with_pending(|e| e.truncated = true);
+    }
+}
+
 fn judgeable_root(repo: &str) -> bool {
     !repo.is_empty() && Path::new(repo).is_absolute() && Path::new(repo) != Path::new("/")
 }
@@ -227,15 +302,26 @@ pub(crate) fn repo_is_ephemeral(repo: &str) -> bool {
 }
 
 pub(crate) fn repo_is_live(repo: Option<&str>) -> bool {
-    let Some(repo) = repo.filter(|r| judgeable_root(r)) else {
+    let Some(repo) = repo else {
         return false;
     };
+    if repo == "__global__" {
+        return true;
+    }
+    if !judgeable_root(repo) {
+        return false;
+    }
     std::fs::symlink_metadata(Path::new(repo))
         .map(|meta| meta.is_dir())
         .unwrap_or(false)
 }
 
-fn read_generation_entries(path: &Path, entries: &mut Vec<UsageEntry>, saw_line: &mut bool) {
+fn read_generation_entries(
+    path: &Path,
+    entries: &mut Vec<UsageEntry>,
+    saw_line: &mut bool,
+    live_cache: &mut HashMap<String, bool>,
+) {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return;
     };
@@ -285,7 +371,16 @@ fn read_generation_entries(path: &Path, entries: &mut Vec<UsageEntry>, saw_line:
         }
         *saw_line = true;
         if let Ok(entry) = serde_json::from_str::<UsageEntry>(trimmed) {
-            if repo_is_live(entry.repo.as_deref()) {
+            if entry.v != 0 && entry.v != super::USAGE_LOG_VERSION {
+                continue;
+            }
+            let live = match entry.repo.as_deref() {
+                Some(r) => *live_cache
+                    .entry(r.to_string())
+                    .or_insert_with(|| repo_is_live(Some(r))),
+                None => false,
+            };
+            if live {
                 entries.push(entry);
             }
         }
@@ -297,10 +392,16 @@ fn read_generation_entries(path: &Path, entries: &mut Vec<UsageEntry>, saw_line:
 pub(crate) fn read_usage_log(base_log: &Path) -> Result<Vec<UsageEntry>> {
     let mut entries = Vec::new();
     let mut saw_line = false;
+    let mut live_cache = HashMap::new();
     for suffix in [".1", ""] {
         let mut os = base_log.as_os_str().to_owned();
         os.push(suffix);
-        read_generation_entries(&PathBuf::from(os), &mut entries, &mut saw_line);
+        read_generation_entries(
+            &PathBuf::from(os),
+            &mut entries,
+            &mut saw_line,
+            &mut live_cache,
+        );
     }
     if !saw_line {
         return Err(EgError::NoResults(
@@ -380,28 +481,18 @@ mod tests {
         let mut buf = String::with_capacity(50_000 * 96);
         for i in 0..50_000usize {
             buf.push_str(&format!(
-                "{{\"tool\":\"search\",\"exit_code\":0,\"session\":\"s1\",\"index_snapshot\":\"snap1\",\"args\":{{\"terms\":\"t{i}\"}}}}\n"
+                "{{\"v\":2,\"tool\":\"search\",\"exit_code\":0,\"session\":\"s1\",\"index_snapshot\":\"snap1\",\"args\":{{\"terms\":\"t{i}\"}}}}\n"
             ));
         }
         write_file(&log, buf.as_bytes()).unwrap();
-
         let started = std::time::Instant::now();
         let entries = read_usage_log_tail(&log, 256 * 1024, 200);
         let elapsed = started.elapsed();
-
+        let term = |idx: usize| entries[idx].args.as_ref().unwrap()["terms"].as_str();
         assert_eq!(entries.len(), 200);
-        assert_eq!(
-            entries[0].args.as_ref().unwrap()["terms"].as_str(),
-            Some("t49999")
-        );
-        assert_eq!(
-            entries[199].args.as_ref().unwrap()["terms"].as_str(),
-            Some("t49800")
-        );
-        assert!(
-            elapsed.as_millis() < 200,
-            "tail read took too long: {elapsed:?}"
-        );
+        assert_eq!(term(0), Some("t49999"));
+        assert_eq!(term(199), Some("t49800"));
+        assert!(elapsed.as_millis() < 200, "slow: {elapsed:?}");
         remove_tree(&root);
     }
 }

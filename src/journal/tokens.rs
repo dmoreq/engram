@@ -52,6 +52,22 @@ pub const UNPRICED_TOOLS: &[&str] = &[
 /// surfaces: `eg usage` aggregates journaled calls with it, and the MCP KPI
 /// footer prices the single call it just rendered (subtracting that call's own
 /// payload) — so the two surfaces cannot report contradictory numbers.
+/// Net tokens saved after subtracting the tool output's own token cost (`output_bytes / 4`).
+/// Returns `0` for duplicate calls and no-op builds.
+pub fn net_tokens_saved(
+    tool: &str,
+    shown: usize,
+    result_count: usize,
+    output_bytes: usize,
+    dup: bool,
+    noop_build: bool,
+) -> usize {
+    if dup || noop_build {
+        return 0;
+    }
+    estimated_tokens_saved(tool, shown, result_count, 1).saturating_sub(output_bytes / 4)
+}
+
 pub fn estimated_tokens_saved(
     tool: &str,
     shown: usize,
@@ -59,7 +75,7 @@ pub fn estimated_tokens_saved(
     calls: usize,
 ) -> usize {
     match tool {
-        "context" | "callers" | "callees" | "impact" | "imports" => {
+        "context" | "callers" | "callees" | "impact" | "imports" | "arch" => {
             shown * GRAPH_ROW_TOKENS + calls * QUERY_CALL_TOKENS
         }
         "search" => shown * SEARCH_ROW_TOKENS + calls * QUERY_CALL_TOKENS,

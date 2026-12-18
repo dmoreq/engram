@@ -153,6 +153,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
                 description: "Abort above rate (0.05)",
                 compact: false,
             },
+            p_bool!("embed", "Pre-embed eligible symbols after indexing"),
         ],
         compact: true,
     },
@@ -184,7 +185,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
                 "Body lines, body=true (80)"
             ),
             hidden(p_int!("max_bytes", 128, Some(32768), false, "Byte cap (128..=32768)")),
-            hidden(p_int!("hops", 1, Some(2), false, "Ego-graph hops (1..=2)")),
+            p_int!("hops", 1, Some(2), false, "Ego-graph hops (1..=2)"),
         ],
         compact: true,
     },
@@ -198,11 +199,11 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
         name: "impact",
         description: "Callers of <file> or of symbol; diff=true for git diff; split_tests sections",
         params: &[
-            p_str!("file", false, "Indexed path (omit with diff)"),
+            p_str!("file", false, "Indexed path (omit with diff or symbol)"),
             p_bool!("diff", "Git diff mode (not with file)"),
             hidden(p_bool!("staged", "Staged diff (with diff)")),
             hidden(p_str!("base", false, "Base ref for diff (not staged)")),
-            p_str!("symbol", false, "One resolved symbol in file"),
+            p_str!("symbol", false, "One resolved symbol (optional file narrows lookup)"),
             p_bool!("sites", "All call sites"),
             DEPTH_PARAM,
             p_str!("edges", false, "Edges: calls,imports,inherits,all"),
@@ -230,8 +231,8 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_str!("file", true, "File or directory path"),
             p_bool!("outline", "Add signatures"),
             p_bool!("ranked", "Rank by PageRank/PPR map"),
-            hidden(p_bool!("diff", "Seed PPR from git diff")),
-            hidden(p_str!("seed", false, "Seed terms/paths for PPR")),
+            p_bool!("diff", "Seed PPR from git diff"),
+            p_str!("seed", false, "Seed terms/paths for PPR"),
             hidden(p_int!(
                 "max_tokens",
                 128,
@@ -268,8 +269,34 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
             p_str!("terms", true, "Terms (splits camel/snake_case)"),
             LIMIT_PARAM,
             hidden(p_int!("max_bytes", 128, Some(32768), false, "Byte cap (128..=32768)")),
+            p_bool!("semantic", "Force hybrid semantic+FTS5 RRF search"),
         ],
         compact: true,
+    },
+    ToolSpec {
+        name: "arch",
+        description: "Architectural & slimming network analysis (cycles+FAS, DRSpaces hotspots, coupling, slim)",
+        params: &[
+            p_str!(
+                "focus",
+                false,
+                "all, cycles, coupling, drspaces, slim (all)"
+            ),
+            p_str!("path", false, "Repo-relative file or directory prefix"),
+            p_bool!("diff", "Evaluate git diff against architectural invariants"),
+            p_bool!("staged", "Analyze staged diff (requires diff=true)"),
+            p_str!("base", false, "Base git ref for diff (requires diff=true)"),
+            p_str!("level", false, "Cycle granularity: package or file (package)"),
+            p_int!("limit", 1, Some(100), false, "Max items per section (10)"),
+            p_int!(
+                "max_bytes",
+                256,
+                Some(crate::query::MAX_ARCH_MAX_BYTES as i64),
+                false,
+                "Byte cap (4096)"
+            ),
+        ],
+        compact: false,
     },
     ToolSpec {
         name: "mem_write",

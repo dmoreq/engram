@@ -37,6 +37,13 @@
         "command": "node ./hooks/hook.mjs",
         "timeout": 5
       }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/hook.mjs",
+        "timeout": 5
+      }
     ]
   }
 }

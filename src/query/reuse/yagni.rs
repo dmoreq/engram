@@ -27,9 +27,24 @@ impl DiffScope {
 }
 
 fn collect_status_candidates(root: &Path) -> (Vec<String>, HashSet<String>) {
+    filter_status_entries(crate::repo::git_status_source_entries(root))
+}
+
+fn collect_status_candidates_for_paths(
+    root: &Path,
+    paths: &[String],
+) -> (Vec<String>, HashSet<String>) {
+    filter_status_entries(crate::repo::git_status_source_entries_for_paths(
+        root, paths,
+    ))
+}
+
+fn filter_status_entries(
+    entries: Vec<crate::repo::GitStatusEntry>,
+) -> (Vec<String>, HashSet<String>) {
     let mut candidate_paths = Vec::new();
     let mut untracked_raw = HashSet::new();
-    for entry in crate::repo::git_status_source_entries(root) {
+    for entry in entries {
         if entry.deleted
             || entry.path.starts_with("bench/corpus/")
             || entry.path.starts_with("tests/fixtures/")
@@ -48,7 +63,22 @@ fn collect_status_candidates(root: &Path) -> (Vec<String>, HashSet<String>) {
 }
 
 pub(crate) fn resolve_diff_scope(ctx: &QueryCtx<'_>) -> Result<DiffScope> {
+    if crate::query::impact::git_cache::is_verified_clean_tree(ctx.root) {
+        return Ok(empty_diff_scope());
+    }
     let (candidate_paths, untracked_raw) = collect_status_candidates(ctx.root);
+    if candidate_paths.is_empty() {
+        crate::query::impact::git_cache::mark_clean_tree_verified(ctx.root);
+        return Ok(empty_diff_scope());
+    }
+    build_diff_scope(ctx, candidate_paths, untracked_raw)
+}
+
+fn build_diff_scope(
+    ctx: &QueryCtx<'_>,
+    candidate_paths: Vec<String>,
+    untracked_raw: HashSet<String>,
+) -> Result<DiffScope> {
     if candidate_paths.is_empty() {
         return Ok(empty_diff_scope());
     }
@@ -88,23 +118,65 @@ pub(crate) fn resolve_diff_scope(ctx: &QueryCtx<'_>) -> Result<DiffScope> {
     })
 }
 
+pub(crate) fn resolve_diff_scope_for_files_fast(
+    root: &Path,
+    files: &[String],
+) -> Option<Option<DiffScope>> {
+    if files.is_empty() {
+        return Some(None);
+    }
+    let dirty = crate::query::impact::git_cache::dirty_tracked_paths_fast(root, Some(files))?;
+    let mut filtered: Vec<String> = dirty
+        .into_iter()
+        .filter(|p| {
+            !p.starts_with("bench/corpus/")
+                && !p.starts_with("tests/fixtures/")
+                && crate::parse::Lang::from_rel(p).is_some()
+                && root.join(p).is_file()
+        })
+        .collect();
+    if filtered.is_empty() {
+        return Some(None);
+    }
+    let added_lines = parse_git_diff_added_lines(root, &filtered);
+    filtered.retain(|p| added_lines.contains_key(p));
+    if filtered.is_empty() {
+        return Some(None);
+    }
+    let path_matches = filtered.len();
+    Some(Some(DiffScope {
+        scope: ResolvedScope {
+            paths: filtered.clone(),
+            symbols: HashSet::new(),
+            files: filtered,
+            path_matches,
+        },
+        untracked_files: HashSet::new(),
+        added_lines,
+        unindexed_sources: Vec::new(),
+    }))
+}
+
 pub(crate) fn resolve_diff_scope_for_files(
     ctx: &QueryCtx<'_>,
     files: &[String],
 ) -> Result<Option<DiffScope>> {
-    if files.is_empty() {
+    if let Some(fast) = resolve_diff_scope_for_files_fast(ctx.root, files) {
+        return Ok(fast);
+    }
+    let (candidate_paths, untracked_raw) = collect_status_candidates_for_paths(ctx.root, files);
+    if candidate_paths.is_empty() {
         return Ok(None);
     }
     let allowed: HashSet<&str> = files.iter().map(String::as_str).collect();
-    let mut diff = resolve_diff_scope(ctx)?;
-    diff.scope.paths.retain(|p| allowed.contains(p.as_str()));
-    diff.scope.files.retain(|p| allowed.contains(p.as_str()));
-    diff.scope.path_matches = diff.scope.files.len();
-    diff.untracked_files
-        .retain(|p| allowed.contains(p.as_str()));
-    diff.added_lines.retain(|p, _| allowed.contains(p.as_str()));
-    diff.unindexed_sources
-        .retain(|p| allowed.contains(p.as_str()));
+    let filtered: Vec<String> = candidate_paths
+        .into_iter()
+        .filter(|p| allowed.contains(p.as_str()))
+        .collect();
+    if filtered.is_empty() {
+        return Ok(None);
+    }
+    let diff = build_diff_scope(ctx, filtered, untracked_raw)?;
     Ok((!diff.scope.files.is_empty()).then_some(diff))
 }
 
@@ -141,15 +213,22 @@ pub(crate) fn parse_git_diff_added_lines(
     files: &[String],
 ) -> HashMap<String, Vec<(i64, i64)>> {
     let mut map: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
-    let has_head = crate::db::git_cmd(root, &["rev-parse", "--verify", "HEAD"])
-        .is_some_and(|o| o.status.success());
+    let has_head = crate::repo::has_head_commit(root);
+    if has_head {
+        if let Ok(Some(cached)) =
+            crate::query::impact::git_cache::cached_git_diff_head(root, Some(files))
+        {
+            collect_added_ranges(&cached, &mut map);
+            return map;
+        }
+    }
     let diff_args: &[&str] = if has_head {
         &["diff", "-U0", "HEAD", "--"]
     } else {
         &["diff", "-U0", "--cached", "--"]
     };
     for chunk in files.chunks(200) {
-        let mut cmd = crate::db::clean_git_command(Some(root), diff_args);
+        let mut cmd = crate::repo::clean_git_command(Some(root), diff_args);
         cmd.args(chunk);
         let Ok(out) = cmd.output() else {
             continue;
@@ -252,6 +331,7 @@ fn load_diff_yagni_symbols(
                 flags: r.get::<_, i64>(7)? as u32,
             };
             if (row.flags & crate::extract::fingerprint::AST_FLAG_ROOT_PUBLIC_EXPORT) != 0
+                || (row.flags & crate::extract::fingerprint::AST_FLAG_CALLBACK_REF) != 0
                 || !diff.is_newly_added(&row.file, row.line)
             {
                 continue;
@@ -317,8 +397,11 @@ pub(super) fn collect_yagni_diff_candidates_into(
     if !fn_rows.is_empty() {
         let fn_ids: Vec<i64> = fn_rows.iter().map(|r| r.id).collect();
         let caller_counts = load_edge_counts(ctx.conn, &fn_ids, "calls", true)?;
+        let cached = super::cache::load_cached_corpus(ctx.root, ctx.conn)?;
         for row in fn_rows {
-            if caller_counts.get(&row.id).copied().unwrap_or(0) == 0 {
+            if caller_counts.get(&row.id).copied().unwrap_or(0) == 0
+                && !cached.unresolved_call_names.contains(&row.name)
+            {
                 pool.push(make_yagni_candidate(DetectorId::YagniOrphan, row, 0));
             }
         }
@@ -389,6 +472,27 @@ mod tests {
         .unwrap();
         let added = parse_git_diff_added_lines(&root, &files);
         assert!(added.contains_key("f_210.py"), "{added:?}");
+        remove_tree(&root);
+    }
+
+    #[test]
+    fn parse_git_diff_added_lines_falls_back_to_cached_on_unborn_head() {
+        let root = temp_root("yagni-unborn-head");
+        assert!(stripped_git()
+            .current_dir(&root)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+        write_file(root.join("a.py"), b"def staged_fn():\n    return 1\n").unwrap();
+        assert!(stripped_git()
+            .current_dir(&root)
+            .args(["add", "a.py"])
+            .status()
+            .unwrap()
+            .success());
+        let added = parse_git_diff_added_lines(&root, &[String::from("a.py")]);
+        assert_eq!(added.get("a.py"), Some(&vec![(1, 2)]));
         remove_tree(&root);
     }
 }

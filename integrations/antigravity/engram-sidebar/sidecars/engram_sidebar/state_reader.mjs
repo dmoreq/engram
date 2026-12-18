@@ -23,6 +23,9 @@ const V1_LEAF_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 const TRANSCRIPT_TAIL_BYTES = 16 * 1024 * 1024;
 const META_TTL_MS = 2000;
+const PENDING_LIVE_TTL_MS = 300_000;
+const CONV_STATE_CACHE_MAX = 32;
+const CONV_STATE_TTL_SEC = 60;
 
 export function isValidConversationId(id) {
   if (typeof id !== 'string' || !id) return false;
@@ -121,10 +124,22 @@ export function resolveConversationDir(convId, appDataDirs = findAppDataDirs()) 
 }
 
 const transcriptCache = new Map();
+const convStateCache = new Map();
 
 export function clearStateCache() {
   transcriptCache.clear();
+  convStateCache.clear();
   appDataCache = { key: '', at: 0, dirs: [] };
+}
+
+function fileStampKey(path) {
+  if (!path) return '';
+  try {
+    const st = statSync(path);
+    return `${st.ino}:${st.size}:${st.mtimeMs}`;
+  } catch {
+    return '';
+  }
 }
 
 function findRepoRootFromPath(filePath) {
@@ -163,19 +178,26 @@ function parseTranscriptStepList(lines, state) {
       for (const tc of step.tool_calls) {
         const args = tc?.args && typeof tc.args === 'object' ? tc.args : {};
         const cmd = typeof args.CommandLine === 'string' ? args.CommandLine : typeof args.command === 'string' ? args.command : undefined;
+        const tcName = tc?.name || '';
         const k = classifyTool({
-          tool: tc?.name || '',
+          tool: tcName,
           command: cmd,
           server: args.ServerName,
           toolName: args.ToolName,
         });
+        if (tcName === 'invoke_subagent') {
+          const cid = args.conversationId || args.ConversationId;
+          if (typeof cid === 'string' && isValidConversationId(cid)) {
+            state.subagentIds.add(cid);
+          }
+        }
         const pathArg = args.Path || args.path || args.TargetFile || args.AbsolutePath || args.DirectoryPath;
         if (!state.inferredRepo) {
           const found = findRepoRootFromPath(pathArg);
           if (found) state.inferredRepo = found;
         }
         const skipSize =
-          (tc?.name === 'run_command' || tc?.name === 'Bash') &&
+          (tcName === 'run_command' || tcName === 'Bash') &&
           k?.startsWith('eg:') &&
           typeof cmd === 'string' &&
           !isPureEgShell(cmd);
@@ -185,8 +207,8 @@ function parseTranscriptStepList(lines, state) {
             : k === 'edit'
               ? isCodePath(typeof pathArg === 'string' ? pathArg : undefined)
               : undefined;
-        state.pendingQueue.push(
-          k
+        state.pendingQueue.push({
+          entry: k
             ? {
                 t: ts || Math.floor(Date.now() / 1000),
                 k,
@@ -195,10 +217,18 @@ function parseTranscriptStepList(lines, state) {
                 ...(skipSize ? { _skipSize: true } : {}),
               }
             : null,
-        );
+          isSubagentInvoke: tcName === 'invoke_subagent',
+        });
       }
     } else if (step?.type === 'GENERIC' && state.pendingQueue.length > 0) {
-      const pending = state.pendingQueue.shift();
+      const slot = state.pendingQueue.shift();
+      if (slot?.isSubagentInvoke && typeof step.content === 'string') {
+        const m = step.content.match(/"conversationId"\s*:\s*"([^"]+)"/);
+        if (m?.[1] && isValidConversationId(m[1])) {
+          state.subagentIds.add(m[1]);
+        }
+      }
+      const pending = slot?.entry;
       if (pending) {
         const skipSize = pending._skipSize === true;
         delete pending._skipSize;
@@ -220,7 +250,13 @@ export function readTranscriptInfo(transcriptPath) {
     const st = fstatSync(fd);
     const hit = transcriptCache.get(transcriptPath);
     if (hit && hit.ino === st.ino && hit.size === st.size && hit.mtime === st.mtimeMs) {
-      return { entries: hit.entries, firstTs: hit.firstTs, inferredRepo: hit.inferredRepo, truncated: hit.truncated };
+      return {
+        entries: hit.entries,
+        firstTs: hit.firstTs,
+        inferredRepo: hit.inferredRepo,
+        truncated: hit.truncated,
+        subagentIds: [...hit.subagentIds],
+      };
     }
     if (hit && hit.ino === st.ino && st.size >= hit.readOffset) {
       const delta = st.size - hit.readOffset;
@@ -236,7 +272,13 @@ export function readTranscriptInfo(transcriptPath) {
         hit.mtime = st.mtimeMs;
         if (complete) parseTranscriptStepList(complete.split('\n'), hit);
       }
-      return { entries: hit.entries, firstTs: hit.firstTs, inferredRepo: hit.inferredRepo, truncated: hit.truncated };
+      return {
+        entries: hit.entries,
+        firstTs: hit.firstTs,
+        inferredRepo: hit.inferredRepo,
+        truncated: hit.truncated,
+        subagentIds: [...hit.subagentIds],
+      };
     }
 
     // Cold start or rotated/truncated file: read up to tail cap.
@@ -259,6 +301,7 @@ export function readTranscriptInfo(transcriptPath) {
       rem: lastNl >= 0 ? text.slice(lastNl + 1) : text,
       pendingQueue: [],
       entries: [],
+      subagentIds: new Set(),
       firstTs: readFirstTranscriptTs(fd),
       inferredRepo: '',
       truncated: pos > 0,
@@ -270,9 +313,10 @@ export function readTranscriptInfo(transcriptPath) {
       firstTs: fresh.firstTs,
       inferredRepo: fresh.inferredRepo,
       truncated: fresh.truncated,
+      subagentIds: [...fresh.subagentIds],
     };
   } catch {
-    return { entries: [], firstTs: 0, inferredRepo: '', truncated: false };
+    return { entries: [], firstTs: 0, inferredRepo: '', truncated: false, subagentIds: [] };
   } finally {
     if (fd >= 0) {
       try { closeSync(fd); } catch {}
@@ -309,20 +353,41 @@ export function mergeLedgers(hookEntries, transcriptEntries) {
   return [...preHook, ...merged].slice(-LEDGER_MAX);
 }
 
-export function readConversationState(convId, appDataDirs = findAppDataDirs()) {
-  const nowSec = Math.floor(Date.now() / 1000);
+function readPendingEntries(appData, convId, nowMs) {
+  const pendingDir = brainPath(appData, convId, 'scratch', '.engram_sidebar', 'pending');
+  if (!pendingDir || !existsSync(pendingDir)) return [];
+  const out = [];
+  for (const name of safeReaddir(pendingDir)) {
+    if (!name.endsWith('.json')) continue;
+    const data = readJson(join(pendingDir, name), null);
+    if (!data || typeof data.startedMs !== 'number' || typeof data.k !== 'string') continue;
+    if (nowMs - data.startedMs > PENDING_LIVE_TTL_MS) continue;
+    out.push({ id: name.slice(0, -5), ...data });
+  }
+  return out.sort((a, b) => a.startedMs - b.startedMs);
+}
+
+export function readConversationState(convId, appDataDirs = findAppDataDirs(), opts = {}) {
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
   const cutoff = nowSec - LEDGER_KEEP_SECS;
+  const includeSubagents = opts.subagents !== 'parent';
   const resolved = resolveConversationDir(convId, appDataDirs);
   if (!resolved) {
     return {
       found: false,
+      convDir: '',
       repo: '',
       startedAt: 0,
       ledger: [],
+      pending: [],
+      subagentCount: 0,
+      injectedDirectiveCards: 0,
+      injectedRecallCards: 0,
       transcriptTruncated: false,
     };
   }
-  const { appData } = resolved;
+  const { appData, convDir } = resolved;
   const metaPath = brainPath(appData, convId, 'scratch', '.engram_sidebar', 'meta.json');
   const ledgerPath = brainPath(appData, convId, 'scratch', '.engram_sidebar', 'ledger.jsonl');
   const fullTranscriptPath = brainPath(appData, convId, '.system_generated', 'logs', 'transcript_full.jsonl');
@@ -330,28 +395,98 @@ export function readConversationState(convId, appDataDirs = findAppDataDirs()) {
   const transcriptPath =
     fullTranscriptPath && existsSync(fullTranscriptPath) ? fullTranscriptPath : compactTranscriptPath;
 
-  const meta = metaPath ? readJson(metaPath, null) : null;
-  const hookEntries = ledgerPath ? readLedgerRows(ledgerPath, cutoff) : [];
   const transcript = transcriptPath
     ? readTranscriptInfo(transcriptPath)
-    : { entries: [], firstTs: 0, inferredRepo: '', truncated: false };
-  const ledger = mergeLedgers(hookEntries, transcript.entries.filter((e) => e.t > cutoff));
+    : { entries: [], firstTs: 0, inferredRepo: '', truncated: false, subagentIds: [] };
+  const subIds = Array.isArray(transcript.subagentIds) ? transcript.subagentIds.filter((id) => id !== convId) : [];
+
+  const pending = readPendingEntries(appData, convId, nowMs);
+  const subLedgerPaths = [];
+  if (includeSubagents && subIds.length > 0) {
+    for (const subId of subIds) {
+      const subLedgerPath = brainPath(appData, subId, 'scratch', '.engram_sidebar', 'ledger.jsonl');
+      if (subLedgerPath && existsSync(subLedgerPath)) {
+        subLedgerPaths.push(subLedgerPath);
+      }
+      for (const p of readPendingEntries(appData, subId, nowMs)) {
+        pending.push({ ...p, sub: true });
+      }
+    }
+  }
+
+  const cacheKey = `${convDir}\0${includeSubagents ? 'all' : 'parent'}`;
+  const stamp = [
+    fileStampKey(metaPath),
+    fileStampKey(ledgerPath),
+    fileStampKey(transcriptPath),
+    ...subLedgerPaths.map((p) => fileStampKey(p)),
+  ].join('|');
+  const cached = convStateCache.get(cacheKey);
+  if (cached && cached.stamp === stamp && nowSec - cached.builtAtSec < CONV_STATE_TTL_SEC) {
+    return { ...cached.state, pending };
+  }
+
+  const meta = metaPath ? readJson(metaPath, null) : null;
+  const hookEntries = ledgerPath ? readLedgerRows(ledgerPath, cutoff) : [];
+  let ledger = mergeLedgers(hookEntries, transcript.entries.filter((e) => e.t > cutoff));
+
+  if (subLedgerPaths.length > 0) {
+    const childEntries = [];
+    for (const subLedgerPath of subLedgerPaths) {
+      for (const row of readLedgerRows(subLedgerPath, cutoff)) {
+        childEntries.push({ ...row, sub: true });
+      }
+    }
+    if (childEntries.length > 0) {
+      ledger = [...ledger, ...childEntries]
+        .sort((a, b) => (a.ts_ms ?? a.t * 1000) - (b.ts_ms ?? b.t * 1000))
+        .slice(-LEDGER_MAX);
+    }
+  }
 
   const repo = (typeof meta?.repo === 'string' && meta.repo) || transcript.inferredRepo || '';
   const tsCandidates = [meta?.startedAt, transcript.firstTs].filter((v) => typeof v === 'number' && v > 0);
   const startedAt = tsCandidates.length > 0 ? Math.min(...tsCandidates) : nowSec;
+  const injectedDirectiveCards =
+    meta?.injectedDirectiveCards && typeof meta.injectedDirectiveCards === 'object'
+      ? Object.keys(meta.injectedDirectiveCards).length
+      : Array.isArray(meta?.injectedDirectiveKeys)
+        ? meta.injectedDirectiveKeys.length
+        : 0;
+  const injectedRecallCards =
+    meta?.injectedRecallCards && typeof meta.injectedRecallCards === 'object'
+      ? Object.keys(meta.injectedRecallCards).length
+      : 0;
 
-  return {
+  const baseState = {
     found: true,
+    convDir,
     repo,
     startedAt,
     ledger,
+    subagentCount: subIds.length,
+    injectedDirectiveCards,
+    injectedRecallCards,
     transcriptTruncated: Boolean(transcript.truncated),
   };
+  if (convStateCache.size >= CONV_STATE_CACHE_MAX) {
+    const oldest = convStateCache.keys().next().value;
+    if (oldest !== undefined) convStateCache.delete(oldest);
+  }
+  convStateCache.set(cacheKey, { stamp, builtAtSec: nowSec, state: baseState });
+
+  return { ...baseState, pending };
 }
 
 export function convEgCallsFromLedger(ledger, since) {
   return ledger
     .filter((e) => e.t >= since && e.k.startsWith('eg:') && !DIAG_EG.has(e.k.slice(3)))
-    .map((e) => ({ t: e.t, tool: e.k.slice(3) }));
+    .map((e) => ({
+      t: e.t,
+      ...(typeof e.ts_ms === 'number' ? { ts_ms: e.ts_ms } : {}),
+      ...(typeof e.repo === 'string' && e.repo ? { repo: e.repo } : {}),
+      tool: e.k.slice(3),
+      ...(typeof e.ms === 'number' ? { ms: e.ms } : {}),
+      ...(e.sub ? { sub: true } : {}),
+    }));
 }

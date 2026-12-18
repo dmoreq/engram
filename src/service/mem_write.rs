@@ -49,6 +49,7 @@ pub(super) fn run_mem_write(
     action: &MemAction,
     root_arg: Option<&Path>,
     surface: Surface,
+    judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<ArmOut> {
     let MemAction::Write {
         key,
@@ -95,6 +96,9 @@ pub(super) fn run_mem_write(
     );
     let mut conn = open_mem_conn(root_arg, global, crate::db::StoreMode::Store)?;
     let outcome = write_note(&mut conn, &note, &ref_records, surface)?;
+    crate::db::evict_mcp_mem_cache();
+    super::mem_embed::embed_missing_memories(&conn, judge);
+    crate::journal::set_mem_keys(vec![note.key.clone()], "write");
     crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);
     let line = outcome_line(&outcome, &note.key);
     let mut stdout = format!("{}\n{line}\n", crate::memory::MEMORY_CAVEAT);
@@ -219,20 +223,25 @@ pub(super) struct MemQueryArgs<'a> {
     pub(super) filter: crate::db::MemFilter,
     pub(super) index_conn: Option<&'a rusqlite::Connection>,
     pub(super) root: Option<&'a Path>,
+    pub(super) canon_root: Option<&'a Path>,
     pub(super) reference: Option<&'a str>,
     pub(super) max_bytes: Option<usize>,
     pub(super) compact: bool,
     pub(super) stale: bool,
+    pub(super) q_vec: Option<(&'a [f32], &'a str)>,
 }
 
 pub(super) struct MemoryStores {
-    pub local: Option<rusqlite::Connection>,
-    pub global: Option<rusqlite::Connection>,
+    pub local: Option<MemConn>,
+    pub global: Option<MemConn>,
 }
 
-pub(super) fn resolve_memory_stores(root_arg: Option<&Path>) -> Result<MemoryStores> {
+pub(super) fn resolve_memory_stores(
+    root_arg: Option<&Path>,
+    surface: Surface,
+) -> Result<MemoryStores> {
     let local = match crate::walk::discover_root(root_arg) {
-        Ok(root) => match open_mem_conn(Some(&root), false, crate::db::StoreMode::Query) {
+        Ok(root) => match open_mem_conn_for_surface(Some(&root), false, surface) {
             Ok(conn) => Some(conn),
             Err(EgError::NoMemory(_)) => None,
             Err(e) => return Err(e),
@@ -240,7 +249,7 @@ pub(super) fn resolve_memory_stores(root_arg: Option<&Path>) -> Result<MemorySto
         Err(e) if root_arg.is_some() => return Err(e),
         Err(_) => None,
     };
-    let global = match open_mem_conn(None, true, crate::db::StoreMode::Query) {
+    let global = match open_mem_conn_for_surface(None, true, surface) {
         Ok(conn) => Some(conn),
         Err(EgError::NoMemory(_)) => None,
         Err(e) => return Err(e),

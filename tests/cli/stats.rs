@@ -20,7 +20,7 @@ fn cuj5_previous_schema_v14_exits5() {
     assert_eq!(out.status.code(), Some(5));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("schema v14, binary expects v19 — run eg build"),
+        stderr.contains("schema v14, binary expects v23 — run eg build"),
         "{stderr}"
     );
 }
@@ -42,7 +42,7 @@ fn cuj5_previous_schema_v15_exits5() {
     assert_eq!(out.status.code(), Some(5));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("schema v15, binary expects v19 — run eg build"),
+        stderr.contains("schema v15, binary expects v23 — run eg build"),
         "{stderr}"
     );
 }
@@ -181,7 +181,7 @@ fn old_version_database_rebuilds_to_current() {
     assert_eq!(out.status.code(), Some(5), "v6 query open must exit 5");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("schema v6, binary expects v19 — run eg build"),
+        stderr.contains("schema v6, binary expects v23 — run eg build"),
         "{stderr}"
     );
     let (code, stdout, stderr) = build(&repo);
@@ -192,7 +192,7 @@ fn old_version_database_rebuilds_to_current() {
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).trim(),
-        "19",
-        "build did not stamp v19"
+        "23",
+        "build did not stamp v23"
     );
 }

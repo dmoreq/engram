@@ -27,7 +27,7 @@ fn collect_file_exports(
             let ImportTarget::Symbol { module, name } = target else {
                 continue;
             };
-            let mut seen: HashSet<(&str, &str)> = HashSet::new();
+            let mut seen = super::BindingSeen::new();
             if let Some(Outcome::Extracted(dst_idx)) =
                 follow_binding(t, (module, name), 0, &mut seen, alias)
             {
@@ -45,6 +45,40 @@ fn collect_file_exports(
 pub(super) fn collect_module_exports(
     t: &Tables,
 ) -> (Vec<ResolvedModuleExport>, Vec<ResolvedModuleStar>) {
+    let workers = crate::parse::default_worker_count()
+        .min(8)
+        .min(t.file_ctx.len());
+    if t.file_ctx.len() >= 1024 && workers > 1 {
+        let chunk_size = t.file_ctx.len().div_ceil(workers);
+        let chunks: Vec<(Vec<ResolvedModuleExport>, Vec<ResolvedModuleStar>)> =
+            std::thread::scope(|s| {
+                let handles: Vec<_> = t
+                    .file_ctx
+                    .chunks(chunk_size)
+                    .map(|chunk| {
+                        s.spawn(move || {
+                            let mut ex = Vec::new();
+                            let mut st = Vec::new();
+                            for fctx in chunk {
+                                collect_file_exports(t, fctx, &mut ex, &mut st);
+                            }
+                            (ex, st)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("collect_module_exports worker panicked"))
+                    .collect()
+            });
+        let mut exports = Vec::new();
+        let mut stars = Vec::new();
+        for (ex, st) in chunks {
+            exports.extend(ex);
+            stars.extend(st);
+        }
+        return (exports, stars);
+    }
     let mut exports = Vec::new();
     let mut stars = Vec::new();
     for fctx in &t.file_ctx {

@@ -46,55 +46,106 @@ pub(super) fn load_symbols(conn: &Connection) -> Result<HashMap<i64, SymbolData>
     // already reads: the previous per-row `CALLER_COUNT_SQL` subquery repeated
     // 5,000 correlated counts on large corpora.
     let mut stmt = conn.prepare(
-        "SELECT s.id, s.name, s.qualname, s.file_id, f.path, s.line_start, s.line_end, s.signature,
+        "SELECT s.id, s.name, s.qualname, s.file_id, s.file_path, s.line_start, s.line_end, s.signature,
                 s.ast_minhash, s.stmt_hashes, s.ast_nodes, s.ast_flags, s.pagerank
          FROM symbols s
-         JOIN files f ON f.id = s.file_id
          WHERE s.is_test = 0 AND s.kind IN ('function', 'method')",
     )?;
 
-    let mut map = HashMap::new();
+    struct RawSymbolRow {
+        id: i64,
+        name: String,
+        qualname: String,
+        file_id: i64,
+        file_path: String,
+        line_start: i64,
+        line_end: i64,
+        signature: String,
+        ast_minhash: Vec<u8>,
+        stmt_hashes: Vec<u8>,
+        ast_nodes: u32,
+        ast_flags: u32,
+        pagerank: f64,
+    }
+    let mut raw = Vec::new();
     let rows = stmt.query_map([], |r| {
-        let name: String = r.get(1)?;
-        let file_path: String = r.get(4)?;
-        let ast_minhash: Vec<u8> = r.get(8)?;
-        let stmt_hashes: Vec<u8> = r.get(9)?;
-        let ast_nodes: u32 = r.get::<_, i64>(10)?.max(0) as u32;
-        let ast_flags: u32 = r.get::<_, i64>(11)?.max(0) as u32;
-        let pagerank: f64 = r.get(12)?;
-        let lang_family = language_family_for(&file_path, ast_flags);
-        let signature: String = r.get(7)?;
-        let (type_tokens, name_tokens) = tokenize_name_sig(&name, &signature);
-        Ok(SymbolData {
+        Ok(RawSymbolRow {
             id: r.get(0)?,
-            name,
+            name: r.get(1)?,
             qualname: r.get(2)?,
             file_id: r.get(3)?,
-            file_path,
-            lang_family,
+            file_path: r.get(4)?,
             line_start: r.get(5)?,
             line_end: r.get(6)?,
+            signature: r.get(7)?,
+            ast_minhash: r.get(8)?,
+            stmt_hashes: r.get(9)?,
+            ast_nodes: r.get::<_, i64>(10)?.max(0) as u32,
+            ast_flags: r.get::<_, i64>(11)?.max(0) as u32,
+            pagerank: r.get(12)?,
+        })
+    })?;
+    for row in rows {
+        raw.push(row?);
+    }
+    let workers = crate::parse::default_worker_count().min(4);
+    let build_sym = |r: RawSymbolRow| {
+        let lang_family = language_family_for(&r.file_path, r.ast_flags);
+        let (type_tokens, name_tokens) = tokenize_name_sig(&r.name, &r.signature);
+        SymbolData {
+            id: r.id,
+            name: r.name,
+            qualname: r.qualname,
+            file_id: r.file_id,
+            file_path: r.file_path,
+            lang_family,
+            line_start: r.line_start,
+            line_end: r.line_end,
             resolved_callees: HashSet::new(),
             all_callees: HashSet::new(),
             unresolved_callees: HashSet::new(),
             callee_ids: HashSet::new(),
             d1_callee_ids: HashSet::new(),
             inbound_callers: 0,
-            pagerank_q: (pagerank * 1000.0).round() as i64,
+            pagerank_q: (r.pagerank * 1000.0).round() as i64,
             prod_callers: 0,
             test_callers: 0,
-            ast_minhash,
-            stmt_hashes,
-            ast_nodes,
-            ast_flags,
+            ast_minhash: r.ast_minhash,
+            stmt_hashes: r.stmt_hashes,
+            ast_nodes: r.ast_nodes,
+            ast_flags: r.ast_flags,
             type_tokens,
             name_tokens,
-        })
-    })?;
-
-    for row in rows {
-        let sym = row?;
-        map.insert(sym.id, sym);
+        }
+    };
+    let mut map = HashMap::with_capacity(raw.len());
+    if raw.len() >= 512 && workers > 1 {
+        let chunk_size = raw.len().div_ceil(workers);
+        let mut batches = Vec::with_capacity(workers);
+        while !raw.is_empty() {
+            let split_at = raw.len().saturating_sub(chunk_size);
+            batches.push(raw.split_off(split_at));
+        }
+        let chunks: Vec<Vec<SymbolData>> = std::thread::scope(|s| {
+            let handles: Vec<_> = batches
+                .into_iter()
+                .map(|batch| s.spawn(move || batch.into_iter().map(build_sym).collect::<Vec<_>>()))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("tokenize_name_sig worker panicked"))
+                .collect()
+        });
+        for chunk in chunks {
+            for sym in chunk {
+                map.insert(sym.id, sym);
+            }
+        }
+    } else {
+        for r in raw {
+            let sym = build_sym(r);
+            map.insert(sym.id, sym);
+        }
     }
     Ok(map)
 }
@@ -102,10 +153,10 @@ pub(super) fn load_symbols(conn: &Connection) -> Result<HashMap<i64, SymbolData>
 pub(super) fn load_callees(
     conn: &Connection,
     symbols: &mut HashMap<i64, SymbolData>,
-) -> Result<HashMap<i64, i64>> {
+) -> Result<(HashMap<i64, i64>, HashSet<String>)> {
     let df_all = load_resolved_callees(conn, symbols)?;
-    map_unresolved_callees(conn, symbols)?;
-    Ok(df_all)
+    let unres_names = map_unresolved_callees(conn, symbols)?;
+    Ok((df_all, unres_names))
 }
 
 /// Precompute `d1_callee_ids` once per symbol after stoplist filtering.
@@ -215,7 +266,10 @@ fn load_resolved_callees(
 
 /// Attribute each unresolved call row to the innermost callable enclosing its
 /// site line, so its bare name still counts as a callee of that symbol.
-fn map_unresolved_callees(conn: &Connection, symbols: &mut HashMap<i64, SymbolData>) -> Result<()> {
+fn map_unresolved_callees(
+    conn: &Connection,
+    symbols: &mut HashMap<i64, SymbolData>,
+) -> Result<HashSet<String>> {
     let mut unres_stmt = conn.prepare(&format!(
         "SELECT u.file_id, u.site_line, u.dst_name FROM unresolved_calls u WHERE u.kind = '{}'",
         EdgeSiteKind::Call.as_str()
@@ -228,15 +282,20 @@ fn map_unresolved_callees(conn: &Connection, symbols: &mut HashMap<i64, SymbolDa
         ))
     })?;
 
+    let mut unres_names = HashSet::new();
     // Peek one row before building the span index: a corpus with no unresolved
     // calls (the common case in a fully resolved repo) must not pay the
     // per-file span sort. Streaming keeps the previous bounded memory profile.
     let Some(first) = unres_rows.next() else {
-        return Ok(());
+        return Ok(unres_names);
     };
     let spans = span_index(symbols);
     for r in std::iter::once(first).chain(unres_rows) {
         let (file_id, site_line, dst_name) = r?;
+        if let Some(leaf) = dst_name.rsplit(['.', ':']).next().filter(|s| !s.is_empty()) {
+            unres_names.insert(leaf.to_string());
+        }
+        unres_names.insert(dst_name.clone());
         let callee = callee_name(&dst_name);
         // Map unresolved call to the innermost callable enclosing site_line
         // (smallest span): candidates end where line_start passes the site.
@@ -255,7 +314,7 @@ fn map_unresolved_callees(conn: &Connection, symbols: &mut HashMap<i64, SymbolDa
             sym.unresolved_callees.insert(callee);
         }
     }
-    Ok(())
+    Ok(unres_names)
 }
 
 /// Per-file span index `(line_start, line_end, symbol id)` sorted by

@@ -11,6 +11,8 @@ pub(crate) fn is_test_path(rel: &str) -> bool {
         .split('/')
         .any(|seg| matches!(seg, "tests" | "test" | "__tests__" | "e2e" | "playwright"));
     let file_hit = (file.starts_with("test_") && file.ends_with(".py"))
+        || file == "tests.rs"
+        || file == "test.rs"
         || file.ends_with("_test.py")
         || file.ends_with("_test.go")
         || file.ends_with("_test.dart")
@@ -18,6 +20,27 @@ pub(crate) fn is_test_path(rel: &str) -> bool {
         || file.ends_with("_tests.rs");
     let dotted_hit = lower.contains(".test.") || lower.contains(".spec.");
     dir_hit || file_hit || dotted_hit
+}
+
+/// True when a file is production source code eligible for `eg arch` analysis
+/// (excludes tests, web markup/style/SVG assets, examples, benches, docs, fixtures, and scripts).
+pub(crate) fn is_arch_code_file(rel: &str) -> bool {
+    if is_test_path(rel) {
+        return false;
+    }
+    let lower = rel.to_ascii_lowercase();
+    if [".svg", ".html", ".htm", ".css"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+    {
+        return false;
+    }
+    !lower.split('/').any(|seg| {
+        matches!(
+            seg,
+            "examples" | "example" | "benches" | "bench" | "docs" | "doc" | "fixtures" | "scripts"
+        )
+    })
 }
 
 pub(crate) fn is_test_name(name: &str) -> bool {

@@ -155,11 +155,11 @@ fn python_codecs(qn: &str, body: &str) -> u16 {
         (1 << 2, "msgpack"),
         (1 << 3, "msgspec"),
         (1 << 4, "bson"),
-        (1 << 5, "tomllib"),
-        (1 << 5, "tomli"),
         (1 << 5, "b85encode"),
         (1 << 6, "yaml"),
         (1 << 7, "cbor2"),
+        (1 << 11, "tomllib"),
+        (1 << 11, "tomli"),
     ] {
         if qn.contains(kw) || body.contains(kw) {
             mask |= bit;
