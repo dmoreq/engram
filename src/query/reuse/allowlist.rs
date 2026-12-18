@@ -106,7 +106,7 @@ fn ref_is_fresh(ctx: &QueryCtx<'_>, raw: &str, anchor: i64) -> bool {
         && crate::db::check_ref_status(ctx.conn, raw, anchor) == crate::db::RefStatus::Valid
 }
 
-pub(super) fn is_allowed(pairs: &HashSet<(String, String)>, candidate: &ReuseCandidate) -> bool {
+pub(crate) fn is_allowed(pairs: &HashSet<(String, String)>, candidate: &ReuseCandidate) -> bool {
     candidate.confidence != ReuseConfidence::High
         && is_allowed_pair(pairs, &candidate.symbol, &candidate.canonical)
 }

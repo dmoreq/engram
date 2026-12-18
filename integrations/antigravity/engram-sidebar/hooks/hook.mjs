@@ -246,6 +246,224 @@ function loadDirectiveCache(prevCache, repo) {
   };
 }
 
+function handleSessionStart(payload, dir, metaPath, now, nowMs) {
+  pruneStalePending(dir, nowMs);
+  const prev = readJson(metaPath, {});
+  const repo = firstWorkspace(payload) || prev.repo || '';
+  writeJsonAtomic(metaPath, {
+    ...prev,
+    conversationId: payload.conversationId || prev.conversationId || '',
+    repo,
+    startedAt: resolveStartedAt(prev.startedAt, payload.transcriptPath, now),
+    lastHint: typeof prev.lastHint === 'number' ? prev.lastHint : 0,
+    pendingHint: prev.pendingHint ?? '',
+  });
+  return {};
+}
+
+function handlePreToolUse(payload, dir, metaPath, now, nowMs) {
+  const { kind, command, targetPath } = classifyAntigravityTool(payload.toolCall);
+  const prev = readJson(metaPath, {});
+  const resolvedStart = resolveStartedAt(prev.startedAt, payload.transcriptPath, now);
+  const repo = prev.repo || firstWorkspace(payload);
+  if (!prev.repo || resolvedStart !== prev.startedAt) {
+    if (repo || resolvedStart !== prev.startedAt) {
+      writeJsonAtomic(metaPath, {
+        ...prev,
+        conversationId: payload.conversationId || prev.conversationId || '',
+        repo,
+        startedAt: resolvedStart,
+        lastHint: typeof prev.lastHint === 'number' ? prev.lastHint : 0,
+        pendingHint: prev.pendingHint ?? '',
+      });
+    }
+  }
+  if (!kind) return {};
+  const id = safeId(payload.toolCall?.id || `${payload.stepIdx ?? '0'}-${payload.toolCall?.name}`);
+  const pendingPath = join(dir, 'pending', `${id}.json`);
+  const code =
+    kind === 'discover'
+      ? isRepoDiscovery(command, repo)
+      : kind === 'edit'
+        ? isCodePath(targetPath)
+        : undefined;
+  writeJsonAtomic(pendingPath, {
+    startedMs: nowMs,
+    k: kind,
+    ...(code !== undefined ? { code } : {}),
+    ...(kind === 'discover' ? { sym: Boolean(code) && isCodeLookup(command) } : {}),
+  });
+  return {};
+}
+
+function handlePostToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
+  const { kind, command, targetPath } = classifyAntigravityTool(payload.toolCall);
+  const id = safeId(payload.toolCall?.id || `${payload.stepIdx ?? '0'}-${payload.toolCall?.name}`);
+  const pendingPath = join(dir, 'pending', `${id}.json`);
+  const pending = readJson(pendingPath, null);
+  if (existsSync(pendingPath)) {
+    try { unlinkSync(pendingPath); } catch {}
+  }
+  const finalKind = pending?.k || kind;
+  if (!finalKind) return {};
+  const meta = readJson(metaPath, { lastHint: 0, pendingHint: '' });
+  const repo = meta.repo || firstWorkspace(payload);
+  const code =
+    pending?.code !== undefined
+      ? pending.code
+      : finalKind === 'discover'
+        ? isRepoDiscovery(command, repo)
+        : finalKind === 'edit'
+          ? isCodePath(targetPath)
+          : undefined;
+  const ms = typeof pending?.startedMs === 'number' ? Math.max(0, nowMs - pending.startedMs) : undefined;
+  const entry = {
+    t: now,
+    ts_ms: nowMs,
+    k: finalKind,
+    ...(repo ? { repo } : {}),
+    ...(ms !== undefined ? { ms } : {}),
+    ...(code !== undefined ? { code } : {}),
+    ...(pending?.sym !== undefined
+      ? { sym: pending.sym }
+      : finalKind === 'discover'
+        ? { sym: Boolean(code) && isCodeLookup(command) }
+        : {}),
+  };
+  if (!payload.error) {
+    let nextHint = '';
+    let nextLastWriteHint = meta.lastWriteHint || 0;
+    const recent = readLedger(ledgerPath, now);
+    if (finalKind === 'discover' && code !== false) {
+      if (hintAfter(recent, meta.lastHint || 0, now, command)) {
+        nextHint = discoveryHintText(command, repo);
+      }
+    } else if (finalKind === 'edit' && code !== false) {
+      const lastReuseIdx = recent.findLastIndex((x) => x.k === 'eg:reuse');
+      const editsSinceReuse =
+        recent.slice(lastReuseIdx + 1).filter((x) => x.k === 'edit' && x.code !== false).length + 1;
+      const sinceLastHint = now - (meta.lastHint || 0);
+      const hasLookup = recent.slice(-10).some((x) => EDIT_LOOKBACK_TOOLS.has(x.k));
+
+      if (editsSinceReuse >= 3 && sinceLastHint >= EDIT_QUIET_SECS) {
+        nextHint = `engram: ${editsSinceReuse} source edits since last reuse check — run \`impact\` and \`reuse\` on the \`engram\` MCP server${repo ? ` (root="${repo}")` : ''} to verify affected callers and avoid duplicate helpers.`;
+      } else if (sinceLastHint >= QUIET_SECS && !hasLookup) {
+        nextHint = EDIT_HINT_TEXT;
+      }
+    } else if (finalKind === 'eg:reuse') {
+      if (writeHintAfter([...recent, entry], nextLastWriteHint)) {
+        nextHint = WRITE_HINT;
+        nextLastWriteHint = now;
+      }
+    }
+    if (nextHint) {
+      entry.h = true;
+      writeJsonAtomic(metaPath, {
+        ...meta,
+        conversationId: payload.conversationId || meta.conversationId || '',
+        repo,
+        startedAt: resolveStartedAt(meta.startedAt, payload.transcriptPath, now),
+        lastHint: now,
+        lastWriteHint: nextLastWriteHint,
+        pendingHint: nextHint,
+      });
+    }
+  }
+  appendLedger(ledgerPath, entry, now);
+  return {};
+}
+
+function handlePreInvocation(payload, metaPath, now) {
+  const meta = readJson(metaPath, {});
+  const repo = meta.repo || firstWorkspace(payload);
+  const userPrompt =
+    [payload?.lastUserInput, payload?.userPrompt, payload?.prompt].find((s) => typeof s === 'string' && s.trim()) || '';
+  const parts = [];
+  let metaChanged = false;
+  const nextMeta = { ...meta };
+
+  const pendingMsg =
+    typeof meta.pendingHint === 'string' && meta.pendingHint
+      ? meta.pendingHint
+      : meta.pendingHint === true
+        ? HINT_TEXT
+        : '';
+  if (pendingMsg) {
+    parts.push(pendingMsg);
+    nextMeta.pendingHint = '';
+    metaChanged = true;
+  }
+
+  if ((payload?.invocationNum ?? 0) === 0) {
+    const { cache, changed } = loadDirectiveCache(meta.directiveCache, repo);
+    if (changed) {
+      nextMeta.directiveCache = cache;
+      metaChanged = true;
+    }
+    const promptDomains = userPrompt ? detectPromptDomains(userPrompt) : [];
+    const injectedCards =
+      meta.injectedDirectiveCards && typeof meta.injectedDirectiveCards === 'object'
+        ? { ...meta.injectedDirectiveCards }
+        : Object.fromEntries(
+            (Array.isArray(meta.injectedDirectiveKeys) ? meta.injectedDirectiveKeys : []).map((k) => [k, true]),
+          );
+    const lines = [];
+    let usedBytes = Buffer.byteLength('Active user directives:', 'utf8');
+    for (const item of cache.items) {
+      if (injectedCards[item.key] === item.card || injectedCards[item.key] === true) continue;
+      if (!item.always && !item.domains.some((d) => promptDomains.includes(d))) continue;
+      const lineBytes = 1 + Buffer.byteLength(item.card, 'utf8');
+      if (usedBytes + lineBytes > DIRECTIVE_INJECT_MAX_BYTES) continue;
+      usedBytes += lineBytes;
+      lines.push(item.card);
+      injectedCards[item.key] = item.card;
+    }
+    if (lines.length > 0) {
+      parts.push(`Active user directives:\n${lines.join('\n')}`);
+      nextMeta.injectedDirectiveCards = injectedCards;
+      nextMeta.injectedDirectiveKeys = Object.keys(injectedCards);
+      metaChanged = true;
+    }
+    if (userPrompt && (cache.localMtimeMs > 0 || cache.globalMtimeMs > 0)) {
+      const kw = extractPromptKeywords(userPrompt);
+      if (kw) {
+        const recalled = queryPromptRecall(repo, globalEnDir(), kw);
+        const injectedRecall =
+          meta.injectedRecallCards && typeof meta.injectedRecallCards === 'object'
+            ? { ...meta.injectedRecallCards }
+            : {};
+        const recallLines = [];
+        for (const item of recalled) {
+          if (injectedRecall[item.key] === item.card) continue;
+          recallLines.push(item.card);
+          injectedRecall[item.key] = item.card;
+        }
+        if (recallLines.length > 0) {
+          parts.push(`Relevant memory:\n${recallLines.join('\n')}`);
+          nextMeta.injectedRecallCards = injectedRecall;
+          metaChanged = true;
+        }
+      }
+    }
+  }
+
+  if (userPrompt && hasPreferenceCue(userPrompt)) {
+    const cueHash = createHash('sha256').update(userPrompt.trim()).digest('hex').slice(0, 16);
+    if (cueHash !== meta.lastCueHash) {
+      parts.push(DIRECTIVE_CAPTURE_HINT);
+      nextMeta.lastCueHash = cueHash;
+      metaChanged = true;
+    }
+  }
+
+  if (metaChanged) writeJsonAtomic(metaPath, nextMeta);
+  if (parts.length === 0) return {};
+  return {
+    injectSteps: [{ systemMessage: { systemMessage: parts.join('\n\n') } }],
+    terminationBehavior: '',
+  };
+}
+
 export function handleHook(payload, nowMs = Date.now()) {
   const dir = stateDirFor(payload);
   if (!dir) return {};
@@ -255,232 +473,10 @@ export function handleHook(payload, nowMs = Date.now()) {
   const ledgerPath = join(dir, 'ledger.jsonl');
   const event = payload?.hookEventName;
 
-  if (event === 'SessionStart') {
-    pruneStalePending(dir, nowMs);
-    const prev = readJson(metaPath, {});
-    const repo = firstWorkspace(payload) || prev.repo || '';
-    const next = {
-      ...prev,
-      conversationId: payload.conversationId || prev.conversationId || '',
-      repo,
-      startedAt: resolveStartedAt(prev.startedAt, payload.transcriptPath, now),
-      lastHint: typeof prev.lastHint === 'number' ? prev.lastHint : 0,
-      pendingHint: prev.pendingHint ?? '',
-    };
-    writeJsonAtomic(metaPath, next);
-    return {};
-  }
-
-  if (event === 'PreToolUse') {
-    const { kind, command, targetPath } = classifyAntigravityTool(payload.toolCall);
-    const prev = readJson(metaPath, {});
-    const resolvedStart = resolveStartedAt(prev.startedAt, payload.transcriptPath, now);
-    const repo = prev.repo || firstWorkspace(payload);
-    if (!prev.repo || resolvedStart !== prev.startedAt) {
-      if (repo || resolvedStart !== prev.startedAt) {
-        writeJsonAtomic(metaPath, {
-          ...prev,
-          conversationId: payload.conversationId || prev.conversationId || '',
-          repo,
-          startedAt: resolvedStart,
-          lastHint: typeof prev.lastHint === 'number' ? prev.lastHint : 0,
-          pendingHint: prev.pendingHint ?? '',
-        });
-      }
-    }
-    if (!kind) return {};
-    const id = safeId(payload.toolCall?.id || `${payload.stepIdx ?? '0'}-${payload.toolCall?.name}`);
-    const pendingPath = join(dir, 'pending', `${id}.json`);
-    const code =
-      kind === 'discover'
-        ? isRepoDiscovery(command, repo)
-        : kind === 'edit'
-          ? isCodePath(targetPath)
-          : undefined;
-    const pending = {
-      startedMs: nowMs,
-      k: kind,
-      ...(code !== undefined ? { code } : {}),
-      ...(kind === 'discover' ? { sym: Boolean(code) && isCodeLookup(command) } : {}),
-    };
-    writeJsonAtomic(pendingPath, pending);
-    return {};
-  }
-
-  if (event === 'PostToolUse') {
-    const { kind, command, targetPath } = classifyAntigravityTool(payload.toolCall);
-    const id = safeId(payload.toolCall?.id || `${payload.stepIdx ?? '0'}-${payload.toolCall?.name}`);
-    const pendingPath = join(dir, 'pending', `${id}.json`);
-    const pending = readJson(pendingPath, null);
-    if (existsSync(pendingPath)) {
-      try { unlinkSync(pendingPath); } catch {}
-    }
-    const finalKind = pending?.k || kind;
-    if (!finalKind) return {};
-    const meta = readJson(metaPath, { lastHint: 0, pendingHint: '' });
-    const repo = meta.repo || firstWorkspace(payload);
-    const code =
-      pending?.code !== undefined
-        ? pending.code
-        : finalKind === 'discover'
-          ? isRepoDiscovery(command, repo)
-          : finalKind === 'edit'
-            ? isCodePath(targetPath)
-            : undefined;
-    const ms = typeof pending?.startedMs === 'number' ? Math.max(0, nowMs - pending.startedMs) : undefined;
-    const entry = {
-      t: now,
-      ts_ms: nowMs,
-      k: finalKind,
-      ...(repo ? { repo } : {}),
-      ...(ms !== undefined ? { ms } : {}),
-      ...(code !== undefined ? { code } : {}),
-      ...(pending?.sym !== undefined
-        ? { sym: pending.sym }
-        : finalKind === 'discover'
-          ? { sym: Boolean(code) && isCodeLookup(command) }
-          : {}),
-    };
-    if (!payload.error) {
-      let nextHint = '';
-      let nextLastWriteHint = meta.lastWriteHint || 0;
-      const recent = readLedger(ledgerPath, now);
-      if (finalKind === 'discover' && code !== false) {
-        if (hintAfter(recent, meta.lastHint || 0, now, command)) {
-          nextHint = discoveryHintText(command, repo);
-        }
-      } else if (finalKind === 'edit' && code !== false) {
-        const lastReuseIdx = recent.findLastIndex((x) => x.k === 'eg:reuse');
-        const editsSinceReuse =
-          recent.slice(lastReuseIdx + 1).filter((x) => x.k === 'edit' && x.code !== false).length + 1;
-        const sinceLastHint = now - (meta.lastHint || 0);
-        const hasLookup = recent.slice(-10).some((x) => EDIT_LOOKBACK_TOOLS.has(x.k));
-
-        if (editsSinceReuse >= 3 && sinceLastHint >= EDIT_QUIET_SECS) {
-          nextHint = `engram: ${editsSinceReuse} source edits since last reuse check — run \`impact\` and \`reuse\` on the \`engram\` MCP server${repo ? ` (root="${repo}")` : ''} to verify affected callers and avoid duplicate helpers.`;
-        } else if (sinceLastHint >= QUIET_SECS && !hasLookup) {
-          nextHint = EDIT_HINT_TEXT;
-        }
-      } else if (finalKind === 'eg:reuse') {
-        if (writeHintAfter([...recent, entry], nextLastWriteHint)) {
-          nextHint = WRITE_HINT;
-          nextLastWriteHint = now;
-        }
-      }
-      if (nextHint) {
-        entry.h = true;
-        writeJsonAtomic(metaPath, {
-          ...meta,
-          conversationId: payload.conversationId || meta.conversationId || '',
-          repo,
-          startedAt: resolveStartedAt(meta.startedAt, payload.transcriptPath, now),
-          lastHint: now,
-          lastWriteHint: nextLastWriteHint,
-          pendingHint: nextHint,
-        });
-      }
-    }
-    appendLedger(ledgerPath, entry, now);
-    return {};
-  }
-
-  if (event === 'PreInvocation') {
-    const meta = readJson(metaPath, {});
-    const repo = meta.repo || firstWorkspace(payload);
-    const userPrompt =
-      [payload?.lastUserInput, payload?.userPrompt, payload?.prompt].find((s) => typeof s === 'string' && s.trim()) || '';
-    const parts = [];
-    let metaChanged = false;
-    const nextMeta = { ...meta };
-
-    const pendingMsg =
-      typeof meta.pendingHint === 'string' && meta.pendingHint
-        ? meta.pendingHint
-        : meta.pendingHint === true
-          ? HINT_TEXT
-          : '';
-    if (pendingMsg) {
-      parts.push(pendingMsg);
-      nextMeta.pendingHint = '';
-      metaChanged = true;
-    }
-
-    if ((payload?.invocationNum ?? 0) === 0) {
-      const { cache, changed } = loadDirectiveCache(meta.directiveCache, repo);
-      if (changed) {
-        nextMeta.directiveCache = cache;
-        metaChanged = true;
-      }
-      const promptDomains = userPrompt ? detectPromptDomains(userPrompt) : [];
-      const injectedCards =
-        meta.injectedDirectiveCards && typeof meta.injectedDirectiveCards === 'object'
-          ? { ...meta.injectedDirectiveCards }
-          : Object.fromEntries(
-              (Array.isArray(meta.injectedDirectiveKeys) ? meta.injectedDirectiveKeys : []).map((k) => [k, true]),
-            );
-      const lines = [];
-      let usedBytes = Buffer.byteLength('Active user directives:', 'utf8');
-      for (const item of cache.items) {
-        if (injectedCards[item.key] === item.card || injectedCards[item.key] === true) continue;
-        if (!item.always && !item.domains.some((d) => promptDomains.includes(d))) continue;
-        const lineBytes = 1 + Buffer.byteLength(item.card, 'utf8');
-        if (usedBytes + lineBytes > DIRECTIVE_INJECT_MAX_BYTES) continue;
-        usedBytes += lineBytes;
-        lines.push(item.card);
-        injectedCards[item.key] = item.card;
-      }
-      if (lines.length > 0) {
-        parts.push(`Active user directives:\n${lines.join('\n')}`);
-        nextMeta.injectedDirectiveCards = injectedCards;
-        nextMeta.injectedDirectiveKeys = Object.keys(injectedCards);
-        metaChanged = true;
-      }
-      if (userPrompt && (cache.localMtimeMs > 0 || cache.globalMtimeMs > 0)) {
-        const kw = extractPromptKeywords(userPrompt);
-        if (kw) {
-          const recalled = queryPromptRecall(repo, globalEnDir(), kw);
-          const injectedRecall =
-            meta.injectedRecallCards && typeof meta.injectedRecallCards === 'object'
-              ? { ...meta.injectedRecallCards }
-              : {};
-          const recallLines = [];
-          for (const item of recalled) {
-            if (injectedRecall[item.key] === item.card) continue;
-            recallLines.push(item.card);
-            injectedRecall[item.key] = item.card;
-          }
-          if (recallLines.length > 0) {
-            parts.push(`Relevant memory:\n${recallLines.join('\n')}`);
-            nextMeta.injectedRecallCards = injectedRecall;
-            metaChanged = true;
-          }
-        }
-      }
-    }
-
-    if (userPrompt && hasPreferenceCue(userPrompt)) {
-      const cueHash = createHash('sha256').update(userPrompt.trim()).digest('hex').slice(0, 16);
-      if (cueHash !== meta.lastCueHash) {
-        parts.push(DIRECTIVE_CAPTURE_HINT);
-        nextMeta.lastCueHash = cueHash;
-        metaChanged = true;
-      }
-    }
-
-    if (metaChanged) writeJsonAtomic(metaPath, nextMeta);
-    if (parts.length === 0) return {};
-    return {
-      injectSteps: [
-        {
-          systemMessage: {
-            systemMessage: parts.join('\n\n'),
-          },
-        },
-      ],
-      terminationBehavior: '',
-    };
-  }
-
+  if (event === 'SessionStart') return handleSessionStart(payload, dir, metaPath, now, nowMs);
+  if (event === 'PreToolUse') return handlePreToolUse(payload, dir, metaPath, now, nowMs);
+  if (event === 'PostToolUse') return handlePostToolUse(payload, dir, metaPath, ledgerPath, now, nowMs);
+  if (event === 'PreInvocation') return handlePreInvocation(payload, metaPath, now);
   return {};
 }
 

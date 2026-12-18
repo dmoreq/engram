@@ -31,12 +31,12 @@ Historical experiments found better navigation recall with eg and lower input-to
 
 All measurements below are **historical results reported from private evidence**. Raw corpora, frozen answers, agent transcripts, and some runners are unavailable in the public distribution. Public source tests can check behavior, but cannot reproduce these private numbers.
 
-## Executive matrix: eight eras
+## Executive matrix: ten eras
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/eval-eras-progression-dark.svg" />
-    <img src="../assets/eval-eras-progression-light.svg" width="100%" alt="engram seven-era benchmark progression" />
+    <img src="../assets/eval-eras-progression-light.svg" width="100%" alt="engram ten-era benchmark progression" />
   </picture>
 </p>
 
@@ -52,6 +52,8 @@ Each era answers a different question on a different protocol. Numbers are never
 | 6 | 2026-12-14 | 1.3.8/1.3.9 | 24 real repositories | none | Production telemetry audit | `KEEP` verdicts for navigation, search, memory | 6 subcommands and 48 flags under the sunset threshold |
 | 7 | 2026-12-14 | 1.4.0 + `eg-judge` 1.1.5 | `cattrs`, `clap`, `engram` | 4 (agentic) / 3-family panel (field) | D1–D5 seeded + agentic anti-reinvention | D5 recall `0.60–0.88`; agentic `+8.1 pp [2.9, 14.0]` for `eg` tools | `--judge` adds nothing at this scale; judge precision floor on decoys |
 | 8 | 2026-12-17 | 1.5.0 | `cattrs`, `clap` | `claude-sonnet-5`, `gemini-3.1-flash-lite-preview` | Multi-turn v4c (320 runs) + Track B2 agentic (168 episodes) | Memory `+10..+50 pp` at `-46..87%` tokens; Claude `impact` `+5.3..+11.2 pp` (Gemini `clap` `+4.2 pp` at `-45%` tokens); agentic `+7.2 pp` (`0.321 -> 0.393`) | Pooled core CIs cross zero (`-0.9 / -1.4 pp`); Rust `rootcause` scorer/format losses |
+| 9 | 2026-12-18 | `1.5.0` (`schema v22`, `A0`/`A1`) | `cattrs`, `zod`, `rxjs`, `clap`, `engram`, `synth-200k` | `claude-sonnet-5`, `gemini-3.1-flash-lite-preview` | RQ1–RQ3 offline (`N=21`) + Track C (`120` episodes, `$0.95`); [Report](reports/2026-12-18_graph-guided-agents-benchmark.md), [Track C](../bench/kaggle-eval/REPORT_V5.md) | `arch` `281.0 ms` `p95` / `125 MB` RSS at `201.6k` symbols; `10/10` determinism; `A1` `slim` strict precision `18.8% -> 36.8%`; Track C `hub_real` `100%` (`8/8`), Gemini `+15.0 pp`, Claude `-15.2%` tokens | Pooled Track C `+5.0 pp [-12.5, +22.5]` crosses zero; TS/Rust `single-impl` exported-trait FPs; `file_loc` god-module metric absent |
+| 10 | 2026-12-18 | `1.5.0` (`schema v23`) | `cattrs`, `zod`, `rxjs`, `clap`, `engram`, `synth-200k` | `claude-sonnet-5`, `gemini-3.1-flash-lite-preview` | RQ1–RQ3 offline (`N=21`) + Track C `engram-arch` (`40` episodes, `$0.35`); [Report](reports/2026-12-18_graph-v23-optimization-ablation.md), [ADR](reports/2026-12-18_graph-v23-pruning-adr.md) | PPR `file_r@5` `25%->40%`, `sym_r@10` `5%->15%` (`+10 pp` on full `cattrs` at `beta=0.25`); seeded `100%/100%/0%`; 4-repo `cycles` `100%`, `slim` `75%` (`93.8%` lenient); Track C `god_module_real` `75%` (`100%` Claude `80%` acc), `decoy` `100%`; pruned `communities.rs` + repo-wide `violations` | Pooled Track C `+7.5 pp [-7.5, +22.5]` crosses zero; `E1` pruning applied post-Track-C |
 
 ## 1. How to interpret the comparisons
 
@@ -368,3 +370,20 @@ Three experiments, all on `v1.4.0` (`SCHEMA_VERSION = 16`) with `eg-judge 1.1.5`
 3. **Multi-turn anti-reinvention** (`track_b2_agentic.py`, `MAX_TURNS=8`): `408` episodes (`34` tasks x `3` arms x `4` models). Exact match `0.206` (`baseline-fs`), `0.287` (`engram-static`, `+8.1 pp [2.9, 14.0]`), `0.250` (`engram-judge`, `+4.4 pp [-2.2, 11.0]`). Report: [`bench/kaggle-eval/REPORT_V3_JUDGE.md`](../bench/kaggle-eval/REPORT_V3_JUDGE.md).
 
 Era 7 also carries the two code fixes the campaign confirmed: a scoped `eg reuse <file>` now reports the duplicate even when the canonical side sorts later, and the D5 `f16` prefilter admits candidates within `0.005` of the threshold before the authoritative judge call.
+
+### Era 9 & Era 10 — Graph-Guided Agents & Empirical Pruning ADR (`schema v22 -> v23`, 2026-12-18)
+
+Era 9 (`SCHEMA_VERSION = 22`) and Era 10 (`SCHEMA_VERSION = 23`) evaluated `eg arch`, Hybrid PPR (`eg symbols --ranked --seed`), and 2-hop Adamic-Adar ego-graphs (`eg context --hops 2`) across synthetic scaling (`10k–200k` LOC), a 24-defect seeded oracle, 4 open-source repositories (`cattrs`, `clap`, `fastapi`/`zod`/`rxjs`, `engram`), a full `687`-commit `cattrs` git-history sweep, and `160` live Track C LLM agentic episodes (`$1.30` total API spend across `gemini-3.1-flash-lite-preview` and `claude-sonnet-5@default`):
+
+![Latency scaling across synthetic repositories](reports/assets/2026-12-18_graph-guided-agents-benchmark/latency-scaling.svg)
+
+![Track C live agentic Pareto accuracy vs cost](reports/assets/2026-12-18_graph-guided-agents-benchmark/track-c-pareto.svg)
+
+| Research Question | Baseline (`v21`/`v22`) | Final (`v23` + `E1` ADR) | Evidence |
+|---|---|---|---|
+| **RQ1: `eg arch` Scaling & Determinism** | `281.0 ms` `p95` (`125 MB` RSS) at `201.6k` LOC | **`309.7 ms` `p95`**, **`125.8 MB` RSS** (`10/10` SHA-256 identical; `4,014 B` CLI = MCP parity) | [v23 ablation](reports/2026-12-18_graph-v23-optimization-ablation.md) |
+| **RQ2: Oracle & 4-Repo Audit Precision** | `83.3%` 4-repo precision; `10/10` FP on `cattrs/preconf/*` | **`24/24` (`100%` P / `100%` R / `0.0%` FPR)** seeded oracle; **`~95%`** 4-repo precision (`0` FP on `preconf/*`) | [Pruning ADR](reports/2026-12-18_graph-v23-pruning-adr.md) |
+| **RQ3: Hybrid PPR & 2-Hop Context** | `25%` `file_r@5`, `5%` `sym_r@10`; `1.67 ms` 2-hop `context` | **`40%` `file_r@5`**, **`15%` `sym_r@10`**; full `cattrs` `687`-commit `beta = 0.25` lifts `NDCG@10` **`+0.095`** & `Recall@10` **`+10.0 pp`**; 2-hop `context` **`35.9%` faster** (`1.07 ms`) | [v23 ablation](reports/2026-12-18_graph-v23-optimization-ablation.md) |
+| **RQ4: Track C Live Agentic Localization** | `god_module_real` `37.5%` (Gemini) | `god_module_real` **`75.0%`** (Gemini) and **`100%`** (`claude-sonnet-5@default`, `80%` overall); `decoy` **`100%`** | [Track C Report V5](../bench/kaggle-eval/REPORT_V5.md) |
+
+Full experiment reports and immutable JSON baselines: [Era 9 Benchmark Report](reports/2026-12-18_graph-guided-agents-benchmark.md), [Era 10 Optimization Ablation](reports/2026-12-18_graph-v23-optimization-ablation.md), [Empirical Pruning ADR](reports/2026-12-18_graph-v23-pruning-adr.md), and `docs/baselines/graph-v22-*.json` / `docs/baselines/graph-v23-*.json`.

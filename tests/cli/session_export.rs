@@ -208,3 +208,35 @@ fn session_json_ignores_cli_and_stale_history_for_outdated_servers() {
     let doc = session_json(&repo, &["--json", "--since", "400"]);
     assert_eq!(doc["outdated_servers"], 1);
 }
+
+#[test]
+fn session_json_reports_memory_notes_and_kind_mix() {
+    let repo = temp_repo("session-export-memory");
+    let w1 = eg(&repo)
+        .args([
+            "mem", "write", "k-dec", "--kind", "decision", "--body", "use csr",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(w1.status.code(), Some(0), "{:?}", w1);
+    let w2 = eg(&repo)
+        .args([
+            "mem",
+            "write",
+            "k-got",
+            "--kind",
+            "gotcha",
+            "--body",
+            "watch lock",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(w2.status.code(), Some(0), "{:?}", w2);
+
+    let doc = session_json(&repo, &["--json"]);
+    let mem = &doc["engine"]["memory"];
+    assert_eq!(mem["exists"], true);
+    assert_eq!(mem["notes"], 2);
+    assert_eq!(mem["kind_mix"]["decision"], 1);
+    assert_eq!(mem["kind_mix"]["gotcha"], 1);
+}

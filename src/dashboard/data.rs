@@ -4,6 +4,7 @@
 pub(crate) mod analytics;
 mod analytics_agg;
 mod analytics_signals;
+mod arch;
 pub(crate) mod memories;
 mod reuse;
 mod summary;
@@ -38,6 +39,7 @@ pub fn collect_snapshot(root: Option<&Path>, log_path: &Path, global: bool) -> D
         summary: summary::compute_summary(&entries),
         reuse: reuse::collect_reuse_candidates(root, &entries),
         memories: memories::collect_memories(root, &entries),
+        arch: arch::collect_arch(root),
         entries,
     }
 }

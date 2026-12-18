@@ -229,6 +229,11 @@ fn render_bodies(
             body_lines.push(format!("2-hop hubs ({}):", hubs.len()));
             body_lines.extend(hubs);
         }
+        let related_types = super::ego::find_related_types(ctx.conn, &seed_ids, &exclude, 10)?;
+        if !related_types.is_empty() {
+            body_lines.push(format!("related types / traits ({}):", related_types.len()));
+            body_lines.extend(related_types);
+        }
     }
     crate::query::mem_surface::append_anchored_memories(
         ctx,

@@ -31,7 +31,7 @@ stateDiagram-v2
     Fresh --> Stale: source file edited
     Stale --> Rebuilding: eg build / EG_AUTO_BUILD
     Rebuilding --> Fresh: atomic rename swap
-    Fresh --> CorruptOrSkew: PRAGMA user_version != 19
+    Fresh --> CorruptOrSkew: PRAGMA user_version != 23
     CorruptOrSkew --> Fresh: eg build (clean replace)
 ```
 
@@ -45,7 +45,7 @@ sequenceDiagram
     participant DB as .engram/index.db
 
     CLI->>Lock: acquire exclusive flock
-    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=19)
+    CLI->>Tmp: parse + extract + bulk insert (SCHEMA_VERSION=23)
     CLI->>Tmp: create secondary indexes + fsync
     CLI->>DB: atomic rename swap
     CLI->>Lock: release flock
@@ -98,11 +98,11 @@ partially migrated tree.
    computes 15-iteration damped PageRank (`d = 0.85`) over resolved edges into
    `symbols.pagerank`, writes fixed-width batches inside one caller-owned
    transaction, then runs one FTS pass over the inserted symbols.
-7. **Co-change mining** (`src/build/cochange.rs`, schema v13) — when `HEAD`
+7. **Co-change mining** (`src/build/cochange.rs`, schema v13+) — when `HEAD`
    changed since `meta.co_change_head` (or on `--force`/fresh builds), mines the
-   last 200 commits (`<= 20` files per commit) for indexed file pairs with
-   `co_count >= 3` and `P(dst | src) >= 0.35`; carries forward existing
-   `co_changes` rows when `HEAD` is unchanged.
+   last 500 commits (`<= 20` files per commit) for indexed file pairs with
+   `co_count >= 3` and `P(dst | src) >= 0.35`, and records per-file `files.churn`;
+   carries forward existing `co_changes` rows when `HEAD` is unchanged.
 8. **Publish** (`src/db.rs`) — create secondary indexes, write the meta
    manifest, fsync the new file, then rename it onto `index.db`. A concurrent
    reader sees the old database or the new one, never a partial file.
@@ -222,9 +222,10 @@ sequenceDiagram
 
 | Surface | Module | Mechanism |
 |---|---|---|
-| `callers`, `callees`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges (`depth 1..10`); `context` supports `--body`, `--hops 1\|2` 2-hop hubs, inter-seed `bridges:`, and same-file qualified overloads; `callers` adds `did you mean:` + unresolved `.method` counts on empty results |
+| `callers`, `callees`, `context` | `src/query/callgraph/` | Bounded traversal over resolved `calls` edges (`depth 1..10`); `context` supports `--body`, `--hops 1\|2` Adamic-Adar 2-hop hubs + heterogeneous `related types / traits`, inter-seed `bridges:`, and same-file qualified overloads; `callers` adds `did you mean:` + unresolved `.method` counts on empty results |
 | `impact` | `src/query/impact/` | Reverse closure over `calls`, `imports`, and `inherits`, with `--diff [--staged]` test/caller separation and optional `--co-change` git history augmentation |
-| `imports`, `symbols`, `unresolved` | `src/query/analysis/`, `src/query/ppr.rs` | Direct table scans (`symbols` emits `[NL]` line counts) plus Personalized PageRank (`--ranked`, `--diff`, `--seed`, `--max-tokens`) token-budgeted architectural maps |
+| `imports`, `symbols`, `unresolved` | `src/query/analysis/`, `src/query/ppr/`, `src/query/graph_csr.rs` | Direct table scans (`symbols` emits `[NL]` line counts) plus CSR-backed Hybrid PPR (`--ranked`, `--diff`, `--seed`, `--max-tokens`) with BM25 teleport, `Class/Struct <-> Method` containment, and convex `co_changes` (`beta = 0.25`) |
+| `arch` | `src/query/arch/` | Production-scoped (`is_arch_code_file`, `AST_FLAG_PUBLIC_VIS`) network analysis: contracted Tarjan SCC + minimal Feedback Arc Set (auto `--level file` under `--path`), Robert Martin coupling, `crossing hotspots` (with static `churn + 1` fallback), `largest files` god-modules, and structural slimming (`pass-through`, `single-impl`, `feature-envy`, `test-only`) |
 | `search` | `src/query/analysis/search.rs` | FTS5 `bm25` over split identifier tokens, `[NL]` line counts, caller-count + `symbols.pagerank` ranking |
 | `reuse` | `src/query/reuse/` | Layer 1 deterministic detectors (D1–D4, D_AST, diff-scoped YAGNI) plus opt-in `--deep` arbitration and D5 semantic clone recall with `pagerank_q` canonical tie-breaking, co-branch/domain-role vetoes, and anchored `decisions` surfacing |
 | `stats`, `doctor` | `src/insights.rs`, `src/doctor.rs` | Meta counters and integrity/staleness probes |

@@ -143,28 +143,29 @@ Add to `antigravity.json` in your project or global configuration directory:
 
 ## MCP Tools Reference
 
-### Default Core Surface (14 Tools) & Compact Surface (`--compact`, 10 Tools)
+### Default Core Surface (15 Tools) & Compact Surface (`--compact`, 10 Tools)
 
-By default, `eg mcp` exposes 14 high-ROI tools focused on navigation, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call; if `rootUri` was omitted, `eg mcp` falls back to `roots/list` or infers the root from `file`/`path`/`paths[]`/`refs`; a root taken from `--root`, the launch directory, `rootUri`, or `roots/list` is final, while an inferred root is re-inferred on each call that names a path, so one server shared by several projects follows each call). Pass `--compact` to expose only the 10 essential agent tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_get`):
+By default, `eg mcp` exposes 15 high-ROI tools focused on navigation, architectural analysis, anti-reinvention, and persistent memory (every tool also accepts an optional `root` string parameter to target a specific repository for that call; if `rootUri` was omitted, `eg mcp` falls back to `roots/list` or infers the root from `file`/`path`/`paths[]`/`refs`; a root taken from `--root`, the launch directory, `rootUri`, or `roots/list` is final, while an inferred root is re-inferred on each call that names a path, so one server shared by several projects follows each call). Pass `--compact` to expose only the 10 essential agent tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_get`):
 
 | Tool Name | Parameters | Responsibility |
 |---|---|---|
 | `build` | `force?`, `max_parse_error_rate?`, `embed?` | Rebuild local AST index (~0.02s incremental; carries forward unchanged `symbol_embeddings`; optional `embed` pre-computes vectors) |
 | `callers` | `name`, `depth?`, `limit?` | Find incoming caller sites |
 | `callees` | `name`, `depth?`, `limit?` | Trace outgoing function calls |
-| `context` | `name?`, `names?`, `limit?`, `body?`, `max_lines?`, `max_bytes?` | 1-call definition, optional bounded body, callers, and callees (`names[]` batches up to 20 symbols) |
+| `context` | `name?`, `names?`, `limit?`, `body?`, `max_lines?`, `max_bytes?`, `hops?` | 1-call definition, optional bounded body, callers, callees, and `hops=2` Adamic-Adar ego-graph (`names[]` batches up to 20 symbols) |
 | `impact` | `file?`, `diff?`, `staged?`, `base?`, `symbol?`, `sites?`, `depth?`, `edges?`, `co_change?`, `split_tests?`, `limit?` | Reverse dependency analysis; `symbol` narrows to one definition, `split_tests` separates `production:`/`tests:` rows |
 | `imports` | `file`, `limit?` | Outbound resolved imports |
 | `unresolved` | `names?`, `internal?`, `path?`, `limit?` | Unresolved edge sites (`[internal]` flags index-known resolver gaps; excluded from `--compact`) |
-| `symbols` | `file`, `outline?`, `limit?` | File/directory definitions (`[NL]`) and signatures |
-| `search` | `terms`, `limit?`, `max_bytes?` | Discover symbols with interface cards, `[NL]`, and `[callers=N]` |
+| `symbols` | `file`, `outline?`, `ranked?`, `diff?`, `seed?`, `max_tokens?`, `limit?` | File/directory definitions (`[NL]`), signatures, or Hybrid PPR architectural map (`ranked`, `diff`, `seed`) |
+| `search` | `terms`, `limit?`, `max_bytes?`, `semantic?` | Discover symbols with interface cards, `[NL]`, `[callers=N]`, and optional/auto-fallback hybrid semantic RRF |
+| `arch` | `focus?`, `path?`, `diff?`, `staged?`, `base?`, `level?`, `limit?`, `max_bytes?` | Network analysis: contracted SCC + FAS break sites, Martin coupling, crossing hotspots, `largest files`, and structural slimming (excluded from `--compact`) |
 | `reuse` | `paths?`, `all?`, `limit?`, `min_confidence?`, `explain?`, `show_suppressed?`, `deep?` | Anti-reinvention scan, allowlist visibility, and optional `--deep` Layer 2 arbitration + D5 |
 | `mem_write` | `key`, `body`, `kind`, `tags?`, `refs?`, `global?`, `confirm?` | Persist architectural decisions, gotchas, facts, procedures, and contrastive directives (`kind`: `decision\|gotcha\|fact\|procedure\|directive`); `--refs` enforce write-time path hygiene unless `confirm=true`; `confirm=true` is required for `reuse-allow/` over MCP |
 | `mem_query` | `terms?`, `all?`, `kind?`, `limit?`, `global?`, `ref?`, `local?`, `max_bytes?`, `compact?`, `stale?` | Zero-token layered memory search; Unicode-aware with adaptive `--max-bytes` budget, `--compact` cards, and `--stale` ref filter |
 | `mem_touch` | `key`, `global?` | Refresh `anchored_at` (last verified) without revision churn |
 | `mem_get` | `key`, `global?` | Show note and `rev` count for one exact key |
 
-*Note*: `doctor`, `usage`, `stats`, and memory maintenance subcommands (`mem delete`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, `mem_get`, `compact`, `max_bytes`, and `mem_write.confirm` are built in; `callees`, `imports`, `unresolved`, and `mem_touch` are excluded from `--compact` (use CLI `eg callees`, `eg imports`, `eg unresolved`, and `eg mem touch` as fallbacks when needed).
+*Note*: `doctor`, `usage`, `stats`, and memory maintenance subcommands (`mem delete`, `mem export`, `mem import`) are reserved for the CLI. On `--compact` MCP hosts, `context.hops`, `symbols.diff`/`symbols.seed`, `impact.co_change`, `mem_get`, `compact`, `max_bytes`, and `mem_write.confirm` are built in; `callees`, `imports`, `unresolved`, `arch`, and `mem_touch` are excluded from `--compact` (use CLI `eg callees`, `eg imports`, `eg unresolved`, `eg arch`, and `eg mem touch` as fallbacks when needed).
 
 Compact schemas advertise the core call knobs only (about 35% smaller payload, including `co_change` on `impact`). Optional niche parameters remain accepted if a host already passes them. Memory row headers print `key=<bare-key>`; copy that value verbatim into `mem_write`, `mem_touch`, and `mem_get`.
 

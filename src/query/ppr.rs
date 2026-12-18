@@ -6,62 +6,22 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::*;
+use crate::extract::SymbolKind;
 use crate::query::analysis::dir_has_files;
+use crate::query::graph_csr::{CsrGraph, CsrNode};
 use crate::query::impact::diff_parse::{parse_diff_hunks, run_git_diff};
+
+mod graph;
 
 pub const DEFAULT_MAP_TOKENS: usize = 1200;
 pub const MIN_MAP_TOKENS: usize = 128;
 pub const MAX_MAP_TOKENS: usize = 8192;
-
-const PPR_ALPHA: f64 = 0.20;
-const PPR_ITERS: usize = 15;
 
 #[derive(Debug, Clone, Default)]
 pub struct PprMapOpts {
     pub diff: bool,
     pub seed: Option<String>,
     pub max_tokens: usize,
-}
-
-struct SymNode {
-    id: i64,
-    kind: String,
-    name: String,
-    qualname: String,
-    file_path: String,
-    line_start: i64,
-    line_end: i64,
-    is_test: bool,
-    pagerank: f64,
-}
-
-fn load_nodes(conn: &Connection) -> Result<(Vec<SymNode>, HashMap<i64, usize>)> {
-    let mut stmt = conn.prepare(
-        "SELECT id, kind, name, qualname, file_path, line_start, line_end, is_test, pagerank
-         FROM symbols
-         WHERE kind != 'module'
-         ORDER BY id ASC",
-    )?;
-    let mut nodes = Vec::new();
-    let mut id_to_idx = HashMap::new();
-    for row in stmt.query_map([], |r| {
-        Ok(SymNode {
-            id: r.get(0)?,
-            kind: r.get(1)?,
-            name: r.get(2)?,
-            qualname: r.get(3)?,
-            file_path: r.get(4)?,
-            line_start: r.get(5)?,
-            line_end: r.get(6)?,
-            is_test: r.get::<_, i64>(7)? != 0,
-            pagerank: r.get(8)?,
-        })
-    })? {
-        let node = row?;
-        id_to_idx.insert(node.id, nodes.len());
-        nodes.push(node);
-    }
-    Ok((nodes, id_to_idx))
 }
 
 fn load_caller_counts(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, i64>> {
@@ -104,7 +64,7 @@ fn load_signatures(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, String
     Ok(sigs)
 }
 
-fn add_diff_seeds(ctx: &QueryCtx<'_>, nodes: &[SymNode], weights: &mut [f64]) -> Result<bool> {
+fn add_diff_seeds(ctx: &QueryCtx<'_>, nodes: &[CsrNode], weights: &mut [f64]) -> Result<bool> {
     let diff_text = run_git_diff(ctx.root, false, None)?;
     let hunks = parse_diff_hunks(&diff_text);
     if hunks.is_empty() {
@@ -117,6 +77,9 @@ fn add_diff_seeds(ctx: &QueryCtx<'_>, nodes: &[SymNode], weights: &mut [f64]) ->
     }
     let mut seeded = false;
     for (idx, n) in nodes.iter().enumerate() {
+        if n.kind == SymbolKind::Module {
+            continue;
+        }
         let Some(fh) = by_file.get(n.file_path.as_str()) else {
             continue;
         };
@@ -136,144 +99,7 @@ fn add_diff_seeds(ctx: &QueryCtx<'_>, nodes: &[SymNode], weights: &mut [f64]) ->
     Ok(seeded)
 }
 
-fn add_term_seeds(
-    conn: &Connection,
-    raw_seed: &str,
-    nodes: &[SymNode],
-    id_to_idx: &HashMap<i64, usize>,
-    weights: &mut [f64],
-) {
-    let tokens: Vec<String> = crate::extract::split_ident(raw_seed)
-        .split_whitespace()
-        .take(12)
-        .map(str::to_string)
-        .collect();
-    let lower_parts: Vec<String> = raw_seed
-        .split_whitespace()
-        .map(|s| s.to_ascii_lowercase())
-        .collect();
-    for (idx, n) in nodes.iter().enumerate() {
-        if lower_parts
-            .iter()
-            .any(|p| p == &n.name.to_ascii_lowercase() || p == &n.qualname.to_ascii_lowercase())
-        {
-            weights[idx] += 3.0;
-        } else if lower_parts
-            .iter()
-            .any(|p| p.len() >= 3 && n.file_path.to_ascii_lowercase().contains(p))
-        {
-            weights[idx] += 1.5;
-        }
-    }
-    if tokens.is_empty() {
-        return;
-    }
-    let expr = tokens
-        .iter()
-        .map(|t| format!("\"{}\"*", t.replace('"', "")))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    let Ok(mut stmt) = conn.prepare(
-        "SELECT ft.rowid FROM symbols_fts ft
-         JOIN symbols s ON s.id = ft.rowid
-         WHERE symbols_fts MATCH ?1 AND s.kind != 'module'
-         ORDER BY bm25(symbols_fts) LIMIT 25",
-    ) else {
-        return;
-    };
-    if let Ok(rows) = stmt.query_map([expr], |r| r.get::<_, i64>(0)) {
-        for id in rows.flatten() {
-            if let Some(&idx) = id_to_idx.get(&id) {
-                weights[idx] += 1.5;
-            }
-        }
-    };
-}
-
-fn run_ppr(
-    conn: &Connection,
-    nodes: &[SymNode],
-    id_to_idx: &HashMap<i64, usize>,
-    seed_weights: &[f64],
-) -> Result<Vec<f64>> {
-    let n = nodes.len();
-    let seed_sum: f64 = seed_weights.iter().sum();
-    if seed_sum <= 0.0 || n == 0 {
-        return Ok(nodes
-            .iter()
-            .map(|s| s.pagerank * if s.is_test { 0.15 } else { 1.0 })
-            .collect());
-    }
-    let teleport: Vec<f64> = seed_weights.iter().map(|w| w / seed_sum).collect();
-
-    let mut adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-    let mut out_sum = vec![0.0f64; n];
-    let mut estmt = conn.prepare(
-        "SELECT src_id, dst_id,
-                CASE kind WHEN 'calls' THEN 1.0 WHEN 'inherits' THEN 0.8 WHEN 'type_ref' THEN 0.5 WHEN 'imports' THEN 0.3 ELSE 0.0 END
-                * CASE confidence WHEN 'AMBIGUOUS' THEN 0.5 ELSE 1.0 END,
-                CASE kind WHEN 'calls' THEN 0.7 WHEN 'inherits' THEN 0.8 WHEN 'type_ref' THEN 0.3 WHEN 'imports' THEN 0.2 ELSE 0.0 END
-                * CASE confidence WHEN 'AMBIGUOUS' THEN 0.5 ELSE 1.0 END
-         FROM edges WHERE dst_id IS NOT NULL",
-    )?;
-    for row in estmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, f64>(2)?,
-            r.get::<_, f64>(3)?,
-        ))
-    })? {
-        let (src_id, dst_id, wf, wr) = row?;
-        if wf <= 0.0 {
-            continue;
-        }
-        let (Some(&u), Some(&v)) = (id_to_idx.get(&src_id), id_to_idx.get(&dst_id)) else {
-            continue;
-        };
-        if u == v {
-            continue;
-        }
-        adj[u].push((v, wf));
-        out_sum[u] += wf;
-        adj[v].push((u, wr));
-        out_sum[v] += wr;
-    }
-
-    let mut pr = teleport.clone();
-    let mut next = vec![0.0f64; n];
-    for _ in 0..PPR_ITERS {
-        let mut dangling = 0.0f64;
-        for (i, &os) in out_sum.iter().enumerate() {
-            if os <= 0.0 {
-                dangling += pr[i];
-            }
-        }
-        for i in 0..n {
-            next[i] = (PPR_ALPHA + (1.0 - PPR_ALPHA) * dangling) * teleport[i];
-        }
-        for (u, targets) in adj.iter().enumerate() {
-            let os = out_sum[u];
-            if os <= 0.0 {
-                continue;
-            }
-            let contrib = (1.0 - PPR_ALPHA) * (pr[u] / os);
-            for &(v, w) in targets {
-                next[v] += contrib * w;
-            }
-        }
-        std::mem::swap(&mut pr, &mut next);
-    }
-
-    for (i, s) in nodes.iter().enumerate() {
-        if s.is_test && seed_weights[i] <= 0.0 {
-            pr[i] *= 0.20;
-        }
-    }
-    Ok(pr)
-}
-
-fn format_ranked_line(n: &SymNode, sig_raw: &str, callers: i64) -> String {
+fn format_ranked_line(n: &CsrNode, sig_raw: &str, callers: i64) -> String {
     let lines = (n.line_end - n.line_start + 1).max(1);
     let sig = if sig_raw.is_empty() {
         String::new()
@@ -284,7 +110,7 @@ fn format_ranked_line(n: &SymNode, sig_raw: &str, callers: i64) -> String {
         "{}:{} {} {}{} [{lines}L] [callers={callers}]",
         sanitize(&n.file_path),
         n.line_start,
-        sanitize(&n.kind),
+        sanitize(n.kind.as_str()),
         sanitize(&n.qualname),
         sig,
     )
@@ -315,11 +141,14 @@ pub fn ranked_symbols_map(
         return Err(EgError::not_indexed(file_or_dir));
     }
 
-    let (nodes, id_to_idx) = load_nodes(ctx.conn)?;
+    let csr = CsrGraph::load(ctx.conn)?;
+    let nodes = &csr.nodes;
     let scoped_idxs: Vec<usize> = nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| scope_matches(&n.file_path, &scope, exact_file))
+        .filter(|(_, n)| {
+            n.kind != SymbolKind::Module && scope_matches(&n.file_path, &scope, exact_file)
+        })
         .map(|(i, _)| i)
         .collect();
     if scoped_idxs.is_empty() {
@@ -338,7 +167,7 @@ pub fn ranked_symbols_map(
     } else {
         let mut weights = vec![0.0f64; nodes.len()];
         let diff_hit = if opts.diff {
-            add_diff_seeds(ctx, &nodes, &mut weights)?
+            add_diff_seeds(ctx, nodes, &mut weights)?
         } else {
             false
         };
@@ -346,9 +175,9 @@ pub fn ranked_symbols_map(
             return Err(EgError::NoResults("no git diff changes found".to_string()));
         }
         if !seed_str.is_empty() {
-            add_term_seeds(ctx.conn, seed_str, &nodes, &id_to_idx, &mut weights);
+            graph::add_term_seeds(ctx.conn, seed_str, nodes, &csr.id_to_idx, &mut weights);
         }
-        run_ppr(ctx.conn, &nodes, &id_to_idx, &weights)?
+        graph::run_ppr(&csr, &weights)
     };
 
     let mut ranked = scoped_idxs;

@@ -1,0 +1,35 @@
+{
+  "v23_baseline": {
+    "default_4repo_strict_prec": 0.8333,
+    "default_4repo_lenient_prec": 0.9667,
+    "track_c_ceiling_20": 18,
+    "mean_default_bytes": 3537.8,
+    "arch_ppr_loc": 2469,
+    "cattrs_full_drspaces_viol_prec": 0.0,
+    "cattrs_full_ppr_beta025_r5_delta": "+0.10"
+  },
+  "E1_pruned_yagni": {
+    "default_4repo_strict_prec": 0.9545,
+    "default_4repo_lenient_prec": 1.0,
+    "track_c_ceiling_20": 20,
+    "mean_default_bytes_est": 2547.2,
+    "arch_ppr_loc_est": 2128,
+    "passes_90pct_gate": true
+  },
+  "E2_full_optimized": {
+    "default_4repo_strict_prec": 0.8621,
+    "default_4repo_lenient_prec": 0.9655,
+    "track_c_ceiling_20": 20,
+    "mean_default_bytes_est": 3467.0,
+    "arch_ppr_loc_est": 2489,
+    "passes_90pct_gate": false
+  },
+  "E3_tiered_core_optin": {
+    "default_4repo_strict_prec": 1.0,
+    "default_4repo_lenient_prec": 1.0,
+    "track_c_ceiling_20": 20,
+    "mean_default_bytes_est": 2476.5,
+    "arch_ppr_loc_est": 2203,
+    "passes_90pct_gate": true
+  }
+}

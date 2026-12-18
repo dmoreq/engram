@@ -383,7 +383,7 @@ pub(crate) mod test_support {
 
     /// A git command for fixtures with every `GIT_*` variable stripped.
     pub(crate) fn stripped_git() -> std::process::Command {
-        crate::db::meta::clean_git_command(None, &[])
+        crate::repo::clean_git_command(None, &[])
     }
 
     pub(crate) fn make_dir_all(path: impl AsRef<Path>) -> std::io::Result<()> {
@@ -452,7 +452,6 @@ mod memory_store;
 mod memory_tests;
 mod memory_write;
 mod meta;
-pub(crate) use meta::{clean_git_command, git_cmd};
 mod open;
 mod paths;
 mod query_state;

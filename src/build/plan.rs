@@ -18,15 +18,34 @@ pub(super) fn finish_index(
     } = fe;
     let source_rev = crate::db::read_head_sha(&prep.root);
     let indexed_files: HashSet<&str> = prep.stats.files.iter().map(|f| f.rel.as_str()).collect();
-    let co_rows = cochange::plan_co_changes(
+    let (co_rows, file_churn) = cochange::plan_co_changes(
         &prep.root,
         prep.old.as_ref(),
         prep.opts.force,
         &source_rev,
         &indexed_files,
     );
-    for (row, unresolved) in rows.iter_mut().zip(&resolution.unresolved_per_file) {
+    let mut sym_counts: Vec<(usize, usize)> = vec![(0, 0); rows.len()];
+    for s in &resolution.symbols {
+        if s.file_idx < sym_counts.len() && s.kind != crate::extract::SymbolKind::Module {
+            if s.is_test {
+                sym_counts[s.file_idx].1 += 1;
+            } else {
+                sym_counts[s.file_idx].0 += 1;
+            }
+        }
+    }
+    for (idx, (row, unresolved)) in rows
+        .iter_mut()
+        .zip(&resolution.unresolved_per_file)
+        .enumerate()
+    {
         row.unresolved = *unresolved;
+        row.churn = file_churn.get(&row.rel).copied().unwrap_or(0);
+        let (prod, test) = sym_counts[idx];
+        if prod == 0 && test > 0 {
+            row.is_test = true;
+        }
     }
     // Own the old read connection and close it before any DB write: Windows
     // refuses the atomic rename in publish_new_index while a handle on

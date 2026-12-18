@@ -217,6 +217,7 @@ pub(super) fn record_call(node: Node<'_>, src: &[u8], fx: &mut FileExtraction, c
         .or_else(|| node.child_by_field_name("constructor"));
     let Some(f) = f else { return };
     record_dom_refs(node, src, fx, ctx);
+    record_callback_refs(node, src, fx);
     if try_ts_module_import(node, f, src, fx, ctx) {
         return;
     }
@@ -241,6 +242,39 @@ pub(super) fn record_call(node: Node<'_>, src: &[u8], fx: &mut FileExtraction, c
         scope_mod: ctx.mod_stack.last().cloned(),
         callee,
     });
+}
+
+fn record_callback_refs(node: Node<'_>, src: &[u8], fx: &mut FileExtraction) {
+    let Some(args) = node.child_by_field_name("arguments") else {
+        return;
+    };
+    let mut cursor = args.walk();
+    for arg in args.named_children(&mut cursor) {
+        let leaf = match arg.kind() {
+            "identifier" => Some(node_str(arg, src)),
+            "scoped_identifier" => arg.child_by_field_name("name").map(|n| node_str(n, src)),
+            "attribute" => arg
+                .child_by_field_name("attribute")
+                .map(|n| node_str(n, src)),
+            "member_expression" => arg
+                .child_by_field_name("property")
+                .map(|n| node_str(n, src)),
+            "reference_expression" => {
+                arg.child_by_field_name("value")
+                    .and_then(|v| match v.kind() {
+                        "identifier" => Some(node_str(v, src)),
+                        "scoped_identifier" => {
+                            v.child_by_field_name("name").map(|n| node_str(n, src))
+                        }
+                        _ => None,
+                    })
+            }
+            _ => None,
+        };
+        if let Some(name) = leaf.filter(|s| !s.is_empty()) {
+            fx.bindings.callback_refs.insert(name.to_string());
+        }
+    }
 }
 
 fn try_ts_module_import(

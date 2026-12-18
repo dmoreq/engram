@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 const COMMIT_MARKER: &str = "---COMMIT---";
+const COCHANGE_WINDOW_COMMITS: &str = "500";
 const MAX_COMMIT_FILES: usize = 20;
 const MIN_CO_COUNT: i64 = 3;
 const MIN_PROB: f64 = 0.35;
@@ -28,18 +29,31 @@ pub(super) fn plan_co_changes(
     force: bool,
     source_rev: &str,
     indexed_files: &HashSet<&str>,
-) -> Vec<CoChangeRow> {
+) -> (Vec<CoChangeRow>, HashMap<String, i64>) {
     if !force {
         if let Some(old_conn) = old {
             let old_head = crate::db::meta_get(old_conn, crate::db::meta_keys::CO_CHANGE_HEAD);
             if old_head.as_deref() == Some(source_rev) {
-                if let Ok(rows) = load_old_co_changes(old_conn) {
-                    return rows;
+                if let (Ok(rows), Ok(churn)) =
+                    (load_old_co_changes(old_conn), load_old_file_churn(old_conn))
+                {
+                    return (rows, churn);
                 }
             }
         }
     }
     mine_co_changes(root, indexed_files)
+}
+
+fn load_old_file_churn(conn: &rusqlite::Connection) -> crate::error::Result<HashMap<String, i64>> {
+    let mut stmt = conn.prepare("SELECT path, churn FROM files WHERE churn > 0")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let (path, churn) = row?;
+        map.insert(path, churn);
+    }
+    Ok(map)
 }
 
 fn load_old_co_changes(conn: &rusqlite::Connection) -> crate::error::Result<Vec<CoChangeRow>> {
@@ -60,20 +74,23 @@ fn load_old_co_changes(conn: &rusqlite::Connection) -> crate::error::Result<Vec<
     Ok(rows)
 }
 
-/// Run read-only `git log -n 200` and aggregate co-change pairs over indexed
-/// files. Non-git directories or empty repos succeed cleanly with 0 rows.
-fn mine_co_changes(root: &Path, indexed_files: &HashSet<&str>) -> Vec<CoChangeRow> {
-    let Some(out) = crate::db::git_cmd(
+/// Run read-only `git log -n 500` and aggregate co-change pairs plus per-file
+/// churn over indexed files. Non-git directories or empty repos succeed cleanly.
+fn mine_co_changes(
+    root: &Path,
+    indexed_files: &HashSet<&str>,
+) -> (Vec<CoChangeRow>, HashMap<String, i64>) {
+    let Some(out) = crate::repo::git_cmd(
         root,
         &[
             "log",
             "-n",
-            "200",
+            COCHANGE_WINDOW_COMMITS,
             "--name-only",
             "--pretty=format:---COMMIT---",
         ],
     ) else {
-        return Vec::new();
+        return (Vec::new(), HashMap::new());
     };
     let text = String::from_utf8_lossy(&out.stdout);
     parse_git_log(&text, indexed_files)
@@ -82,17 +99,21 @@ fn mine_co_changes(root: &Path, indexed_files: &HashSet<&str>) -> Vec<CoChangeRo
 fn record_commit_files<'a>(
     commit_files: &[&'a str],
     indexed_files: &HashSet<&str>,
+    file_churn: &mut HashMap<String, i64>,
     src_commits: &mut HashMap<&'a str, i64>,
     pair_counts: &mut HashMap<(&'a str, &'a str), i64>,
 ) {
-    if commit_files.len() > MAX_COMMIT_FILES {
-        return;
-    }
     let present: Vec<&str> = commit_files
         .iter()
         .copied()
         .filter(|p| indexed_files.contains(p))
         .collect();
+    for &p in &present {
+        *file_churn.entry(p.to_string()).or_insert(0) += 1;
+    }
+    if commit_files.len() > MAX_COMMIT_FILES {
+        return;
+    }
     for &src in &present {
         *src_commits.entry(src).or_insert(0) += 1;
         for &dst in &present {
@@ -103,7 +124,11 @@ fn record_commit_files<'a>(
     }
 }
 
-fn parse_git_log(log_text: &str, indexed_files: &HashSet<&str>) -> Vec<CoChangeRow> {
+fn parse_git_log(
+    log_text: &str,
+    indexed_files: &HashSet<&str>,
+) -> (Vec<CoChangeRow>, HashMap<String, i64>) {
+    let mut file_churn: HashMap<String, i64> = HashMap::new();
     let mut src_commits: HashMap<&str, i64> = HashMap::new();
     let mut pair_counts: HashMap<(&str, &str), i64> = HashMap::new();
 
@@ -117,7 +142,13 @@ fn parse_git_log(log_text: &str, indexed_files: &HashSet<&str>) -> Vec<CoChangeR
             continue;
         }
         let files: Vec<&str> = unique.into_iter().collect();
-        record_commit_files(&files, indexed_files, &mut src_commits, &mut pair_counts);
+        record_commit_files(
+            &files,
+            indexed_files,
+            &mut file_churn,
+            &mut src_commits,
+            &mut pair_counts,
+        );
     }
 
     let mut rows: Vec<CoChangeRow> = pair_counts
@@ -146,5 +177,5 @@ fn parse_git_log(log_text: &str, indexed_files: &HashSet<&str>) -> Vec<CoChangeR
             .cmp(&b.src_path)
             .then(a.dst_path.cmp(&b.dst_path))
     });
-    rows
+    (rows, file_churn)
 }

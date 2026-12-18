@@ -14,6 +14,7 @@ struct MetaCounts {
     calls_total: i64,
     imports_total: i64,
     inherits_total: i64,
+    type_refs_total: i64,
     file_total: i64,
     perr_total: i64,
     unres_total: i64,
@@ -36,6 +37,7 @@ pub(super) fn write_meta_counts(
         (meta_keys::EDGE_CALLS, c.calls_total),
         (meta_keys::EDGE_IMPORTS, c.imports_total),
         (meta_keys::EDGE_INHERITS, c.inherits_total),
+        (meta_keys::EDGE_TYPE_REFS, c.type_refs_total),
         (meta_keys::UNRESOLVED_CALLEE_COUNT, c.unres_total),
         (meta_keys::RESOLVED_EDGE_COUNT, c.resolved_edge_total),
         (meta_keys::INTERNAL_UNRESOLVED_COUNT, c.internal_unres_total),
@@ -103,6 +105,14 @@ fn meta_counts(conn: &rusqlite::Connection) -> Result<MetaCounts> {
         [],
         crate::db::ints4,
     )?;
+    let type_refs_total: i64 = conn.query_row(
+        &format!(
+            "SELECT COALESCE(SUM(kind = '{}'), 0) FROM edges",
+            crate::extract::EdgeKind::TypeRef.as_str()
+        ),
+        [],
+        |r| r.get(0),
+    )?;
     let resolved_edge_total: i64 = conn.query_row(
         "SELECT COUNT(*) FROM edges WHERE dst_id IS NOT NULL",
         [],
@@ -129,6 +139,7 @@ fn meta_counts(conn: &rusqlite::Connection) -> Result<MetaCounts> {
         calls_total,
         imports_total,
         inherits_total,
+        type_refs_total,
         file_total,
         perr_total,
         unres_total,

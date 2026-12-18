@@ -9,9 +9,11 @@ pub(super) fn journal_args(cmd: &Cmd) -> JournalArgs {
         Cmd::Mem { action } => mem_args(action, &mut out),
         Cmd::Impact { .. } => impact_args(cmd, &mut out),
         Cmd::Reuse { .. } | Cmd::Unresolved { .. } => reuse_args(cmd, &mut out),
-        Cmd::Search { .. } | Cmd::Stats { .. } | Cmd::Usage { .. } | Cmd::Session { .. } => {
-            admin_args(cmd, &mut out)
-        }
+        Cmd::Search { .. }
+        | Cmd::Arch { .. }
+        | Cmd::Stats { .. }
+        | Cmd::Usage { .. }
+        | Cmd::Session { .. } => admin_args(cmd, &mut out),
         Cmd::Doctor { .. } | Cmd::Mcp { .. } | Cmd::Dashboard { .. } => {}
         _ => nav_args(cmd, &mut out),
     }
@@ -113,6 +115,24 @@ fn admin_args(cmd: &Cmd, out: &mut JournalArgs) {
             }
             if *semantic {
                 out.push(("semantic", "true".to_string()));
+            }
+        }
+        Cmd::Arch {
+            focus,
+            path,
+            diff,
+            level,
+            ..
+        } => {
+            out.push(("focus", focus.clone()));
+            if let Some(p) = path {
+                out.push(("path", p.clone()));
+            }
+            if *diff {
+                out.push(("diff", "true".to_string()));
+            }
+            if level != "package" {
+                out.push(("level", level.clone()));
             }
         }
         Cmd::Stats { path } => out.push(("path", path.clone().unwrap_or_default())),

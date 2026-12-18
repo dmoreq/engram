@@ -203,8 +203,42 @@ fn from_graph_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
             max_bytes: a.n_opt_spec(tool, "max_bytes")?,
             semantic: a.b_spec(tool, "semantic")?,
         }),
+        "arch" => from_arch(tool, a),
         _ => Err(unknown_tool(tool)),
     }
+}
+
+fn from_arch(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
+    let focus = a
+        .s_opt_spec(tool, "focus")?
+        .unwrap_or_else(|| "all".to_string());
+    let level = a
+        .s_opt_spec(tool, "level")?
+        .unwrap_or_else(|| "package".to_string());
+    let path = a.s_opt_spec(tool, "path")?;
+    let diff = a.b_spec(tool, "diff")?;
+    let staged = a.b_spec(tool, "staged")?;
+    let base = a.s_opt_spec(tool, "base")?;
+    if diff && path.is_some() {
+        return Err(EgError::Usage(
+            "arch: pass either 'path' or 'diff', not both".to_string(),
+        ));
+    }
+    if staged && base.is_some() {
+        return Err(EgError::Usage(
+            "arch: pass either 'staged' or 'base', not both".to_string(),
+        ));
+    }
+    Ok(crate::cli::Cmd::Arch {
+        focus,
+        path,
+        diff,
+        staged,
+        base,
+        level,
+        limit: a.n_spec(tool, "limit", 10)?,
+        max_bytes: a.n_spec(tool, "max_bytes", crate::query::DEFAULT_ARCH_MAX_BYTES)?,
+    })
 }
 
 /// Resolve the `name` / `names` pair of `context` into one non-empty batch.

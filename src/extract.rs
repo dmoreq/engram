@@ -21,12 +21,12 @@ use crate::parse::{Lang, ParsedFile};
 pub mod fingerprint;
 mod paths;
 pub use paths::module_path_for;
-pub(crate) use paths::{is_test_name, is_test_path};
+pub(crate) use paths::{is_arch_code_file, is_test_name, is_test_path};
 use paths::{rust_crate_root, rust_lib_root};
 
-pub const SCHEMA_VERSION: i32 = 21;
+pub const SCHEMA_VERSION: i32 = 23;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct NewSymbol {
     pub kind: SymbolKind,
     pub name: String,
@@ -56,6 +56,31 @@ pub struct NewSymbol {
     pub ast_flags: u32,
     /// Precomputed static PageRank normalized by N (schema v19).
     pub pagerank: f64,
+    /// Cyclomatic branching complexity (schema v22).
+    pub cyclomatic: u32,
+}
+
+impl Default for NewSymbol {
+    fn default() -> Self {
+        Self {
+            kind: SymbolKind::default(),
+            name: String::new(),
+            qualname: String::new(),
+            file_idx: 0,
+            line_start: 0,
+            line_end: 0,
+            signature: String::new(),
+            doc_summary: String::new(),
+            is_test: false,
+            return_type: String::new(),
+            ast_minhash: Vec::new(),
+            stmt_hashes: Vec::new(),
+            ast_nodes: 0,
+            ast_flags: 0,
+            pagerank: 0.0,
+            cyclomatic: 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -250,6 +275,8 @@ struct FileBindings {
     return_types: Vec<(String, Vec<String>)>,
     /// Cross-language web references (DOM ids/classes, CSS vars/keyframes).
     web_refs: Vec<WebRef>,
+    /// Bare/leaf identifier names passed as value arguments (callback / fn-pointer veto, schema v22).
+    callback_refs: HashSet<String>,
 }
 
 #[derive(Clone)]

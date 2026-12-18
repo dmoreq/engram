@@ -17,6 +17,7 @@ struct StatsTotals {
     calls: i64,
     imports: i64,
     inherits: i64,
+    type_refs: i64,
     perr: i64,
     unresolved: i64,
 }
@@ -80,6 +81,7 @@ fn global_totals(conn: &Connection, meta: &HashMap<String, String>) -> Result<St
         calls: counter(db::meta_keys::EDGE_CALLS)?,
         imports: counter(db::meta_keys::EDGE_IMPORTS)?,
         inherits: counter(db::meta_keys::EDGE_INHERITS)?,
+        type_refs: counter(db::meta_keys::EDGE_TYPE_REFS)?,
         perr: counter(db::meta_keys::PARSE_ERROR_COUNT)?,
         // Meta only: read directly from the build-time manifest.
         unresolved: meta
@@ -121,6 +123,14 @@ fn scoped_totals(conn: &Connection, scope: &str) -> Result<StatsTotals> {
         rusqlite::params_from_iter(params.iter()),
         crate::db::ints4,
     )?;
+    let type_refs: i64 = conn.query_row(
+        &format!(
+            "SELECT COALESCE(SUM(e.kind = '{}'), 0) FROM {edge_from} WHERE 1=1 {clause}",
+            EdgeKind::TypeRef.as_str(),
+        ),
+        rusqlite::params_from_iter(params.iter()),
+        |r| r.get(0),
+    )?;
     let symbols: i64 = conn.query_row(
         &format!(
             "SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE 1=1 {clause}"
@@ -135,6 +145,7 @@ fn scoped_totals(conn: &Connection, scope: &str) -> Result<StatsTotals> {
         calls,
         imports,
         inherits,
+        type_refs,
         perr,
         unresolved,
     })
@@ -155,10 +166,11 @@ fn stats_line(
         calls,
         imports,
         inherits,
+        type_refs,
         perr,
         unresolved,
     } = totals;
     format!(
-        "eg stats: {scope_prefix}files={files} symbols={symbols} edges={edges} (calls={calls} imports={imports} inherits={inherits}) parse_errors={perr} unresolved={unresolved} db_bytes={size} eg={eg_version} grammar={grammar}"
+        "eg stats: {scope_prefix}files={files} symbols={symbols} edges={edges} (calls={calls} imports={imports} inherits={inherits} type_refs={type_refs}) parse_errors={perr} unresolved={unresolved} db_bytes={size} eg={eg_version} grammar={grammar}"
     )
 }

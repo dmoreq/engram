@@ -178,6 +178,40 @@ fn run_query(
         } => Ok(ArmOut::from_line_query(crate::query::search_with_opts(
             &ctx, terms, *limit, *max_bytes, *semantic,
         )?)),
+        Cmd::Arch {
+            focus,
+            path,
+            diff,
+            staged,
+            base,
+            level,
+            limit,
+            max_bytes,
+        } => {
+            let focus = crate::query::ArchFocus::parse(focus).ok_or_else(|| {
+                EgError::Usage("arch: focus must be all|cycles|coupling|drspaces|slim".to_string())
+            })?;
+            let level = crate::query::ArchLevel::parse(level)
+                .ok_or_else(|| EgError::Usage("arch: level must be package|file".to_string()))?;
+            if (*staged || base.is_some()) && !*diff {
+                return Err(EgError::Usage(
+                    "arch: --staged and --base require --diff".to_string(),
+                ));
+            }
+            Ok(ArmOut::from_line_query(crate::query::run_arch(
+                &ctx,
+                crate::query::ArchOpts {
+                    focus,
+                    path: path.clone(),
+                    diff: *diff,
+                    staged: *staged,
+                    base: base.clone(),
+                    level,
+                    limit: *limit,
+                    max_bytes: *max_bytes,
+                },
+            )?))
+        }
         Cmd::Stats { path } => {
             let line = crate::insights::stats(&ctx, path.as_deref())?;
             crate::journal::record_result(crate::journal::OutcomeCounts::uniform(1), false, 0);

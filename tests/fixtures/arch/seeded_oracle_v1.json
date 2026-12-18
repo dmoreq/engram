@@ -1,0 +1,531 @@
+{
+  "version": 1,
+  "description": "SHA-256 frozen multi-language seeded oracle for eg arch and YAGNI callback/test vetoes (16 positives + 8 decoys).",
+  "manifest_sha256": "29f0be66bdce0c70498c87cf8f7759c8eac4b336a679c545938f698498e2f1a2",
+  "cases": [
+    {
+      "id": "cycle_py_pos",
+      "detector": "cycles",
+      "language": "python",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "cycles"
+      ],
+      "expected_substrings": [
+        "alpha, beta",
+        "break:"
+      ],
+      "forbidden_substrings": [
+        "0 cycles"
+      ],
+      "files": {
+        "alpha/__init__.py": "",
+        "alpha/a.py": "from beta.b import b_fn\ndef a_fn():\n    return b_fn()\ndef a_leaf():\n    return 1\n",
+        "beta/__init__.py": "",
+        "beta/b.py": "from alpha.a import a_leaf\ndef b_fn():\n    return a_leaf()\n"
+      }
+    },
+    {
+      "id": "cycle_rs_pos",
+      "detector": "cycles",
+      "language": "rust",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "cycles"
+      ],
+      "expected_substrings": [
+        "src/alpha, src/beta",
+        "break:"
+      ],
+      "forbidden_substrings": [
+        "0 cycles"
+      ],
+      "files": {
+        "src/lib.rs": "pub mod alpha;\npub mod beta;\n",
+        "src/alpha.rs": "use crate::beta;\npub fn a1() { beta::b1(); }\npub fn a2() {}\n",
+        "src/beta.rs": "use crate::alpha;\npub fn b1() { alpha::a2(); }\n"
+      }
+    },
+    {
+      "id": "cycle_ts_pos",
+      "detector": "cycles",
+      "language": "typescript",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "cycles"
+      ],
+      "expected_substrings": [
+        "src/a, src/b",
+        "break:"
+      ],
+      "forbidden_substrings": [
+        "0 cycles"
+      ],
+      "files": {
+        "src/a.ts": "import { b1 } from './b';\nexport function a1(): number { return b1(); }\nexport function a2(): number { return 1; }\n",
+        "src/b.ts": "import { a2 } from './a';\nexport function b1(): number { return a2(); }\n"
+      }
+    },
+    {
+      "id": "cycle_py_decoy_dag",
+      "detector": "cycles",
+      "language": "python",
+      "expected_positive": false,
+      "command": [
+        "arch",
+        "--focus",
+        "cycles"
+      ],
+      "expected_substrings": [
+        "0 cycles"
+      ],
+      "forbidden_substrings": [
+        "SCC("
+      ],
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/entry.py": "from .mid import m_fn\ndef run():\n    return m_fn()\n",
+        "pkg/mid.py": "from .leaf import l_fn\ndef m_fn():\n    return l_fn()\n",
+        "pkg/leaf.py": "def l_fn():\n    return 42\n"
+      }
+    },
+    {
+      "id": "drspaces_py_hotspot_pos",
+      "detector": "drspaces",
+      "language": "python",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "drspaces"
+      ],
+      "expected_substrings": [
+        "crossing hotspots",
+        "core/hub.py"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "core/__init__.py": "",
+        "core/hub.py": "def dispatch(x, y, z):\n    if x > 0:\n        if y > 0:\n            return x + y\n        elif z > 0:\n            return x + z\n    for i in range(3):\n        if i == x:\n            return i\n    return 0\n",
+        "mod1/u1.py": "from core.hub import dispatch\ndef f1():\n    return dispatch(1, 2, 3)\n",
+        "mod2/u2.py": "from core.hub import dispatch\ndef f2():\n    return dispatch(1, 2, 3)\n",
+        "mod3/u3.py": "from core.hub import dispatch\ndef f3():\n    return dispatch(1, 2, 3)\n",
+        "mod4/u4.py": "from core.hub import dispatch\ndef f4():\n    return dispatch(1, 2, 3)\n",
+        "mod5/u5.py": "from core.hub import dispatch\ndef f5():\n    return dispatch(1, 2, 3)\n"
+      }
+    },
+    {
+      "id": "drspaces_rs_hotspot_pos",
+      "detector": "drspaces",
+      "language": "rust",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "drspaces"
+      ],
+      "expected_substrings": [
+        "crossing hotspots",
+        "src/hub.rs"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "src/lib.rs": "pub mod hub;\npub mod c1;\npub mod c2;\npub mod c3;\npub mod c4;\npub mod c5;\n",
+        "src/hub.rs": "pub fn eval(x: i32, y: i32) -> i32 {\n    if x > 0 && y > 0 { return x + y; }\n    if x < 0 { return -x; }\n    match y { 1 => 10, 2 => 20, _ => 0 }\n}\n",
+        "src/c1.rs": "use crate::hub;\npub fn f1() -> i32 { hub::eval(1, 1) }\n",
+        "src/c2.rs": "use crate::hub;\npub fn f2() -> i32 { hub::eval(2, 1) }\n",
+        "src/c3.rs": "use crate::hub;\npub fn f3() -> i32 { hub::eval(3, 1) }\n",
+        "src/c4.rs": "use crate::hub;\npub fn f4() -> i32 { hub::eval(4, 1) }\n",
+        "src/c5.rs": "use crate::hub;\npub fn f5() -> i32 { hub::eval(5, 1) }\n"
+      }
+    },
+    {
+      "id": "drspaces_ts_hotspot_pos",
+      "detector": "drspaces",
+      "language": "typescript",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "drspaces"
+      ],
+      "expected_substrings": [
+        "crossing hotspots",
+        "src/hub.ts"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "src/hub.ts": "export function route(a: number, b: number): number {\n  if (a > 0) {\n    if (b > 0) return a + b;\n    return a;\n  }\n  return b === 1 ? 10 : 0;\n}\n",
+        "src/u1.ts": "import { route } from './hub';\nexport function f1(): number { return route(1, 1); }\n",
+        "src/u2.ts": "import { route } from './hub';\nexport function f2(): number { return route(2, 1); }\n",
+        "src/u3.ts": "import { route } from './hub';\nexport function f3(): number { return route(3, 1); }\n",
+        "src/u4.ts": "import { route } from './hub';\nexport function f4(): number { return route(4, 1); }\n",
+        "src/u5.ts": "import { route } from './hub';\nexport function f5(): number { return route(5, 1); }\n"
+      }
+    },
+    {
+      "id": "drspaces_py_decoy_lowdeg",
+      "detector": "drspaces",
+      "language": "python",
+      "expected_positive": false,
+      "command": [
+        "arch",
+        "--focus",
+        "drspaces"
+      ],
+      "expected_substrings": [],
+      "forbidden_substrings": [
+        "modularity violations",
+        "crossing hotspots"
+      ],
+      "files": {
+        "a.py": "def fa():\n    return 1\n",
+        "b.py": "from a import fa\ndef fb():\n    return fa()\n"
+      }
+    },
+    {
+      "id": "coupling_py_hub_pos",
+      "detector": "coupling",
+      "language": "python",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "coupling"
+      ],
+      "expected_substrings": [
+        "hub dependencies",
+        "core.py"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "core.py": "from d1 import k1\nfrom d2 import k2\nfrom d3 import k3\nfrom d4 import k4\nfrom d5 import k5\ndef hub_fn():\n    return k1() + k2() + k3() + k4() + k5()\n",
+        "c1.py": "from core import hub_fn\ndef f1():\n    return hub_fn()\n",
+        "c2.py": "from core import hub_fn\ndef f2():\n    return hub_fn()\n",
+        "c3.py": "from core import hub_fn\ndef f3():\n    return hub_fn()\n",
+        "d1.py": "def k1():\n    return 1\n",
+        "d2.py": "def k2():\n    return 2\n",
+        "d3.py": "def k3():\n    return 3\n",
+        "d4.py": "def k4():\n    return 4\n",
+        "d5.py": "def k5():\n    return 5\n"
+      }
+    },
+    {
+      "id": "coupling_rs_hub_pos",
+      "detector": "coupling",
+      "language": "rust",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "coupling"
+      ],
+      "expected_substrings": [
+        "hub dependencies",
+        "src/core.rs"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "src/lib.rs": "pub mod core;\npub mod c1;\npub mod c2;\npub mod c3;\npub mod d1;\npub mod d2;\npub mod d3;\npub mod d4;\npub mod d5;\n",
+        "src/core.rs": "use crate::{d1, d2, d3, d4, d5};\npub fn hub() -> i32 { d1::k() + d2::k() + d3::k() + d4::k() + d5::k() }\n",
+        "src/c1.rs": "use crate::core;\npub fn f() -> i32 { core::hub() }\n",
+        "src/c2.rs": "use crate::core;\npub fn f() -> i32 { core::hub() }\n",
+        "src/c3.rs": "use crate::core;\npub fn f() -> i32 { core::hub() }\n",
+        "src/d1.rs": "pub fn k() -> i32 { 1 }\n",
+        "src/d2.rs": "pub fn k() -> i32 { 2 }\n",
+        "src/d3.rs": "pub fn k() -> i32 { 3 }\n",
+        "src/d4.rs": "pub fn k() -> i32 { 4 }\n",
+        "src/d5.rs": "pub fn k() -> i32 { 5 }\n"
+      }
+    },
+    {
+      "id": "coupling_ts_decoy_balanced",
+      "detector": "coupling",
+      "language": "typescript",
+      "expected_positive": false,
+      "command": [
+        "arch",
+        "--focus",
+        "coupling"
+      ],
+      "expected_substrings": [
+        "0 hubs/0 unstable"
+      ],
+      "forbidden_substrings": [
+        "hub dependencies",
+        "unstable dependencies"
+      ],
+      "files": {
+        "src/a.ts": "import { b } from './b';\nexport function a(): number { return b(); }\n",
+        "src/b.ts": "import { c } from './c';\nexport function b(): number { return c(); }\n",
+        "src/c.ts": "export function c(): number { return 1; }\n"
+      }
+    },
+    {
+      "id": "slim_py_passthrough_pos",
+      "detector": "slim-passthrough",
+      "language": "python",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "slim"
+      ],
+      "expected_substrings": [
+        "app.wrap",
+        "pass-through"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "app.py": "def core(x):\n    return x + 1\ndef wrap(x):\n    return core(x)\ndef main():\n    return wrap(3)\n"
+      }
+    },
+    {
+      "id": "slim_rs_single_impl_pos",
+      "detector": "slim-single-impl",
+      "language": "rust",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "slim"
+      ],
+      "expected_substrings": [
+        "InternalStore",
+        "single-impl"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "src/lib.rs": "trait InternalStore { fn get(&self) -> i32; }\nstruct MemStore;\nimpl InternalStore for MemStore { fn get(&self) -> i32 { 1 } }\npub fn read() -> i32 { let s = MemStore; s.get() }\n"
+      }
+    },
+    {
+      "id": "slim_ts_single_impl_decoy_exported",
+      "detector": "slim-single-impl",
+      "language": "typescript",
+      "expected_positive": false,
+      "command": [
+        "arch",
+        "--focus",
+        "slim"
+      ],
+      "expected_substrings": [
+        "0 slim"
+      ],
+      "forbidden_substrings": [
+        "PublicPort",
+        "single-impl"
+      ],
+      "files": {
+        "src/port.ts": "export interface PublicPort { fetch(): number; }\nexport class HttpPort implements PublicPort { fetch(): number { return 1; } }\n"
+      }
+    },
+    {
+      "id": "slim_py_feature_envy_pos",
+      "detector": "feature-envy",
+      "language": "python",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "slim"
+      ],
+      "expected_substrings": [
+        "app.envious",
+        "feature-envy",
+        "target.py"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "target.py": "def t1():\n    return 1\ndef t2():\n    return 2\ndef t3():\n    return 3\ndef t4():\n    return 4\n",
+        "app.py": "from target import t1, t2, t3, t4\ndef envious():\n    return t1() + t2() + t3() + t4()\n"
+      }
+    },
+    {
+      "id": "slim_rs_feature_envy_pos",
+      "detector": "feature-envy",
+      "language": "rust",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "slim"
+      ],
+      "expected_substrings": [
+        "envious",
+        "feature-envy",
+        "src/target.rs"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "src/lib.rs": "pub mod target;\npub mod app;\n",
+        "src/target.rs": "pub fn t1() -> i32 { 1 }\npub fn t2() -> i32 { 2 }\npub fn t3() -> i32 { 3 }\npub fn t4() -> i32 { 4 }\n",
+        "src/app.rs": "use crate::target::{t1, t2, t3, t4};\npub fn envious() -> i32 { t1() + t2() + t3() + t4() }\n"
+      }
+    },
+    {
+      "id": "slim_py_feature_envy_decoy_cohesive",
+      "detector": "feature-envy",
+      "language": "python",
+      "expected_positive": false,
+      "command": [
+        "arch",
+        "--focus",
+        "slim"
+      ],
+      "expected_substrings": [],
+      "forbidden_substrings": [
+        "feature-envy"
+      ],
+      "files": {
+        "target.py": "def t1():\n    return 1\n",
+        "app.py": "from target import t1\ndef h1():\n    return 1\ndef h2():\n    return 2\ndef h3():\n    return 3\ndef cohesive():\n    return h1() + h2() + h3() + t1()\n"
+      }
+    },
+    {
+      "id": "slim_py_test_only_pos",
+      "detector": "test-only",
+      "language": "python",
+      "expected_positive": true,
+      "command": [
+        "arch",
+        "--focus",
+        "slim"
+      ],
+      "expected_substrings": [
+        "app.only_for_tests",
+        "test-only"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "app.py": "def only_for_tests():\n    return 99\n",
+        "tests/test_app.py": "from app import only_for_tests\ndef test_it():\n    assert only_for_tests() == 99\n"
+      }
+    },
+    {
+      "id": "slim_py_callback_veto_decoy",
+      "detector": "yagni-callback-veto",
+      "language": "python",
+      "expected_positive": false,
+      "command": [
+        "arch",
+        "--focus",
+        "slim"
+      ],
+      "expected_substrings": [
+        "0 slim"
+      ],
+      "forbidden_substrings": [
+        "cb_handler"
+      ],
+      "files": {
+        "app.py": "def dispatch(fn_ref):\n    return fn_ref(1)\ndef cb_handler(x):\n    return x + 5\ndef run():\n    return dispatch(cb_handler)\n"
+      }
+    },
+    {
+      "id": "slim_ts_callback_veto_decoy",
+      "detector": "yagni-callback-veto",
+      "language": "typescript",
+      "expected_positive": false,
+      "command": [
+        "arch",
+        "--focus",
+        "slim"
+      ],
+      "expected_substrings": [
+        "0 slim"
+      ],
+      "forbidden_substrings": [
+        "onDone"
+      ],
+      "files": {
+        "src/app.ts": "function invoke(cb: (n: number) => number): number { return cb(1); }\nfunction onDone(n: number): number { return n + 2; }\nexport function start(): number { return invoke(onDone); }\n"
+      }
+    },
+    {
+      "id": "reuse_py_duplication_pos",
+      "detector": "duplication",
+      "language": "python",
+      "expected_positive": true,
+      "command": [
+        "reuse",
+        "."
+      ],
+      "expected_substrings": [
+        "normalize_a",
+        "normalize_b"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "mod_a.py": "def normalize_a(items):\n    out = []\n    for item in items:\n        cleaned = item.strip().lower()\n        if cleaned and not cleaned.startswith('#'):\n            out.append(cleaned)\n    return out\n",
+        "mod_b.py": "def normalize_b(items):\n    out = []\n    for item in items:\n        cleaned = item.strip().lower()\n        if cleaned and not cleaned.startswith('#'):\n            out.append(cleaned)\n    return out\n"
+      }
+    },
+    {
+      "id": "reuse_rs_duplication_pos",
+      "detector": "duplication",
+      "language": "rust",
+      "expected_positive": true,
+      "command": [
+        "reuse",
+        "."
+      ],
+      "expected_substrings": [
+        "parse_a",
+        "parse_b"
+      ],
+      "forbidden_substrings": [],
+      "files": {
+        "src/lib.rs": "pub fn parse_a(s: &str) -> Vec<String> {\n    let mut out = Vec::new();\n    for line in s.lines() {\n        let t = line.trim().to_lowercase();\n        if !t.is_empty() && !t.starts_with('#') {\n            out.push(t);\n        }\n    }\n    out\n}\npub fn parse_b(s: &str) -> Vec<String> {\n    let mut out = Vec::new();\n    for line in s.lines() {\n        let t = line.trim().to_lowercase();\n        if !t.is_empty() && !t.starts_with('#') {\n            out.push(t);\n        }\n    }\n    out\n}\n"
+      }
+    },
+    {
+      "id": "reuse_py_distinct_decoy",
+      "detector": "duplication",
+      "language": "python",
+      "expected_positive": false,
+      "command": [
+        "reuse",
+        "."
+      ],
+      "expected_substrings": [],
+      "forbidden_substrings": [
+        "exact duplicate",
+        "near-duplicate"
+      ],
+      "files": {
+        "mod_a.py": "def add_tax(price, rate):\n    if price <= 0:\n        return 0\n    return round(price * (1.0 + rate), 2)\n",
+        "mod_b.py": "def split_words(text):\n    parts = text.split(',')\n    return [p.strip() for p in parts if p.strip()]\n"
+      }
+    },
+    {
+      "id": "arch_test_isolation_decoy",
+      "detector": "yagni-callback-veto",
+      "language": "python",
+      "expected_positive": false,
+      "command": [
+        "arch",
+        "--focus",
+        "cycles"
+      ],
+      "expected_substrings": [
+        "1 prod files",
+        "0 cycles"
+      ],
+      "forbidden_substrings": [
+        "tests/"
+      ],
+      "files": {
+        "app.py": "def core():\n    return 1\n",
+        "tests/test_a.py": "from tests.test_b import tb\ndef ta():\n    return tb()\n",
+        "tests/test_b.py": "from tests.test_a import ta\ndef tb():\n    return ta()\n"
+      }
+    }
+  ]
+}

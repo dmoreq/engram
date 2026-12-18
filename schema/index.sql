@@ -1,4 +1,4 @@
--- eg schema v21 — code index, FTS5 symbols, and opt-in `symbol_embeddings` for D5 semantic clone detection.
+-- eg schema v23 — code index, FTS5 symbols, churn/test flags, cyclomatic complexity, public visibility flags, and opt-in `symbol_embeddings`.
 -- The binary opens a DB only when PRAGMA user_version equals its own
 -- compiled schema version; older AND newer both exit 5. The DB is never
 -- migrated in place.
@@ -19,7 +19,12 @@ CREATE TABLE files(
     error_nodes INTEGER NOT NULL,
     -- Unresolved-callee count for this file (authoritative per-file split of
     -- the meta unresolved_callee_count total; stable across incremental builds).
-    unresolved INTEGER NOT NULL DEFAULT 0
+    unresolved INTEGER NOT NULL DEFAULT 0,
+    -- Test file classification (v22): 1 when path is test-shaped or 100% of
+    -- non-module symbols are test items.
+    is_test INTEGER NOT NULL DEFAULT 0,
+    -- Commit touch count in the git co-change window (v22).
+    churn INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE symbols(
     id INTEGER PRIMARY KEY,
@@ -51,10 +56,12 @@ CREATE TABLE symbols(
     stmt_hashes BLOB NOT NULL DEFAULT X'',
     -- Non-trivia AST node count (v17).
     ast_nodes INTEGER NOT NULL DEFAULT 0,
-    -- Structural AST flags bitmask (v17).
+    -- Structural AST flags bitmask (v17+, v23 adds AST_FLAG_PUBLIC_VIS).
     ast_flags INTEGER NOT NULL DEFAULT 0,
     -- Precomputed static PageRank normalized by N (v19).
-    pagerank REAL NOT NULL DEFAULT 0.0
+    pagerank REAL NOT NULL DEFAULT 0.0,
+    -- Cyclomatic branching complexity (v22).
+    cyclomatic INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE class_fields(
     file_id INTEGER NOT NULL REFERENCES files(id),

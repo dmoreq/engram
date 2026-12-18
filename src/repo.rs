@@ -244,10 +244,33 @@ pub fn canonical_repo_bucket(repo: &str, worktree_hint: bool) -> (String, bool) 
     (repo.to_string(), false)
 }
 
+/// Build a `git` command with every `GIT_*` environment variable stripped so a
+/// caller running inside a git hook or nested worktree cannot hijack `root`.
+pub(crate) fn clean_git_command(root: Option<&Path>, args: &[&str]) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(&key);
+        }
+    }
+    command.env("GIT_OPTIONAL_LOCKS", "0").args(args);
+    if let Some(dir) = root {
+        command.current_dir(dir);
+    }
+    command
+}
+
+pub(crate) fn git_cmd(root: &Path, args: &[&str]) -> Option<std::process::Output> {
+    clean_git_command(Some(root), args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+}
+
 /// True when `root` is the main git working tree (not a linked worktree or
 /// non-git directory), determined by comparing `--git-dir` and `--git-common-dir`.
 pub fn is_main_git_repo(root: &Path) -> bool {
-    let Some(out) = crate::db::git_cmd(root, &["rev-parse", "--git-dir", "--git-common-dir"])
+    let Some(out) = git_cmd(root, &["rev-parse", "--git-dir", "--git-common-dir"])
         .filter(|o| o.status.success())
     else {
         return false;
@@ -283,8 +306,7 @@ pub(crate) struct GitStatusEntry {
 /// a supported source file to a non-source extension).
 pub(crate) fn git_status_source_entries(root: &Path) -> Vec<GitStatusEntry> {
     let Ok(out) =
-        crate::db::clean_git_command(Some(root), &["status", "--porcelain=v1", "-z", "-uall"])
-            .output()
+        clean_git_command(Some(root), &["status", "--porcelain=v1", "-z", "-uall"]).output()
     else {
         return Vec::new();
     };

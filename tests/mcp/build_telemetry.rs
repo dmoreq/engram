@@ -212,3 +212,43 @@ fn b2_mcp_cached_handle_invalidates_on_cow_atomic_swap() {
     assert_eq!(after["result"]["isError"], false, "{after}");
     let _ = fs::remove_dir_all(&repo);
 }
+
+#[test]
+fn mcp_arg_parse_error_logs_sorted_keys_without_raw_values() {
+    let repo = fixture("mcp-arg-err-journal");
+    let mut srv = spawn(&repo);
+    let _ = rpc(
+        &mut srv,
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}),
+    );
+    let sentinel = "SECRET_SENTINEL_DO_NOT_LOG_12345";
+    let long_unknown_key = format!("z_bộ_nhớ_{}", "x".repeat(200));
+    let err = rpc(
+        &mut srv,
+        2,
+        "tools/call",
+        json!({
+            "name": "mem_write",
+            "arguments": {
+                "key": "k1",
+                "body": sentinel,
+                "kind": "fact",
+                long_unknown_key: "val"
+            }
+        }),
+    );
+    assert_eq!(err["result"]["isError"], true, "{err}");
+
+    let content = fs::read_to_string(repo.join(".engram/usage.log")).unwrap();
+    assert!(
+        content.contains("\"raw_keys\""),
+        "usage.log must record raw_keys on arg parse error: {content}"
+    );
+    assert!(
+        !content.contains(sentinel),
+        "usage.log must never log raw argument values: {content}"
+    );
+    let _ = fs::remove_dir_all(&repo);
+}

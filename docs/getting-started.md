@@ -21,7 +21,7 @@ flowchart LR
 - **C Compiler**: `cc` or `clang` for bundled SQLite and tree-sitter parsers
 
 ### 1-Click Automated Setup (Binary + All Agents)
-Run the automated installer to compile `eg`, install binaries (`eg`, `eg-dashboard`), and configure detected coding agents (Antigravity, Grok, Zcode, OpenCode, Zed, Claude, Cursor):
+Run the automated installer to compile `eg`, install the `eg` binary, and configure detected coding agents (Antigravity, Grok, Zcode, OpenCode, Zed, Claude, Cursor):
 
 ```bash
 git clone https://github.com/dmoreq/engram.git
@@ -100,6 +100,27 @@ Identify every file that calls into a target file before you edit it:
 
 ```bash
 eg impact src/build.rs
+```
+
+#### Map Subsystems & Audit Architecture
+Generate a query-seeded Personalized PageRank (PPR) outline, inspect 2-hop ego-graph neighborhoods, or run deterministic architectural health checks:
+
+```bash
+# Token-budgeted PPR map seeded by terms or diff
+eg symbols . --ranked --seed "resolver"
+
+# 2-hop ego-graph with Adamic-Adar hub damping and related types/traits
+eg context run_build --hops 2
+
+# Subsystem cycles, coupling hubs, hotspots, largest files, and slimming candidates
+eg arch
+eg arch --diff
+```
+
+Launch the 5-tab terminal dashboard (`1 Pulse`, `2 Efficiency`, `3 Reuse`, `4 Memories`, `5 Arch`) at any time:
+
+```bash
+eg dashboard
 ```
 
 ---

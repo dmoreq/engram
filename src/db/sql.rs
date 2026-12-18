@@ -2,6 +2,7 @@
 //! contract and the fixed-width integer row mappers used by counter queries.
 //! No filesystem access lives here.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -77,4 +78,21 @@ pub(crate) fn read_lock_pid(lock_path: &Path) -> Option<u32> {
         .next()?
         .parse::<u32>()
         .ok()
+}
+
+/// Distinct unresolved call target names (both full `dst_name` and its trailing
+/// leaf) used by YAGNI/slimming vetoes.
+pub(crate) fn load_unresolved_call_names(conn: &Connection) -> Result<HashSet<String>> {
+    let mut names = HashSet::new();
+    let mut stmt =
+        conn.prepare("SELECT DISTINCT dst_name FROM unresolved_calls WHERE kind = 'call'")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let dst: String = r.get(0)?;
+        if let Some(leaf) = dst.rsplit(['.', ':']).next().filter(|s| !s.is_empty()) {
+            names.insert(leaf.to_string());
+        }
+        names.insert(dst);
+    }
+    Ok(names)
 }

@@ -103,6 +103,7 @@ index recorded. It is not a complete model of runtime behavior.
 
 These surfaces are **candidates**, not proof:
 
+- `arch` (`--focus drspaces`, `--focus slim`, `largest files`): ranked refactoring and crossing-hotspot candidates (`cycles` and `coupling` are deterministic static facts over the resolved graph); verify before splitting or deleting modules.
 - `reuse`: structural duplication candidates; verify before merging or deleting.
 - `unresolved`: locations where the static resolver failed; it does not prove
   that a call is external or dynamic.
@@ -117,8 +118,7 @@ Source reads still gate edits and behavioral claims.
   hide callers, callees, paths, and dependents.
 - One index covers one repository. `eg` does not answer cross-repository
   questions or search by the meaning of arbitrary behavior descriptions.
-- Search covers indexed identifiers, paths, and signatures, not file bodies,
-  comments, or docstrings.
+- `eg search` covers indexed identifiers, paths, signatures, and extracted `doc_summary` comments (Python docstrings, Rust doc lines, TS/JS JSDoc), with optional/auto-fallback `--semantic` hybrid RRF when `search_vec` is populated (`eg build --embed`); it does not index full function bodies or arbitrary inline comments.
 - An index can be stale. `eg` never rebuilds automatically, and `eg doctor`
   reports health rather than repairing behavior.
 - A static result is a starting point for inspection. It is not a test result,
@@ -147,6 +147,12 @@ Traditional agent memory systems introduce latency and hallucination by placing 
 - **Destructive Summarization**: [Zhou et al.](https://arxiv.org/abs/2606.24775) (2026) demonstrated across 12 memory systems that storing raw interaction records yields 2× higher retrieval accuracy than LLM-generated summaries (24.2 EM vs 8.5 EM on LoCoMo), and local deterministic maintenance is Pareto-optimal ($30\text{--}40\times$ faster than global LLM graph rebuilding).
 - **Citation-Locked Provenance**: [Agent Zero Memory](https://arxiv.org/abs/2608.29606) (*Wu & Zhu, 2026*) establishes that memory hallucination can only be eliminated when notes carry immutable provenance triples $\pi(x) = \langle \text{source}, \text{timestamp}, \text{raw evidence pointer} \rangle$ verified by citation locks.
 - **`eg` Implementation**: `eg mem` executes all operations with **0 LLM tokens** in sub-millisecond SQLite time. Notes are anchored directly to AST definitions via `--refs`. `eg mem query` and `eg context` automatically verify anchors against the live AST index, badging broken or modified anchors with `[stale-ref]` alerts.
+
+### 3. Graph-Guided Fault Localization & Architectural Network Analysis
+Research on repository-level coding agents shows that flat lexical search misses structural dependencies and multi-hop relationships:
+- **Heterogeneous Code Graphs & k-Hop Retrieval**: [LocAgent](https://arxiv.org/abs/2503.09089) (*Chen et al., ACL 2025*) models repositories as directed heterogeneous graphs (`calls`, `imports`, `inherits`, `contains`), reaching `92.7%` file-level fault localization. [RepoGraph](https://arxiv.org/abs/2410.14684) (*Ouyang et al., ICLR 2025*) pairs line-level Tree-sitter AST graphs with k-hop ego-graph retrieval for LLM agents.
+- **Hub Damping & Structural Health**: [Adamic-Adar](https://en.wikipedia.org/wiki/Adamic/Adar_index) (*Adamic & Adar, 2003*) damps high-degree utility hubs via `1 / ln(1 + deg(u))`. Classical static network metrics — Tarjan SCC + greedy Feedback Arc Set (*Tarjan, 1972*; *Eades et al., 1993*), Robert C. Martin coupling (`Ca`, `Ce`, `I`, *Martin, 2003*), and Design Rule Spaces ([DRSpaces](https://ieeexplore.ieee.org/document/6596331), *Xiao et al., ICSE 2014*) — surface cycles, unstable dependencies, and co-evolving crossing hotspots.
+- **`eg` Implementation**: `src/query/graph_csr.rs` contracts the repository into a shared CSR graph. `eg symbols --ranked --seed` runs BM25-seeded Personalized PageRank with `Class/Struct <-> Method` containment and convex git `co_changes` (`beta = 0.25`). `eg context --hops 2` ranks 2-hop heterogeneous bridges with Adamic-Adar damping. `eg arch` combines contracted SCC + FAS break sites, Martin coupling, `churn`-backed crossing hotspots, `largest files`, and structural slimming candidates.
 
 ## Where to go next
 

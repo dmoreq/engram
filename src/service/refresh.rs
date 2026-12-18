@@ -24,6 +24,7 @@ pub(super) fn is_index_query(cmd: &Cmd) -> bool {
         | Cmd::Symbols { .. }
         | Cmd::Reuse { .. }
         | Cmd::Search { .. }
+        | Cmd::Arch { .. }
         | Cmd::Stats { .. } => true,
         Cmd::Build { .. }
         | Cmd::Doctor { .. }

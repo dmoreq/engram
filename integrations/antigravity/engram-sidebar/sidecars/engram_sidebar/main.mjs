@@ -18,6 +18,8 @@ const BOOT_TAG = randomBytes(6).toString('hex')
 
 const STATIC = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/app_views.js': ['app_views.js', 'application/javascript; charset=utf-8'],
+  '/app_tabs.js': ['app_tabs.js', 'application/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
   '/patch_dom.js': ['patch_dom.js', 'application/javascript; charset=utf-8'],
 }

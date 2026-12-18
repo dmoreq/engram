@@ -88,13 +88,15 @@ test('sidecar E2E serves v2 design assets, session/2 payload, and enforces build
     assert.match(css, /\.grid-3/);
     assert.doesNotMatch(css, /\.bento/);
 
+    const viewsJs = await (await fetch(`${base}/app_views.js`)).text();
+    const tabsJs = await (await fetch(`${base}/app_tabs.js`)).text();
     const jsRes = await fetch(`${base}/app.js`);
     assert.equal(jsRes.status, 200);
     const js = await jsRes.text();
-    assert.match(js, /net saved/);
-    assert.match(js, /first-try hit/);
-    assert.match(js, /query p95/);
-    assert.match(js, /Rebuild Index/);
+    assert.match(viewsJs, /net saved/);
+    assert.match(viewsJs, /first-try hit/);
+    assert.match(viewsJs, /query p95/);
+    assert.match(tabsJs, /Rebuild Index/);
 
     const sessRes = await fetch(`${base}/api/session?conversationId=${convId}&window=24h`);
     assert.equal(sessRes.status, 200);
@@ -195,6 +197,8 @@ test('sidecar E2E serves v2 design assets, session/2 payload, and enforces build
     };
     vm.createContext(ctx);
     vm.runInContext(patchSrc, ctx);
+    vm.runInContext(viewsJs, ctx);
+    vm.runInContext(tabsJs, ctx);
     vm.runInContext(js, ctx);
     await new Promise((r) => setTimeout(r, 40));
     const renderedOverview = appEl.children.map((c) => c.innerHTML).join('');

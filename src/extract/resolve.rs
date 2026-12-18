@@ -107,6 +107,8 @@ struct Tables {
     /// module -> file_ctx index (first fresh file wins, matching the linear
     /// search it replaced), for the re-export binding walk.
     file_by_module: HashMap<String, usize>,
+    /// Leaf names of functions/methods passed as value arguments across files.
+    callback_refs: HashSet<String>,
 }
 
 impl Tables {
@@ -170,6 +172,7 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
         module_paths: HashSet::new(),
         file_ctx: Vec::new(),
         file_by_module: HashMap::new(),
+        callback_refs: HashSet::new(),
     };
     merge_fresh(&mut t, &mut files);
     carried::merge_carried(&mut t, carried);
@@ -202,6 +205,13 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
         &mut stats,
     );
     let (module_exports, module_stars) = exports::collect_module_exports(&t);
+    for sym in &mut t.symbols {
+        if matches!(sym.kind, SymbolKind::Function | SymbolKind::Method)
+            && t.callback_refs.contains(&sym.name)
+        {
+            sym.ast_flags |= fingerprint::AST_FLAG_CALLBACK_REF;
+        }
+    }
     pagerank::compute_symbol_pagerank(&mut t.symbols, &t.edges);
     Resolution {
         symbols: t.symbols,
@@ -262,6 +272,7 @@ fn merge_fresh(t: &mut Tables, files: &mut Vec<FileExtraction>) {
                 t.file_by_module.insert(module.clone(), file_idx);
             }
         }
+        t.callback_refs.extend(fx.bindings.callback_refs.drain());
         let mut bindings = fold_binding_maps(&mut fx.bindings);
         let web_refs = std::mem::take(&mut bindings.web_refs);
         t.file_ctx.push(FileCtx {

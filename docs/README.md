@@ -35,12 +35,16 @@ Current, maintained specifications of the shipping system:
 
 | Document | Description |
 |---|---|
-| **[Evaluation](evaluation.md)** | Seven measurement eras: recall, token savings, latency, anti-reinvention, and methodology limits. |
+| **[Evaluation](evaluation.md)** | Ten measurement eras: recall, token savings, latency, anti-reinvention, graph localization, and methodology limits. |
 | **[Kaggle Benchmarks](https://github.com/dmoreq/engram/tree/main/bench/kaggle-eval)** | Harness, task definitions, and reports for the v1.1 / v2 / v3 public Kaggle runs. |
 | **[Feature Value Evaluation](feature-value-evaluation.md)** | Post-release evaluation rubric, harvesting commands, and sunset criteria for agent-facing features. |
 | **[Pointer Benchmark](../bench/README.md)** | Reproducible regression benchmark suite for static code navigation pointers. |
 | **[Feature Value Audit (2026-12-14)](reports/feature-value-audit.md)** | Empirical audit of `engram` v1.4.0 feature value. |
 | **[Kaggle Campaign Execution (2026-12-14)](reports/kaggle-campaign-report.md)** | Execution record for Track A and Track B campaigns. |
+| **[Graph-Guided Agents Benchmark (2026-12-18)](reports/2026-12-18_graph-guided-agents-benchmark.md)** | Era 9 (`SCHEMA_VERSION = 22`) scaling, oracle accuracy, and agentic localization benchmark. |
+| **[Graph v23 Optimization Ablation (2026-12-18)](reports/2026-12-18_graph-v23-optimization-ablation.md)** | Era 10 (`v21` vs `v22` vs `v23`) 4-axis ablation across `eg arch`, PPR, and 2-hop ego-graphs. |
+| **[Graph v23 Empirical Pruning ADR (2026-12-18)](reports/2026-12-18_graph-v23-pruning-adr.md)** | ADR for `687`-commit `cattrs` co-change PPR tuning (`beta = 0.25`) and pruning low-precision `arch` detectors. |
+| **[Track C Live Agentic Report V5](../bench/kaggle-eval/REPORT_V5.md)** | Live LLM evaluation across `gemini-3.1-flash-lite-preview` and `claude-sonnet-5@default`. |
 
 ---
 

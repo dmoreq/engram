@@ -33,7 +33,7 @@ pub(super) fn validate_git_ref(raw: &str) -> Result<&str> {
 
 pub(super) fn resolve_merge_base(root: &Path, base_ref: &str) -> Result<String> {
     let valid = validate_git_ref(base_ref)?;
-    let out = crate::db::clean_git_command(Some(root), &["merge-base", valid, "HEAD"])
+    let out = crate::repo::clean_git_command(Some(root), &["merge-base", valid, "HEAD"])
         .output()
         .map_err(|e| EgError::Internal(format!("failed to run git merge-base: {e}")))?;
     if out.status.success() {
@@ -52,7 +52,7 @@ pub(super) fn read_git_file_at_ref(root: &Path, rev: &str, rel_path: &str) -> Op
         return None;
     }
     let spec = format!("{rev}:{rel_path}");
-    let out = crate::db::clean_git_command(Some(root), &["show", &spec])
+    let out = crate::repo::clean_git_command(Some(root), &["show", &spec])
         .output()
         .ok()?;
     if !out.status.success() || out.stdout.len() > crate::walk::MAX_FILE_SIZE as usize {
@@ -78,7 +78,7 @@ pub(crate) fn run_git_diff(root: &Path, staged: bool, merge_base: Option<&str>) 
         }
         args.push("HEAD");
     }
-    let out = crate::db::clean_git_command(Some(root), &args)
+    let out = crate::repo::clean_git_command(Some(root), &args)
         .output()
         .map_err(|e| EgError::Internal(format!("failed to run git diff: {e}")))?;
     if !out.status.success() {

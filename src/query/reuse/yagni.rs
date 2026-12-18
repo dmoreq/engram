@@ -141,7 +141,7 @@ pub(crate) fn parse_git_diff_added_lines(
     files: &[String],
 ) -> HashMap<String, Vec<(i64, i64)>> {
     let mut map: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
-    let has_head = crate::db::git_cmd(root, &["rev-parse", "--verify", "HEAD"])
+    let has_head = crate::repo::git_cmd(root, &["rev-parse", "--verify", "HEAD"])
         .is_some_and(|o| o.status.success());
     let diff_args: &[&str] = if has_head {
         &["diff", "-U0", "HEAD", "--"]
@@ -149,7 +149,7 @@ pub(crate) fn parse_git_diff_added_lines(
         &["diff", "-U0", "--cached", "--"]
     };
     for chunk in files.chunks(200) {
-        let mut cmd = crate::db::clean_git_command(Some(root), diff_args);
+        let mut cmd = crate::repo::clean_git_command(Some(root), diff_args);
         cmd.args(chunk);
         let Ok(out) = cmd.output() else {
             continue;
@@ -252,6 +252,7 @@ fn load_diff_yagni_symbols(
                 flags: r.get::<_, i64>(7)? as u32,
             };
             if (row.flags & crate::extract::fingerprint::AST_FLAG_ROOT_PUBLIC_EXPORT) != 0
+                || (row.flags & crate::extract::fingerprint::AST_FLAG_CALLBACK_REF) != 0
                 || !diff.is_newly_added(&row.file, row.line)
             {
                 continue;
@@ -317,8 +318,11 @@ pub(super) fn collect_yagni_diff_candidates_into(
     if !fn_rows.is_empty() {
         let fn_ids: Vec<i64> = fn_rows.iter().map(|r| r.id).collect();
         let caller_counts = load_edge_counts(ctx.conn, &fn_ids, "calls", true)?;
+        let unres_names = crate::db::load_unresolved_call_names(ctx.conn)?;
         for row in fn_rows {
-            if caller_counts.get(&row.id).copied().unwrap_or(0) == 0 {
+            if caller_counts.get(&row.id).copied().unwrap_or(0) == 0
+                && !unres_names.contains(&row.name)
+            {
                 pool.push(make_yagni_candidate(DetectorId::YagniOrphan, row, 0));
             }
         }

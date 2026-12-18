@@ -1,0 +1,515 @@
+{
+  "version": 1,
+  "arm_a0": {
+    "coupling": {
+      "n": 8,
+      "tp": 8,
+      "borderline": 0,
+      "fp": 0,
+      "strict_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ],
+      "lenient_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ]
+    },
+    "cycles": {
+      "n": 5,
+      "tp": 3,
+      "borderline": 0,
+      "fp": 2,
+      "strict_precision_wilson95": [
+        0.6,
+        0.2307,
+        0.8824
+      ],
+      "lenient_precision_wilson95": [
+        0.6,
+        0.2307,
+        0.8824
+      ]
+    },
+    "drspaces": {
+      "n": 3,
+      "tp": 1,
+      "borderline": 1,
+      "fp": 1,
+      "strict_precision_wilson95": [
+        0.3333,
+        0.0615,
+        0.7923
+      ],
+      "lenient_precision_wilson95": [
+        0.6667,
+        0.2077,
+        0.9385
+      ]
+    },
+    "slim": {
+      "n": 16,
+      "tp": 3,
+      "borderline": 5,
+      "fp": 8,
+      "strict_precision_wilson95": [
+        0.1875,
+        0.0659,
+        0.4301
+      ],
+      "lenient_precision_wilson95": [
+        0.5,
+        0.28,
+        0.72
+      ]
+    },
+    "aggregate": {
+      "n": 32,
+      "tp": 15,
+      "borderline": 6,
+      "fp": 11,
+      "strict_precision_wilson95": [
+        0.4688,
+        0.3087,
+        0.6355
+      ],
+      "lenient_precision_wilson95": [
+        0.6562,
+        0.4831,
+        0.7959
+      ]
+    }
+  },
+  "items": [
+    {
+      "repo": "engram",
+      "detector": "cycles",
+      "finding": "SCC(size=5): [src/db, src/extract, src/memory, src/repo, src/walk]",
+      "file_line": "src/db/memory_store.rs:19",
+      "a0_label": "TP",
+      "rationale": "Genuine bidirectional call dependency between src/db and src/repo (worktree_main_root <-> git_cmd).",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "engram",
+      "detector": "cycles",
+      "finding": "SCC(size=3): [src/autobuild, src/build, src/query]",
+      "file_line": "src/autobuild.rs:236",
+      "a0_label": "TP",
+      "rationale": "Genuine architectural cycle between autobuild, build, and query.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "engram",
+      "detector": "drspaces",
+      "finding": "assets/icon.svg <-> assets/logo.svg (P=1.00, n=3)",
+      "file_line": "assets/icon.svg:1",
+      "a0_label": "FP",
+      "rationale": "Static SVG brand assets co-modified together, not a code modularity violation.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "engram",
+      "detector": "drspaces",
+      "finding": "src/doctor.rs <-> src/journal.rs (P=1.00, n=3)",
+      "file_line": "src/doctor.rs:1",
+      "a0_label": "TP",
+      "rationale": "Co-evolving diagnostics and journal format without direct static import.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "engram",
+      "detector": "drspaces",
+      "finding": "src/main.rs <-> src/query.rs (P=0.74, n=17)",
+      "file_line": "src/main.rs:1",
+      "a0_label": "Borderline",
+      "rationale": "Frequent co-change through service dispatch layer; intentional CLI/query decoupling.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "engram",
+      "detector": "coupling",
+      "finding": "src/query.rs [deg=58, Ca=35, Ce=23, I=0.40]",
+      "file_line": "src/query.rs:1",
+      "a0_label": "TP",
+      "rationale": "True central hub connecting CLI/service/MCP with query submodules.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "engram",
+      "detector": "coupling",
+      "finding": "src/extract.rs [deg=49, Ca=40, Ce=9, I=0.18]",
+      "file_line": "src/extract.rs:1",
+      "a0_label": "TP",
+      "rationale": "True schema/extraction hub across all language walkers.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "integrations/shared/session-scope.ts:197 [test-only]",
+      "file_line": "integrations/shared/session-scope.ts:197",
+      "a0_label": "Borderline",
+      "rationale": "Exported integration helper only called by unit tests in-repo; external TS runtime may load dynamically.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/dashboard/tui/views/arch.rs:13 [feature-envy -> views.rs]",
+      "file_line": "src/dashboard/tui/views/arch.rs:13",
+      "a0_label": "FP",
+      "rationale": "Child TUI view calling shared rendering primitives (boxed, render_kpis, render_table) in parent facade views.rs.",
+      "a1_status": "suppressed"
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/dashboard/tui/charts.rs:83 [feature-envy -> views.rs]",
+      "file_line": "src/dashboard/tui/charts.rs:83",
+      "a0_label": "FP",
+      "rationale": "TUI chart helper calling parent facade layout primitives in views.rs.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/dashboard/tui/views/reuse.rs:138 [feature-envy -> views.rs]",
+      "file_line": "src/dashboard/tui/views/reuse.rs:138",
+      "a0_label": "FP",
+      "rationale": "Child TUI view calling parent facade primitives in views.rs.",
+      "a1_status": "suppressed"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "coupling",
+      "finding": "src/cattrs/converters.py [deg=40, Ca=26, Ce=14, I=0.35]",
+      "file_line": "src/cattrs/converters.py:1",
+      "a0_label": "TP",
+      "rationale": "Core converter hub with highest fan-in and fan-out across cattrs.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "coupling",
+      "finding": "src/cattrs/gen/__init__.py [deg=21, Ca=10, Ce=11, I=0.52]",
+      "file_line": "src/cattrs/gen/__init__.py:1",
+      "a0_label": "TP",
+      "rationale": "True codegen hub linking converters and typed/attrs generators.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "slim",
+      "finding": "src/cattrs/strategies/_class_methods.py:11 [test-only]",
+      "file_line": "src/cattrs/strategies/_class_methods.py:11",
+      "a0_label": "Borderline",
+      "rationale": "Public library strategy function; in-repo callers are only tests, but intended for external library users.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "slim",
+      "finding": "src/cattrs/v.py:56 transform_error [test-only]",
+      "file_line": "src/cattrs/v.py:56",
+      "a0_label": "Borderline",
+      "rationale": "Public library validation helper; only tested in-repo, exported for external callers.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "slim",
+      "finding": "src/cattrs/cols.py:87 _is_passthrough [pass-through]",
+      "file_line": "src/cattrs/cols.py:87",
+      "a0_label": "TP",
+      "rationale": "Private 8-line helper with 1 caller and 1 resolved callee; genuine inlineable pass-through candidate.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "slim",
+      "finding": "src/cattrs/_compat.py:347 is_deque [pass-through]",
+      "file_line": "src/cattrs/_compat.py:347",
+      "a0_label": "TP",
+      "rationale": "Tiny 1-line compatibility alias forwarding to is_subclass.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "clap",
+      "detector": "cycles",
+      "finding": "SCC(size=9): [clap_builder/src/builder, derive, error, lib, mkeymap, output, ...]",
+      "file_line": "clap_builder/src/derive.rs:229",
+      "a0_label": "TP",
+      "rationale": "Real mutual Rust submodule cycle inside clap_builder.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "clap",
+      "detector": "coupling",
+      "finding": "clap_builder/src/builder/command.rs [deg=104, Ca=70, Ce=34, I=0.33]",
+      "file_line": "clap_builder/src/builder/command.rs:1",
+      "a0_label": "TP",
+      "rationale": "True god-hub of clap_builder with highest degree (104).",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "clap",
+      "detector": "coupling",
+      "finding": "clap_builder/src/builder/arg.rs [deg=64, Ca=46, Ce=18, I=0.28]",
+      "file_line": "clap_builder/src/builder/arg.rs:1",
+      "a0_label": "TP",
+      "rationale": "True secondary builder hub (deg=64).",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "clap",
+      "detector": "slim",
+      "finding": "clap_derive/src/derives/args.rs:176 [feature-envy -> item.rs]",
+      "file_line": "clap_derive/src/derives/args.rs:176",
+      "a0_label": "Borderline",
+      "rationale": "Macro codegen calling Item metadata methods 15 times; structurally coupled to Item AST.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "clap",
+      "detector": "slim",
+      "finding": "clap_lex/src/ext.rs:4 OsStrExt [single-impl]",
+      "file_line": "clap_lex/src/ext.rs:4",
+      "a0_label": "FP",
+      "rationale": "Public extension trait (pub trait OsStrExt) exported for external crate users; 0 internal impls expected.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "clap",
+      "detector": "slim",
+      "finding": "clap_builder/src/builder/debug_asserts.rs:694 [feature-envy -> arg.rs]",
+      "file_line": "clap_builder/src/builder/debug_asserts.rs:694",
+      "a0_label": "TP",
+      "rationale": "Validation pass inspecting 10 Arg getters externally; classic feature-envy candidate onto Arg.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "clap",
+      "detector": "slim",
+      "finding": "clap_builder/src/derive.rs:29 Parser [single-impl]",
+      "file_line": "clap_builder/src/derive.rs:29",
+      "a0_label": "FP",
+      "rationale": "Public derive trait (pub trait Parser) implemented by downstream user structs via proc-macro.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "zod",
+      "detector": "cycles",
+      "finding": "SCC(size=2): [logo, packages/docs/public/logo] (logo.svg)",
+      "file_line": "logo.svg:1",
+      "a0_label": "FP",
+      "rationale": "SVG asset symbol ID collision (#_Image3/#_Linear1) across two static logo.svg files, not code cycle.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "zod",
+      "detector": "cycles",
+      "finding": "SCC(size=2): [packages/docs-v3, packages/docs-v3/blog] (index.html)",
+      "file_line": "packages/docs-v3/index.html:244",
+      "a0_label": "FP",
+      "rationale": "HTML #app element ID collision across static docs pages, not TS module cycle.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "zod",
+      "detector": "coupling",
+      "finding": "packages/zod/src/v4/core/util.ts [deg=87, Ca=83, Ce=4, I=0.05]",
+      "file_line": "packages/zod/src/v4/core/util.ts:1",
+      "a0_label": "TP",
+      "rationale": "Core stable utility hub imported by 83 files (Ca=83, I=0.05).",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "zod",
+      "detector": "coupling",
+      "finding": "packages/zod/src/v4/core/errors.ts [deg=79, Ca=74, Ce=5, I=0.06]",
+      "file_line": "packages/zod/src/v4/core/errors.ts:1",
+      "a0_label": "TP",
+      "rationale": "Core stable error hub imported by 74 files.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/classic/from-json-schema.ts:390 [feature-envy -> schemas.ts]",
+      "file_line": "packages/zod/src/v4/classic/from-json-schema.ts:390",
+      "a0_label": "Borderline",
+      "rationale": "Converter constructing schemas (36 external calls); builder-style converter rather than misplaced method.",
+      "a1_status": "kept"
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/locales/he.ts:5 [feature-envy -> core/util.ts]",
+      "file_line": "packages/zod/src/v4/locales/he.ts:5",
+      "a0_label": "FP",
+      "rationale": "Locale bundle calling stable core/util.ts hub (Ca=83, I=0.05); same pattern across 8 locale files.",
+      "a1_status": "suppressed"
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/locales/es.ts:5 [feature-envy -> core/util.ts]",
+      "file_line": "packages/zod/src/v4/locales/es.ts:5",
+      "a0_label": "FP",
+      "rationale": "Locale bundle calling stable core/util.ts hub (Ca=83, I=0.05).",
+      "a1_status": "suppressed"
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/classic/schemas.ts:35 ZodType [single-impl]",
+      "file_line": "packages/zod/src/v4/classic/schemas.ts:35",
+      "a0_label": "FP",
+      "rationale": "Public exported TypeScript interface (export interface ZodType) intended for external consumers.",
+      "a1_status": "kept"
+    }
+  ],
+  "arm_a1": {
+    "coupling": {
+      "n": 8,
+      "tp": 8,
+      "borderline": 0,
+      "fp": 0,
+      "strict_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ],
+      "lenient_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ]
+    },
+    "cycles": {
+      "n": 5,
+      "tp": 3,
+      "borderline": 0,
+      "fp": 2,
+      "strict_precision_wilson95": [
+        0.6,
+        0.2307,
+        0.8824
+      ],
+      "lenient_precision_wilson95": [
+        0.6,
+        0.2307,
+        0.8824
+      ]
+    },
+    "drspaces": {
+      "n": 3,
+      "tp": 1,
+      "borderline": 1,
+      "fp": 1,
+      "strict_precision_wilson95": [
+        0.3333,
+        0.0615,
+        0.7923
+      ],
+      "lenient_precision_wilson95": [
+        0.6667,
+        0.2077,
+        0.9385
+      ]
+    },
+    "slim": {
+      "n": 19,
+      "tp": 7,
+      "borderline": 5,
+      "fp": 7,
+      "strict_precision_wilson95": [
+        0.3684,
+        0.1915,
+        0.5896
+      ],
+      "lenient_precision_wilson95": [
+        0.6316,
+        0.4104,
+        0.8085
+      ]
+    },
+    "aggregate": {
+      "n": 35,
+      "tp": 19,
+      "borderline": 6,
+      "fp": 10,
+      "strict_precision_wilson95": [
+        0.5429,
+        0.3819,
+        0.6953
+      ],
+      "lenient_precision_wilson95": [
+        0.7143,
+        0.5495,
+        0.8367
+      ]
+    }
+  },
+  "a1_promoted_items": [
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/build/write.rs:44 [feature-envy -> src/db/inserts.rs]",
+      "file_line": "src/build/write.rs:44",
+      "a1_label": "TP",
+      "rationale": "write_rows invokes 7 SQLite insert helpers in src/db/inserts.rs."
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/dashboard/data/analytics.rs:252 [feature-envy -> analytics_agg.rs]",
+      "file_line": "src/dashboard/data/analytics.rs:252",
+      "a1_label": "TP",
+      "rationale": "finish_summary delegates 5 aggregation steps to analytics_agg.rs."
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/extract/resolve/emit.rs:394 [feature-envy -> calls.rs]",
+      "file_line": "src/extract/resolve/emit.rs:394",
+      "a1_label": "TP",
+      "rationale": "emit_call_outcome has 5 external calls to calls.rs and 0 internal."
+    },
+    {
+      "repo": "clap",
+      "detector": "slim",
+      "finding": "clap_builder/src/builder/value_parser.rs:591 AnyValueParser [single-impl]",
+      "file_line": "clap_builder/src/builder/value_parser.rs:591",
+      "a1_label": "FP",
+      "rationale": "Public exported trait (pub trait AnyValueParser) for downstream implementors."
+    },
+    {
+      "repo": "clap",
+      "detector": "slim",
+      "finding": "examples/pacman.rs:71 [feature-envy -> arg_matches.rs]",
+      "file_line": "examples/pacman.rs:71",
+      "a1_label": "FP",
+      "rationale": "Example binary under examples/ flagged as production feature-envy."
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/core/to-json-schema.ts:218 [feature-envy -> json-schema-processors.ts]",
+      "file_line": "packages/zod/src/v4/core/to-json-schema.ts:218",
+      "a1_label": "TP",
+      "rationale": "processSchema makes 17 calls into json-schema-processors.ts."
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/classic/schemas.ts:1599 ZodObject [single-impl]",
+      "file_line": "packages/zod/src/v4/classic/schemas.ts:1599",
+      "a1_label": "FP",
+      "rationale": "Exported TypeScript interface (export interface ZodObject)."
+    }
+  ]
+}

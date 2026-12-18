@@ -63,7 +63,7 @@ fn split_run_unicode(run: &str) -> Vec<String> {
 /// ranges, NFD Vietnamese text would split at every tone mark (`tiếng` ->
 /// `tie` + `ng`). FTS5 `unicode61 remove_diacritics 2` folds the marks, so
 /// keeping them inside the token restores NFC-NFD cross-matching.
-fn is_unicode_word_char(c: char) -> bool {
+pub(crate) fn is_unicode_word_char(c: char) -> bool {
     c.is_alphanumeric()
         || matches!(
             c as u32,

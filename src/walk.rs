@@ -110,7 +110,7 @@ pub fn walk(root: &Path, exts: &[&str]) -> Result<WalkStats> {
 /// paths, repository-relative with forward slashes. `None` when git is
 /// unavailable or the command fails.
 fn git_visible_paths(root: &Path) -> Option<Vec<String>> {
-    let out = crate::db::git_cmd(root, &["ls-files", "-co", "--exclude-standard", "-z"])?;
+    let out = crate::repo::git_cmd(root, &["ls-files", "-co", "--exclude-standard", "-z"])?;
     Some(
         String::from_utf8_lossy(&out.stdout)
             .split('\0')

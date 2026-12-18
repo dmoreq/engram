@@ -104,7 +104,7 @@ fn scan_repos(repos: &[ValidRepo]) -> ((Vec<ReuseCandidateRow>, usize), Vec<Data
             }
         };
         if !allowed.is_empty() {
-            candidates.retain(|c| !crate::query::reuse::is_allowlisted(&allowed, c));
+            candidates.retain(|c| !crate::query::reuse::allowlist::is_allowed(&allowed, c));
         }
         total_candidates += candidates.len();
         candidates.truncate(SAMPLE_CAP);

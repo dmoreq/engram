@@ -37,14 +37,18 @@ pub struct FilesRow {
     pub error_nodes: usize,
     /// Per-file unresolved-callee count (filled after resolve()).
     pub unresolved: usize,
+    /// Test file classification (schema v22).
+    pub is_test: bool,
+    /// Commit touch count in the git co-change window (schema v22).
+    pub churn: i64,
 }
 
 /// Insert one row per extracted file, returning assigned IDs in input order.
 pub fn insert_files(conn: &Connection, rows: &[FilesRow]) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(rows.len());
     let mut stmt = conn.prepare(
-        "INSERT INTO files(id, path, size, mtime, content_hash, parse_status, error_nodes, unresolved)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO files(id, path, size, mtime, content_hash, parse_status, error_nodes, unresolved, is_test, churn)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?;
     for (idx, r) in rows.iter().enumerate() {
         let id = (idx + 1) as i64;
@@ -56,7 +60,9 @@ pub fn insert_files(conn: &Connection, rows: &[FilesRow]) -> Result<Vec<i64>> {
             r.content_hash,
             r.parse_status,
             r.error_nodes as i64,
-            r.unresolved as i64
+            r.unresolved as i64,
+            i64::from(r.is_test),
+            r.churn
         ])?;
         ids.push(id);
     }
@@ -72,8 +78,8 @@ pub fn insert_symbols(
 ) -> Result<Vec<i64>> {
     let mut ids = Vec::with_capacity(symbols.len());
     let mut stmt = conn.prepare(
-        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, doc_summary, is_test, return_type, ast_minhash, stmt_hashes, ast_nodes, ast_flags, pagerank)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        "INSERT INTO symbols(id, kind, name, qualname, file_id, file_path, line_start, line_end, signature, doc_summary, is_test, return_type, ast_minhash, stmt_hashes, ast_nodes, ast_flags, pagerank, cyclomatic)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
     )?;
     for (idx, s) in symbols.iter().enumerate() {
         let id = (idx + 1) as i64;
@@ -95,6 +101,7 @@ pub fn insert_symbols(
             i64::from(s.ast_nodes),
             i64::from(s.ast_flags),
             s.pagerank,
+            i64::from(s.cyclomatic),
         ])?;
         ids.push(id);
     }

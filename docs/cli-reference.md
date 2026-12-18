@@ -6,7 +6,7 @@ All commands operate as consultative inspection tools: zero runtime network call
 
 ```mermaid
 flowchart LR
-    Idx[Index: build, stats, doctor] --> Nav[Navigate: search, context, callers, callees, imports, impact, symbols]
+    Idx[Index: build, stats, doctor] --> Nav[Navigate: search, context, callers, callees, imports, impact, symbols, arch]
     Nav --> Reuse[Anti-Reinvention: reuse --deep]
     Reuse --> Mem[Memory: mem write/query/get/touch]
     Nav --> Agent[Agent: mcp, dashboard, usage]
@@ -111,7 +111,7 @@ eg context <NAME>... [--limit <N>] [--body [--max-lines <N>]] [--hops <1|2>] [--
 | `--limit <N>` | `10` | Maximum callers and callees shown per section (1 to 50). |
 | `--body` | `false` | Include the definition body lines in output. |
 | `--max-lines <N>` | `80` | Maximum body lines returned when `--body` is set (1 to 200). |
-| `--hops <1\|2>` | `1` | Ego-graph neighborhood hops (`2` appends `2-hop hubs:` ordered by PageRank). |
+| `--hops <1\|2>` | `1` | Ego-graph neighborhood hops (`2` appends `2-hop hubs:` ordered by Adamic-Adar degree-damped score plus heterogeneous `related types / traits:`). |
 | `--max-bytes <N>` | None | Soft byte budget for rendered output (clamped 128 to 32768). |
 
 - **Output Format**: Structured sections with definition header, direct callers, direct callees, inter-seed `bridges:` (for multi-seed queries), optional `2-hop hubs:`, and anchored 0/1-hop `memory (N):` notes.
@@ -360,7 +360,7 @@ eg-dashboard [dashboard flags]
 - The launcher adds no binary: `eg dashboard` remains the single native implementation.
 
 ### Native Dashboard (`eg dashboard`)
-Launch the interactive 3-tab terminal dashboard (Overview, Reuse, Memories) built with Ratatui and Crossterm inside the native Rust binary, with zero network sockets and zero Python dependencies. By default, telemetry is aggregated globally across all repositories (`~/.engram/`).
+Launch the interactive 5-tab terminal dashboard (`1 Pulse`, `2 Efficiency`, `3 Reuse`, `4 Memories`, `5 Arch`) built with Ratatui and Crossterm inside the native Rust binary, with zero network sockets and zero Python dependencies. By default, telemetry is aggregated globally across all repositories (`~/.engram/`).
 
 ```bash
 eg dashboard [--local] [--refresh-ms 5000] [--no-color]
@@ -376,6 +376,23 @@ Calls recorded in a linked git worktree fold into the main repository's row inst
 
 ---
 
+## Architectural & Slimming Analysis (`eg arch`)
+
+Run deterministic network analysis over the structural and git co-change graphs to surface dependency cycles (with minimal feedback-arc break sites and automatic file-level fallback under `--path`), coupling hubs, crossing hotspots, `largest files`, and structural slimming candidates.
+
+```bash
+eg arch [--focus all|cycles|coupling|drspaces|slim] [--path <dir>] [--diff [--staged | --base <ref>]] [--level package|file] [--limit <N>] [--max-bytes <N>]
+```
+
+- `--focus`: Restrict output to one section (`all` by default).
+- `--path <dir>`: Scope findings to a repo-relative file or directory prefix.
+- `--diff [--staged | --base <ref>]`: Evaluate modified files against cycles, unstable dependencies, missing co-change partners, and newly introduced slimming candidates.
+- `--level`: Cycle detection granularity (`package` contracts parent facades by default; `file` inspects raw file cycles).
+- `--limit`: Maximum items per section (default `10`).
+- `--max-bytes`: Byte budget for output (default `4096`, clamped `256..=32768`).
+
+---
+
 ## Model Context Protocol (`eg mcp`)
 
 Serve `eg` as an MCP stdio server over newline-delimited JSON-RPC 2.0.
@@ -384,8 +401,8 @@ Serve `eg` as an MCP stdio server over newline-delimited JSON-RPC 2.0.
 eg mcp [--compact]
 ```
 
-- **Default (Core Surface)**: Exposes the 14 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `unresolved`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
-- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_get`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only (including `co_change` on `impact`, `confirm` on `mem_write`, and `compact`/`max_bytes` on `mem_query`); niche optional parameters (for example `base`, `staged`, `ref`, `kind`, `local`, `stale`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, and `eg mem touch` as fallbacks when needed.
+- **Default (Core Surface)**: Exposes the 15 core tools (`build`, `callers`, `callees`, `context`, `imports`, `impact`, `unresolved`, `symbols`, `reuse`, `search`, `arch`, `mem_write`, `mem_query`, `mem_touch`, and `mem_get`).
+- `--compact`: Exposes the 10 essential tools (`build`, `callers`, `context`, `impact`, `symbols`, `reuse`, `search`, `mem_write`, `mem_query`, and `mem_get`) with a ~35% smaller schema payload. Compact schemas advertise the core call knobs only (including `hops` on `context`, `diff`/`seed` on `symbols`, `co_change` on `impact`, `confirm` on `mem_write`, and `compact`/`max_bytes` on `mem_query`); niche optional parameters (for example `base`, `staged`, `ref`, `kind`, `local`, `stale`) remain accepted but are not advertised. Use CLI `eg callees`, `eg imports`, `eg arch`, and `eg mem touch` as fallbacks when needed.
 
 ---
 

@@ -137,6 +137,8 @@ fn extract_one(
             parse_status: status,
             error_nodes,
             unresolved: 0,
+            is_test: fx.is_test_file,
+            churn: 0,
         },
         fx,
         secs,

@@ -2,7 +2,7 @@
 //! Referencing RepoReuse (arXiv:2609.35357) and codebase-minimalism.
 //! Deterministic structural duplicate detectors.
 
-mod allowlist;
+pub(crate) mod allowlist;
 mod ast_veto;
 mod corpus;
 mod detectors;
@@ -211,9 +211,6 @@ pub(crate) use finalize::reuse_hints_for_paths;
 
 pub(crate) fn load_allowlist(ctx: &QueryCtx<'_>) -> HashSet<(String, String)> {
     allowlist::load(ctx)
-}
-pub(crate) fn is_allowlisted(pairs: &HashSet<(String, String)>, c: &ReuseCandidate) -> bool {
-    allowlist::is_allowed(pairs, c)
 }
 
 /// Run `eg reuse` across the whole repository or specified paths.

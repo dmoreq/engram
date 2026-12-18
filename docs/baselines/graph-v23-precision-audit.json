@@ -1,0 +1,461 @@
+{
+  "version": 2,
+  "arm_v22_a0": {
+    "coupling": {
+      "n": 8,
+      "tp": 8,
+      "borderline": 0,
+      "fp": 0,
+      "strict_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ],
+      "lenient_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ]
+    },
+    "cycles": {
+      "n": 5,
+      "tp": 3,
+      "borderline": 0,
+      "fp": 2,
+      "strict_precision_wilson95": [
+        0.6,
+        0.2307,
+        0.8824
+      ],
+      "lenient_precision_wilson95": [
+        0.6,
+        0.2307,
+        0.8824
+      ]
+    },
+    "drspaces": {
+      "n": 3,
+      "tp": 1,
+      "borderline": 1,
+      "fp": 1,
+      "strict_precision_wilson95": [
+        0.3333,
+        0.0615,
+        0.7923
+      ],
+      "lenient_precision_wilson95": [
+        0.6667,
+        0.2077,
+        0.9385
+      ]
+    },
+    "slim": {
+      "n": 16,
+      "tp": 3,
+      "borderline": 5,
+      "fp": 8,
+      "strict_precision_wilson95": [
+        0.1875,
+        0.0659,
+        0.4301
+      ],
+      "lenient_precision_wilson95": [
+        0.5,
+        0.28,
+        0.72
+      ]
+    },
+    "aggregate": {
+      "n": 32,
+      "tp": 15,
+      "borderline": 6,
+      "fp": 11,
+      "strict_precision_wilson95": [
+        0.4688,
+        0.3087,
+        0.6355
+      ],
+      "lenient_precision_wilson95": [
+        0.6562,
+        0.4831,
+        0.7959
+      ]
+    }
+  },
+  "arm_v22_a1": {
+    "coupling": {
+      "n": 8,
+      "tp": 8,
+      "borderline": 0,
+      "fp": 0,
+      "strict_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ],
+      "lenient_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ]
+    },
+    "cycles": {
+      "n": 5,
+      "tp": 3,
+      "borderline": 0,
+      "fp": 2,
+      "strict_precision_wilson95": [
+        0.6,
+        0.2307,
+        0.8824
+      ],
+      "lenient_precision_wilson95": [
+        0.6,
+        0.2307,
+        0.8824
+      ]
+    },
+    "drspaces": {
+      "n": 3,
+      "tp": 1,
+      "borderline": 1,
+      "fp": 1,
+      "strict_precision_wilson95": [
+        0.3333,
+        0.0615,
+        0.7923
+      ],
+      "lenient_precision_wilson95": [
+        0.6667,
+        0.2077,
+        0.9385
+      ]
+    },
+    "slim": {
+      "n": 19,
+      "tp": 7,
+      "borderline": 5,
+      "fp": 7,
+      "strict_precision_wilson95": [
+        0.3684,
+        0.1915,
+        0.5896
+      ],
+      "lenient_precision_wilson95": [
+        0.6316,
+        0.4104,
+        0.8085
+      ]
+    },
+    "aggregate": {
+      "n": 35,
+      "tp": 19,
+      "borderline": 6,
+      "fp": 10,
+      "strict_precision_wilson95": [
+        0.5429,
+        0.3819,
+        0.6953
+      ],
+      "lenient_precision_wilson95": [
+        0.7143,
+        0.5495,
+        0.8367
+      ]
+    }
+  },
+  "arm_v23": {
+    "coupling": {
+      "n": 8,
+      "tp": 8,
+      "borderline": 0,
+      "fp": 0,
+      "strict_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ],
+      "lenient_precision_wilson95": [
+        1.0,
+        0.6756,
+        1.0
+      ]
+    },
+    "cycles": {
+      "n": 4,
+      "tp": 4,
+      "borderline": 0,
+      "fp": 0,
+      "strict_precision_wilson95": [
+        1.0,
+        0.5101,
+        1.0
+      ],
+      "lenient_precision_wilson95": [
+        1.0,
+        0.5101,
+        1.0
+      ]
+    },
+    "drspaces": {
+      "n": 2,
+      "tp": 1,
+      "borderline": 1,
+      "fp": 0,
+      "strict_precision_wilson95": [
+        0.5,
+        0.0945,
+        0.9055
+      ],
+      "lenient_precision_wilson95": [
+        1.0,
+        0.3424,
+        1.0
+      ]
+    },
+    "slim": {
+      "n": 16,
+      "tp": 12,
+      "borderline": 3,
+      "fp": 1,
+      "strict_precision_wilson95": [
+        0.75,
+        0.505,
+        0.8982
+      ],
+      "lenient_precision_wilson95": [
+        0.9375,
+        0.7167,
+        0.9889
+      ]
+    },
+    "aggregate": {
+      "n": 30,
+      "tp": 25,
+      "borderline": 4,
+      "fp": 1,
+      "strict_precision_wilson95": [
+        0.8333,
+        0.6644,
+        0.9266
+      ],
+      "lenient_precision_wilson95": [
+        0.9667,
+        0.8333,
+        0.9941
+      ]
+    }
+  },
+  "v23_items": [
+    {
+      "repo": "engram",
+      "detector": "cycles",
+      "finding": "SCC(size=5): [src/db, src/extract, src/memory, src/repo, src/walk]",
+      "file_line": "src/db/memory_store.rs:19",
+      "label": "TP"
+    },
+    {
+      "repo": "engram",
+      "detector": "cycles",
+      "finding": "SCC(size=3): [src/autobuild, src/build, src/query]",
+      "file_line": "src/autobuild.rs:236",
+      "label": "TP"
+    },
+    {
+      "repo": "clap",
+      "detector": "cycles",
+      "finding": "SCC(size=9): [clap_builder/src/builder, derive, error, ...]",
+      "file_line": "clap_builder/src/derive.rs:229",
+      "label": "TP"
+    },
+    {
+      "repo": "clap",
+      "detector": "cycles",
+      "finding": "SCC(size=2): [clap_complete/src/aot, clap_complete/src/lib]",
+      "file_line": "clap_complete/src/aot/shells/bash.rs:8",
+      "label": "TP"
+    },
+    {
+      "repo": "engram",
+      "detector": "drspaces",
+      "finding": "src/doctor.rs <-> src/journal.rs (P=1.00, n=3)",
+      "file_line": "src/doctor.rs:1",
+      "label": "TP"
+    },
+    {
+      "repo": "engram",
+      "detector": "drspaces",
+      "finding": "src/main.rs <-> src/query.rs (P=0.74, n=17)",
+      "file_line": "src/main.rs:1",
+      "label": "Borderline"
+    },
+    {
+      "repo": "engram",
+      "detector": "coupling",
+      "finding": "src/query.rs [deg=58]",
+      "file_line": "src/query.rs:1",
+      "label": "TP"
+    },
+    {
+      "repo": "engram",
+      "detector": "coupling",
+      "finding": "src/extract.rs [deg=51]",
+      "file_line": "src/extract.rs:1",
+      "label": "TP"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "coupling",
+      "finding": "src/cattrs/converters.py [deg=40]",
+      "file_line": "src/cattrs/converters.py:1",
+      "label": "TP"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "coupling",
+      "finding": "src/cattrs/gen/__init__.py [deg=21]",
+      "file_line": "src/cattrs/gen/__init__.py:1",
+      "label": "TP"
+    },
+    {
+      "repo": "clap",
+      "detector": "coupling",
+      "finding": "clap_builder/src/builder/command.rs [deg=64]",
+      "file_line": "clap_builder/src/builder/command.rs:1",
+      "label": "TP"
+    },
+    {
+      "repo": "clap",
+      "detector": "coupling",
+      "finding": "clap_builder/src/builder/arg.rs [deg=47]",
+      "file_line": "clap_builder/src/builder/arg.rs:1",
+      "label": "TP"
+    },
+    {
+      "repo": "zod",
+      "detector": "coupling",
+      "finding": "packages/zod/src/v4/core/util.ts [deg=86]",
+      "file_line": "packages/zod/src/v4/core/util.ts:1",
+      "label": "TP"
+    },
+    {
+      "repo": "zod",
+      "detector": "coupling",
+      "finding": "packages/zod/src/v4/core/errors.ts [deg=78]",
+      "file_line": "packages/zod/src/v4/core/errors.ts:1",
+      "label": "TP"
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/dashboard/tui/charts.rs:83 [feature-envy -> views.rs]",
+      "file_line": "src/dashboard/tui/charts.rs:83",
+      "label": "FP"
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/query/callgraph/ego.rs:170 [feature-envy -> graph_csr.rs]",
+      "file_line": "src/query/callgraph/ego.rs:170",
+      "label": "Borderline"
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/build/write.rs:44 [feature-envy -> inserts.rs]",
+      "file_line": "src/build/write.rs:44",
+      "label": "TP"
+    },
+    {
+      "repo": "engram",
+      "detector": "slim",
+      "finding": "src/dashboard/data/analytics.rs:252 [feature-envy -> analytics_agg.rs]",
+      "file_line": "src/dashboard/data/analytics.rs:252",
+      "label": "TP"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "slim",
+      "finding": "src/cattrs/cols.py:87 _is_passthrough [pass-through]",
+      "file_line": "src/cattrs/cols.py:87",
+      "label": "TP"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "slim",
+      "finding": "src/cattrs/_compat.py:347 is_deque [pass-through]",
+      "file_line": "src/cattrs/_compat.py:347",
+      "label": "TP"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "slim",
+      "finding": "src/cattrs/gen/typeddicts.py:567 _is_extensions_typeddict [pass-through]",
+      "file_line": "src/cattrs/gen/typeddicts.py:567",
+      "label": "TP"
+    },
+    {
+      "repo": "cattrs",
+      "detector": "slim",
+      "finding": "src/cattrs/converters.py:513 register_structure_hook -> dispatch.py [feature-envy]",
+      "file_line": "src/cattrs/converters.py:513",
+      "label": "TP"
+    },
+    {
+      "repo": "clap",
+      "detector": "slim",
+      "finding": "clap_derive/src/derives/args.rs:176 [feature-envy -> item.rs]",
+      "file_line": "clap_derive/src/derives/args.rs:176",
+      "label": "Borderline"
+    },
+    {
+      "repo": "clap",
+      "detector": "slim",
+      "finding": "clap_builder/src/builder/debug_asserts.rs:694 [feature-envy -> arg.rs]",
+      "file_line": "clap_builder/src/builder/debug_asserts.rs:694",
+      "label": "TP"
+    },
+    {
+      "repo": "clap",
+      "detector": "slim",
+      "finding": "clap_builder/src/output/help.rs:9 write_help [feature-envy -> command.rs]",
+      "file_line": "clap_builder/src/output/help.rs:9",
+      "label": "TP"
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/classic/from-json-schema.ts:390 [feature-envy -> schemas.ts]",
+      "file_line": "packages/zod/src/v4/classic/from-json-schema.ts:390",
+      "label": "Borderline"
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/core/to-json-schema.ts:218 [feature-envy -> json-schema-processors.ts]",
+      "file_line": "packages/zod/src/v4/core/to-json-schema.ts:218",
+      "label": "TP"
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/classic/schemas.ts:2875 _instanceof [test-only]",
+      "file_line": "packages/zod/src/v4/classic/schemas.ts:2875",
+      "label": "TP"
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/core/to-json-schema.ts:200 handleUnrepresentable [feature-envy]",
+      "file_line": "packages/zod/src/v4/core/to-json-schema.ts:200",
+      "label": "TP"
+    },
+    {
+      "repo": "zod",
+      "detector": "slim",
+      "finding": "packages/zod/src/v4/core/util.ts:1237 defineBound [pass-through]",
+      "file_line": "packages/zod/src/v4/core/util.ts:1237",
+      "label": "TP"
+    }
+  ]
+}

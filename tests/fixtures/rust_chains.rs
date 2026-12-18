@@ -318,3 +318,24 @@ pub fn parse(raw: &str) -> i32 {
         "external crate call must stay Dropped and never bind to repo method: {edges:?}"
     );
 }
+
+#[test]
+fn rust_std_chain_and_ubiquitous_method_do_not_bind_to_unrelated_repo_method() {
+    let repo_type = "\
+pub struct RepoRef { pub raw: String }
+impl RepoRef {
+    pub fn name(&self) -> &str { &self.raw }
+}
+";
+    let caller = "\
+pub fn spawn_worker(ext: ExternalNode) {
+    let _ = std::thread::Builder::new().name(\"worker\".to_string());
+    let _ = ext.language().name();
+}
+";
+    let edges = rust_call_edges(&[("src/repo.rs", repo_type), ("src/chain.rs", caller)]);
+    assert!(
+        !edges.iter().any(|(_, n)| n.ends_with(".RepoRef.name")),
+        "std chain and ubiquitous .name() on unknown receiver must not bind to RepoRef.name: {edges:?}"
+    );
+}

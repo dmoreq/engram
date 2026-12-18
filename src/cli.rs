@@ -212,6 +212,41 @@ pub enum Cmd {
         #[arg(long)]
         semantic: bool,
     },
+    /// Architectural & slimming network analysis: cycles + FAS, coupling, crossing hotspots, and slimming
+    Arch {
+        /// Section focus: all, cycles, coupling, drspaces, or slim
+        #[arg(
+            long,
+            default_value = "all",
+            value_parser = ["all", "cycles", "coupling", "drspaces", "slim"]
+        )]
+        focus: String,
+        /// Restrict analysis to a repo-relative file or directory prefix
+        #[arg(long)]
+        path: Option<String>,
+        /// Evaluate git diff changes against architectural invariants
+        #[arg(long, conflicts_with = "path")]
+        diff: bool,
+        /// Analyze staged git diff (requires --diff)
+        #[arg(long, requires = "diff")]
+        staged: bool,
+        /// Analyze branch/PR diff against base git ref (requires --diff, conflicts with --staged)
+        #[arg(long, requires = "diff", conflicts_with = "staged")]
+        base: Option<String>,
+        /// Granularity for cycle detection: package (default) or file
+        #[arg(
+            long,
+            default_value = "package",
+            value_parser = ["package", "file"]
+        )]
+        level: String,
+        /// Maximum items per section (default 10)
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        /// Maximum output bytes (default 4096, clamped 256..=32768)
+        #[arg(long, default_value_t = crate::query::DEFAULT_ARCH_MAX_BYTES)]
+        max_bytes: usize,
+    },
     /// Index totals: files, symbols, edges, parse errors, sizes
     Stats {
         /// Restrict counts to a repo-relative file or directory prefix

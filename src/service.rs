@@ -314,6 +314,7 @@ pub(crate) fn tool_name(cmd: &Cmd) -> &'static str {
         Cmd::Symbols { .. } => "symbols",
         Cmd::Reuse { .. } => "reuse",
         Cmd::Search { .. } => "search",
+        Cmd::Arch { .. } => "arch",
         Cmd::Stats { .. } => "stats",
         Cmd::Usage { .. } => "usage",
         Cmd::Session { .. } => "session",

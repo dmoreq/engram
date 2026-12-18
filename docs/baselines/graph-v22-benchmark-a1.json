@@ -1,0 +1,1783 @@
+{
+  "meta": {
+    "arm_label": "A1",
+    "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "python": "3.14.5",
+    "v21_version": "eg 1.5.0",
+    "v22_version": "eg 1.5.0",
+    "runs": 21,
+    "warmup": 3
+  },
+  "rq1": {
+    "ppr_summary": {
+      "v21_default": {
+        "n": 20,
+        "file_recall_5": 0.35,
+        "file_recall_10": 0.35,
+        "sym_recall_10": 0.05,
+        "file_mrr": 0.1575,
+        "p95_ms": 30.17
+      },
+      "v22_beta_0.0": {
+        "n": 20,
+        "file_recall_5": 0.25,
+        "file_recall_10": 0.35,
+        "sym_recall_10": 0.05,
+        "file_mrr": 0.1517,
+        "p95_ms": 31.95
+      },
+      "v22_beta_0.15": {
+        "n": 20,
+        "file_recall_5": 0.25,
+        "file_recall_10": 0.35,
+        "sym_recall_10": 0.05,
+        "file_mrr": 0.1517,
+        "p95_ms": 31.73
+      },
+      "v22_beta_0.25": {
+        "n": 20,
+        "file_recall_5": 0.25,
+        "file_recall_10": 0.35,
+        "sym_recall_10": 0.05,
+        "file_mrr": 0.1517,
+        "p95_ms": 34.03
+      },
+      "v22_beta_0.40": {
+        "n": 20,
+        "file_recall_5": 0.25,
+        "file_recall_10": 0.35,
+        "sym_recall_10": 0.05,
+        "file_mrr": 0.1517,
+        "p95_ms": 31.37
+      },
+      "v22_beta_0.60": {
+        "n": 20,
+        "file_recall_5": 0.25,
+        "file_recall_10": 0.35,
+        "sym_recall_10": 0.05,
+        "file_mrr": 0.1517,
+        "p95_ms": 35.49
+      }
+    },
+    "ppr_comparisons": {
+      "v22_beta025_vs_v21_file_r10": {
+        "mean_diff": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "win": 0,
+        "tie": 20,
+        "loss": 0
+      },
+      "v22_beta025_vs_beta000_file_r10": {
+        "mean_diff": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "win": 0,
+        "tie": 20,
+        "loss": 0
+      },
+      "v22_beta025_vs_beta000_mrr": {
+        "mean_diff": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "win": 0,
+        "tie": 20,
+        "loss": 0
+      }
+    },
+    "context_summary": {
+      "n": 20,
+      "v21_h1_file_hit": 0.45,
+      "v21_h2_file_hit": 0.5,
+      "v22_h1_file_hit": 0.45,
+      "v22_h2_file_hit": 0.45,
+      "v21_h2_sym_hit": 0.3,
+      "v22_h2_sym_hit": 0.35,
+      "v22_vs_v21_h2_file_boot": {
+        "mean_diff": -0.05,
+        "ci95": [
+          -0.15,
+          0.0
+        ],
+        "win": 0,
+        "tie": 19,
+        "loss": 1
+      },
+      "v22_h2_vs_h1_file_boot": {
+        "mean_diff": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "win": 0,
+        "tie": 20,
+        "loss": 0
+      }
+    },
+    "impact_summary": {
+      "n": 20,
+      "v21_recall": 0.6928,
+      "v22_recall": 0.6928,
+      "v21_f1": 0.7685,
+      "v22_f1": 0.7685,
+      "recall_diff_boot": {
+        "mean_diff": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "win": 0,
+        "tie": 20,
+        "loss": 0
+      }
+    }
+  },
+  "rq2": {
+    "manifest_sha256": "29f0be66bdce0c70498c87cf8f7759c8eac4b336a679c545938f698498e2f1a2",
+    "seeded_counts": {
+      "tp": 12,
+      "fp": 1,
+      "tn": 8,
+      "fn": 3,
+      "total": 24
+    },
+    "seeded_metrics": {
+      "precision_wilson95": [
+        0.9231,
+        0.6669,
+        0.9863
+      ],
+      "recall_wilson95": [
+        0.8,
+        0.5481,
+        0.9295
+      ],
+      "fpr_wilson95": [
+        0.1111,
+        0.0199,
+        0.435
+      ],
+      "f1": 0.8571
+    },
+    "seeded_cases": [
+      {
+        "id": "cycle_py_pos",
+        "detector": "cycles",
+        "language": "python",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 4 prod files, 1 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (2 cut_loc), Q_dir=-0.500/Q_opt=0.000\ncycles (1):\n  SCC(size=2, cross_edges=6): [alpha, beta]\n    break: alpha -> beta (edges=3, blast=2)\n      alpha/a.py:1 alpha.a -> beta.b [imports]\n      alpha/a.py:1 alpha.a -> beta.b.b_f"
+      },
+      {
+        "id": "cycle_rs_pos",
+        "detector": "cycles",
+        "language": "rust",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 3 prod files, 1 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (1 cut_loc), Q_dir=-0.375/Q_opt=0.000\ncycles (1):\n  SCC(size=2, cross_edges=4): [src/alpha, src/beta]\n    break: src/alpha -> src/beta (edges=2, blast=3)\n      src/alpha.rs:1 src.alpha -> src.beta [imports]\n      src/alpha.rs"
+      },
+      {
+        "id": "cycle_ts_pos",
+        "detector": "cycles",
+        "language": "typescript",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 2 prod files, 1 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (1 cut_loc), Q_dir=-0.500/Q_opt=0.000\ncycles (1):\n  SCC(size=2, cross_edges=6): [src/a, src/b]\n    break: src/a -> src/b (edges=3, blast=2)\n      src/a.ts:1 src.a -> src.b [imports]\n      src/a.ts:1 src.a -> src.b.b1 [imports"
+      },
+      {
+        "id": "cycle_py_decoy_dag",
+        "detector": "cycles",
+        "language": "python",
+        "expected_positive": false,
+        "passed": true,
+        "output_preview": "eg: arch — 4 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (2 cut_loc), Q_dir=0.000/Q_opt=0.000\n"
+      },
+      {
+        "id": "drspaces_py_hotspot_pos",
+        "detector": "drspaces",
+        "language": "python",
+        "expected_positive": true,
+        "passed": false,
+        "output_preview": "eg: arch — 7 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=-0.300/Q_opt=0.000\n"
+      },
+      {
+        "id": "drspaces_rs_hotspot_pos",
+        "detector": "drspaces",
+        "language": "rust",
+        "expected_positive": true,
+        "passed": false,
+        "output_preview": "eg: arch — 7 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=-0.197/Q_opt=-0.031\n"
+      },
+      {
+        "id": "drspaces_ts_hotspot_pos",
+        "detector": "drspaces",
+        "language": "typescript",
+        "expected_positive": true,
+        "passed": false,
+        "output_preview": "eg: arch — 6 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=-0.300/Q_opt=0.000\n"
+      },
+      {
+        "id": "drspaces_py_decoy_lowdeg",
+        "detector": "drspaces",
+        "language": "python",
+        "expected_positive": false,
+        "passed": true,
+        "output_preview": "eg: arch — 2 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=-0.500/Q_opt=0.000\n"
+      },
+      {
+        "id": "coupling_py_hub_pos",
+        "detector": "coupling",
+        "language": "python",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 9 prod files, 0 cycles, 0 violations, 1 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=-0.281/Q_opt=0.000\nhub dependencies (1):\n  core.py [deg=8, Ca=3, Ce=5, I=0.62]\n"
+      },
+      {
+        "id": "coupling_rs_hub_pos",
+        "detector": "coupling",
+        "language": "rust",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 10 prod files, 1 cycles, 0 violations, 1 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=-0.183/Q_opt=0.000\nhub dependencies (1):\n  src/core.rs [deg=10, Ca=4, Ce=6, I=0.60]\n"
+      },
+      {
+        "id": "coupling_ts_decoy_balanced",
+        "detector": "coupling",
+        "language": "typescript",
+        "expected_positive": false,
+        "passed": true,
+        "output_preview": "eg: arch — 3 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (1 cut_loc), Q_dir=-0.375/Q_opt=0.000\n"
+      },
+      {
+        "id": "slim_py_passthrough_pos",
+        "detector": "slim-passthrough",
+        "language": "python",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 1 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (2 cut_loc), Q_dir=0.000/Q_opt=0.000\nslimming candidates (1, potential_cut_loc=2):\n  app.py:3 [pass-through] app.wrap (-> app.core) [cut_loc=2]\n"
+      },
+      {
+        "id": "slim_rs_single_impl_pos",
+        "detector": "slim-single-impl",
+        "language": "rust",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 1 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (1 cut_loc), Q_dir=0.000/Q_opt=0.000\nslimming candidates (1, potential_cut_loc=1):\n  src/lib.rs:1 [single-impl] src.InternalStore (implementors=1) [cut_loc=1]\n"
+      },
+      {
+        "id": "slim_ts_single_impl_decoy_exported",
+        "detector": "slim-single-impl",
+        "language": "typescript",
+        "expected_positive": false,
+        "passed": false,
+        "output_preview": "eg: arch — 1 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (1 cut_loc), Q_dir=0.000/Q_opt=0.000\nslimming candidates (1, potential_cut_loc=1):\n  src/port.ts:1 [single-impl] src.port.PublicPort (implementors=1) [cut_loc=1]\n"
+      },
+      {
+        "id": "slim_py_feature_envy_pos",
+        "detector": "feature-envy",
+        "language": "python",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 2 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (2 cut_loc), Q_dir=-0.500/Q_opt=0.000\nslimming candidates (1, potential_cut_loc=2):\n  app.py:2 [feature-envy] app.envious (ext=4 vs int=0 -> target.py) [cut_loc=2]\n"
+      },
+      {
+        "id": "slim_rs_feature_envy_pos",
+        "detector": "feature-envy",
+        "language": "rust",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 3 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (1 cut_loc), Q_dir=-0.421/Q_opt=0.000\nslimming candidates (1, potential_cut_loc=1):\n  src/app.rs:2 [feature-envy] src.app.envious (ext=4 vs int=0 -> src/target.rs) [cut_loc=1]\n"
+      },
+      {
+        "id": "slim_py_feature_envy_decoy_cohesive",
+        "detector": "feature-envy",
+        "language": "python",
+        "expected_positive": false,
+        "passed": true,
+        "output_preview": "eg: arch — 2 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=-0.500/Q_opt=0.000\n"
+      },
+      {
+        "id": "slim_py_test_only_pos",
+        "detector": "test-only",
+        "language": "python",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: arch — 1 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 1 slim (2 cut_loc), Q_dir=0.000/Q_opt=0.000\nslimming candidates (1, potential_cut_loc=2):\n  app.py:1 [test-only] app.only_for_tests (1 test caller(s) only) [cut_loc=2]\n"
+      },
+      {
+        "id": "slim_py_callback_veto_decoy",
+        "detector": "yagni-callback-veto",
+        "language": "python",
+        "expected_positive": false,
+        "passed": true,
+        "output_preview": "eg: arch — 1 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=0.000/Q_opt=0.000\n"
+      },
+      {
+        "id": "slim_ts_callback_veto_decoy",
+        "detector": "yagni-callback-veto",
+        "language": "typescript",
+        "expected_positive": false,
+        "passed": true,
+        "output_preview": "eg: arch — 1 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=0.000/Q_opt=0.000\n"
+      },
+      {
+        "id": "reuse_py_duplication_pos",
+        "detector": "duplication",
+        "language": "python",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: reuse — 1 duplication candidate(s) found\neg: reuse: 0 provisional, 0 low, 0 medium, 1 high, 3 guarded out, 0 below threshold; path_matches=0\nsymbol 'mod_b.normalize_b' shares 100% AST structure with existing 'mod_a.normalize_a' ([callers=0] in mod_a.py:1) [confidence=high]\n  details: [ast_minhas"
+      },
+      {
+        "id": "reuse_rs_duplication_pos",
+        "detector": "duplication",
+        "language": "rust",
+        "expected_positive": true,
+        "passed": true,
+        "output_preview": "eg: reuse — 1 duplication candidate(s) found\neg: reuse: 0 provisional, 0 low, 0 medium, 1 high, 3 guarded out, 0 below threshold; path_matches=0\nsymbol 'src.parse_b' shares 100% AST structure with existing 'src.parse_a' ([callers=0] in src/lib.rs:1) [confidence=high]\n  details: [ast_minhash=1.00]\n"
+      },
+      {
+        "id": "reuse_py_distinct_decoy",
+        "detector": "duplication",
+        "language": "python",
+        "expected_positive": false,
+        "passed": true,
+        "output_preview": "eg: reuse — 0 duplication candidate(s) found\neg: reuse: 0 provisional, 0 low, 0 medium, 0 high, 4 guarded out, 0 below threshold\neg: reuse: path_matches=0\n"
+      },
+      {
+        "id": "arch_test_isolation_decoy",
+        "detector": "yagni-callback-veto",
+        "language": "python",
+        "expected_positive": false,
+        "passed": true,
+        "output_preview": "eg: arch — 1 prod files, 0 cycles, 0 violations, 0 hubs/0 unstable, 0 slim (0 cut_loc), Q_dir=0.000/Q_opt=0.000\n"
+      }
+    ],
+    "field_scan": {
+      "engram": {
+        "summary": [
+          "eg: arch — 307 prod files, 2 cycles, 10 violations, 10 hubs/2 unstable, 10 slim (2644 cut_loc), Q_dir=0.611/Q_opt=0.638",
+          "cycles (2):",
+          "  SCC(size=5, cross_edges=40): [src/db, src/extract, src/memory, src/repo, src/walk]",
+          "    break: src/db -> src/repo (edges=1, blast=15)",
+          "      src/db/memory_store.rs:19 src.db.memory_store.memory_store_root -> src.repo.worktree_main_root [calls]",
+          "    break: src/repo -> src/db (edges=2, blast=15)",
+          "      src/repo.rs:250 src.repo.is_main_git_repo -> src.db.meta.git_cmd [calls]",
+          "      src/repo.rs:286 src.repo.git_status_source_entries -> src.db.meta.clean_git_command [calls]",
+          "    break: src/extract -> src/repo (edges=3, blast=10)",
+          "      src/extract/walk/chain.rs:188 src.extract.walk.chain.dotted_chain_inner -> src.repo.RepoRef.name [calls]",
+          "      src/extract/walk/chain.rs:192 src.extract.walk.chain.dotted_chain_inner -> src.repo.RepoRef.name [calls]",
+          "      src/extract/walk/chain.rs:196 src.extract.walk.chain.dotted_chain_inner -> src.repo.RepoRef.name [calls]",
+          "  SCC(size=3, cross_edges=16): [src/autobuild, src/build, src/query]",
+          "    break: src/autobuild -> src/build (edges=1, blast=4)",
+          "      src/autobuild.rs:236 src.autobuild.build_with_force -> src.build.run_build [calls]",
+          "modularity violations (10):",
+          "  assets/icon.svg <-> assets/logo.svg (P=1.00, n=3, no static edge)",
+          "  src/doctor.rs <-> src/journal.rs (P=1.00, n=3, no static edge)",
+          "  src/db.rs <-> src/memory.rs (P=0.75, n=3, no static edge)",
+          "  src/memory.rs <-> src/service.rs (P=0.75, n=3, no static edge)",
+          "  src/main.rs <-> src/query.rs (P=0.74, n=17, no static edge)",
+          "  src/dashboard/data/memories.rs <-> src/dashboard/data/reuse.rs (P=0.71, n=5, no static edge)",
+          "  src/service/args.rs <-> src/service/run.rs (P=0.70, n=7, no static edge)",
+          "  src/service/run.rs <-> src/service/tools.rs (P=0.70, n=7, no static edge)",
+          "  src/cli.rs <-> src/service/tools.rs (P=0.69, n=9, no static edge)",
+          "  src/insights.rs <-> src/main.rs (P=0.67, n=6, no static edge)",
+          "crossing hotspots (10):",
+          "  src/db.rs [score=45288, churn=72, deg=37, max_cc=17]",
+          "  src/service.rs [score=37180, churn=55, deg=26, max_cc=26]",
+          "  src/query.rs [score=30660, churn=73, deg=42, max_cc=10]",
+          "  src/error.rs [score=28400, churn=25, deg=71, max_cc=16]",
+          "  src/service/run.rs [score=27846, churn=39, deg=34, max_cc=21]",
+          "  src/journal.rs [score=21780, churn=55, deg=33, max_cc=12]",
+          "  src/service/args.rs [score=20640, churn=43, deg=10, max_cc=48]",
+          "  src/query/reuse.rs [score=16416, churn=38, deg=27, max_cc=16]",
+          "  src/service/mem_ops.rs [score=14950, churn=25, deg=23, max_cc=26]",
+          "  src/extract.rs [score=13275, churn=59, deg=45, max_cc=5]",
+          "hub dependencies (10):",
+          "  src/query.rs [deg=58, Ca=35, Ce=23, I=0.40]",
+          "  src/extract.rs [deg=49, Ca=40, Ce=9, I=0.18]",
+          "  src/db.rs [deg=44, Ca=29, Ce=15, I=0.34]",
+          "  src/journal/entry.rs [deg=43, Ca=40, Ce=3, I=0.07]",
+          "  src/journal.rs [deg=39, Ca=25, Ce=14, I=0.36]",
+          "  src/query/reuse.rs [deg=37, Ca=20, Ce=17, I=0.46]",
+          "  src/service.rs [deg=36, Ca=15, Ce=21, I=0.58]",
+          "  src/extract/walk/mod.rs [deg=33, Ca=14, Ce=19, I=0.58]",
+          "  src/walk.rs [deg=27, Ca=23, Ce=4, I=0.15]",
+          "  src/extract/resolve.rs [deg=26, Ca=13, Ce=13, I=0.50]",
+          "unstable dependencies (2):",
+          "  src/db/memory_write.rs (I=0.20, Ca=20) -> src/db/memory_write/revision.rs (I=0.67)",
+          "  integrations/claude-code/engram-sidebar/hooks/session-view.ts (I=0.25, Ca=15) -> integrations/claude-code/engram-sidebar/hooks/feed.ts (I=0.67)",
+          "slimming candidates (10, potential_cut_loc=2644):",
+          "  integrations/shared/session-scope.ts:197 [test-only] integrations.shared.session-scope.scopeSessionDocToConversation (1 test caller(s) only) [cut_loc=232]",
+          "  src/dashboard/tui/charts.rs:83 [feature-envy] src.dashboard.tui.charts.render_histogram (ext=4 vs int=1 -> src/dashboard/tui/views.rs) [cut_loc=113]",
+          "  integrations/antigravity/engram-sidebar/sidecars/engram_sidebar/state_reader.mjs:164 [feature-envy] integrations.antigravity.engram-sidebar.sidecars.engram_sidebar.state_reader.parseTranscriptStepList (ext=5 vs int=3 -> integrations/antigravity/engram-sidebar/shared/ledger.ts) [cut_loc=81]",
+          "[budget capped at 4096 bytes; 54 lines shown]"
+        ],
+        "focus": {
+          "cycles": [
+            "eg: arch — 307 prod files, 2 cycles, 10 violations, 10 hubs/2 unstable, 10 slim (2644 cut_loc), Q_dir=0.611/Q_opt=0.638",
+            "cycles (2):",
+            "  SCC(size=5, cross_edges=40): [src/db, src/extract, src/memory, src/repo, src/walk]",
+            "    break: src/db -> src/repo (edges=1, blast=15)",
+            "      src/db/memory_store.rs:19 src.db.memory_store.memory_store_root -> src.repo.worktree_main_root [calls]",
+            "    break: src/repo -> src/db (edges=2, blast=15)",
+            "      src/repo.rs:250 src.repo.is_main_git_repo -> src.db.meta.git_cmd [calls]",
+            "      src/repo.rs:286 src.repo.git_status_source_entries -> src.db.meta.clean_git_command [calls]",
+            "    break: src/extract -> src/repo (edges=3, blast=10)",
+            "      src/extract/walk/chain.rs:188 src.extract.walk.chain.dotted_chain_inner -> src.repo.RepoRef.name [calls]",
+            "      src/extract/walk/chain.rs:192 src.extract.walk.chain.dotted_chain_inner -> src.repo.RepoRef.name [calls]",
+            "      src/extract/walk/chain.rs:196 src.extract.walk.chain.dotted_chain_inner -> src.repo.RepoRef.name [calls]",
+            "  SCC(size=3, cross_edges=16): [src/autobuild, src/build, src/query]",
+            "    break: src/autobuild -> src/build (edges=1, blast=4)",
+            "      src/autobuild.rs:236 src.autobuild.build_with_force -> src.build.run_build [calls]"
+          ],
+          "drspaces": [
+            "eg: arch — 307 prod files, 2 cycles, 10 violations, 10 hubs/2 unstable, 10 slim (2644 cut_loc), Q_dir=0.611/Q_opt=0.638",
+            "modularity violations (10):",
+            "  assets/icon.svg <-> assets/logo.svg (P=1.00, n=3, no static edge)",
+            "  src/doctor.rs <-> src/journal.rs (P=1.00, n=3, no static edge)",
+            "  src/db.rs <-> src/memory.rs (P=0.75, n=3, no static edge)",
+            "  src/memory.rs <-> src/service.rs (P=0.75, n=3, no static edge)",
+            "  src/main.rs <-> src/query.rs (P=0.74, n=17, no static edge)",
+            "  src/dashboard/data/memories.rs <-> src/dashboard/data/reuse.rs (P=0.71, n=5, no static edge)",
+            "  src/service/args.rs <-> src/service/run.rs (P=0.70, n=7, no static edge)",
+            "  src/service/run.rs <-> src/service/tools.rs (P=0.70, n=7, no static edge)",
+            "  src/cli.rs <-> src/service/tools.rs (P=0.69, n=9, no static edge)",
+            "  src/insights.rs <-> src/main.rs (P=0.67, n=6, no static edge)",
+            "crossing hotspots (10):",
+            "  src/db.rs [score=45288, churn=72, deg=37, max_cc=17]",
+            "  src/service.rs [score=37180, churn=55, deg=26, max_cc=26]",
+            "  src/query.rs [score=30660, churn=73, deg=42, max_cc=10]",
+            "  src/error.rs [score=28400, churn=25, deg=71, max_cc=16]",
+            "  src/service/run.rs [score=27846, churn=39, deg=34, max_cc=21]",
+            "  src/journal.rs [score=21780, churn=55, deg=33, max_cc=12]",
+            "  src/service/args.rs [score=20640, churn=43, deg=10, max_cc=48]",
+            "  src/query/reuse.rs [score=16416, churn=38, deg=27, max_cc=16]",
+            "  src/service/mem_ops.rs [score=14950, churn=25, deg=23, max_cc=26]",
+            "  src/extract.rs [score=13275, churn=59, deg=45, max_cc=5]"
+          ],
+          "coupling": [
+            "eg: arch — 307 prod files, 2 cycles, 10 violations, 10 hubs/2 unstable, 10 slim (2644 cut_loc), Q_dir=0.611/Q_opt=0.638",
+            "hub dependencies (10):",
+            "  src/query.rs [deg=58, Ca=35, Ce=23, I=0.40]",
+            "  src/extract.rs [deg=49, Ca=40, Ce=9, I=0.18]",
+            "  src/db.rs [deg=44, Ca=29, Ce=15, I=0.34]",
+            "  src/journal/entry.rs [deg=43, Ca=40, Ce=3, I=0.07]",
+            "  src/journal.rs [deg=39, Ca=25, Ce=14, I=0.36]",
+            "  src/query/reuse.rs [deg=37, Ca=20, Ce=17, I=0.46]",
+            "  src/service.rs [deg=36, Ca=15, Ce=21, I=0.58]",
+            "  src/extract/walk/mod.rs [deg=33, Ca=14, Ce=19, I=0.58]",
+            "  src/walk.rs [deg=27, Ca=23, Ce=4, I=0.15]",
+            "  src/extract/resolve.rs [deg=26, Ca=13, Ce=13, I=0.50]",
+            "unstable dependencies (2):",
+            "  src/db/memory_write.rs (I=0.20, Ca=20) -> src/db/memory_write/revision.rs (I=0.67)",
+            "  integrations/claude-code/engram-sidebar/hooks/session-view.ts (I=0.25, Ca=15) -> integrations/claude-code/engram-sidebar/hooks/feed.ts (I=0.67)"
+          ],
+          "slim": [
+            "eg: arch — 307 prod files, 2 cycles, 10 violations, 10 hubs/2 unstable, 10 slim (2644 cut_loc), Q_dir=0.611/Q_opt=0.638",
+            "slimming candidates (10, potential_cut_loc=2644):",
+            "  integrations/shared/session-scope.ts:197 [test-only] integrations.shared.session-scope.scopeSessionDocToConversation (1 test caller(s) only) [cut_loc=232]",
+            "  src/dashboard/tui/charts.rs:83 [feature-envy] src.dashboard.tui.charts.render_histogram (ext=4 vs int=1 -> src/dashboard/tui/views.rs) [cut_loc=113]",
+            "  integrations/antigravity/engram-sidebar/sidecars/engram_sidebar/state_reader.mjs:164 [feature-envy] integrations.antigravity.engram-sidebar.sidecars.engram_sidebar.state_reader.parseTranscriptStepList (ext=5 vs int=3 -> integrations/antigravity/engram-sidebar/shared/ledger.ts) [cut_loc=81]",
+            "  integrations/shared/session-view.ts:436 [test-only] integrations.shared.session-view.toViewModel (3 test caller(s) only) [cut_loc=60]",
+            "  src/query/reuse/detectors/d5.rs:78 [feature-envy] src.query.reuse.detectors.d5.detect (ext=5 vs int=1 -> src/query/reuse/detectors/d5/load.rs) [cut_loc=56]",
+            "  src/build/write.rs:44 [feature-envy] src.build.write.write_rows (ext=7 vs int=1 -> src/db/inserts.rs) [cut_loc=49]",
+            "  src/extract.rs:328 [feature-envy] src.extract.FileExtraction.for_file (ext=4 vs int=1 -> src/extract/paths.rs) [cut_loc=48]",
+            "  src/dashboard/data/analytics.rs:252 [feature-envy] src.dashboard.data.analytics.FoldAcc.finish_summary (ext=5 vs int=1 -> src/dashboard/data/analytics_agg.rs) [cut_loc=43]",
+            "  src/extract/resolve/emit.rs:394 [feature-envy] src.extract.resolve.emit.emit_call_outcome (ext=5 vs int=0 -> src/extract/resolve/calls.rs) [cut_loc=40]",
+            "  integrations/claude-code/engram-sidebar/hooks/panel-tools.ts:15 [feature-envy] integrations.claude-code.engram-sidebar.hooks.panel-tools.activity (ext=4 vs int=0 -> integrations/claude-code/engram-sidebar/hooks/panel-kit.ts) [cut_loc=39]"
+          ],
+          "communities": [
+            "eg: arch — 307 prod files, 2 cycles, 10 violations, 10 hubs/2 unstable, 10 slim (2644 cut_loc), Q_dir=0.611/Q_opt=0.638",
+            "modularity alignment: Q_dir=0.611, Q_opt=0.638, drift=0.027, communities=78",
+            "god-file split proposals (10):",
+            "  bench/kaggle-eval/tasks/engram_eval_v2.py [639L, 28 syms, 3 clusters: materialize_workspace(14), resolve_bundle_dir(6), normalize(4)]",
+            "  src/journal/entry.rs [499L, 25 syms, 2 clusters: uniform(10), judgeable_root(6)]",
+            "  src/service/mem_ops.rs [488L, 16 syms, 2 clusters: run_mem_get(12), mem_ranked(3)]",
+            "  src/extract/resolve/calls.rs [481L, 20 syms, 2 clusters: resolve_call_sites(12), emit_extracted_call(6)]",
+            "  src/extract/resolve/bindings.rs [471L, 15 syms, 2 clusters: follow_binding(8), resolve_base_chain(7)]",
+            "  src/extract/resolve/emit.rs [465L, 17 syms, 2 clusters: is_class_kind(6), find_file_symbol(6)]",
+            "  src/query/impact.rs [435L, 12 syms, 2 clusters: parse_edge_kinds(7), impact_empty_detail(4)]",
+            "  src/query/reuse/yagni.rs [414L, 14 syms, 2 clusters: collect_status_candidates(8), is_newly_added(6)]",
+            "  src/extract/walk/typescript.rs [405L, 14 syms, 2 clusters: define_method_ts(8), collect_heritage(5)]",
+            "  src/repo.rs [376L, 14 syms, 2 clusters: read_git_pointer(6), resolve(3)]"
+          ]
+        }
+      },
+      "cattrs": {
+        "summary": [
+          "eg: arch — 54 prod files, 0 cycles, 0 violations, 4 hubs/8 unstable, 8 slim (178 cut_loc), Q_dir=0.002/Q_opt=0.236",
+          "hub dependencies (4):",
+          "  src/cattrs/converters.py [deg=40, Ca=26, Ce=14, I=0.35]",
+          "  src/cattrs/gen/__init__.py [deg=21, Ca=10, Ce=11, I=0.52]",
+          "  src/cattrs/strategies/_unions.py [deg=16, Ca=11, Ce=5, I=0.31]",
+          "  src/cattrs/preconf/__init__.py [deg=15, Ca=11, Ce=4, I=0.27]",
+          "unstable dependencies (8):",
+          "  src/cattrs/strategies/__init__.py (I=0.23, Ca=10) -> src/cattrs/strategies/_subclasses.py (I=0.80)",
+          "  src/cattrs/converters.py (I=0.35, Ca=26) -> src/cattrs/gen/typeddicts.py (I=0.91)",
+          "  src/cattrs/strategies/__init__.py (I=0.23, Ca=10) -> src/cattrs/strategies/_class_methods.py (I=0.67)",
+          "  src/cattrs/strategies/_unions.py (I=0.31, Ca=11) -> src/cattrs/typealiases.py (I=0.71)",
+          "  src/cattrs/converters.py (I=0.35, Ca=26) -> src/cattrs/typealiases.py (I=0.71)",
+          "  src/cattrs/strategies/_unions.py (I=0.31, Ca=11) -> src/cattrs/sentinels.py (I=0.67)",
+          "  src/cattrs/converters.py (I=0.35, Ca=26) -> src/cattrs/disambiguators.py (I=0.67)",
+          "  src/cattrs/converters.py (I=0.35, Ca=26) -> src/cattrs/sentinels.py (I=0.67)",
+          "slimming candidates (8, potential_cut_loc=178):",
+          "  src/cattrs/strategies/_class_methods.py:11 [test-only] src.cattrs.strategies._class_methods.use_class_methods (3 test caller(s) only) [cut_loc=54]",
+          "  src/cattrs/v.py:56 [test-only] src.cattrs.v.transform_error (10 test caller(s) only) [cut_loc=51]",
+          "  src/cattrs/strategies/_subclasses.py:44 [test-only] src.cattrs.strategies._subclasses.include_subclasses (16 test caller(s) only) [cut_loc=50]",
+          "  src/cattrs/cols.py:87 [pass-through] src.cattrs.cols._is_passthrough (-> src.cattrs.converters.BaseConverter.get_unstructure_hook) [cut_loc=8]",
+          "  src/cattrs/_compat.py:347 [pass-through] src.cattrs._compat.is_deque (-> src.cattrs._compat.is_subclass) [cut_loc=6]",
+          "  src/cattrs/gen/typeddicts.py:567 [pass-through] src.cattrs.gen.typeddicts._is_extensions_typeddict (-> src.cattrs._compat.is_generic) [cut_loc=4]",
+          "  src/cattrs/strategies/_subclasses.py:35 [pass-through] src.cattrs.strategies._subclasses._get_union_type (-> src.cattrs.strategies._subclasses._make_subclasses_tree) [cut_loc=4]",
+          "  src/cattrs/converters.py:513 [feature-envy] src.cattrs.converters.BaseConverter.register_structure_hook (ext=3 vs int=0 -> src/cattrs/dispatch.py) [cut_loc=1]",
+          "modularity alignment: Q_dir=0.002, Q_opt=0.236, drift=0.234, communities=9",
+          "god-file split proposals (1):",
+          "  src/cattrs/converters.py [1537L, 76 syms, 3 clusters: __init__(23), _is_extended_factory(5), structure_attrs_fromtuple(3)]"
+        ],
+        "focus": {
+          "cycles": [
+            "eg: arch — 54 prod files, 0 cycles, 0 violations, 4 hubs/8 unstable, 8 slim (178 cut_loc), Q_dir=0.002/Q_opt=0.236"
+          ],
+          "drspaces": [
+            "eg: arch — 54 prod files, 0 cycles, 0 violations, 4 hubs/8 unstable, 8 slim (178 cut_loc), Q_dir=0.002/Q_opt=0.236"
+          ],
+          "coupling": [
+            "eg: arch — 54 prod files, 0 cycles, 0 violations, 4 hubs/8 unstable, 8 slim (178 cut_loc), Q_dir=0.002/Q_opt=0.236",
+            "hub dependencies (4):",
+            "  src/cattrs/converters.py [deg=40, Ca=26, Ce=14, I=0.35]",
+            "  src/cattrs/gen/__init__.py [deg=21, Ca=10, Ce=11, I=0.52]",
+            "  src/cattrs/strategies/_unions.py [deg=16, Ca=11, Ce=5, I=0.31]",
+            "  src/cattrs/preconf/__init__.py [deg=15, Ca=11, Ce=4, I=0.27]",
+            "unstable dependencies (8):",
+            "  src/cattrs/strategies/__init__.py (I=0.23, Ca=10) -> src/cattrs/strategies/_subclasses.py (I=0.80)",
+            "  src/cattrs/converters.py (I=0.35, Ca=26) -> src/cattrs/gen/typeddicts.py (I=0.91)",
+            "  src/cattrs/strategies/__init__.py (I=0.23, Ca=10) -> src/cattrs/strategies/_class_methods.py (I=0.67)",
+            "  src/cattrs/strategies/_unions.py (I=0.31, Ca=11) -> src/cattrs/typealiases.py (I=0.71)",
+            "  src/cattrs/converters.py (I=0.35, Ca=26) -> src/cattrs/typealiases.py (I=0.71)",
+            "  src/cattrs/strategies/_unions.py (I=0.31, Ca=11) -> src/cattrs/sentinels.py (I=0.67)",
+            "  src/cattrs/converters.py (I=0.35, Ca=26) -> src/cattrs/disambiguators.py (I=0.67)",
+            "  src/cattrs/converters.py (I=0.35, Ca=26) -> src/cattrs/sentinels.py (I=0.67)"
+          ],
+          "slim": [
+            "eg: arch — 54 prod files, 0 cycles, 0 violations, 4 hubs/8 unstable, 8 slim (178 cut_loc), Q_dir=0.002/Q_opt=0.236",
+            "slimming candidates (8, potential_cut_loc=178):",
+            "  src/cattrs/strategies/_class_methods.py:11 [test-only] src.cattrs.strategies._class_methods.use_class_methods (3 test caller(s) only) [cut_loc=54]",
+            "  src/cattrs/v.py:56 [test-only] src.cattrs.v.transform_error (10 test caller(s) only) [cut_loc=51]",
+            "  src/cattrs/strategies/_subclasses.py:44 [test-only] src.cattrs.strategies._subclasses.include_subclasses (16 test caller(s) only) [cut_loc=50]",
+            "  src/cattrs/cols.py:87 [pass-through] src.cattrs.cols._is_passthrough (-> src.cattrs.converters.BaseConverter.get_unstructure_hook) [cut_loc=8]",
+            "  src/cattrs/_compat.py:347 [pass-through] src.cattrs._compat.is_deque (-> src.cattrs._compat.is_subclass) [cut_loc=6]",
+            "  src/cattrs/gen/typeddicts.py:567 [pass-through] src.cattrs.gen.typeddicts._is_extensions_typeddict (-> src.cattrs._compat.is_generic) [cut_loc=4]",
+            "  src/cattrs/strategies/_subclasses.py:35 [pass-through] src.cattrs.strategies._subclasses._get_union_type (-> src.cattrs.strategies._subclasses._make_subclasses_tree) [cut_loc=4]",
+            "  src/cattrs/converters.py:513 [feature-envy] src.cattrs.converters.BaseConverter.register_structure_hook (ext=3 vs int=0 -> src/cattrs/dispatch.py) [cut_loc=1]"
+          ],
+          "communities": [
+            "eg: arch — 54 prod files, 0 cycles, 0 violations, 4 hubs/8 unstable, 8 slim (178 cut_loc), Q_dir=0.002/Q_opt=0.236",
+            "modularity alignment: Q_dir=0.002, Q_opt=0.236, drift=0.234, communities=9",
+            "god-file split proposals (1):",
+            "  src/cattrs/converters.py [1537L, 76 syms, 3 clusters: __init__(23), _is_extended_factory(5), structure_attrs_fromtuple(3)]"
+          ]
+        }
+      },
+      "clap": {
+        "summary": [
+          "eg: arch — 194 prod files, 2 cycles, 0 violations, 10 hubs/10 unstable, 10 slim (1374 cut_loc), Q_dir=0.167/Q_opt=0.390",
+          "cycles (2):",
+          "  SCC(size=9, cross_edges=1079): [clap_builder/src/builder, clap_builder/src/derive, clap_builder/src/error, clap_builder/src/lib, clap_builder/src/mkeymap, clap_builder/src/output, ...]",
+          "    break: clap_builder/src/derive -> clap_builder/src/util (edges=1, blast=17)",
+          "      clap_builder/src/derive.rs:229 clap_builder.src.derive.Args.group_id -> clap_builder.src.util.id.Id [type_ref]",
+          "    break: clap_builder/src/lib -> clap_builder/src/error (edges=1, blast=10)",
+          "      clap_builder/src/lib.rs:41 clap_builder.src -> clap_builder.src.error [imports]",
+          "    break: clap_builder/src/lib -> clap_builder/src/mkeymap (edges=1, blast=5)",
+          "      clap_builder/src/lib.rs:44 clap_builder.src -> clap_builder.src.mkeymap [imports]",
+          "  SCC(size=2, cross_edges=31): [clap_complete/src/aot, clap_complete/src/lib]",
+          "    break: clap_complete/src/aot -> clap_complete/src/lib (edges=6, blast=3)",
+          "      clap_complete/src/aot/shells/bash.rs:8 clap_complete.src.aot.shells.bash -> clap_complete.src.generator [imports]",
+          "      clap_complete/src/aot/shells/elvish.rs:7 clap_complete.src.aot.shells.elvish -> clap_complete.src.generator [imports]",
+          "      clap_complete/src/aot/shells/fish.rs:5 clap_complete.src.aot.shells.fish -> clap_complete.src.generator [imports]",
+          "hub dependencies (10):",
+          "  clap_builder/src/builder/command.rs [deg=104, Ca=70, Ce=34, I=0.33]",
+          "  clap_builder/src/builder/arg.rs [deg=64, Ca=46, Ce=18, I=0.28]",
+          "  clap_builder/src/builder/mod.rs [deg=46, Ca=28, Ce=18, I=0.39]",
+          "  src/lib.rs [deg=46, Ca=38, Ce=8, I=0.17]",
+          "  clap_builder/src/builder/action.rs [deg=30, Ca=25, Ce=5, I=0.17]",
+          "  clap_builder/src/parser/matches/arg_matches.rs [deg=29, Ca=18, Ce=11, I=0.38]",
+          "  clap_builder/src/error/mod.rs [deg=27, Ca=14, Ce=13, I=0.48]",
+          "  clap_builder/src/parser/parser.rs [deg=27, Ca=3, Ce=24, I=0.89]",
+          "  clap_builder/src/util/mod.rs [deg=27, Ca=19, Ce=8, I=0.30]",
+          "  clap_complete/src/engine/custom.rs [deg=25, Ca=22, Ce=3, I=0.12]",
+          "unstable dependencies (10):",
+          "  src/lib.rs (I=0.17, Ca=38) -> clap_derive/src/lib.rs (I=0.91)",
+          "  src/lib.rs (I=0.17, Ca=38) -> src/_cookbook/mod.rs (I=0.87)",
+          "  src/lib.rs (I=0.17, Ca=38) -> src/_concepts.rs (I=0.86)",
+          "  src/lib.rs (I=0.17, Ca=38) -> clap_builder/src/lib.rs (I=0.80)",
+          "  clap_builder/src/builder/command.rs (I=0.33, Ca=70) -> clap_builder/src/parser/parser.rs (I=0.89)",
+          "  clap_builder/src/builder/action.rs (I=0.17, Ca=25) -> clap_builder/src/builder/value_parser.rs (I=0.71)",
+          "  clap_builder/src/builder/command.rs (I=0.33, Ca=70) -> clap_builder/src/builder/debug_asserts.rs (I=0.86)",
+          "  src/lib.rs (I=0.17, Ca=38) -> src/_derive/mod.rs (I=0.67)",
+          "  clap_builder/src/builder/command.rs (I=0.33, Ca=70) -> clap_builder/src/lib.rs (I=0.80)",
+          "  clap_builder/src/builder/arg.rs (I=0.28, Ca=46) -> clap_builder/src/builder/value_parser.rs (I=0.71)",
+          "slimming candidates (10, potential_cut_loc=1374):",
+          "  clap_derive/src/derives/args.rs:176 [feature-envy] clap_derive.src.derives.args.gen_augment (ext=15 vs int=1 -> clap_derive/src/item.rs) [cut_loc=270]",
+          "  clap_derive/src/derives/subcommand.rs:145 [feature-envy] clap_derive.src.derives.subcommand.gen_augment (ext=8 vs int=1 -> clap_derive/src/item.rs) [cut_loc=231]",
+          "  clap_lex/src/ext.rs:4 [single-impl] clap_lex.src.ext.OsStrExt (implementors=0) [cut_loc=180]",
+          "  clap_builder/src/derive.rs:29 [single-impl] clap_builder.src.derive.Parser (implementors=0) [cut_loc=83]",
+          "  examples/pacman.rs:71 [feature-envy] examples.pacman.main (ext=3 vs int=1 -> clap_builder/src/parser/matches/arg_matches.rs) [cut_loc=43]",
+          "  clap_builder/src/parser/arg_matcher.rs:53 [feature-envy] clap_builder.src.parser.arg_matcher.ArgMatcher.fill_in_global_values (ext=3 vs int=2 -> clap_builder/src/util/flat_map.rs) [cut_loc=39]",
+          "  clap_derive/src/derives/args.rs:25 [feature-envy] clap_derive.src.derives.args.derive_args (ext=5 vs int=2 -> clap_derive/src/item.rs) [cut_loc=32]",
+          "[budget capped at 4096 bytes; 43 lines shown]"
+        ],
+        "focus": {
+          "cycles": [
+            "eg: arch — 194 prod files, 2 cycles, 0 violations, 10 hubs/10 unstable, 10 slim (1374 cut_loc), Q_dir=0.167/Q_opt=0.390",
+            "cycles (2):",
+            "  SCC(size=9, cross_edges=1079): [clap_builder/src/builder, clap_builder/src/derive, clap_builder/src/error, clap_builder/src/lib, clap_builder/src/mkeymap, clap_builder/src/output, ...]",
+            "    break: clap_builder/src/derive -> clap_builder/src/util (edges=1, blast=17)",
+            "      clap_builder/src/derive.rs:229 clap_builder.src.derive.Args.group_id -> clap_builder.src.util.id.Id [type_ref]",
+            "    break: clap_builder/src/lib -> clap_builder/src/error (edges=1, blast=10)",
+            "      clap_builder/src/lib.rs:41 clap_builder.src -> clap_builder.src.error [imports]",
+            "    break: clap_builder/src/lib -> clap_builder/src/mkeymap (edges=1, blast=5)",
+            "      clap_builder/src/lib.rs:44 clap_builder.src -> clap_builder.src.mkeymap [imports]",
+            "  SCC(size=2, cross_edges=31): [clap_complete/src/aot, clap_complete/src/lib]",
+            "    break: clap_complete/src/aot -> clap_complete/src/lib (edges=6, blast=3)",
+            "      clap_complete/src/aot/shells/bash.rs:8 clap_complete.src.aot.shells.bash -> clap_complete.src.generator [imports]",
+            "      clap_complete/src/aot/shells/elvish.rs:7 clap_complete.src.aot.shells.elvish -> clap_complete.src.generator [imports]",
+            "      clap_complete/src/aot/shells/fish.rs:5 clap_complete.src.aot.shells.fish -> clap_complete.src.generator [imports]"
+          ],
+          "drspaces": [
+            "eg: arch — 194 prod files, 2 cycles, 0 violations, 10 hubs/10 unstable, 10 slim (1374 cut_loc), Q_dir=0.167/Q_opt=0.390"
+          ],
+          "coupling": [
+            "eg: arch — 194 prod files, 2 cycles, 0 violations, 10 hubs/10 unstable, 10 slim (1374 cut_loc), Q_dir=0.167/Q_opt=0.390",
+            "hub dependencies (10):",
+            "  clap_builder/src/builder/command.rs [deg=104, Ca=70, Ce=34, I=0.33]",
+            "  clap_builder/src/builder/arg.rs [deg=64, Ca=46, Ce=18, I=0.28]",
+            "  clap_builder/src/builder/mod.rs [deg=46, Ca=28, Ce=18, I=0.39]",
+            "  src/lib.rs [deg=46, Ca=38, Ce=8, I=0.17]",
+            "  clap_builder/src/builder/action.rs [deg=30, Ca=25, Ce=5, I=0.17]",
+            "  clap_builder/src/parser/matches/arg_matches.rs [deg=29, Ca=18, Ce=11, I=0.38]",
+            "  clap_builder/src/error/mod.rs [deg=27, Ca=14, Ce=13, I=0.48]",
+            "  clap_builder/src/parser/parser.rs [deg=27, Ca=3, Ce=24, I=0.89]",
+            "  clap_builder/src/util/mod.rs [deg=27, Ca=19, Ce=8, I=0.30]",
+            "  clap_complete/src/engine/custom.rs [deg=25, Ca=22, Ce=3, I=0.12]",
+            "unstable dependencies (10):",
+            "  src/lib.rs (I=0.17, Ca=38) -> clap_derive/src/lib.rs (I=0.91)",
+            "  src/lib.rs (I=0.17, Ca=38) -> src/_cookbook/mod.rs (I=0.87)",
+            "  src/lib.rs (I=0.17, Ca=38) -> src/_concepts.rs (I=0.86)",
+            "  src/lib.rs (I=0.17, Ca=38) -> clap_builder/src/lib.rs (I=0.80)",
+            "  clap_builder/src/builder/command.rs (I=0.33, Ca=70) -> clap_builder/src/parser/parser.rs (I=0.89)",
+            "  clap_builder/src/builder/action.rs (I=0.17, Ca=25) -> clap_builder/src/builder/value_parser.rs (I=0.71)",
+            "  clap_builder/src/builder/command.rs (I=0.33, Ca=70) -> clap_builder/src/builder/debug_asserts.rs (I=0.86)",
+            "  src/lib.rs (I=0.17, Ca=38) -> src/_derive/mod.rs (I=0.67)",
+            "  clap_builder/src/builder/command.rs (I=0.33, Ca=70) -> clap_builder/src/lib.rs (I=0.80)",
+            "  clap_builder/src/builder/arg.rs (I=0.28, Ca=46) -> clap_builder/src/builder/value_parser.rs (I=0.71)"
+          ],
+          "slim": [
+            "eg: arch — 194 prod files, 2 cycles, 0 violations, 10 hubs/10 unstable, 10 slim (1374 cut_loc), Q_dir=0.167/Q_opt=0.390",
+            "slimming candidates (10, potential_cut_loc=1374):",
+            "  clap_derive/src/derives/args.rs:176 [feature-envy] clap_derive.src.derives.args.gen_augment (ext=15 vs int=1 -> clap_derive/src/item.rs) [cut_loc=270]",
+            "  clap_derive/src/derives/subcommand.rs:145 [feature-envy] clap_derive.src.derives.subcommand.gen_augment (ext=8 vs int=1 -> clap_derive/src/item.rs) [cut_loc=231]",
+            "  clap_lex/src/ext.rs:4 [single-impl] clap_lex.src.ext.OsStrExt (implementors=0) [cut_loc=180]",
+            "  clap_builder/src/derive.rs:29 [single-impl] clap_builder.src.derive.Parser (implementors=0) [cut_loc=83]",
+            "  examples/pacman.rs:71 [feature-envy] examples.pacman.main (ext=3 vs int=1 -> clap_builder/src/parser/matches/arg_matches.rs) [cut_loc=43]",
+            "  clap_builder/src/parser/arg_matcher.rs:53 [feature-envy] clap_builder.src.parser.arg_matcher.ArgMatcher.fill_in_global_values (ext=3 vs int=2 -> clap_builder/src/util/flat_map.rs) [cut_loc=39]",
+            "  clap_derive/src/derives/args.rs:25 [feature-envy] clap_derive.src.derives.args.derive_args (ext=5 vs int=2 -> clap_derive/src/item.rs) [cut_loc=32]",
+            "  clap_derive/src/lib.rs:55 [feature-envy] clap_derive.src.parser (ext=3 vs int=1 -> clap_derive/src/dummies.rs) [cut_loc=29]",
+            "  clap_builder/src/builder/value_parser.rs:591 [single-impl] clap_builder.src.builder.value_parser.AnyValueParser (implementors=0) [cut_loc=27]",
+            "  clap_derive/src/derives/value_enum.rs:82 [feature-envy] clap_derive.src.derives.value_enum.lits (ext=4 vs int=0 -> clap_derive/src/item.rs) [cut_loc=26]"
+          ],
+          "communities": [
+            "eg: arch — 194 prod files, 2 cycles, 0 violations, 10 hubs/10 unstable, 10 slim (1374 cut_loc), Q_dir=0.167/Q_opt=0.390",
+            "modularity alignment: Q_dir=0.167, Q_opt=0.390, drift=0.224, communities=38",
+            "god-file split proposals (6):",
+            "  clap_builder/src/parser/matches/arg_matches.rs [2046L, 80 syms, 2 clusters: get_one(14), indices_of(3)]",
+            "  clap_derive/src/item.rs [1522L, 56 syms, 2 clusters: from_args_struct(33), initial_top_level_methods(4)]",
+            "  clap_builder/src/output/help_template.rs [1192L, 40 syms, 2 clusters: write_help(32), term_w(3)]",
+            "  clap_builder/src/error/mod.rs [947L, 58 syms, 2 clusters: raw(33), kind(9)]",
+            "  clap_builder/src/builder/debug_asserts.rs [833L, 11 syms, 2 clusters: assert_app(7), eq(3)]",
+            "  clap_lex/src/lib.rs [527L, 34 syms, 3 clusters: cursor(23), from_args(3), peek(3)]"
+          ]
+        }
+      },
+      "zod": {
+        "summary": [
+          "eg: arch — 355 prod files, 2 cycles, 0 violations, 10 hubs/0 unstable, 10 slim (4317 cut_loc), Q_dir=0.409/Q_opt=0.528",
+          "cycles (2):",
+          "  SCC(size=2, cross_edges=12): [logo, packages/docs/public/logo]",
+          "    break: logo -> packages/docs/public/logo (edges=6, blast=2)",
+          "      logo.svg:1 logo.svg.#_Image3 -> packages.docs.public.logo.logo.svg.#_Image3 [calls]",
+          "      logo.svg:1 logo.svg.#_Image5 -> packages.docs.public.logo.logo.svg.#_Image5 [calls]",
+          "      logo.svg:1 logo.svg.#_Linear1 -> packages.docs.public.logo.logo.svg.#_Linear1 [calls]",
+          "  SCC(size=2, cross_edges=2): [packages/docs-v3, packages/docs-v3/blog]",
+          "    break: packages/docs-v3 -> packages/docs-v3/blog (edges=1, blast=2)",
+          "      packages/docs-v3/index.html:244 packages.docs-v3.index.html.#app -> packages.docs-v3.blog.index.html.#app [calls]",
+          "hub dependencies (10):",
+          "  packages/zod/src/v4/core/util.ts [deg=87, Ca=83, Ce=4, I=0.05]",
+          "  packages/zod/src/v4/core/errors.ts [deg=79, Ca=74, Ce=5, I=0.06]",
+          "  packages/zod/src/v4/core/checks.ts [deg=75, Ca=70, Ce=5, I=0.07]",
+          "  packages/zod/src/v4/locales/index.ts [deg=67, Ca=4, Ce=63, I=0.94]",
+          "  packages/zod/src/v4/core/index.ts [deg=41, Ca=23, Ce=18, I=0.44]",
+          "  packages/zod/src/v4/core/schemas.ts [deg=29, Ca=18, Ce=11, I=0.38]",
+          "  packages/zod/src/v4/classic/schemas.ts [deg=23, Ca=9, Ce=14, I=0.61]",
+          "  packages/zod/src/v4/classic/external.ts [deg=17, Ca=3, Ce=14, I=0.82]",
+          "  packages/zod/src/v4/core/core.ts [deg=15, Ca=12, Ce=3, I=0.20]",
+          "  packages/zod/src/v4/core/api.ts [deg=14, Ca=8, Ce=6, I=0.43]",
+          "slimming candidates (10, potential_cut_loc=4317):",
+          "  packages/zod/src/v4/classic/from-json-schema.ts:390 [feature-envy] packages.zod.src.v4.classic.from-json-schema.convertBaseSchema (ext=36 vs int=8 -> packages/zod/src/v4/classic/schemas.ts) [cut_loc=417]",
+          "  packages/zod/src/v4/classic/schemas.ts:35 [single-impl] packages.zod.src.v4.classic.schemas.ZodType (implementors=1) [cut_loc=135]",
+          "  packages/zod/src/v4/classic/schemas.ts:1599 [single-impl] packages.zod.src.v4.classic.schemas.ZodObject (implementors=0) [cut_loc=95]",
+          "  packages/zod/src/v4/core/to-json-schema.ts:218 [feature-envy] packages.zod.src.v4.core.to-json-schema.processSchema (ext=17 vs int=4 -> packages/zod/src/v4/core/json-schema-processors.ts) [cut_loc=79]",
+          "  packages/zod/src/v4/classic/schemas.ts:453 [single-impl] packages.zod.src.v4.classic.schemas.ZodString (implementors=0) [cut_loc=76]",
+          "  packages/zod/src/v3/types.ts:3304 [feature-envy] packages.zod.src.v3.types.ZodIntersection._parse (ext=3 vs int=2 -> packages/zod/src/v3/helpers/parseUtil.ts) [cut_loc=54]",
+          "  packages/zod/src/v4/core/json-schema-processors.ts:906 [feature-envy] packages.zod.src.v4.core.json-schema-processors.toJSONSchema (ext=4 vs int=0 -> packages/zod/src/v4/core/to-json-schema.ts) [cut_loc=49]",
+          "  packages/zod/src/v4/core/to-json-schema.ts:112 [single-impl] packages.zod.src.v4.core.to-json-schema.ToJSONSchemaContext (implementors=0) [cut_loc=47]",
+          "  packages/zod/src/v4/core/to-json-schema.ts:39 [single-impl] packages.zod.src.v4.core.to-json-schema.JSONSchemaGeneratorParams (implementors=0) [cut_loc=36]",
+          "  packages/zod/src/v4/classic/schemas.ts:2875 [test-only] packages.zod.src.v4.classic.schemas._instanceof (2 test caller(s) only) [cut_loc=26]",
+          "modularity alignment: Q_dir=0.409, Q_opt=0.528, drift=0.119, communities=151",
+          "god-file split proposals (7):",
+          "  packages/zod/src/v4/core/schemas.ts [5314L, 60 syms, 5 clusters: handleUnionResults(6), canParseURL(5), toStandardResult(3)]",
+          "  packages/zod/src/v3/types.ts [5150L, 275 syms, 11 clusters: processCreateParams(58), constructor(50), _addCheck(26)]",
+          "  packages/zod/src/v4/mini/schemas.ts [2060L, 105 syms, 2 clusters: string(15), optional(3)]",
+          "  packages/zod/src/v4/core/api.ts [1870L, 118 syms, 4 clusters: _overwrite(6), snapshotChecks(5), _lte(4)]",
+          "  packages/zod/src/v4/core/util.ts [1365L, 86 syms, 4 clusters: getEnumValues(31), aborted(4), joinValues(3)]",
+          "  packages/zod/src/v4/core/json-schema-processors.ts [955L, 57 syms, 2 clusters: narrowMin(22), serializeDefaultValue(3)]",
+          "  packages/zod/src/v4/core/parse.ts [310L, 16 syms, 2 clusters: finalizeParams(7), _safeParse(7)]"
+        ],
+        "focus": {
+          "cycles": [
+            "eg: arch — 355 prod files, 2 cycles, 0 violations, 10 hubs/0 unstable, 10 slim (4317 cut_loc), Q_dir=0.409/Q_opt=0.528",
+            "cycles (2):",
+            "  SCC(size=2, cross_edges=12): [logo, packages/docs/public/logo]",
+            "    break: logo -> packages/docs/public/logo (edges=6, blast=2)",
+            "      logo.svg:1 logo.svg.#_Image3 -> packages.docs.public.logo.logo.svg.#_Image3 [calls]",
+            "      logo.svg:1 logo.svg.#_Image5 -> packages.docs.public.logo.logo.svg.#_Image5 [calls]",
+            "      logo.svg:1 logo.svg.#_Linear1 -> packages.docs.public.logo.logo.svg.#_Linear1 [calls]",
+            "  SCC(size=2, cross_edges=2): [packages/docs-v3, packages/docs-v3/blog]",
+            "    break: packages/docs-v3 -> packages/docs-v3/blog (edges=1, blast=2)",
+            "      packages/docs-v3/index.html:244 packages.docs-v3.index.html.#app -> packages.docs-v3.blog.index.html.#app [calls]"
+          ],
+          "drspaces": [
+            "eg: arch — 355 prod files, 2 cycles, 0 violations, 10 hubs/0 unstable, 10 slim (4317 cut_loc), Q_dir=0.409/Q_opt=0.528"
+          ],
+          "coupling": [
+            "eg: arch — 355 prod files, 2 cycles, 0 violations, 10 hubs/0 unstable, 10 slim (4317 cut_loc), Q_dir=0.409/Q_opt=0.528",
+            "hub dependencies (10):",
+            "  packages/zod/src/v4/core/util.ts [deg=87, Ca=83, Ce=4, I=0.05]",
+            "  packages/zod/src/v4/core/errors.ts [deg=79, Ca=74, Ce=5, I=0.06]",
+            "  packages/zod/src/v4/core/checks.ts [deg=75, Ca=70, Ce=5, I=0.07]",
+            "  packages/zod/src/v4/locales/index.ts [deg=67, Ca=4, Ce=63, I=0.94]",
+            "  packages/zod/src/v4/core/index.ts [deg=41, Ca=23, Ce=18, I=0.44]",
+            "  packages/zod/src/v4/core/schemas.ts [deg=29, Ca=18, Ce=11, I=0.38]",
+            "  packages/zod/src/v4/classic/schemas.ts [deg=23, Ca=9, Ce=14, I=0.61]",
+            "  packages/zod/src/v4/classic/external.ts [deg=17, Ca=3, Ce=14, I=0.82]",
+            "  packages/zod/src/v4/core/core.ts [deg=15, Ca=12, Ce=3, I=0.20]",
+            "  packages/zod/src/v4/core/api.ts [deg=14, Ca=8, Ce=6, I=0.43]"
+          ],
+          "slim": [
+            "eg: arch — 355 prod files, 2 cycles, 0 violations, 10 hubs/0 unstable, 10 slim (4317 cut_loc), Q_dir=0.409/Q_opt=0.528",
+            "slimming candidates (10, potential_cut_loc=4317):",
+            "  packages/zod/src/v4/classic/from-json-schema.ts:390 [feature-envy] packages.zod.src.v4.classic.from-json-schema.convertBaseSchema (ext=36 vs int=8 -> packages/zod/src/v4/classic/schemas.ts) [cut_loc=417]",
+            "  packages/zod/src/v4/classic/schemas.ts:35 [single-impl] packages.zod.src.v4.classic.schemas.ZodType (implementors=1) [cut_loc=135]",
+            "  packages/zod/src/v4/classic/schemas.ts:1599 [single-impl] packages.zod.src.v4.classic.schemas.ZodObject (implementors=0) [cut_loc=95]",
+            "  packages/zod/src/v4/core/to-json-schema.ts:218 [feature-envy] packages.zod.src.v4.core.to-json-schema.processSchema (ext=17 vs int=4 -> packages/zod/src/v4/core/json-schema-processors.ts) [cut_loc=79]",
+            "  packages/zod/src/v4/classic/schemas.ts:453 [single-impl] packages.zod.src.v4.classic.schemas.ZodString (implementors=0) [cut_loc=76]",
+            "  packages/zod/src/v3/types.ts:3304 [feature-envy] packages.zod.src.v3.types.ZodIntersection._parse (ext=3 vs int=2 -> packages/zod/src/v3/helpers/parseUtil.ts) [cut_loc=54]",
+            "  packages/zod/src/v4/core/json-schema-processors.ts:906 [feature-envy] packages.zod.src.v4.core.json-schema-processors.toJSONSchema (ext=4 vs int=0 -> packages/zod/src/v4/core/to-json-schema.ts) [cut_loc=49]",
+            "  packages/zod/src/v4/core/to-json-schema.ts:112 [single-impl] packages.zod.src.v4.core.to-json-schema.ToJSONSchemaContext (implementors=0) [cut_loc=47]",
+            "  packages/zod/src/v4/core/to-json-schema.ts:39 [single-impl] packages.zod.src.v4.core.to-json-schema.JSONSchemaGeneratorParams (implementors=0) [cut_loc=36]",
+            "  packages/zod/src/v4/classic/schemas.ts:2875 [test-only] packages.zod.src.v4.classic.schemas._instanceof (2 test caller(s) only) [cut_loc=26]"
+          ],
+          "communities": [
+            "eg: arch — 355 prod files, 2 cycles, 0 violations, 10 hubs/0 unstable, 10 slim (4317 cut_loc), Q_dir=0.409/Q_opt=0.528",
+            "modularity alignment: Q_dir=0.409, Q_opt=0.528, drift=0.119, communities=151",
+            "god-file split proposals (7):",
+            "  packages/zod/src/v4/core/schemas.ts [5314L, 60 syms, 5 clusters: handleUnionResults(6), canParseURL(5), toStandardResult(3)]",
+            "  packages/zod/src/v3/types.ts [5150L, 275 syms, 11 clusters: processCreateParams(58), constructor(50), _addCheck(26)]",
+            "  packages/zod/src/v4/mini/schemas.ts [2060L, 105 syms, 2 clusters: string(15), optional(3)]",
+            "  packages/zod/src/v4/core/api.ts [1870L, 118 syms, 4 clusters: _overwrite(6), snapshotChecks(5), _lte(4)]",
+            "  packages/zod/src/v4/core/util.ts [1365L, 86 syms, 4 clusters: getEnumValues(31), aborted(4), joinValues(3)]",
+            "  packages/zod/src/v4/core/json-schema-processors.ts [955L, 57 syms, 2 clusters: narrowMin(22), serializeDefaultValue(3)]",
+            "  packages/zod/src/v4/core/parse.ts [310L, 16 syms, 2 clusters: finalizeParams(7), _safeParse(7)]"
+          ]
+        }
+      },
+      "rxjs": {
+        "summary": [
+          "eg: arch — 421 prod files, 2 cycles, 0 violations, 2 hubs/0 unstable, 10 slim (1900 cut_loc), Q_dir=0.206/Q_opt=0.720",
+          "cycles (2):",
+          "  SCC(size=6, cross_edges=35): [apps/rxjs.dev/content/marketing, apps/rxjs.dev/src/index, apps/rxjs.dev/tools/transforms/templates, apps/rxjs.dev/tools/transforms/templates/api, apps/rxjs.dev/tools/transforms/templates/api/includes, apps/rxjs.dev/tools/transforms/templates/api/lib]",
+          "    break: apps/rxjs.dev/content/marketing -> apps/rxjs.dev/tools/transforms/templates/api/lib (edges=1, blast=5)",
+          "      apps/rxjs.dev/content/marketing/index.html:32 apps.rxjs.dev.content.marketing.index.html.class.no-anchor -> apps.rxjs.dev.tools.transforms.templates.api.lib.memberHelpers.html.class.no-anchor [calls]",
+          "    break: apps/rxjs.dev/tools/transforms/templates -> apps/rxjs.dev/tools/transforms/templates/api (edges=1, blast=5)",
+          "      apps/rxjs.dev/tools/transforms/templates/overview-dump.template.html:3 apps.rxjs.dev.tools.transforms.templates.overview-dump.template.html.class.material-icons -> apps.rxjs.dev.tools.transforms.templates.api.base.template.html.class.material-icons [calls]",
+          "    break: apps/rxjs.dev/tools/transforms/templates/api/includes -> apps/rxjs.dev/tools/transforms/templates/api/lib (edges=2, blast=4)",
+          "      apps/rxjs.dev/tools/transforms/templates/api/includes/description.html:2 apps.rxjs.dev.tools.transforms.templates.api.includes.description.html.class.description -> apps.rxjs.dev.tools.transforms.templates.api.lib.memberHelpers.html.class.description [calls]",
+          "      apps/rxjs.dev/tools/transforms/templates/api/includes/directive-overview.html:8 apps.rxjs.dev.tools.transforms.templates.api.includes.directive-overview.html.class.code-anchor -> apps.rxjs.dev.tools.transforms.templates.api.lib.memberHelpers.html.class.code-anchor [calls]",
+          "  SCC(size=2, cross_edges=2): [apps/rxjs.dev/content/images/marketing/home, resources/CI-CD/logo/svg]",
+          "    break: apps/rxjs.dev/content/images/marketing/home -> resources/CI-CD/logo/svg (edges=1, blast=2)",
+          "      apps/rxjs.dev/content/images/marketing/home/rxjs-live-london.svg:81 apps.rxjs.dev.content.images.marketing.home.rxjs-live-london.svg.class.st4 -> resources.CI-CD.logo.svg.RxJs_Logo_Basic_Outline.svg.class.st4 [calls]",
+          "hub dependencies (2):",
+          "  apps/rxjs.dev/src/app/custom-elements/element-registry.ts [deg=26, Ca=14, Ce=12, I=0.46]",
+          "  apps/rxjs.dev/tools/transforms/templates/api/lib/memberHelpers.html [deg=12, Ca=6, Ce=6, I=0.50]",
+          "slimming candidates (10, potential_cut_loc=1900):",
+          "  packages/migrate/src/mocha-chai-vitest.ts:13 [test-only] packages.migrate.src.mocha-chai-vitest.migrateMochaChaiToVitest (1 test caller(s) only) [cut_loc=131]",
+          "  packages/rxjs/src/pluck.ts:8 [single-impl] packages.rxjs.src.pluck.PluckOperator (implementors=0) [cut_loc=71]",
+          "  packages/migrate/src/schemas.ts:238 [test-only] packages.migrate.src.schemas.assessMigrationContractReadiness (1 test caller(s) only) [cut_loc=60]",
+          "  packages/migrate/src/analyze.ts:14 [test-only] packages.migrate.src.analyze.analyzeTestSource (1 test caller(s) only) [cut_loc=51]",
+          "  packages/migrate/src/normalize.ts:11 [test-only] packages.migrate.src.normalize.normalizeSelectedCase (1 test caller(s) only) [cut_loc=47]",
+          "  packages/rxjs/src/pipe.ts:8 [single-impl] packages.rxjs.src.pipe.ObservableCtor (implementors=0) [cut_loc=28]",
+          "  packages/rxjs/src/group-by.ts:18 [single-impl] packages.rxjs.src.group-by.Observable (implementors=1) [cut_loc=24]",
+          "  packages/rxjs/src/fork-join.ts:14 [single-impl] packages.rxjs.src.fork-join.ForkJoinMethod (implementors=0) [cut_loc=17]",
+          "  packages/rxjs/src/publish-replay.ts:15 [single-impl] packages.rxjs.src.publish-replay.Observable (implementors=0) [cut_loc=15]",
+          "  apps/rxjs.dev/tools/transforms/rxjs-decision-tree-generator/src/lib/helpers.ts:44 [test-only] apps.rxjs.dev.tools.transforms.rxjs-decision-tree-generator.src.lib.helpers.rawNodesWithMethodCount (1 test caller(s) only) [cut_loc=15]",
+          "modularity alignment: Q_dir=0.206, Q_opt=0.720, drift=0.513, communities=157",
+          "god-file split proposals (2):",
+          "[budget capped at 4096 bytes; 28 lines shown]"
+        ],
+        "focus": {
+          "cycles": [
+            "eg: arch — 421 prod files, 2 cycles, 0 violations, 2 hubs/0 unstable, 10 slim (1900 cut_loc), Q_dir=0.206/Q_opt=0.720",
+            "cycles (2):",
+            "  SCC(size=6, cross_edges=35): [apps/rxjs.dev/content/marketing, apps/rxjs.dev/src/index, apps/rxjs.dev/tools/transforms/templates, apps/rxjs.dev/tools/transforms/templates/api, apps/rxjs.dev/tools/transforms/templates/api/includes, apps/rxjs.dev/tools/transforms/templates/api/lib]",
+            "    break: apps/rxjs.dev/content/marketing -> apps/rxjs.dev/tools/transforms/templates/api/lib (edges=1, blast=5)",
+            "      apps/rxjs.dev/content/marketing/index.html:32 apps.rxjs.dev.content.marketing.index.html.class.no-anchor -> apps.rxjs.dev.tools.transforms.templates.api.lib.memberHelpers.html.class.no-anchor [calls]",
+            "    break: apps/rxjs.dev/tools/transforms/templates -> apps/rxjs.dev/tools/transforms/templates/api (edges=1, blast=5)",
+            "      apps/rxjs.dev/tools/transforms/templates/overview-dump.template.html:3 apps.rxjs.dev.tools.transforms.templates.overview-dump.template.html.class.material-icons -> apps.rxjs.dev.tools.transforms.templates.api.base.template.html.class.material-icons [calls]",
+            "    break: apps/rxjs.dev/tools/transforms/templates/api/includes -> apps/rxjs.dev/tools/transforms/templates/api/lib (edges=2, blast=4)",
+            "      apps/rxjs.dev/tools/transforms/templates/api/includes/description.html:2 apps.rxjs.dev.tools.transforms.templates.api.includes.description.html.class.description -> apps.rxjs.dev.tools.transforms.templates.api.lib.memberHelpers.html.class.description [calls]",
+            "      apps/rxjs.dev/tools/transforms/templates/api/includes/directive-overview.html:8 apps.rxjs.dev.tools.transforms.templates.api.includes.directive-overview.html.class.code-anchor -> apps.rxjs.dev.tools.transforms.templates.api.lib.memberHelpers.html.class.code-anchor [calls]",
+            "  SCC(size=2, cross_edges=2): [apps/rxjs.dev/content/images/marketing/home, resources/CI-CD/logo/svg]",
+            "    break: apps/rxjs.dev/content/images/marketing/home -> resources/CI-CD/logo/svg (edges=1, blast=2)",
+            "      apps/rxjs.dev/content/images/marketing/home/rxjs-live-london.svg:81 apps.rxjs.dev.content.images.marketing.home.rxjs-live-london.svg.class.st4 -> resources.CI-CD.logo.svg.RxJs_Logo_Basic_Outline.svg.class.st4 [calls]"
+          ],
+          "drspaces": [
+            "eg: arch — 421 prod files, 2 cycles, 0 violations, 2 hubs/0 unstable, 10 slim (1900 cut_loc), Q_dir=0.206/Q_opt=0.720"
+          ],
+          "coupling": [
+            "eg: arch — 421 prod files, 2 cycles, 0 violations, 2 hubs/0 unstable, 10 slim (1900 cut_loc), Q_dir=0.206/Q_opt=0.720",
+            "hub dependencies (2):",
+            "  apps/rxjs.dev/src/app/custom-elements/element-registry.ts [deg=26, Ca=14, Ce=12, I=0.46]",
+            "  apps/rxjs.dev/tools/transforms/templates/api/lib/memberHelpers.html [deg=12, Ca=6, Ce=6, I=0.50]"
+          ],
+          "slim": [
+            "eg: arch — 421 prod files, 2 cycles, 0 violations, 2 hubs/0 unstable, 10 slim (1900 cut_loc), Q_dir=0.206/Q_opt=0.720",
+            "slimming candidates (10, potential_cut_loc=1900):",
+            "  packages/migrate/src/mocha-chai-vitest.ts:13 [test-only] packages.migrate.src.mocha-chai-vitest.migrateMochaChaiToVitest (1 test caller(s) only) [cut_loc=131]",
+            "  packages/rxjs/src/pluck.ts:8 [single-impl] packages.rxjs.src.pluck.PluckOperator (implementors=0) [cut_loc=71]",
+            "  packages/migrate/src/schemas.ts:238 [test-only] packages.migrate.src.schemas.assessMigrationContractReadiness (1 test caller(s) only) [cut_loc=60]",
+            "  packages/migrate/src/analyze.ts:14 [test-only] packages.migrate.src.analyze.analyzeTestSource (1 test caller(s) only) [cut_loc=51]",
+            "  packages/migrate/src/normalize.ts:11 [test-only] packages.migrate.src.normalize.normalizeSelectedCase (1 test caller(s) only) [cut_loc=47]",
+            "  packages/rxjs/src/pipe.ts:8 [single-impl] packages.rxjs.src.pipe.ObservableCtor (implementors=0) [cut_loc=28]",
+            "  packages/rxjs/src/group-by.ts:18 [single-impl] packages.rxjs.src.group-by.Observable (implementors=1) [cut_loc=24]",
+            "  packages/rxjs/src/fork-join.ts:14 [single-impl] packages.rxjs.src.fork-join.ForkJoinMethod (implementors=0) [cut_loc=17]",
+            "  packages/rxjs/src/publish-replay.ts:15 [single-impl] packages.rxjs.src.publish-replay.Observable (implementors=0) [cut_loc=15]",
+            "  apps/rxjs.dev/tools/transforms/rxjs-decision-tree-generator/src/lib/helpers.ts:44 [test-only] apps.rxjs.dev.tools.transforms.rxjs-decision-tree-generator.src.lib.helpers.rawNodesWithMethodCount (1 test caller(s) only) [cut_loc=15]"
+          ],
+          "communities": [
+            "eg: arch — 421 prod files, 2 cycles, 0 violations, 2 hubs/0 unstable, 10 slim (1900 cut_loc), Q_dir=0.206/Q_opt=0.720",
+            "modularity alignment: Q_dir=0.206, Q_opt=0.720, drift=0.513, communities=157",
+            "god-file split proposals (2):",
+            "  packages/observable-polyfill/src/index.ts [1493L, 63 syms, 4 clusters: constructor(34), reportUnhandledRejection(11), #assertBrand(5)]",
+            "  apps/rxjs.dev/src/app/app.component.ts [495L, 23 syms, 2 clusters: ngOnInit(9), onClick(4)]"
+          ]
+        }
+      }
+    }
+  },
+  "rq3": {
+    "scaling": {
+      "cattrs": {
+        "v21": {
+          "build_cold_ms": 175.17,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 31.67,
+            "p95_ms": 32.9,
+            "p99_ms": 33.12,
+            "max_ms": 33.18
+          },
+          "build_rss_mb": 5.66,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 14.64,
+            "p95_ms": 15.97,
+            "p99_ms": 16.26,
+            "max_ms": 16.33,
+            "cold_ms": 14.68,
+            "peak_rss_mb": 7.22
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 29.72,
+            "p95_ms": 33.25,
+            "p99_ms": 33.77,
+            "max_ms": 33.91,
+            "cold_ms": 37.1,
+            "peak_rss_mb": 6.91
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 11.58,
+            "p95_ms": 13.67,
+            "p99_ms": 13.73,
+            "max_ms": 13.75,
+            "cold_ms": 12.51,
+            "peak_rss_mb": 5.33
+          }
+        },
+        "v22": {
+          "build_cold_ms": 104.64,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 27.0,
+            "p95_ms": 30.5,
+            "p99_ms": 31.1,
+            "max_ms": 31.25
+          },
+          "build_rss_mb": 5.78,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 14.98,
+            "p95_ms": 16.09,
+            "p99_ms": 17.01,
+            "max_ms": 17.24,
+            "cold_ms": 14.65,
+            "peak_rss_mb": 7.95
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 38.29,
+            "p95_ms": 81.16,
+            "p99_ms": 656.56,
+            "max_ms": 800.41,
+            "cold_ms": 35.07,
+            "peak_rss_mb": 7.03
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 14.49,
+            "p95_ms": 17.08,
+            "p99_ms": 17.44,
+            "max_ms": 17.53,
+            "cold_ms": 13.61,
+            "peak_rss_mb": 5.41
+          },
+          "arch_all": {
+            "n": 21,
+            "p50_ms": 18.21,
+            "p95_ms": 19.83,
+            "p99_ms": 20.51,
+            "max_ms": 20.68,
+            "cold_ms": 16.55,
+            "peak_rss_mb": 7.92
+          },
+          "arch_cycles": {
+            "n": 21,
+            "p50_ms": 18.28,
+            "p95_ms": 19.14,
+            "p99_ms": 19.76,
+            "max_ms": 19.91,
+            "cold_ms": 18.7,
+            "peak_rss_mb": 7.92
+          },
+          "arch_slim": {
+            "n": 21,
+            "p50_ms": 18.16,
+            "p95_ms": 24.33,
+            "p99_ms": 24.98,
+            "max_ms": 25.15,
+            "cold_ms": 18.28,
+            "peak_rss_mb": 7.91
+          },
+          "arch_drspaces": {
+            "n": 21,
+            "p50_ms": 19.95,
+            "p95_ms": 50.11,
+            "p99_ms": 91.44,
+            "max_ms": 101.78,
+            "cold_ms": 16.76,
+            "peak_rss_mb": 7.92
+          },
+          "arch_communities": {
+            "n": 21,
+            "p50_ms": 16.97,
+            "p95_ms": 66.15,
+            "p99_ms": 97.31,
+            "max_ms": 105.1,
+            "cold_ms": 16.5,
+            "peak_rss_mb": 7.88
+          }
+        },
+        "stats": "eg stats: files=126 symbols=1492 edges=4600 (calls=3068 imports=961 inherits=57 type_refs=514) parse_errors=0 unresolved=1285 db_bytes=2211840 eg=1.5.0 grammar=py-0.25.0+ts-0.23.2+js-0.25.0+rs-0.24.2+html-0.23.2+css-0.25.0"
+      },
+      "zod": {
+        "v21": {
+          "build_cold_ms": 294.56,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 33.83,
+            "p95_ms": 35.3,
+            "p99_ms": 35.38,
+            "max_ms": 35.4
+          },
+          "build_rss_mb": 6.03,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 15.67,
+            "p95_ms": 16.85,
+            "p99_ms": 18.38,
+            "max_ms": 18.77,
+            "cold_ms": 15.46,
+            "peak_rss_mb": 8.75
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 15.76,
+            "p95_ms": 17.0,
+            "p99_ms": 17.15,
+            "max_ms": 17.19,
+            "cold_ms": 16.42,
+            "peak_rss_mb": 6.38
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 12.92,
+            "p95_ms": 15.48,
+            "p99_ms": 15.84,
+            "max_ms": 15.93,
+            "cold_ms": 15.67,
+            "peak_rss_mb": 5.52
+          }
+        },
+        "v22": {
+          "build_cold_ms": 299.02,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 33.24,
+            "p95_ms": 33.96,
+            "p99_ms": 34.07,
+            "max_ms": 34.1
+          },
+          "build_rss_mb": 6.31,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 19.04,
+            "p95_ms": 19.93,
+            "p99_ms": 20.08,
+            "max_ms": 20.12,
+            "cold_ms": 18.67,
+            "peak_rss_mb": 10.28
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 15.65,
+            "p95_ms": 148.06,
+            "p99_ms": 265.99,
+            "max_ms": 295.47,
+            "cold_ms": 11.96,
+            "peak_rss_mb": 6.45
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 15.5,
+            "p95_ms": 16.45,
+            "p99_ms": 16.79,
+            "max_ms": 16.88,
+            "cold_ms": 14.95,
+            "peak_rss_mb": 5.62
+          },
+          "arch_all": {
+            "n": 21,
+            "p50_ms": 26.0,
+            "p95_ms": 28.86,
+            "p99_ms": 30.48,
+            "max_ms": 30.89,
+            "cold_ms": 26.3,
+            "peak_rss_mb": 11.73
+          },
+          "arch_cycles": {
+            "n": 21,
+            "p50_ms": 25.12,
+            "p95_ms": 27.49,
+            "p99_ms": 27.81,
+            "max_ms": 27.9,
+            "cold_ms": 27.19,
+            "peak_rss_mb": 11.56
+          },
+          "arch_slim": {
+            "n": 21,
+            "p50_ms": 25.11,
+            "p95_ms": 26.86,
+            "p99_ms": 27.45,
+            "max_ms": 27.59,
+            "cold_ms": 23.12,
+            "peak_rss_mb": 11.69
+          },
+          "arch_drspaces": {
+            "n": 21,
+            "p50_ms": 23.55,
+            "p95_ms": 58.37,
+            "p99_ms": 91.4,
+            "max_ms": 99.66,
+            "cold_ms": 23.39,
+            "peak_rss_mb": 11.62
+          },
+          "arch_communities": {
+            "n": 21,
+            "p50_ms": 23.54,
+            "p95_ms": 55.29,
+            "p99_ms": 87.58,
+            "max_ms": 95.65,
+            "cold_ms": 27.19,
+            "peak_rss_mb": 11.58
+          }
+        },
+        "stats": "eg stats: files=561 symbols=4340 edges=10150 (calls=7168 imports=1081 inherits=684 type_refs=1217) parse_errors=5 unresolved=19412 db_bytes=6623232 eg=1.5.0 grammar=py-0.25.0+ts-0.23.2+js-0.25.0+rs-0.24.2+html-0.23.2+css-0.25.0"
+      },
+      "rxjs": {
+        "v21": {
+          "build_cold_ms": 436.33,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 44.18,
+            "p95_ms": 45.57,
+            "p99_ms": 45.65,
+            "max_ms": 45.67
+          },
+          "build_rss_mb": 6.52,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 16.24,
+            "p95_ms": 17.13,
+            "p99_ms": 18.09,
+            "max_ms": 18.33,
+            "cold_ms": 16.26,
+            "peak_rss_mb": 10.0
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 11.61,
+            "p95_ms": 12.34,
+            "p99_ms": 12.51,
+            "max_ms": 12.55,
+            "cold_ms": 12.27,
+            "peak_rss_mb": 5.42
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 11.65,
+            "p95_ms": 31.81,
+            "p99_ms": 103.25,
+            "max_ms": 121.11,
+            "cold_ms": 10.9,
+            "peak_rss_mb": 5.45
+          }
+        },
+        "v22": {
+          "build_cold_ms": 926.33,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 47.29,
+            "p95_ms": 63.04,
+            "p99_ms": 63.1,
+            "max_ms": 63.11
+          },
+          "build_rss_mb": 6.77,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 24.57,
+            "p95_ms": 25.89,
+            "p99_ms": 26.52,
+            "max_ms": 26.68,
+            "cold_ms": 23.25,
+            "peak_rss_mb": 11.62
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 15.69,
+            "p95_ms": 26.25,
+            "p99_ms": 27.96,
+            "max_ms": 28.39,
+            "cold_ms": 16.51,
+            "peak_rss_mb": 5.52
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 14.64,
+            "p95_ms": 16.82,
+            "p99_ms": 17.09,
+            "max_ms": 17.15,
+            "cold_ms": 14.35,
+            "peak_rss_mb": 5.52
+          },
+          "arch_all": {
+            "n": 21,
+            "p50_ms": 25.17,
+            "p95_ms": 26.55,
+            "p99_ms": 26.71,
+            "max_ms": 26.75,
+            "cold_ms": 24.77,
+            "peak_rss_mb": 13.55
+          },
+          "arch_cycles": {
+            "n": 21,
+            "p50_ms": 26.0,
+            "p95_ms": 35.15,
+            "p99_ms": 41.7,
+            "max_ms": 43.33,
+            "cold_ms": 46.02,
+            "peak_rss_mb": 13.69
+          },
+          "arch_slim": {
+            "n": 21,
+            "p50_ms": 25.62,
+            "p95_ms": 46.76,
+            "p99_ms": 59.13,
+            "max_ms": 62.22,
+            "cold_ms": 24.68,
+            "peak_rss_mb": 13.73
+          },
+          "arch_drspaces": {
+            "n": 21,
+            "p50_ms": 25.34,
+            "p95_ms": 27.75,
+            "p99_ms": 28.57,
+            "max_ms": 28.78,
+            "cold_ms": 31.36,
+            "peak_rss_mb": 13.66
+          },
+          "arch_communities": {
+            "n": 21,
+            "p50_ms": 24.36,
+            "p95_ms": 26.66,
+            "p99_ms": 28.18,
+            "max_ms": 28.56,
+            "cold_ms": 29.26,
+            "peak_rss_mb": 13.67
+          }
+        },
+        "stats": "eg stats: files=1084 symbols=5340 edges=7778 (calls=5532 imports=1669 inherits=47 type_refs=530) parse_errors=15 unresolved=35852 db_bytes=10330112 eg=1.5.0 grammar=py-0.25.0+ts-0.23.2+js-0.25.0+rs-0.24.2+html-0.23.2+css-0.25.0"
+      },
+      "clap": {
+        "v21": {
+          "build_cold_ms": 580.07,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 55.48,
+            "p95_ms": 84.25,
+            "p99_ms": 89.41,
+            "max_ms": 90.7
+          },
+          "build_rss_mb": 5.92,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 17.59,
+            "p95_ms": 22.16,
+            "p99_ms": 25.29,
+            "max_ms": 26.07,
+            "cold_ms": 20.1,
+            "peak_rss_mb": 9.86
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 14.86,
+            "p95_ms": 19.55,
+            "p99_ms": 21.74,
+            "max_ms": 22.29,
+            "cold_ms": 13.43,
+            "peak_rss_mb": 5.39
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 14.53,
+            "p95_ms": 18.53,
+            "p99_ms": 19.16,
+            "max_ms": 19.31,
+            "cold_ms": 16.09,
+            "peak_rss_mb": 5.34
+          }
+        },
+        "v22": {
+          "build_cold_ms": 469.64,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 58.93,
+            "p95_ms": 65.12,
+            "p99_ms": 65.61,
+            "max_ms": 65.73
+          },
+          "build_rss_mb": 6.06,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 24.97,
+            "p95_ms": 26.6,
+            "p99_ms": 47.24,
+            "max_ms": 52.4,
+            "cold_ms": 32.12,
+            "peak_rss_mb": 11.22
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 13.62,
+            "p95_ms": 54.67,
+            "p99_ms": 88.9,
+            "max_ms": 97.46,
+            "cold_ms": 14.27,
+            "peak_rss_mb": 5.44
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 14.54,
+            "p95_ms": 16.05,
+            "p99_ms": 16.79,
+            "max_ms": 16.98,
+            "cold_ms": 14.2,
+            "peak_rss_mb": 5.44
+          },
+          "arch_all": {
+            "n": 21,
+            "p50_ms": 31.24,
+            "p95_ms": 32.88,
+            "p99_ms": 33.24,
+            "max_ms": 33.33,
+            "cold_ms": 30.88,
+            "peak_rss_mb": 12.84
+          },
+          "arch_cycles": {
+            "n": 21,
+            "p50_ms": 30.76,
+            "p95_ms": 33.15,
+            "p99_ms": 34.0,
+            "max_ms": 34.21,
+            "cold_ms": 30.4,
+            "peak_rss_mb": 12.84
+          },
+          "arch_slim": {
+            "n": 21,
+            "p50_ms": 31.79,
+            "p95_ms": 36.36,
+            "p99_ms": 60.98,
+            "max_ms": 67.13,
+            "cold_ms": 29.04,
+            "peak_rss_mb": 12.83
+          },
+          "arch_drspaces": {
+            "n": 21,
+            "p50_ms": 35.0,
+            "p95_ms": 41.11,
+            "p99_ms": 42.62,
+            "max_ms": 43.0,
+            "cold_ms": 33.74,
+            "peak_rss_mb": 12.81
+          },
+          "arch_communities": {
+            "n": 21,
+            "p50_ms": 32.64,
+            "p95_ms": 40.57,
+            "p99_ms": 41.01,
+            "max_ms": 41.12,
+            "cold_ms": 30.04,
+            "peak_rss_mb": 12.86
+          }
+        },
+        "stats": "eg stats: files=345 symbols=4864 edges=17159 (calls=14274 imports=1123 inherits=45 type_refs=1717) parse_errors=13 unresolved=7612 db_bytes=7307264 eg=1.5.0 grammar=py-0.25.0+ts-0.23.2+js-0.25.0+rs-0.24.2+html-0.23.2+css-0.25.0"
+      },
+      "engram": {
+        "v21": {
+          "build_cold_ms": 537.69,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 44.14,
+            "p95_ms": 46.39,
+            "p99_ms": 46.75,
+            "max_ms": 46.84
+          },
+          "build_rss_mb": 5.92,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 17.72,
+            "p95_ms": 19.09,
+            "p99_ms": 23.37,
+            "max_ms": 24.43,
+            "cold_ms": 20.39,
+            "peak_rss_mb": 9.3
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 14.59,
+            "p95_ms": 16.49,
+            "p99_ms": 17.14,
+            "max_ms": 17.3,
+            "cold_ms": 16.01,
+            "peak_rss_mb": 5.36
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 14.64,
+            "p95_ms": 15.85,
+            "p99_ms": 15.99,
+            "max_ms": 16.02,
+            "cold_ms": 14.02,
+            "peak_rss_mb": 5.36
+          }
+        },
+        "v22": {
+          "build_cold_ms": 559.95,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 45.65,
+            "p95_ms": 46.12,
+            "p99_ms": 46.18,
+            "max_ms": 46.2
+          },
+          "build_rss_mb": 6.17,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 24.09,
+            "p95_ms": 34.45,
+            "p99_ms": 36.12,
+            "max_ms": 36.54,
+            "cold_ms": 23.96,
+            "peak_rss_mb": 11.17
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 14.5,
+            "p95_ms": 16.18,
+            "p99_ms": 17.0,
+            "max_ms": 17.21,
+            "cold_ms": 14.85,
+            "peak_rss_mb": 5.45
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 14.64,
+            "p95_ms": 15.25,
+            "p99_ms": 15.29,
+            "max_ms": 15.3,
+            "cold_ms": 14.4,
+            "peak_rss_mb": 5.45
+          },
+          "arch_all": {
+            "n": 21,
+            "p50_ms": 30.06,
+            "p95_ms": 31.0,
+            "p99_ms": 31.25,
+            "max_ms": 31.31,
+            "cold_ms": 29.31,
+            "peak_rss_mb": 13.31
+          },
+          "arch_cycles": {
+            "n": 21,
+            "p50_ms": 30.02,
+            "p95_ms": 31.89,
+            "p99_ms": 32.47,
+            "max_ms": 32.61,
+            "cold_ms": 30.03,
+            "peak_rss_mb": 13.3
+          },
+          "arch_slim": {
+            "n": 21,
+            "p50_ms": 31.29,
+            "p95_ms": 34.13,
+            "p99_ms": 66.19,
+            "max_ms": 74.2,
+            "cold_ms": 31.6,
+            "peak_rss_mb": 13.3
+          },
+          "arch_drspaces": {
+            "n": 21,
+            "p50_ms": 30.17,
+            "p95_ms": 33.79,
+            "p99_ms": 34.41,
+            "max_ms": 34.57,
+            "cold_ms": 28.87,
+            "peak_rss_mb": 13.25
+          },
+          "arch_communities": {
+            "n": 21,
+            "p50_ms": 29.59,
+            "p95_ms": 31.17,
+            "p99_ms": 31.58,
+            "max_ms": 31.68,
+            "cold_ms": 30.34,
+            "peak_rss_mb": 13.28
+          }
+        },
+        "stats": "eg stats: files=441 symbols=4573 edges=13755 (calls=9707 imports=2301 inherits=21 type_refs=1726) parse_errors=0 unresolved=15753 db_bytes=7598080 eg=1.5.0 grammar=py-0.25.0+ts-0.23.2+js-0.25.0+rs-0.24.2+html-0.23.2+css-0.25.0"
+      },
+      "synth-85k": {
+        "v21": {
+          "build_cold_ms": 1191.43,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 34.74,
+            "p95_ms": 36.31,
+            "p99_ms": 36.44,
+            "max_ms": 36.47
+          },
+          "build_rss_mb": 7.97,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 75.47,
+            "p95_ms": 77.9,
+            "p99_ms": 100.66,
+            "max_ms": 106.35,
+            "cold_ms": 76.42,
+            "peak_rss_mb": 49.61
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 17.71,
+            "p95_ms": 19.28,
+            "p99_ms": 19.35,
+            "max_ms": 19.36,
+            "cold_ms": 18.7,
+            "peak_rss_mb": 9.2
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 13.84,
+            "p95_ms": 15.33,
+            "p99_ms": 15.34,
+            "max_ms": 15.34,
+            "cold_ms": 15.73,
+            "peak_rss_mb": 5.55
+          }
+        },
+        "v22": {
+          "build_cold_ms": 1302.33,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 35.58,
+            "p95_ms": 40.09,
+            "p99_ms": 40.57,
+            "max_ms": 40.69
+          },
+          "build_rss_mb": 8.22,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 113.12,
+            "p95_ms": 124.26,
+            "p99_ms": 143.43,
+            "max_ms": 148.23,
+            "cold_ms": 106.93,
+            "peak_rss_mb": 53.66
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 13.84,
+            "p95_ms": 14.62,
+            "p99_ms": 15.15,
+            "max_ms": 15.28,
+            "cold_ms": 15.23,
+            "peak_rss_mb": 6.3
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 13.41,
+            "p95_ms": 15.61,
+            "p99_ms": 15.93,
+            "max_ms": 16.02,
+            "cold_ms": 14.99,
+            "peak_rss_mb": 5.58
+          },
+          "arch_all": {
+            "n": 21,
+            "p50_ms": 118.36,
+            "p95_ms": 124.21,
+            "p99_ms": 126.73,
+            "max_ms": 127.36,
+            "cold_ms": 115.52,
+            "peak_rss_mb": 66.94
+          },
+          "arch_cycles": {
+            "n": 21,
+            "p50_ms": 118.18,
+            "p95_ms": 164.4,
+            "p99_ms": 187.82,
+            "max_ms": 193.67,
+            "cold_ms": 115.15,
+            "peak_rss_mb": 66.89
+          },
+          "arch_slim": {
+            "n": 21,
+            "p50_ms": 125.27,
+            "p95_ms": 154.22,
+            "p99_ms": 204.26,
+            "max_ms": 216.77,
+            "cold_ms": 145.58,
+            "peak_rss_mb": 68.52
+          },
+          "arch_drspaces": {
+            "n": 21,
+            "p50_ms": 115.74,
+            "p95_ms": 126.7,
+            "p99_ms": 126.82,
+            "max_ms": 126.85,
+            "cold_ms": 117.53,
+            "peak_rss_mb": 66.88
+          },
+          "arch_communities": {
+            "n": 21,
+            "p50_ms": 118.16,
+            "p95_ms": 135.18,
+            "p99_ms": 172.73,
+            "max_ms": 182.11,
+            "cold_ms": 121.51,
+            "peak_rss_mb": 66.81
+          }
+        },
+        "stats": "eg stats: files=2025 symbols=85050 edges=81000 (calls=81000 imports=0 inherits=0 type_refs=0) parse_errors=0 unresolved=0 db_bytes=48549888 eg=1.5.0 grammar=py-0.25.0+ts-0.23.2+js-0.25.0+rs-0.24.2+html-0.23.2+css-0.25.0"
+      },
+      "synth-200k": {
+        "v21": {
+          "build_cold_ms": 3626.85,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 41.67,
+            "p95_ms": 42.98,
+            "p99_ms": 43.05,
+            "max_ms": 43.07
+          },
+          "build_rss_mb": 9.33,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 162.0,
+            "p95_ms": 202.53,
+            "p99_ms": 207.79,
+            "max_ms": 209.11,
+            "cold_ms": 158.39,
+            "peak_rss_mb": 85.03
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 23.95,
+            "p95_ms": 34.9,
+            "p99_ms": 39.02,
+            "max_ms": 40.05,
+            "cold_ms": 30.7,
+            "peak_rss_mb": 13.91
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 13.1,
+            "p95_ms": 17.2,
+            "p99_ms": 19.79,
+            "max_ms": 20.44,
+            "cold_ms": 15.68,
+            "peak_rss_mb": 5.53
+          }
+        },
+        "v22": {
+          "build_cold_ms": 3709.82,
+          "build_noop": {
+            "n": 5,
+            "p50_ms": 42.38,
+            "p95_ms": 46.34,
+            "p99_ms": 46.96,
+            "max_ms": 47.12
+          },
+          "build_rss_mb": 9.56,
+          "symbols_ranked": {
+            "n": 21,
+            "p50_ms": 248.12,
+            "p95_ms": 309.21,
+            "p99_ms": 390.74,
+            "max_ms": 411.12,
+            "cold_ms": 248.11,
+            "peak_rss_mb": 92.48
+          },
+          "context_hops2": {
+            "n": 21,
+            "p50_ms": 12.82,
+            "p95_ms": 15.51,
+            "p99_ms": 15.7,
+            "max_ms": 15.74,
+            "cold_ms": 16.86,
+            "peak_rss_mb": 6.17
+          },
+          "impact": {
+            "n": 21,
+            "p50_ms": 13.53,
+            "p95_ms": 14.31,
+            "p99_ms": 14.67,
+            "max_ms": 14.76,
+            "cold_ms": 13.87,
+            "peak_rss_mb": 5.66
+          },
+          "arch_all": {
+            "n": 21,
+            "p50_ms": 267.62,
+            "p95_ms": 292.82,
+            "p99_ms": 353.03,
+            "max_ms": 368.09,
+            "cold_ms": 245.51,
+            "peak_rss_mb": 126.53
+          },
+          "arch_cycles": {
+            "n": 21,
+            "p50_ms": 249.46,
+            "p95_ms": 346.22,
+            "p99_ms": 361.14,
+            "max_ms": 364.87,
+            "cold_ms": 308.36,
+            "peak_rss_mb": 125.03
+          },
+          "arch_slim": {
+            "n": 21,
+            "p50_ms": 251.05,
+            "p95_ms": 308.29,
+            "p99_ms": 311.48,
+            "max_ms": 312.27,
+            "cold_ms": 253.14,
+            "peak_rss_mb": 124.98
+          },
+          "arch_drspaces": {
+            "n": 21,
+            "p50_ms": 265.35,
+            "p95_ms": 276.27,
+            "p99_ms": 302.42,
+            "max_ms": 308.95,
+            "cold_ms": 256.92,
+            "peak_rss_mb": 124.95
+          },
+          "arch_communities": {
+            "n": 21,
+            "p50_ms": 245.79,
+            "p95_ms": 252.05,
+            "p99_ms": 256.29,
+            "max_ms": 257.35,
+            "cold_ms": 249.16,
+            "peak_rss_mb": 124.94
+          }
+        },
+        "stats": "eg stats: files=4800 symbols=201600 edges=192000 (calls=192000 imports=0 inherits=0 type_refs=0) parse_errors=0 unresolved=0 db_bytes=115519488 eg=1.5.0 grammar=py-0.25.0+ts-0.23.2+js-0.25.0+rs-0.24.2+html-0.23.2+css-0.25.0"
+      }
+    },
+    "determinism": {
+      "engram": {
+        "runs": 10,
+        "unique_hashes": 1,
+        "pass": true
+      },
+      "cattrs": {
+        "runs": 10,
+        "unique_hashes": 1,
+        "pass": true
+      }
+    },
+    "cli_mcp_parity": {
+      "pass": true,
+      "cli_bytes": 4040,
+      "mcp_body_bytes": 4040,
+      "mcp_full_bytes": 4348
+    }
+  }
+}

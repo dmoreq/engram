@@ -198,6 +198,27 @@ eg mem import memory_backup.jsonl
 
 ---
 
+### Scenario 6: Architectural Health, Slimming & Pre-Refactor Auditing
+
+Use graph-guided navigation and `eg arch` before major refactors or when onboarding onto an unfamiliar subsystem:
+
+```bash
+# 1. Seed a Hybrid PPR outline for a feature area
+eg symbols . --ranked --seed "resolver" --max-tokens 1200
+
+# 2. Inspect a symbol's 2-hop ego-graph (Adamic-Adar ranked + related types/traits)
+eg context resolve_call --hops 2
+
+# 3. Audit cycles, coupling hubs, crossing hotspots, largest files, and slimming candidates
+eg arch
+eg arch --path src/query --focus cycles
+
+# 4. Guard uncommitted changes before committing
+eg arch --diff
+```
+
+---
+
 ## Secondary, Maintenance & Memory Operations
 
 Reach for these commands when primary navigation does not answer the question:
@@ -248,7 +269,7 @@ eg usage --quality
 eg usage --global
 
 # Launch interactive multi-repo terminal dashboard
-eg-dashboard
+eg dashboard
 
 # Disable journaling for a single command
 eg --no-journal callers run_build
@@ -257,6 +278,6 @@ eg --no-journal callers run_build
 export ENGRAM_NO_JOURNAL=1
 ```
 
-Memory stores use `MEMORY_SCHEMA_VERSION = 6` with `updated_at` / `anchored_at` tracking; `eg mem touch` refreshes `anchored_at` and preserves the note's creation date. Telemetry logs are strictly local and automatically rotate at 5 MiB. Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global` and the dashboard, totals included. There is no unattributed bucket.
+Memory stores use `MEMORY_SCHEMA_VERSION = 7` with `updated_at` / `anchored_at` tracking and `memory_embeddings`; `eg mem touch` refreshes `anchored_at` and preserves the note's creation date. Telemetry logs are strictly local and roll over when `usage.log` exceeds 4 MiB into `usage.rollup.jsonl` (1.5 MiB cap). Repository rows are a live inventory: an entry without a live repository identity — a deleted repository, a legacy line, a call that resolved no repository — is skipped by every read and purged from the log on the next `eg dashboard` or `eg doctor` run, so it disappears from `eg usage --global` and the dashboard, totals included. There is no unattributed bucket.
 
 The dashboard reports one row per repository: calls recorded in a linked git worktree fold into the main repository's row (resolved from the worktree's `.git` pointer file), folded into the main repository's row with a "N worktrees" badge, and `from <main-repo>` provenance in the Recent Queries feed. The global dashboard additionally treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts: they never reach the repository tables, and `eg dashboard` start drops their lines from the global journal.

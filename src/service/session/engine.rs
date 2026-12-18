@@ -202,16 +202,10 @@ fn memory_block(root: &Path) -> Value {
         });
     };
     let notes: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM memories WHERE is_current = 1",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
         .unwrap_or(0);
     let mut kind_mix: BTreeMap<String, i64> = BTreeMap::new();
-    if let Ok(mut stmt) =
-        conn.prepare("SELECT kind, COUNT(*) FROM memories WHERE is_current = 1 GROUP BY kind")
-    {
+    if let Ok(mut stmt) = conn.prepare("SELECT kind, COUNT(*) FROM memories GROUP BY kind") {
         if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
         {
             for (k, c) in rows.flatten() {

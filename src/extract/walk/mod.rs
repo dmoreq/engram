@@ -207,6 +207,7 @@ impl NewSymbol {
             ast_nodes: fp.ast_nodes,
             ast_flags: fp.ast_flags,
             pagerank: 0.0,
+            cyclomatic: fp.cyclomatic,
         }
     }
 }

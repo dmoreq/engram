@@ -111,7 +111,10 @@ pub(super) fn resolve_attr_with_type_ref(
     }
     // Unknown Rust receiver: fall back to unique method resolution when
     // ubiquitous trait/stdlib names are excluded and local does not shadow a
-    // same-file callable/type.
+    // same-file callable/type. Never bind std/core/alloc chains to repo types.
+    if ctx.fctx.lang == Lang::Rust && matches!(chain[0].as_str(), "std" | "core" | "alloc") {
+        return (Outcome::Dropped, None);
+    }
     let shadows_local_sym =
         local_shadows_module && ctx.t.mod_child(&ctx.fctx.module, &chain[0]).is_some();
     if ctx.fctx.lang == Lang::Rust && chain.len() >= 2 && !shadows_local_sym {

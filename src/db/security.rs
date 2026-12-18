@@ -129,10 +129,8 @@ pub(crate) fn reject_tracked_eg_dir(root: &Path) -> Result<()> {
 /// would otherwise hijack this probe and attribute another repository's
 /// index to `root`, rejecting unrelated directories as tracked.
 fn git_tracked_engram(root: &Path) -> Option<String> {
-    let mut command = crate::db::meta::clean_git_command(
-        Some(root),
-        &["ls-files", "-z", "--", ":(icase).engram"],
-    );
+    let mut command =
+        crate::repo::clean_git_command(Some(root), &["ls-files", "-z", "--", ":(icase).engram"]);
     let out = command.output().ok()?;
     if !out.status.success() || out.stdout.is_empty() {
         return None;

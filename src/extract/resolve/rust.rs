@@ -290,13 +290,21 @@ pub(super) const UBIQUITOUS_METHODS: &[&str] = &[
     "recv",
     "poll",
     "main",
+    "name",
+    "kind",
+    "path",
+    "as_str",
+    "id",
+    "build",
+    "finish",
+    "open",
+    "close",
+    "parse",
 ];
 
 fn in_rust_import_or_crate_scope(t: &Tables, fctx: &FileCtx, qualname: &str) -> bool {
-    if let Some(lroot) = fctx.lib_root.as_deref() {
-        if !lroot.is_empty() && qualname.starts_with(&format!("{lroot}.")) {
-            return true;
-        }
+    if !fctx.module.is_empty() && qualname.starts_with(&format!("{}.", fctx.module)) {
+        return true;
     }
     for (star_mod, _) in &fctx.bindings.stars {
         if qualname.starts_with(&format!("{star_mod}.")) {

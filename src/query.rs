@@ -103,13 +103,19 @@ use staleness::*;
 pub(crate) use staleness::{file_changed, file_meta_changed};
 
 mod analysis;
+pub mod arch;
 mod callgraph;
+pub(crate) mod graph_csr;
 mod impact;
 pub(crate) mod mem_surface;
 mod ppr;
 pub mod reuse;
 
 pub use analysis::{search, search_with_opts, symbols, unresolved, unresolved_names, SymbolsOpts};
+pub use arch::{
+    analyze_arch, run_arch, ArchFocus, ArchLevel, ArchOpts, ArchReport, DEFAULT_ARCH_MAX_BYTES,
+    MAX_ARCH_MAX_BYTES, MIN_ARCH_MAX_BYTES,
+};
 pub use callgraph::{
     callees, callers, context, context_many, imports, ContextOpts, GraphQueryOpts,
 };

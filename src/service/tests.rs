@@ -72,6 +72,16 @@ fn all_commands() -> Vec<Cmd> {
             max_bytes: None,
             semantic: false,
         },
+        Cmd::Arch {
+            focus: "all".into(),
+            path: None,
+            diff: false,
+            staged: false,
+            base: None,
+            level: "package".into(),
+            limit: 10,
+            max_bytes: crate::query::DEFAULT_ARCH_MAX_BYTES,
+        },
         Cmd::Stats { path: None },
         Cmd::Usage {
             quality: false,

@@ -216,17 +216,6 @@ fn map_sym_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SymMatch> {
     })
 }
 
-fn escape_like_pattern(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 fn query_symbol_matches(iconn: &Connection, file_path: &str, symbol_name: &str) -> SymbolLookup {
     let norm = symbol_name.replace("::", ".");
     let mut out = Vec::new();
@@ -241,7 +230,7 @@ fn query_symbol_matches(iconn: &Connection, file_path: &str, symbol_name: &str) 
             }
         }
         if out.is_empty() && norm.contains('.') {
-            let pat = format!("%.{}", escape_like_pattern(&norm));
+            let pat = format!("%.{}", crate::db::like_escape(&norm));
             if let Ok(mut stmt) = iconn.prepare_cached(
                 "SELECT f.path, s.qualname, s.name, s.line_start, s.line_end
                  FROM symbols s JOIN files f ON s.file_id = f.id
@@ -269,7 +258,7 @@ fn query_symbol_matches(iconn: &Connection, file_path: &str, symbol_name: &str) 
         }
     }
     if out.is_empty() && norm.contains('.') {
-        let pat = format!("%.{}", escape_like_pattern(&norm));
+        let pat = format!("%.{}", crate::db::like_escape(&norm));
         if let Ok(mut stmt) = iconn.prepare_cached(
             "SELECT f.path, s.qualname, s.name, s.line_start, s.line_end
              FROM symbols s JOIN files f ON s.file_id = f.id
