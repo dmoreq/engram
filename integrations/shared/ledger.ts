@@ -100,10 +100,63 @@ export function isRepoDiscovery(command: string | undefined, repoRoot?: string):
   return isCodeLookup(command)
 }
 
+function isEgBinary(word: string): boolean {
+  return /^(?:.*\/)?eg$/.test(word)
+}
+
+const SYMBOL_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_.:-]{2,63}$/
+const SEARCH_HEADS = new Set(['rg', 'grep', 'egrep', 'fgrep'])
+const NON_SYMBOL_FLAGS = new Set([
+  '-l', '--files', '--files-with-matches', '-c', '--count', '-g', '--glob', '-v', '--invert-match', '-e', '-f', '--type-list',
+])
+const VALUE_FLAGS = new Set(['-A', '-B', '-C', '-m', '-t', '-T', '--type', '--max-count', '--context', '--after-context', '--before-context'])
+const TRAILING_DISPLAY_PIPE_RE = /(?:\s*\|\s*(?:head|tail|sort|uniq|wc|cut)\b[^;&|\n><`]*)+$/
+
+/**
+ * True when a shell command is a clean symbol search (`rg foo src/`, `rg -ni "A|B" src/ | head -20`)
+ * that `eg search` can answer directly. Rejects non-display pipes, chains, regex metachars, and file/count/invert flags.
+ */
+export function isPureSymbolSearch(command: string | undefined): { ok: boolean; term: string } {
+  if (!command) return { ok: false, term: '' }
+  const cleaned = command.trim().replace(TRAILING_DISPLAY_PIPE_RE, '')
+  if (!cleaned || /[;&\n><`]|\$\(/.test(cleaned)) return { ok: false, term: '' }
+  if (!isCodeLookup(cleaned)) return { ok: false, term: '' }
+  const tokens = stripPrefix(cleaned.split(/\s+/).filter(Boolean))
+  if (tokens.length < 2 || !SEARCH_HEADS.has(tokens[0]!)) return { ok: false, term: '' }
+  let rawPattern = ''
+  let patIdx = -1
+  for (let i = 1; i < tokens.length; i++) {
+    const tok = tokens[i]!
+    if (tok === '|' || tok.includes('|') && !(tok.startsWith('"') || tok.startsWith("'"))) return { ok: false, term: '' }
+    if (NON_SYMBOL_FLAGS.has(tok) || tok.startsWith('--glob=') || tok.startsWith('-g=')) return { ok: false, term: '' }
+    if (VALUE_FLAGS.has(tok)) { i++; continue }
+    if (tok.startsWith('-')) {
+      if (tok.length > 2 && !tok.startsWith('--') && /[lcvgef]/.test(tok.slice(1))) return { ok: false, term: '' }
+      continue
+    }
+    rawPattern = tok.replace(/^["']|["']$/g, '')
+    patIdx = i
+    break
+  }
+  if (!rawPattern) return { ok: false, term: '' }
+  if (tokens.slice(patIdx + 1).some(t => t.includes('|'))) return { ok: false, term: '' }
+  const parts = rawPattern.split('|')
+  if (parts.length > 6 || parts.some(p => !SYMBOL_IDENT_RE.test(p))) return { ok: false, term: '' }
+  return { ok: true, term: parts.join(' ') }
+}
+
+const VERIFY_CMD_RE =
+  /(?:^|\s|&&|;|\|\|)(?:cargo\s+(?:test|check|clippy|fmt|build)|pytest|python3?\s+-m\s+(?:pytest|unittest)|(?:npm|pnpm|yarn|bun|node)\s+(?:test|run\s+(?:test|lint|check|build)|--test)|ruff\s+check|mypy|pyright|tsc|eslint|biome|pre-commit|git\s+(?:diff|status))(?:\s|$)/
+
+/** True when a shell command runs tests, linters, typechecks, builds, or git diff/status (verification phase). */
+export function isVerifyCommand(command: string | undefined): boolean {
+  return typeof command === 'string' && VERIFY_CMD_RE.test(command)
+}
+
 /** Kind of a Bash command: `eg:<tool>`, `discover`, `edit`, `read`, or null when it is none of them. */
 export function classifyShell(command: string): string | null {
   const heads = pipelineHeads(command).map(stripPrefix).filter(words => words.length > 0)
-  const eg = heads.find(words => words[0] === 'eg')
+  const eg = heads.find(words => isEgBinary(words[0]!))
   if (eg !== undefined) return egKind(eg)
   if (heads.some(words => SHELL_DISCOVERY.has(words[0]!) || (words[0] === 'git' && words[1] === 'grep'))) return 'discover'
   if (heads.some(words => SHELL_EDIT.test(words.join(' ')))) return 'edit'
@@ -111,10 +164,19 @@ export function classifyShell(command: string): string | null {
   return null
 }
 
+/** Return all unique `eg:*` subcommands in a chained shell command, or fall back to `[classifyShell]`. */
+export function classifyShellAll(command: string): string[] {
+  const heads = pipelineHeads(command).map(stripPrefix).filter(words => words.length > 0)
+  const egKinds = heads.filter(words => isEgBinary(words[0]!)).map(egKind)
+  if (egKinds.length > 0) return [...new Set(egKinds)]
+  const single = classifyShell(command)
+  return single ? [single] : []
+}
+
 /** True when every pipeline/chain head in the shell command invokes `eg` directly. */
 export function isPureEgShell(command: string): boolean {
   const heads = pipelineHeads(command).map(stripPrefix).filter(words => words.length > 0)
-  return heads.length > 0 && heads.every(words => words[0] === 'eg')
+  return heads.length > 0 && heads.every(words => isEgBinary(words[0]!))
 }
 
 /** Kind of any tool call the host sees, or null when it does not matter to the ledger. */

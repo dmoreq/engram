@@ -5,22 +5,6 @@
 import { isCodeLookup } from './ledger.ts'
 import type { Entry } from './ledger.ts'
 
-/** System-prompt section: where engram fits, in a few lines. */
-export const ROUTING = [
-  'engram is available for code navigation in this session (tools named mcp__engram__*; when their schemas are deferred, load them with ToolSearch).',
-  '- Before writing a helper: `search`. For callers, blast radius, or symbol body: `callers`, `impact`, `context`, `symbols`.',
-  '- After editing code: `reuse` (`deep: true` for semantic/gray-zone arbitration). At task start or before claiming missing auth/env/tool setup: `mem_query`; refresh `[stale-ref]` via `mem_touch` (or CLI `eg mem touch`).',
-  '- After a non-obvious fix, user correction, preference, or env/config reminder, persist via `mem_write` (`kind: "directive"` or `"gotcha"`, `global: true`, never secrets; `confirm: true` for `reuse-allow/`).',
-  '- Use rg or sed when engram returns nothing, reports the index as stale, or the target is not source code.',
-].join('\n')
-
-export const ROUTING_ID = 'engram-sidebar:routing'
-
-/** The section applies only when the model can reach engram: its tools are offered, or ToolSearch can load them. */
-export function offersEngram(tools: readonly string[]): boolean {
-  return tools.some(name => name.startsWith('mcp__engram__') || name === 'ToolSearch')
-}
-
 const RECENT_ENTRIES = 12
 const QUIET_SECS = 120
 const NAV_EG = new Set(['eg:search', 'eg:callers', 'eg:callees', 'eg:context', 'eg:symbols', 'eg:impact', 'eg:imports'])

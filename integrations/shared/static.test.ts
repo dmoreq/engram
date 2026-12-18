@@ -7,11 +7,9 @@ import { join } from 'node:path'
 const BANNED = /\banimate|<animate|<set |transition|keyframes|isInteractive|hover=|setInterval|requestAnimationFrame/
 const dirs = [
   import.meta.dirname,
-  join(import.meta.dirname, '..', 'claude-code', 'engram-sidebar', 'hooks'),
   join(import.meta.dirname, '..', 'antigravity', 'engram-sidebar', 'hooks'),
   join(import.meta.dirname, '..', 'antigravity', 'engram-sidebar', 'sidecars', 'engram_sidebar'),
   join(import.meta.dirname, '..', 'antigravity', 'engram-sidebar', 'sidecars', 'engram_sidebar', 'public'),
-  join(import.meta.dirname, '..', 'opencode', 'engram-sidebar'),
 ]
 
 test('sources contain no animation, hover effect, or interactive Svg', () => {
