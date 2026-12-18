@@ -57,14 +57,54 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
+      - name: build release notes
+        run: |
+          python3 - "$GITHUB_REF_NAME" <<'PY'
+          import pathlib, re, sys
+
+          tag = sys.argv[1].strip()
+          ver = tag.lstrip("v")
+          cl = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pat = re.compile(rf"(?ms)^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)")
+          m = pat.search(cl)
+          notes = m.group(1).strip() if m else f"Release `{tag}`."
+
+          sums = "\n".join(
+              p.read_text(encoding="utf-8").strip()
+              for p in sorted(pathlib.Path("dist").glob("*.sha256"))
+          )
+
+          body = f"""{notes}
+
+          ## Quick Install
+
+          ```sh
+          # Source build (includes in-process engram-judge via --features judge)
+          git clone https://github.com/dmoreq/engram.git && cd engram && bash scripts/install.sh
+
+          # Or download a prebuilt binary archive below and verify its SHA-256 checksum
+          ```
+
+          ## SHA-256 Checksums
+
+          ```text
+          {sums}
+          ```
+          """
+          pathlib.Path("RELEASE_NOTES.md").write_text(
+              "\n".join(line[10:] if line.startswith("          ") else line for line in body.splitlines()) + "\n",
+              encoding="utf-8",
+          )
+          PY
       - run: |
           flags=()
           [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes "${flags[@]}"
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md --generate-notes "${flags[@]}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
