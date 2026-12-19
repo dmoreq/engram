@@ -15,7 +15,7 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Read [evaluation](docs/benchmarks/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
-## [Unreleased]
+## [1.6.1] - 2026-12-19
 
 ### Added
 - **Homebrew tap `dmoreq/tap`**: `brew trust dmoreq/tap && brew install dmoreq/tap/eg` installs the released binary. The Release workflow renders `scripts/homebrew/eg.rb.tmpl` and pushes `Formula/eg.rb` to `dmoreq/homebrew-tap` after each release (needs a `HOMEBREW_TAP_TOKEN` secret). The Getting Started guide documents the tap and the release tarballs.
