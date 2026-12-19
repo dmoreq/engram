@@ -17,8 +17,12 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 
 ## [Unreleased]
 
+### Added
+- **Homebrew tap `dmoreq/tap`**: `brew trust dmoreq/tap && brew install dmoreq/tap/eg` installs the released binary. The Release workflow renders `scripts/homebrew/eg.rb.tmpl` and pushes `Formula/eg.rb` to `dmoreq/homebrew-tap` after each release (needs a `HOMEBREW_TAP_TOKEN` secret). The Getting Started guide documents the tap and the release tarballs.
+
 ### Changed
-- **crates.io package name `engram-index`**: the name `engram` on crates.io belongs to an unrelated project, so the Cargo package is now `engram-index`. Everything else keeps the `engram` name: library `engram` (`use engram::...`), binary `eg`, repository, MCP server id, `.engram/` paths, and env vars. Publishing stays off until `engram-judge-core` is on crates.io.
+- **crates.io package name `egr`**: the name `engram` on crates.io belongs to an unrelated project, so the Cargo package is `egr`. Everything else keeps the `engram` name: library `engram` (`use engram::...`), binary `eg`, repository, MCP server id, `.engram/` paths, and env vars. Publishing stays off until `engram-judge-core` and `egr-judge` are on crates.io.
+- **Judge dependency `egr-judge`**: the optional in-process judge crate from `engram-judge` is now the package `egr-judge` (same library `engram_judge`). Both judge dependencies pin tag `v1.3.0`.
 - **README**: opens with a one-line value statement and a 30-second quick start with the demo GIF; benchmarks follow the usage sections.
 
 ## [1.6.0] - 2026-12-18

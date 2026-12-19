@@ -33,6 +33,7 @@
 ## Try it in 30 seconds
 
 ```bash
+brew trust dmoreq/tap           # Homebrew 7 and later: trust third-party taps once
 brew install dmoreq/tap/eg      # or grab a tarball from GitHub Releases (macOS arm64/x86_64, Linux x86_64)
 cd your-repo
 eg build                        # index the repo into a local .engram/ folder (no network, no daemon)
