@@ -59,7 +59,7 @@ dyn-stack
 dyn-stack-macros
 either
 encode_unicode
-engram
+engram-index
 engram-judge
 engram-judge-core
 enum-as-inner

@@ -1,10 +1,10 @@
 [package]
-name = "engram"
+name = "engram-index"
 version = "1.6.0"
 edition = "2021"
 description = "Local deterministic code graph, real-time anti-reinvention engine, and zero-token persistent memory for AI coding agents."
 license = "MIT OR Apache-2.0"
-publish = false  # crates.io name "engram" belongs to an unrelated project
+publish = false  # crates.io package name is engram-index (engram is taken); publishing needs engram-judge-core on crates.io first
 repository = "https://github.com/dmoreq/engram"
 readme = "README.md"
 keywords = ["code-index", "call-graph", "anti-reinvention", "agent-memory", "mcp"]

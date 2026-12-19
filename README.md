@@ -13,28 +13,94 @@
   <a href="docs/guides/agent-integration.md"><img src="https://img.shields.io/badge/protocol-MCP%202025--06--18-purple.svg" alt="MCP" /></a>
 </p>
 
+**Gives your coding agent exact callers, impact, duplicate detection, and persistent memory for your repo in under 2 ms, fully offline.**
+
 <p align="center">
   <strong>Local deterministic code graph, real-time anti-reinvention engine, and zero-token persistent memory for AI coding agents.</strong><br/>
   Single native Rust binary &middot; Zero background daemons &middot; Zero runtime network access &middot; Writes confined to <code>.engram/</code> and <code>~/.engram/</code>
 </p>
 
 <p align="center">
-  <a href="#benchmarks">Benchmarks</a> &middot;
-  <a href="#how-it-works">How It Works</a> &middot;
-  <a href="#live-demo">Live Demo</a> &middot;
+  <a href="#try-it-in-30-seconds">Try it</a> &middot;
   <a href="#quick-start">Quick Start</a> &middot;
-  <a href="#documentation">Documentation</a>
+  <a href="#documentation">Documentation</a> &middot;
+  <a href="#how-it-works">How It Works</a> &middot;
+  <a href="#benchmarks">Benchmarks</a>
 </p>
 
 ---
 
-| Code Graph & Architecture (`< 2 ms`) | Anti-Reinvention (`D1–D5`) | Zero-Token Memory (`FTS5`) |
-|---|---|---|
-| Exact `path:line` callers, callees, imports, impact, Hybrid PPR (`--ranked --seed`), Adamic-Adar 2-hop ego-graphs (`--hops 2`), and `eg arch` network health (`98.6%` multi-hop recall). | Pre-write `[callers=N]` interface cards plus post-edit structural and `eg-judge` semantic clone detection. | Persistent project and global notes (`decision`, `gotcha`, `fact`, `procedure`, `directive`) ranked with BM25, 1-hop graph links, semantic vectors, and reference currency. |
+## Try it in 30 seconds
+
+```bash
+brew install dmoreq/tap/eg      # or grab a tarball from GitHub Releases (macOS arm64/x86_64, Linux x86_64)
+cd your-repo
+eg build                        # index the repo into a local .engram/ folder (no network, no daemon)
+eg search "parse config"        # existing helpers, with [callers=N], before you write a new one
+eg context parse_config         # definition, callers, callees at exact path:line
+```
+
+<p align="center">
+  <img src="assets/demo.gif" width="100%" alt="engram CLI and Ratatui dashboard demo" />
+</p>
+
+Pre-built binaries: [GitHub Releases](https://github.com/dmoreq/engram/releases/latest). Wire it into Claude Code, Codex, Zed and other MCP hosts with the [Quick Start](#quick-start) below.
+
+---
+
+## Quick Start
+
+```bash
+# Install binary and configure active MCP hosts
+git clone https://github.com/dmoreq/engram.git && cd engram && bash scripts/install.sh
+# Or binary only: cargo install --path . --locked
+
+# Build index & run the core workflow
+eg build
+eg symbols . --ranked --seed "resolver"  # Hybrid PPR architectural map
+eg search "read bounded"                 # Pre-write interface cards with [callers=N]
+eg context read_bounded --hops 2         # Definition, callers, callees & Adamic-Adar 2-hop hubs
+eg arch --focus all                      # Cycles, coupling hubs, hotspots, largest files & slimming
+eg reuse --deep                          # Detect structural & semantic duplicates
+eg mem query "resolver"                  # Zero-token project & global memory (FTS5 BM25)
+```
+
+`eg reuse --deep` runs [`engram-judge`](https://github.com/dmoreq/engram-judge) in-process (`--features judge`, default in `scripts/install.sh`) using local models under `$EG_ENGRAM_MODELS` (`~/.engram/judge/models/index.json`); without models or the feature, `--deep` falls back to structural detectors (`D1–D4`) and prints `eg: judge unavailable`.
+
+Supported languages: **Python**, **TypeScript / JavaScript**, **Rust**, **HTML**, **CSS**, and **SVG**.
+
+---
+
+## Documentation
+
+| Guide | Topic |
+|---|---|
+| **[Getting Started](docs/guides/getting-started.md)** | Installation, requirements (Rust 1.90+), supported languages, and first 5 minutes. |
+| **[Usage Guide](docs/guides/usage.md)** | Refactoring, anti-reinvention, multi-agent handoffs, and developer preferences. |
+| **[CLI Reference](docs/reference/cli-reference.md)** | Subcommands, flags, exit codes, and output contracts. |
+| **[Agent Integration](docs/guides/agent-integration.md)** | MCP host setup (`eg mcp`), `EG_AUTO_BUILD`, and `engram-first` routing rules. |
+| **[Concepts & Architecture](docs/architecture/concepts.md)** | [Concepts](docs/architecture/concepts.md), [Code Index](docs/architecture/code-index.md), and [Memory Store](docs/architecture/memory-store.md). |
+| **[Evaluation & Reports](docs/benchmarks/evaluation.md)** | Ten-era benchmark matrix, protocols, and [audit reports](docs/benchmarks/reports/2026-12-14_kaggle-campaign-report.md). |
+| **[Documentation Index & Security](docs/README.md)** | [Full docs map](docs/README.md) and [Security Policy](SECURITY.md). |
+
+---
+
+## How It Works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg" />
+    <img src="assets/architecture-light.svg" width="100%" alt="engram 5-step agent workflow: mem query, search/context, edit, reuse --deep, mem write" />
+  </picture>
+</p>
 
 ---
 
 ## Benchmarks
+
+| Code Graph & Architecture (`< 2 ms`) | Anti-Reinvention (`D1–D5`) | Zero-Token Memory (`FTS5`) |
+|---|---|---|
+| Exact `path:line` callers, callees, imports, impact, Hybrid PPR (`--ranked --seed`), Adamic-Adar 2-hop ego-graphs (`--hops 2`), and `eg arch` network health (`98.6%` multi-hop recall). | Pre-write `[callers=N]` interface cards plus post-edit structural and `eg-judge` semantic clone detection. | Persistent project and global notes (`decision`, `gotcha`, `fact`, `procedure`, `directive`) ranked with BM25, 1-hop graph links, semantic vectors, and reference currency. |
 
 <p align="center">
   <picture>
@@ -87,62 +153,6 @@
 </details>
 
 Reproduce locally with `python3 -I bench/run.py target/release/eg` and `python3 -I bench/test_run.py`. See [Evaluation & Benchmarks](docs/benchmarks/evaluation.md) and [`bench/kaggle-eval/`](bench/kaggle-eval/README.md).
-
----
-
-## How It Works
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg" />
-    <img src="assets/architecture-light.svg" width="100%" alt="engram 5-step agent workflow: mem query, search/context, edit, reuse --deep, mem write" />
-  </picture>
-</p>
-
----
-
-## Live Demo
-
-<p align="center">
-  <img src="assets/demo.gif" width="100%" alt="engram CLI and Ratatui dashboard demo" />
-</p>
-
----
-
-## Quick Start
-
-```bash
-# Install binary and configure active MCP hosts
-git clone https://github.com/dmoreq/engram.git && cd engram && bash scripts/install.sh
-# Or binary only: cargo install --path . --locked
-
-# Build index & run the core workflow
-eg build
-eg symbols . --ranked --seed "resolver"  # Hybrid PPR architectural map
-eg search "read bounded"                 # Pre-write interface cards with [callers=N]
-eg context read_bounded --hops 2         # Definition, callers, callees & Adamic-Adar 2-hop hubs
-eg arch --focus all                      # Cycles, coupling hubs, hotspots, largest files & slimming
-eg reuse --deep                          # Detect structural & semantic duplicates
-eg mem query "resolver"                  # Zero-token project & global memory (FTS5 BM25)
-```
-
-`eg reuse --deep` runs [`engram-judge`](https://github.com/dmoreq/engram-judge) in-process (`--features judge`, default in `scripts/install.sh`) using local models under `$EG_ENGRAM_MODELS` (`~/.engram/judge/models/index.json`); without models or the feature, `--deep` falls back to structural detectors (`D1–D4`) and prints `eg: judge unavailable`.
-
-Supported languages: **Python**, **TypeScript / JavaScript**, **Rust**, **HTML**, **CSS**, and **SVG**.
-
----
-
-## Documentation
-
-| Guide | Topic |
-|---|---|
-| **[Getting Started](docs/guides/getting-started.md)** | Installation, requirements (Rust 1.90+), supported languages, and first 5 minutes. |
-| **[Usage Guide](docs/guides/usage.md)** | Refactoring, anti-reinvention, multi-agent handoffs, and developer preferences. |
-| **[CLI Reference](docs/reference/cli-reference.md)** | Subcommands, flags, exit codes, and output contracts. |
-| **[Agent Integration](docs/guides/agent-integration.md)** | MCP host setup (`eg mcp`), `EG_AUTO_BUILD`, and `engram-first` routing rules. |
-| **[Concepts & Architecture](docs/architecture/concepts.md)** | [Concepts](docs/architecture/concepts.md), [Code Index](docs/architecture/code-index.md), and [Memory Store](docs/architecture/memory-store.md). |
-| **[Evaluation & Reports](docs/benchmarks/evaluation.md)** | Ten-era benchmark matrix, protocols, and [audit reports](docs/benchmarks/reports/2026-12-14_kaggle-campaign-report.md). |
-| **[Documentation Index & Security](docs/README.md)** | [Full docs map](docs/README.md) and [Security Policy](SECURITY.md). |
 
 ---
 
