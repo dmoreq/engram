@@ -64,8 +64,34 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup show active-toolchain
-      - run: cargo install --path . --locked --root "$RUNNER_TEMP/eg-install"
-      - run: $RUNNER_TEMP/eg-install/bin/eg --version
+      - run: CARGO_TARGET_DIR="$RUNNER_TEMP/eg-install-target" cargo install --path . --locked --root "$RUNNER_TEMP/eg-install"
+      - name: configure a detected agent with eg from PATH
+        shell: bash
+        run: |
+          export PATH="$RUNNER_TEMP/eg-install/bin:$PATH"
+          export HOME="$(mktemp -d)"
+          test ! -e target/release/eg
+          eg --version
+          printf '{}\n' > "$HOME/.claude.json"
+          bash scripts/install.sh --skip-build | tee "$HOME/install.log"
+          grep -F 'MCP handshake default (engram, 15 tools)' "$HOME/install.log"
+          jq -e --arg binary "$(command -v eg)" \
+            '.mcpServers.engram.command == $binary' "$HOME/.claude.json"
+          test ! -e "$HOME/.gemini"
+          test ! -e target/release/eg
+      - name: verify binary-only mode and invalid arguments
+        shell: bash
+        run: |
+          export PATH="$RUNNER_TEMP/eg-install/bin:$PATH"
+          export HOME="$(mktemp -d)"
+          printf '# bash sentinel\n' > "$HOME/.bashrc"
+          printf '# zsh sentinel\n' > "$HOME/.zshrc"
+          bash scripts/install.sh --bin-only --skip-build
+          cmp "$HOME/.bashrc" <(printf '# bash sentinel\n')
+          cmp "$HOME/.zshrc" <(printf '# zsh sentinel\n')
+          status=0
+          bash scripts/install.sh --unknown-flag || status=$?
+          test "$status" -eq 1
 
   network-deny-macos:
     runs-on: macos-latest

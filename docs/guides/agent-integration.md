@@ -16,9 +16,10 @@ sequenceDiagram
     Agent->>MCP: tools/call (eg_context / eg_search)
     MCP->>DB: query (< 2 ms; auto-build if EG_AUTO_BUILD=on)
     DB-->>Agent: path:line pointers + [callers=N]
-    Agent->>MCP: tools/call (eg_reuse --deep)
-    MCP->>Judge: warm pipe similarity / D5 check
-    Judge-->>Agent: verdict + deterministic veto
+    Agent->>MCP: tools/call (reuse with deep=true)
+    MCP->>Judge: In-process similarity and semantic clone checks
+    Judge-->>MCP: verdict
+    MCP-->>Agent: reuse findings
 ```
 
 `eg` serves AI agents via the Model Context Protocol (MCP) over standard input/output (stdio) using newline-delimited JSON-RPC 2.0.
@@ -40,11 +41,13 @@ sequenceDiagram
 
 ## 1-Click Automated Setup
 
-Running `./scripts/install.sh` from the repository root automatically discovers and configures all supported active agents on your system (Antigravity, Grok Build, Zcode, OpenCode, Zed, Claude Desktop, and Cursor), installs the `engram-first` skill, and injects routing rules:
+Running `./scripts/install.sh` from the repository root automatically discovers and configures all supported active agents on your system (Gemini CLI, Antigravity, Grok Build, Zcode, OpenCode, Zed, Claude Code, Claude Desktop, and Codex), installs the `engram-first` skill, and injects routing rules:
 
 ```bash
 ./scripts/install.sh
 ```
+
+With `eg` already on your `PATH`, run `bash scripts/install.sh --skip-build` from the checkout. For Cursor, use the [manual setup](#2-cursor).
 
 ### After Upgrading the Binary
 
@@ -237,7 +240,7 @@ A host pane shows engram's effect on the current session in three layers:
   - **Sidecar (`sidecars/engram_sidebar/`)**: `sidecar_sdk` web pane (`SIDECAR_UI_ENTRYPOINT_AUX_PANE`) rendering four tabs (**Overview**, **Evidence**, **Engine**, **Tools**), live in-flight progress, subagent aggregation (`+N sub`), `session|1h|24h|7d|30d` windows, `POST /api/build` (`Rebuild Index`), and a toggleable compact Capsule strip in Light and Dark themes.
   - **Lifecycle Hooks (`hooks.json`, `hooks/hook.mjs`)**: handles `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, and `Stop`. Injects a Turn-0 MCP routing card when `.engram/index.db` is present, soft-redirects pure symbol `rg`/`grep_search` lookups with inline `eg search` results (allowing immediate retry; configurable via `ENGRAM_STEER_ARM`), defers post-edit `reuse`/`impact` reminders until verification commands, and enforces a one-shot `Stop` backstop (`continuationActive`-safe) for unverified code edits.
   - **Sync & Diagnostics**: `scripts/sync-sidebar-view.sh` copies shared view-model modules into `integrations/antigravity/engram-sidebar/shared/` (`--check` fails on drift); `scripts/diagnose-sidecar.sh` verifies the plugin symlink, `engram.session/2` schema, and hook/sidecar test suites.
-  - **Other Hosts (Claude Code, OpenCode, Cursor, Zed, Codex, Grok, Zcode)**: receive MCP (`eg mcp` / `eg mcp --compact` with `EG_AUTO_BUILD=1`), `engram-first` skill, and global rules via `scripts/install.sh` (without separate sidebar plugins).
+  - **Other automatically configured hosts (Claude Code, OpenCode, Zed, Codex, Grok, Zcode)**: receive MCP (`eg mcp` / `eg mcp --compact` with `EG_AUTO_BUILD=1`), `engram-first` skill, and global rules via `scripts/install.sh` (without separate sidebar plugins).
 
 ### Reuse Usage Telemetry
 

@@ -32,15 +32,23 @@ jobs:
             target: aarch64-apple-darwin
           - os: macos-latest
             target: x86_64-apple-darwin
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup show active-toolchain
       - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --locked --release --target ${{ matrix.target }}
+      - run: cargo build --locked --release --features judge --target ${{ matrix.target }}
+      - name: check Linux shared libraries
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: |
+          libraries=$(ldd target/x86_64-unknown-linux-gnu/release/eg)
+          printf '%s\n' "$libraries"
+          if grep -Fq 'not found' <<< "$libraries"; then
+            exit 1
+          fi
       - name: package
         run: |
           name="eg-${GITHUB_REF_NAME}-${{ matrix.target }}"
@@ -84,14 +92,18 @@ jobs:
           ## Quick Install
 
           ```sh
-          # Homebrew 7 and later (macOS arm64/Intel, Linux x86_64)
-          brew trust dmoreq/tap && brew install dmoreq/tap/eg
+          # Trust the tap once on Homebrew 7 and later
+          brew trust dmoreq/tap
+          brew install dmoreq/tap/eg
 
           # Source build (includes in-process engram-judge via --features judge)
           git clone https://github.com/dmoreq/engram.git && cd engram && bash scripts/install.sh
 
           # Or download a prebuilt binary archive below and verify its SHA-256 checksum
           ```
+
+          Prebuilt binaries support macOS arm64 and Intel, and Linux x86_64 with glibc 2.39 or later.
+          Released binaries include the in-process judge. See the [Getting Started guide](https://github.com/dmoreq/engram/blob/{tag}/docs/guides/getting-started.md#judge-models) to install the judge checkpoints.
 
           ## SHA-256 Checksums
 

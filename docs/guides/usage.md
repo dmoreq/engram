@@ -93,7 +93,7 @@ eg reuse --explain
 
 Every candidate prints `confidence=low|provisional|medium|high`. A target or canonical file changed since the build downgrades the candidate and adds a freshness warning; an unindexed new file in an empty scope prints `freshness unknown (new-file)`. Use `--limit` (0–100; 0 = count-only) and the summary counters to see how many candidates were omitted or filtered by `--min-confidence`.
 
-For an intentional exception, write a local memory note keyed `reuse-allow/<target>-><canonical>` and add `--refs` for the source files. High-confidence pairs cannot be suppressed; `--show-suppressed` keeps the candidate visible and reports the count. `--deep` is optional and degrades to static output when `eg-judge` or its model is unavailable.
+For an intentional exception, write a local memory note keyed `reuse-allow/<target>-><canonical>` and add `--refs` for the source files. High-confidence pairs cannot be suppressed; `--show-suppressed` keeps the candidate visible and reports the count. `--deep` uses the in-process judge when the binary includes the `judge` feature and local models are available. Otherwise, it returns static results. See [Judge models](getting-started.md#judge-models) for setup.
 
 With `--deep`, Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-*`, `High` `D1`) are preserved while ambiguous `D2`/`D3`/`Medium`/`Low` `D1` candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence, and `--explain` appends `judge_sim=<score>`. Both CLI and MCP run in-process `engram-judge` inference (`--features judge`) routed per language via `~/.engram/judge/models/index.json` (`$EG_ENGRAM_MODELS`). `--deep` also lazily populates up to 64 `symbol_embeddings` per CLI call (`eg build --embed` populates the full repo) and runs **D5** semantic clone recall for supported registry languages. Unsupported languages are skipped explicitly, and `judge` totals flow into `eg usage --quality` and the dashboard's Reuse tab.
 
@@ -103,7 +103,7 @@ With `--deep`, Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-*`, `High`
 - **D3: Raw Client Bypass**: Detects callers invoking raw primitives directly when a high-level wrapper exists.
 - **D4: 1-Caller Wrappers**: Highlights trivial single-caller forwarders that inflate codebase complexity.
 - **D_AST: Structural AST Clones**: Detects structural and zero-callee clones using MinHash Jaccard and winnowed k-gram matching over normalized AST tokens.
-- **D5: Semantic Clone (`--deep`)**: Flags semantically equivalent functions via on-demand `f16` embedding cosine prefilter and `eg-judge` verification.
+- **D5: Semantic Clone (`--deep`)**: Flags semantically equivalent functions via on-demand `f16` embedding cosine prefilter and in-process judge verification.
 - **YAGNI-ORPHAN**: Flags newly added production helpers in the git diff with zero callers.
 - **YAGNI-SINGLE-IMPL**: Flags newly added traits or interfaces in the git diff with $\le 1$ implementation.
 

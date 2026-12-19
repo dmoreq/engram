@@ -194,7 +194,7 @@ pub enum Cmd {
         /// Include allowlisted candidates and report the suppressed count
         #[arg(long)]
         show_suppressed: bool,
-        /// Run Layer 2 semantic clone detection and gray-zone arbitration via local eg-judge
+        /// Run Layer 2 semantic clone detection and gray-zone arbitration via the in-process judge (--features judge)
         #[arg(long)]
         deep: bool,
     },

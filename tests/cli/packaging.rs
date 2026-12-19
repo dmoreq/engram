@@ -73,7 +73,7 @@ fn cargo_toml_include_covers_fixtures_submodules_and_docs() {
 
 /// The health automation prompt must use the real `mem write` contract
 /// (`<KEY>` is a positional argument; no `--key` flag exists), and the
-/// default/compact MCP tool counts in docs/cli-reference.md must equal `TOOL_SPECS`.
+/// default/compact MCP tool counts in the CLI reference and installer must match `TOOL_SPECS`.
 #[test]
 fn cli_reference_matches_mcp_contracts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -90,5 +90,21 @@ fn cli_reference_matches_mcp_contracts() {
     assert!(
         cli_ref.contains(&format!("Exposes the {compact_count} essential tools")),
         "cli-reference --compact MCP tool count drifted from TOOL_SPECS ({compact_count})"
+    );
+    let installer_path = root.join("scripts/install.sh");
+    // Cargo packages omit the agent installer.
+    if !root.join(".git").exists() && !installer_path.exists() {
+        return;
+    }
+    let installer = fs::read_to_string(installer_path).unwrap();
+    assert!(
+        installer.contains(&format!(r#"("default", ["mcp"], {default_count})"#)),
+        "installer default MCP tool count drifted from TOOL_SPECS ({default_count})"
+    );
+    assert!(
+        installer.contains(&format!(
+            r#"("compact", ["mcp", "--compact"], {compact_count})"#
+        )),
+        "installer --compact MCP tool count drifted from TOOL_SPECS ({compact_count})"
     );
 }
