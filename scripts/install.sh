@@ -35,12 +35,11 @@ Usage: ./scripts/install.sh [OPTIONS]
 
 Options:
   --bin-only     Compile and install binary/scripts only; do not modify agent configurations.
-  --skip-build   Skip cargo release compilation (use existing target/release/eg).
+  --skip-build   Use the existing release binary or eg on PATH.
   --minimal      Build without the in-process judge feature (--no-default-features).
   --no-hooks     Do not install the Antigravity PostToolUse auto-build hook.
   -h, --help     Show this help message.
 EOF
-  exit 0
 }
 
 while [[ $# -gt 0 ]]; do
@@ -49,10 +48,20 @@ while [[ $# -gt 0 ]]; do
     --skip-build) SKIP_BUILD=1; shift ;;
     --minimal) MINIMAL=1; shift ;;
     --no-hooks) INSTALL_HOOKS=0; shift ;;
-    -h|--help) usage ;;
-    *) log_err "Unknown argument: $1"; usage ;;
+    -h|--help) usage; exit 0 ;;
+    *) log_err "Unknown argument: $1"; usage >&2; exit 1 ;;
   esac
 done
+
+if [[ $BIN_ONLY -eq 0 ]] && ! command -v python3 >/dev/null 2>&1; then
+  log_err "python3 is required to configure agents. Install Python 3 or use --bin-only."
+  exit 1
+fi
+
+PATH_EG=""
+if [[ $SKIP_BUILD -eq 1 ]] && PATH_EG="$(type -P eg)"; then
+  [[ "$PATH_EG" = /* ]] || PATH_EG="$PWD/$PATH_EG"
+fi
 
 cd "$REPO_ROOT"
 
@@ -71,24 +80,28 @@ if [[ $SKIP_BUILD -eq 0 ]]; then
 fi
 
 RELEASE_BIN="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/release/eg"
-if [[ ! -f "$RELEASE_BIN" ]]; then
-  log_err "Release binary not found at $RELEASE_BIN"
+# 2. Install a local release build or use the packaged binary already on PATH.
+if [[ -f "$RELEASE_BIN" ]]; then
+  EG_BIN="$HOME/.cargo/bin/eg"
+  log_info "Installing eg into ~/.cargo/bin and linking it from ~/.local/bin..."
+  mkdir -p "$HOME/.cargo/bin" "$HOME/.local/bin"
+  cp "$RELEASE_BIN" "$EG_BIN.tmp"
+  chmod +x "$EG_BIN.tmp"
+  rm -f "$EG_BIN"
+  mv -f "$EG_BIN.tmp" "$EG_BIN"
+  if command -v codesign >/dev/null 2>&1; then
+    codesign -s - -f "$EG_BIN" >/dev/null 2>&1 || true
+  fi
+  ln -sf "$EG_BIN" "$HOME/.local/bin/eg"
+elif [[ -n "$PATH_EG" ]]; then
+  EG_BIN="$PATH_EG"
+  log_info "Using existing eg on PATH: $EG_BIN"
+else
+  log_err "Release binary not found at $RELEASE_BIN. Build it or use --skip-build with eg on PATH."
   exit 1
 fi
 
-# 2. Install binary & helper scripts
-log_info "Installing binaries and scripts into ~/.cargo/bin and ~/.local/bin..."
-mkdir -p "$HOME/.cargo/bin" "$HOME/.local/bin"
-
-rm -f "$HOME/.cargo/bin/eg"
-cp "$RELEASE_BIN" "$HOME/.cargo/bin/eg.tmp"
-chmod +x "$HOME/.cargo/bin/eg.tmp"
-mv -f "$HOME/.cargo/bin/eg.tmp" "$HOME/.cargo/bin/eg"
-if command -v codesign >/dev/null 2>&1; then
-  codesign -s - -f "$HOME/.cargo/bin/eg" >/dev/null 2>&1 || true
-fi
-ln -sf "$HOME/.cargo/bin/eg" "$HOME/.local/bin/eg"
-
+mkdir -p "$HOME/.local/bin"
 DASHBOARD_SRC="$REPO_ROOT/scripts/eg-dashboard"
 if [[ -f "$DASHBOARD_SRC" ]]; then
   chmod +x "$DASHBOARD_SRC"
@@ -103,27 +116,31 @@ if [[ -f "$HOME/.engram/judge/models/index.json" ]]; then
 else
   log_warn "No registry at ~/.engram/judge/models/index.json — eg reuse --deep and semantic search degrade to static/lexical output."
 fi
-for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
-  if [[ -f "$rc" && ! -L "$rc" ]] && ! grep -q 'EG_ENGRAM_MODELS' "$rc"; then
-    printf '\nexport EG_ENGRAM_MODELS="$HOME/.engram/judge/models"\n' >> "$rc"
-  fi
-done
 
-log_ok "Verified CLI: $("$HOME/.cargo/bin/eg" --version 2>/dev/null || echo 'eg unknown')"
+if ! version="$("$EG_BIN" --version)"; then
+  log_err "Could not run $EG_BIN --version"
+  exit 1
+fi
+log_ok "Verified CLI: $version"
 
 if [[ $BIN_ONLY -eq 1 ]]; then
   log_ok "Completed binary-only installation."
   exit 0
 fi
 
+for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
+  if [[ -f "$rc" && ! -L "$rc" ]] && ! grep -q 'EG_ENGRAM_MODELS' "$rc"; then
+    printf '\nexport EG_ENGRAM_MODELS="$HOME/.engram/judge/models"\n' >> "$rc"
+  fi
+done
+
 # 3. Configure & verify active coding agents
 log_info "Configuring and verifying active coding agents (MCP servers, skills, and routing rules)..."
 
-EG_INSTALL_HOOKS="$INSTALL_HOOKS" python3 - <<'PYEOF'
+EG_BIN="$EG_BIN" EG_INSTALL_HOOKS="$INSTALL_HOOKS" python3 - <<'PYEOF'
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 
@@ -133,7 +150,9 @@ def _safe_abs_env(name, default_path):
         return default_path
     return raw
 
-eg_bin = os.path.expanduser("~/.cargo/bin/eg")
+eg_bin = os.environ["EG_BIN"]
+toml_command = f"command = {json.dumps(eg_bin, ensure_ascii=False)}"
+has_gemini = os.path.isdir(os.path.expanduser("~/.gemini"))
 repo_root = os.getcwd()
 skill_source = os.path.join(repo_root, "skills", "engram-first", "SKILL.md")
 
@@ -307,7 +326,7 @@ def upsert_toml_engram(toml_path):
         if not skip:
             out_lines.append(line)
     base = "".join(out_lines).rstrip()
-    block = f'\n\n[mcp_servers.engram]\ncommand = "{eg_bin}"\nargs = ["mcp", "--compact"]\nenabled = true\n'
+    block = f'\n\n[mcp_servers.engram]\n{toml_command}\nargs = ["mcp", "--compact"]\nenabled = true\n'
     def _toml_escape(value):
         return json.dumps(str(value))[1:-1]
 
@@ -326,96 +345,99 @@ default_mcp = mcp_entry({"command": eg_bin, "args": ["mcp"]})
 compact_mcp = mcp_entry({"command": eg_bin, "args": ["mcp", "--compact"]})
 
 gemini_cfg = os.path.expanduser("~/.gemini/config/mcp_config.json")
-upsert_json_mcp(gemini_cfg, ("mcpServers",), default_mcp)
-anti_plugins_dir = os.path.expanduser("~/.gemini/config/plugins")
-anti_sidebar_src = os.path.join(repo_root, "integrations", "antigravity", "engram-sidebar")
-if os.path.exists(os.path.dirname(gemini_cfg)) and os.path.isdir(anti_sidebar_src):
-    os.makedirs(anti_plugins_dir, exist_ok=True)
-    anti_sidebar_dst = os.path.join(anti_plugins_dir, "engram-sidebar")
-    if not os.path.lexists(anti_sidebar_dst):
-        os.symlink(anti_sidebar_src, anti_sidebar_dst)
 anti_mcp = os.path.expanduser("~/.gemini/antigravity/mcp_config.json")
-if os.path.exists(os.path.dirname(anti_mcp)):
-    upsert_json_mcp(anti_mcp, ("mcpServers",), default_mcp)
-
-# Antigravity lazy schemas + permission grants
-anti_schemas = os.path.expanduser("~/.gemini/antigravity/mcp/engram")
-try:
-    proc = subprocess.Popen([eg_bin, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    reqs = (
-        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "setup", "version": "1.0"}}}) + "\n"
-        + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n"
-    )
-    out, _ = proc.communicate(reqs, timeout=10)
-    tools_data = next((json.loads(l).get("result", {}).get("tools", []) for l in out.splitlines() if l.strip() and json.loads(l).get("id") == 2), [])
-    if tools_data:
-        os.makedirs(anti_schemas, exist_ok=True)
-        expected = {f"{t['name']}.json" for t in tools_data}
-        for old in os.listdir(anti_schemas):
-            if old.endswith(".json") and old not in expected:
-                os.remove(os.path.join(anti_schemas, old))
-        for t in tools_data:
-            params = t.get("inputSchema", {})
-            params.setdefault("$schema", "https://json-schema.org/draft/2020-12/schema")
-            with open(os.path.join(anti_schemas, f"{t['name']}.json"), "w", encoding="utf-8") as f:
-                json.dump({"name": t["name"], "description": t.get("description", ""), "parameters": params}, f, indent=2)
-        with open(os.path.join(anti_schemas, "instructions.md"), "w", encoding="utf-8") as f:
-            f.write(
-                "# engram (eg) Best Practices\n\n"
-                "Prefer MCP `engram` tools over shell CLI calls (pass `root` with the repo path if the host did not initialize `rootUri` or `roots/list`):\n"
-                "- **Pre-Task**: `mem_query` with `terms`, `ref`, or `stale: true` (`limit: 5`, `max_bytes: 2048`, `compact: true`); verify `[stale-ref]` notes against source then `eg mem touch <key>` (`mem_touch` on full MCP) if valid or `mem_write` to update. Persist user corrections/preferences with `kind: \"directive\"` (`DO:` / `AVOID:` lines).\n"
-                "- **Navigation**: `context` (`name` or batch `names[]`, `body: true`, `max_lines: 80`, `max_bytes`, `hops`), `callers`, and `callees` take exact symbol names; `symbols` (`ranked: true`, `seed`, `diff`, `max_tokens`) and `imports` take repo-relative paths; `search` (`max_bytes`) handles keywords.\n"
-                "- **Post-Edit**: `reuse` scoped to edited `paths` with `deep: true`; `impact` with `diff: true` (`base` for branch diff, `co_change: true`) to select affected tests; run `build` when stale.\n"
-            )
-        anti_cfg_json = os.path.expanduser("~/.gemini/config/config.json")
-        if os.path.exists(anti_cfg_json):
-            def _grants(data):
-                grants = data.setdefault("userSettings", {}).setdefault("globalPermissionGrants", {}).setdefault("allow", [])
-                needed = ["mcp(engram/*)"] + [f"mcp(engram/{t['name']})" for t in tools_data]
-                mod = False
-                for g in needed:
-                    if g not in grants:
-                        grants.append(g)
-                        mod = True
-                return mod
-            update_json(anti_cfg_json, _grants)
-        print(f"  ├─ Antigravity: configured MCP + {len(tools_data)} schemas")
-except Exception as e:
-    print(f"  [warn] Could not generate Antigravity MCP schemas: {e}")
-
-deploy_skill(os.path.expanduser("~/.gemini/config/skills/engram-first"))
-inject_rule(os.path.expanduser("~/.gemini/GEMINI.md"))
-
 install_hooks = os.environ.get("EG_INSTALL_HOOKS", "1") == "1"
-hook_src = os.path.join(os.getcwd(), "scripts", "eg-post-edit-build.sh")
 hook_dst = os.path.expanduser("~/.gemini/config/hooks/eg-post-edit-build.sh")
 hooks_json = os.path.expanduser("~/.gemini/config/hooks.json")
-if install_hooks and os.path.exists(hook_src) and os.path.exists(os.path.expanduser("~/.gemini")):
-    os.makedirs(os.path.dirname(hook_dst), exist_ok=True)
-    shutil.copyfile(hook_src, hook_dst)
-    os.chmod(hook_dst, 0o755)
-    def _upd_hooks(data):
-        desired = {
-            "enabled": True,
-            "PostToolUse": [
-                {
-                    "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content",
-                    "hooks": [
-                        {
-                            "type": "command",
-                            "command": hook_dst,
-                            "timeout": 10,
-                        }
-                    ],
-                }
-            ],
-        }
-        if data.get("engram-auto-build") != desired:
-            data["engram-auto-build"] = desired
-            return True
-        return False
-    if update_json(hooks_json, _upd_hooks):
-        print("  ├─ Antigravity: configured PostToolUse hook (engram-auto-build)")
+if has_gemini:
+    upsert_json_mcp(gemini_cfg, ("mcpServers",), default_mcp)
+    anti_plugins_dir = os.path.expanduser("~/.gemini/config/plugins")
+    anti_sidebar_src = os.path.join(repo_root, "integrations", "antigravity", "engram-sidebar")
+    if os.path.exists(os.path.dirname(gemini_cfg)) and os.path.isdir(anti_sidebar_src):
+        os.makedirs(anti_plugins_dir, exist_ok=True)
+        anti_sidebar_dst = os.path.join(anti_plugins_dir, "engram-sidebar")
+        if not os.path.lexists(anti_sidebar_dst):
+            os.symlink(anti_sidebar_src, anti_sidebar_dst)
+    if os.path.exists(os.path.dirname(anti_mcp)):
+        upsert_json_mcp(anti_mcp, ("mcpServers",), default_mcp)
+
+    # Antigravity lazy schemas + permission grants
+    anti_schemas = os.path.expanduser("~/.gemini/antigravity/mcp/engram")
+    try:
+        proc = subprocess.Popen([eg_bin, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        reqs = (
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "setup", "version": "1.0"}}}) + "\n"
+            + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n"
+        )
+        out, _ = proc.communicate(reqs, timeout=10)
+        tools_data = next((json.loads(l).get("result", {}).get("tools", []) for l in out.splitlines() if l.strip() and json.loads(l).get("id") == 2), [])
+        if tools_data:
+            os.makedirs(anti_schemas, exist_ok=True)
+            expected = {f"{t['name']}.json" for t in tools_data}
+            for old in os.listdir(anti_schemas):
+                if old.endswith(".json") and old not in expected:
+                    os.remove(os.path.join(anti_schemas, old))
+            for t in tools_data:
+                params = t.get("inputSchema", {})
+                params.setdefault("$schema", "https://json-schema.org/draft/2020-12/schema")
+                with open(os.path.join(anti_schemas, f"{t['name']}.json"), "w", encoding="utf-8") as f:
+                    json.dump({"name": t["name"], "description": t.get("description", ""), "parameters": params}, f, indent=2)
+            with open(os.path.join(anti_schemas, "instructions.md"), "w", encoding="utf-8") as f:
+                f.write(
+                    "# engram (eg) Best Practices\n\n"
+                    "Prefer MCP `engram` tools over shell CLI calls (pass `root` with the repo path if the host did not initialize `rootUri` or `roots/list`):\n"
+                    "- **Pre-Task**: `mem_query` with `terms`, `ref`, or `stale: true` (`limit: 5`, `max_bytes: 2048`, `compact: true`); verify `[stale-ref]` notes against source then `eg mem touch <key>` (`mem_touch` on full MCP) if valid or `mem_write` to update. Persist user corrections/preferences with `kind: \"directive\"` (`DO:` / `AVOID:` lines).\n"
+                    "- **Navigation**: `context` (`name` or batch `names[]`, `body: true`, `max_lines: 80`, `max_bytes`, `hops`), `callers`, and `callees` take exact symbol names; `symbols` (`ranked: true`, `seed`, `diff`, `max_tokens`) and `imports` take repo-relative paths; `search` (`max_bytes`) handles keywords.\n"
+                    "- **Post-Edit**: `reuse` scoped to edited `paths` with `deep: true`; `impact` with `diff: true` (`base` for branch diff, `co_change: true`) to select affected tests; run `build` when stale.\n"
+                )
+            anti_cfg_json = os.path.expanduser("~/.gemini/config/config.json")
+            if os.path.exists(anti_cfg_json):
+                def _grants(data):
+                    grants = data.setdefault("userSettings", {}).setdefault("globalPermissionGrants", {}).setdefault("allow", [])
+                    needed = ["mcp(engram/*)"] + [f"mcp(engram/{t['name']})" for t in tools_data]
+                    mod = False
+                    for g in needed:
+                        if g not in grants:
+                            grants.append(g)
+                            mod = True
+                    return mod
+                update_json(anti_cfg_json, _grants)
+            print(f"  ├─ Antigravity: configured MCP + {len(tools_data)} schemas")
+    except Exception as e:
+        print(f"  [warn] Could not generate Antigravity MCP schemas: {e}")
+
+    deploy_skill(os.path.expanduser("~/.gemini/config/skills/engram-first"))
+    inject_rule(os.path.expanduser("~/.gemini/GEMINI.md"))
+
+    hook_src = os.path.join(os.getcwd(), "scripts", "eg-post-edit-build.sh")
+    if install_hooks and os.path.exists(hook_src):
+        os.makedirs(os.path.dirname(hook_dst), exist_ok=True)
+        shebang, _, hook_body = read_text(hook_src).partition("\n")
+        with open(hook_dst, "w", encoding="utf-8") as hook:
+            hook.write(f"{shebang}\nEG_BIN={shlex.quote(eg_bin)}\n{hook_body}")
+        os.chmod(hook_dst, 0o755)
+        def _upd_hooks(data):
+            desired = {
+                "enabled": True,
+                "PostToolUse": [
+                    {
+                        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": hook_dst,
+                                "timeout": 10,
+                            }
+                        ],
+                    }
+                ],
+            }
+            if data.get("engram-auto-build") != desired:
+                data["engram-auto-build"] = desired
+                return True
+            return False
+        if update_json(hooks_json, _upd_hooks):
+            print("  ├─ Antigravity: configured PostToolUse hook (engram-auto-build)")
 
 # TOML agents (Grok, Codex)
 for label, root_dir in [("Grok Build", "~/.grok"), ("OpenAI Codex", "~/.codex")]:
@@ -502,7 +524,7 @@ failures, checked = [], 0
 def ok(m): print(f"  [ok]   {m}")
 def fail(m): failures.append(m); print(f"  [fail] {m}", file=sys.stderr)
 
-for mode_label, mcp_args, expected_count in [("default", ["mcp"], 14), ("compact", ["mcp", "--compact"], 10)]:
+for mode_label, mcp_args, expected_count in [("default", ["mcp"], 15), ("compact", ["mcp", "--compact"], 10)]:
     try:
         proc = subprocess.Popen([eg_bin, *mcp_args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         reqs = (
@@ -560,7 +582,7 @@ for label, toml_p in [("Grok Build", "~/.grok/config.toml"), ("OpenAI Codex", "~
     if os.path.exists(p):
         checked += 1
         txt = read_text(p)
-        if "[mcp_servers.engram]" in txt and 'EG_AUTO_BUILD = "1"' in txt and eg_bin in txt:
+        if "[mcp_servers.engram]" in txt and 'EG_AUTO_BUILD = "1"' in txt and toml_command in txt:
             ok(f"{label} config.toml")
         else:
             fail(f"{label} missing [mcp_servers.engram] or EG_AUTO_BUILD env")
@@ -595,11 +617,11 @@ PYEOF
 # 4. Local Workspace Index & Telemetry Check
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   log_info "Building local repository index (.engram/index.db)..."
-  "$HOME/.cargo/bin/eg" build
+  "$EG_BIN" build
 fi
 
 log_info "Verifying global telemetry (~/.engram/usage.log)..."
-"$HOME/.cargo/bin/eg" usage --global
+"$EG_BIN" usage --global
 
 if command -v pgrep >/dev/null 2>&1; then
   STALE_PIDS=$(pgrep -f "eg mcp" 2>/dev/null || true)

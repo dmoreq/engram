@@ -25,6 +25,12 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - **Judge dependency `egr-judge`**: the optional in-process judge crate from `engram-judge` is now the package `egr-judge` (same library `engram_judge`). Both judge dependencies pin tag `v1.3.0`.
 - **README**: opens with a one-line value statement and a 30-second quick start with the demo GIF; benchmarks follow the usage sections.
 
+- **Release binaries**: GitHub release tarballs and Homebrew packages include the in-process judge. Linux x86_64 binaries require glibc 2.39 or later.
+- **Installation guide**: Added verified tarball installation, local v3 judge model setup, and agent configuration for an existing binary.
+
+### Fixed
+- **Installer**: `--skip-build` can use an existing `eg` on `PATH`. `--bin-only` leaves shell startup files untouched, unknown flags fail, and Gemini CLI and Antigravity setup requires an existing Gemini configuration directory.
+
 ## [1.6.0] - 2026-12-18
 
 ### Added

@@ -34,9 +34,10 @@
 
 ```bash
 brew trust dmoreq/tap           # Homebrew 7 and later: trust third-party taps once
-brew install dmoreq/tap/eg      # or grab a tarball from GitHub Releases (macOS arm64/x86_64, Linux x86_64)
+brew install dmoreq/tap/eg      # or grab a tarball from GitHub Releases (macOS arm64/x86_64, Linux x86_64 with glibc 2.39+)
 cd your-repo
 eg build                        # index the repo into a local .engram/ folder (no network, no daemon)
+# Replace the search terms and symbol below with examples from your repository.
 eg search "parse config"        # existing helpers, with [callers=N], before you write a new one
 eg context parse_config         # definition, callers, callees at exact path:line
 ```
@@ -54,7 +55,9 @@ Pre-built binaries: [GitHub Releases](https://github.com/dmoreq/engram/releases/
 ```bash
 # Install binary and configure active MCP hosts
 git clone https://github.com/dmoreq/engram.git && cd engram && bash scripts/install.sh
-# Or binary only: cargo install --path . --locked
+# From the checkout, configure hosts with an existing eg on PATH:
+# bash scripts/install.sh --skip-build
+# Or install only the binary from source: cargo install --path . --locked
 
 # Build index & run the core workflow
 eg build
@@ -66,7 +69,7 @@ eg reuse --deep                          # Detect structural & semantic duplicat
 eg mem query "resolver"                  # Zero-token project & global memory (FTS5 BM25)
 ```
 
-`eg reuse --deep` runs [`engram-judge`](https://github.com/dmoreq/engram-judge) in-process (`--features judge`, default in `scripts/install.sh`) using local models under `$EG_ENGRAM_MODELS` (`~/.engram/judge/models/index.json`); without models or the feature, `--deep` falls back to structural detectors (`D1–D4`) and prints `eg: judge unavailable`.
+Release binaries and builds from `scripts/install.sh` include the in-process judge. Install [Judge models](docs/guides/getting-started.md#judge-models) to enable semantic checks with `eg reuse --deep`. If the feature or models are unavailable, `--deep` returns structural results and prints `eg: judge unavailable`.
 
 Supported languages: **Python**, **TypeScript / JavaScript**, **Rust**, **HTML**, **CSS**, and **SVG**.
 

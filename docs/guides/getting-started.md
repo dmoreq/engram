@@ -15,7 +15,8 @@ flowchart LR
 ## 1. Installation
 
 ### Prebuilt Binary (No Rust Toolchain)
-Install the released binary from the Homebrew tap, or download a tarball from [GitHub Releases](https://github.com/dmoreq/engram/releases/latest) (macOS arm64/x86_64, Linux x86_64 with glibc 2.39 or later) and put `eg` on your `PATH`:
+
+Install the released binary from the Homebrew tap.
 
 ```bash
 brew trust dmoreq/tap        # Homebrew 7 and later: trust a third-party tap once
@@ -23,14 +24,40 @@ brew install dmoreq/tap/eg
 eg --version
 ```
 
-### Requirements for Building from Source
-- **Rust**: 1.90 or later (`rustc --version`)
-- **Cargo**: Bundled with Rust toolchain
-- **Git**: For repository discovery
-- **C Compiler**: `cc` or `clang` for bundled SQLite and tree-sitter parsers
+To install from a tarball, use the tag from [GitHub Releases](https://github.com/dmoreq/engram/releases/latest). Set the target to `aarch64-apple-darwin` for Apple Silicon, `x86_64-apple-darwin` for Intel Mac, or `x86_64-unknown-linux-gnu` for Linux x86_64. Linux requires glibc 2.39 or later.
 
-### 1-Click Automated Setup (Binary + All Agents)
-Run the automated installer to compile `eg`, install the `eg` binary, and configure detected coding agents (Antigravity, Grok, Zcode, OpenCode, Zed, Claude, Cursor):
+```bash
+(
+  set -e
+  version=v1.6.1
+  target=aarch64-apple-darwin
+  asset="eg-$version-$target"
+  url="https://github.com/dmoreq/engram/releases/download/$version/$asset.tar.gz"
+  download_dir="$(mktemp -d)"
+  trap 'rm -rf -- "$download_dir"' EXIT
+  cd "$download_dir"
+  curl -fsSL "$url" -o "$asset.tar.gz"
+  curl -fsSL "$url.sha256" -o "$asset.tar.gz.sha256"
+  shasum -a 256 -c "$asset.tar.gz.sha256"
+  tar -xzf "$asset.tar.gz"
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 "$asset/eg" "$HOME/.local/bin/eg"
+  "$HOME/.local/bin/eg" --version
+)
+```
+
+Add `$HOME/.local/bin` to your `PATH` if needed.
+
+### Requirements for Building from Source
+
+- **Rust** 1.90 or later (`rustc --version`)
+- **Cargo** bundled with the Rust toolchain
+- **Git** for repository discovery
+- **C compiler** (`cc` or `clang`) for bundled SQLite and tree-sitter parsers
+
+### Automated Setup
+
+Run the installer to compile `eg`, install the binary, and configure detected coding agents. Agent configuration requires Python 3 (`python3`). See [Agent Integration](agent-integration.md#1-click-automated-setup) for the supported hosts.
 
 ```bash
 git clone https://github.com/dmoreq/engram.git
@@ -38,21 +65,80 @@ cd engram
 bash scripts/install.sh
 ```
 
-### Manual Install from Source
-Alternatively, compile and install the CLI binary only:
+With a prebuilt `eg` on `PATH`, run this from the checkout to configure detected agents.
 
 ```bash
-cargo install --path . --locked
+bash scripts/install.sh --skip-build
 ```
 
-Confirm that the binary is available in your `$PATH` (typically in `~/.cargo/bin`):
+### Manual Install from Source
+
+Install the CLI binary with the in-process judge.
 
 ```bash
+cargo install --path . --locked --features judge
 eg --version
 eg --help
 ```
 
-*Note*: `eg` is built entirely with offline-capable bundled sources. Runtime execution requires zero network access.
+### Judge models
+
+Release binaries and builds from `scripts/install.sh` include the in-process judge. Download the local v3 models once to enable semantic reuse for Python, Rust, and TypeScript. The installer and release packages leave model downloads to this step. Engram runs offline afterward.
+
+The commands use `EG_ENGRAM_MODELS` when set and default to `$HOME/.engram/judge/models`. If that directory already contains a registry, the commands leave it and its checkpoints in place. Set `EG_ENGRAM_MODELS` to a new directory to install a separate registry.
+
+```bash
+(
+  set -e
+  root="${EG_ENGRAM_MODELS:-$HOME/.engram/judge/models}"
+  if [ -e "$root/index.json" ]; then
+    printf 'Using existing judge registry at %s\n' "$root/index.json"
+    exit 0
+  fi
+
+  for lang in python rust typescript; do
+    model_dir="$root/$lang-6l-v3"
+    base="https://huggingface.co/DMoreQ/engram-judge-$lang/resolve/v3"
+    mkdir -p "$model_dir/encoder" "$model_dir/tokenizer"
+    for file in encoder/config.json lazy.json model.safetensors recipe.json tokenizer/tokenizer.json; do
+      curl -fsSL "$base/$file" -o "$model_dir/$file"
+    done
+    if [ "$lang" != typescript ]; then
+      curl -fsSL "$base/tokenizer/tokenizer_config.json" -o "$model_dir/tokenizer/tokenizer_config.json"
+    fi
+  done
+
+  set -C
+  cat > "$root/index.json" <<'JSON'
+{
+  "schema": 1,
+  "default": "python",
+  "languages": {
+    "python": {
+      "dir": "python-6l-v3",
+      "checkpoint": "engram/python-6l-v3",
+      "threshold": 0.5702,
+      "max_len": 512
+    },
+    "rust": {
+      "dir": "rust-6l-v3",
+      "checkpoint": "engram/rust-6l-v3",
+      "threshold": 0.666,
+      "max_len": 2048
+    },
+    "typescript": {
+      "dir": "typescript-6l-v3",
+      "checkpoint": "engram/typescript-6l-v3",
+      "threshold": 0.65,
+      "max_len": 1024
+    }
+  }
+}
+JSON
+)
+```
+
+From an indexed repository, run `eg doctor` and check the `judge: in-process` line for registry status. Run `eg build` first if the repository has no index.
 
 ---
 
