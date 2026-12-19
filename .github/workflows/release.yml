@@ -84,6 +84,9 @@ jobs:
           ## Quick Install
 
           ```sh
+          # Homebrew 7 and later (macOS arm64/Intel, Linux x86_64)
+          brew trust dmoreq/tap && brew install dmoreq/tap/eg
+
           # Source build (includes in-process engram-judge via --features judge)
           git clone https://github.com/dmoreq/engram.git && cd engram && bash scripts/install.sh
 
@@ -108,3 +111,50 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+  # Renders scripts/homebrew/eg.rb.tmpl with this release's checksums and pushes
+  # it to the tap. GITHUB_TOKEN cannot write another repository, so this needs a
+  # HOMEBREW_TAP_TOKEN secret (Contents: read/write on dmoreq/homebrew-tap).
+  tap:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - id: tap_token
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Homebrew tap skipped::HOMEBREW_TAP_TOKEN is not set. Push Formula/eg.rb to dmoreq/homebrew-tap by hand."
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.tap_token.outputs.present == 'true'
+        with:
+          repository: dmoreq/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: render formula and push tap
+        if: steps.tap_token.outputs.present == 'true'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sha_for() { cut -d' ' -f1 "dist/eg-${GITHUB_REF_NAME}-$1.tar.gz.sha256"; }
+          sed -e "s|@@VERSION@@|${version}|g" \
+              -e "s|@@SHA_MAC_ARM64@@|$(sha_for aarch64-apple-darwin)|g" \
+              -e "s|@@SHA_MAC_X86_64@@|$(sha_for x86_64-apple-darwin)|g" \
+              -e "s|@@SHA_LINUX_X86_64@@|$(sha_for x86_64-unknown-linux-gnu)|g" \
+              scripts/homebrew/eg.rb.tmpl > tap/Formula/eg.rb
+          # Staged-diff check covers both first creation (untracked file) and later bumps.
+          git -C tap add Formula/eg.rb
+          if git -C tap diff --cached --quiet; then
+            echo "Formula/eg.rb already at ${version}; nothing to push."
+            exit 0
+          fi
+          git -C tap config user.name "github-actions[bot]"
+          git -C tap config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C tap commit -m "feat: bump eg to v${version}"
+          git -C tap push

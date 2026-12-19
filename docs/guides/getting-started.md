@@ -14,7 +14,16 @@ flowchart LR
 
 ## 1. Installation
 
-### Requirements
+### Prebuilt Binary (No Rust Toolchain)
+Install the released binary from the Homebrew tap, or download a tarball from [GitHub Releases](https://github.com/dmoreq/engram/releases/latest) (macOS arm64/x86_64, Linux x86_64 with glibc 2.39 or later) and put `eg` on your `PATH`:
+
+```bash
+brew trust dmoreq/tap        # Homebrew 7 and later: trust a third-party tap once
+brew install dmoreq/tap/eg
+eg --version
+```
+
+### Requirements for Building from Source
 - **Rust**: 1.90 or later (`rustc --version`)
 - **Cargo**: Bundled with Rust toolchain
 - **Git**: For repository discovery

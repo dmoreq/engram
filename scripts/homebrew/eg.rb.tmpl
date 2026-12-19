@@ -1,0 +1,34 @@
+# Homebrew formula for engram (binary `eg`): https://github.com/dmoreq/engram
+# Install: brew trust dmoreq/tap && brew install dmoreq/tap/eg
+# Rendered from scripts/homebrew/eg.rb.tmpl in dmoreq/engram by its Release workflow.
+class Eg < Formula
+  desc "Offline code graph, anti-reinvention checks, and memory for AI coding agents"
+  homepage "https://github.com/dmoreq/engram"
+  license any_of: ["MIT", "Apache-2.0"]
+
+  on_macos do
+    on_arm do
+      url "https://github.com/dmoreq/engram/releases/download/v@@VERSION@@/eg-v@@VERSION@@-aarch64-apple-darwin.tar.gz"
+      sha256 "@@SHA_MAC_ARM64@@"
+    end
+    on_intel do
+      url "https://github.com/dmoreq/engram/releases/download/v@@VERSION@@/eg-v@@VERSION@@-x86_64-apple-darwin.tar.gz"
+      sha256 "@@SHA_MAC_X86_64@@"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "https://github.com/dmoreq/engram/releases/download/v@@VERSION@@/eg-v@@VERSION@@-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "@@SHA_LINUX_X86_64@@"
+    end
+  end
+
+  def install
+    bin.install "eg"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/eg --version")
+  end
+end

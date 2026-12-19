@@ -613,24 +613,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1d926b4d407d372f141f93bb444696142c29d32962ccbd3531117cf3aa0bfa9"
 
 [[package]]
-name = "either"
-version = "1.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
-
-[[package]]
-name = "encode_unicode"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
-
-[[package]]
-name = "engram"
+name = "egr"
 version = "1.6.0"
 dependencies = [
  "clap",
  "crossterm",
- "engram-judge",
+ "egr-judge",
  "engram-judge-core",
  "ignore",
  "ratatui",
@@ -647,9 +635,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "engram-judge"
-version = "1.2.0"
-source = "git+https://github.com/dmoreq/engram-judge.git?tag=v1.2.0#662b39bb41b031cdb79e1a21314a7441222cc081"
+name = "egr-judge"
+version = "1.3.0"
+source = "git+https://github.com/dmoreq/engram-judge.git?tag=v1.3.0#473e85de34b9efa56c3adc8f7b64bcdf06451e94"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -660,9 +648,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+
+[[package]]
+name = "encode_unicode"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
+
+[[package]]
 name = "engram-judge-core"
-version = "1.2.0"
-source = "git+https://github.com/dmoreq/engram-judge.git?tag=v1.2.0#662b39bb41b031cdb79e1a21314a7441222cc081"
+version = "1.3.0"
+source = "git+https://github.com/dmoreq/engram-judge.git?tag=v1.3.0#473e85de34b9efa56c3adc8f7b64bcdf06451e94"
 dependencies = [
  "serde",
  "serde_json",

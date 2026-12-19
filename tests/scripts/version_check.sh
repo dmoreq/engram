@@ -31,11 +31,11 @@ cargo_version = version.group(1)
 
 lock = (root / "Cargo.lock").read_text(encoding="utf-8")
 locked = re.search(
-    r'(?ms)^\[\[package\]\]\s*\nname\s*=\s*"engram"\s*\nversion\s*=\s*"([^"]+)"',
+    r'(?ms)^\[\[package\]\]\s*\nname\s*=\s*"egr"\s*\nversion\s*=\s*"([^"]+)"',
     lock,
 )
 if not locked:
-    sys.exit('version_check: package "engram" missing from Cargo.lock')
+    sys.exit('version_check: package "egr" missing from Cargo.lock')
 if locked.group(1) != cargo_version:
     sys.exit(
         f"version_check: Cargo.toml {cargo_version} != Cargo.lock {locked.group(1)}"

@@ -57,10 +57,10 @@ dispatch2
 document-features
 dyn-stack
 dyn-stack-macros
+egr
+egr-judge
 either
 encode_unicode
-engram
-engram-judge
 engram-judge-core
 enum-as-inner
 equivalent
