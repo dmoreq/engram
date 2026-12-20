@@ -73,7 +73,7 @@ fn mem_write_query_get_shapes_and_idempotent_replay() {
     assert_eq!(code, 1);
     assert!(stdout.starts_with("eg: memory — "), "{stdout:?}");
     assert_eq!(
-        stderr.trim(),
+        clean_stderr(&stderr),
         "eg: no-results: unknown memory key 'missing-key'",
         "{stderr}"
     );
@@ -164,7 +164,7 @@ fn mem_empty_and_missing_store_are_exit1() {
     assert_eq!(code, 1);
     assert!(stdout.starts_with("eg: memory — "), "{stdout:?}");
     assert_eq!(
-        stderr.trim(),
+        clean_stderr(&stderr),
         "eg: no-results: no memory matches 'zzz-unmatchable'",
         "{stderr}"
     );
