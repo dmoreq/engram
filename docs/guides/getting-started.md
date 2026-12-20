@@ -29,7 +29,7 @@ To install from a tarball, use the tag from [GitHub Releases](https://github.com
 ```bash
 (
   set -e
-  version=v1.6.1
+  version=v1.6.2
   target=aarch64-apple-darwin
   asset="eg-$version-$target"
   url="https://github.com/dmoreq/engram/releases/download/$version/$asset.tar.gz"
