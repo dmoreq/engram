@@ -26,9 +26,16 @@ jobs:
       - run: rustup show active-toolchain
       - run: cargo fmt --all -- --check
       - run: bash tests/scripts/version_check.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.18"
+      - run: bash scripts/sync-sidebar-view.sh --check
       - run: cargo build --locked --release
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --features judge -- -D warnings
       - run: cargo test --locked
+      - run: cargo test --locked --features judge -- --test-threads=4
+      - run: node --test integrations/shared/*.test.ts integrations/hooks/*.test.mjs integrations/antigravity/engram-sidebar/hooks/*.test.mjs integrations/antigravity/engram-sidebar/sidecars/engram_sidebar/*.test.mjs
       - run: cargo test --locked --test reuse_bench -- --list | grep -q 'bench_scan_5k_p95'
       - run: cargo test --locked --test reuse_bench -- --list | grep -q 'bench_scan_10k_p95'
       - run: cargo test --locked --test reuse_bench -- --list | grep -q 'bench_scan_hub_5k_p95'

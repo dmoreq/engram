@@ -51,6 +51,7 @@ class Proxy:
             base = base.rsplit("/", 1)[0]
         self.client = OpenAI(base_url=base + "/openapi", api_key=os.environ["MODEL_PROXY_API_KEY"])
         self.max_attempts = max_attempts
+        self._no_reasoning_models: set[str] = set()
 
     def ask(
         self,
@@ -65,15 +66,18 @@ class Proxy:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
         last = ""
+        use_reasoning = bool(reasoning) and (model not in self._no_reasoning_models)
         for attempt in range(self.max_attempts):
             started = time.perf_counter()
             try:
-                resp = self.client.chat.completions.create(
-                    model=model,
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    extra_body={"reasoning_effort": reasoning},
-                )
+                kwargs: dict = {
+                    "model": model,
+                    "messages": messages,
+                    "max_tokens": max_tokens,
+                }
+                if use_reasoning:
+                    kwargs["extra_body"] = {"reasoning_effort": reasoning}
+                resp = self.client.chat.completions.create(**kwargs)
                 latency = (time.perf_counter() - started) * 1000
                 usage = resp.usage
                 return Call(
@@ -84,6 +88,12 @@ class Proxy:
                     text=(resp.choices[0].message.content or "").strip(),
                 )
             except Exception as exc:  # noqa: BLE001 - proxy transport errors are retried
+                err_str = str(exc)
+                if use_reasoning and ("400" in err_str or "reasoning" in err_str.lower()):
+                    self._no_reasoning_models.add(model)
+                    use_reasoning = False
+                    last = f"{type(exc).__name__}: {exc}"
+                    continue
                 last = f"{type(exc).__name__}: {exc}"
                 time.sleep(min(20.0, 1.5 * (2**attempt)))
         return Call(model=model, latency_ms=0.0, prompt_tokens=0, completion_tokens=0, text="", error=last)
@@ -139,7 +149,10 @@ def quota(kaggle_bin: Path) -> dict:
         capture_output=True,
         text=True,
         check=False,
+        timeout=30,
     )
+    if out.returncode != 0:
+        return {}
     try:
         rows = json.loads(out.stdout)
     except json.JSONDecodeError:

@@ -13,8 +13,13 @@ check() { # dir -> prints violations
   python3 - "$1" <<'PY'
 import pathlib, re, sys
 src = pathlib.Path(sys.argv[1])
-prim = re.compile(r"fs::write|fs::rename|fs::hard_link|hard_link|OpenOptions|File::create|File::create_new|File::options|fs::copy|remove_file|remove_dir|create_dir|create_dir_all")
-sql_open = re.compile(r"SQLITE_OPEN_READ_WRITE|SQLITE_OPEN_CREATE|Connection::open\(")
+prim = re.compile(
+    r"fs::write|fs::rename|fs::hard_link|hard_link|OpenOptions|File::create|File::create_new|"
+    r"File::options|fs::copy|remove_file|remove_dir|create_dir|create_dir_all|"
+    r"use\s+std::fs::\{[^}]*\b(?:write|rename|copy|hard_link|remove_file|remove_dir|remove_dir_all|create_dir|create_dir_all)\b"
+)
+symlink_prim = re.compile(r"os::unix::fs::symlink")
+sql_open = re.compile(r"SQLITE_OPEN_READ_WRITE|SQLITE_OPEN_CREATE|OpenFlags::default|Connection::open\(")
 allowed = {"db.rs", "doctor.rs", "journal.rs"}
 sql_allowed = {"db.rs", "db/memory_store.rs"}
 bad = []
@@ -50,7 +55,11 @@ for p in sorted(src.rglob("*.rs")):
             if p.name == "build.rs" and "db_new_path" in line:
                 continue
             bad.append(f"{p}:{n}:{line.strip()}")
-    if rel not in sql_allowed and not (rel.endswith("_tests.rs") or rel.endswith("/tests.rs") or rel == "tests.rs"):
+        no_test = strip_test_modules(text)
+        for n, line in enumerate(no_test.splitlines(), 1):
+            if symlink_prim.search(line):
+                bad.append(f"{p}:{n}:{line.strip()}")
+    if rel not in sql_allowed and not (rel.endswith("/tests.rs") or rel == "tests.rs"):
         sql_scanned = strip_test_modules(text)
         for n, line in enumerate(sql_scanned.splitlines(), 1):
             stripped_line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)

@@ -80,10 +80,9 @@ def resolve_eg_bin(bundle_dir: Path) -> str:
         return _RUNTIME_EG_BIN
     if sys.platform.startswith("linux"):
         src = bundle_dir / "eg-linux-x86_64"
-        dst = Path("/tmp/eg-eval-bin")
-        if not dst.exists():
-            shutil.copy2(src, dst)
-            dst.chmod(0o755)
+        dst = Path(RUNTIME.name) / "eg-eval-bin"
+        shutil.copy2(src, dst)
+        dst.chmod(0o755)
         _RUNTIME_EG_BIN = str(dst)
         return _RUNTIME_EG_BIN
     local_rel = bundle_dir.parents[1] / ".." / ".." / "target" / "release" / "eg"
@@ -118,7 +117,12 @@ def materialize_workspace(bundle_dir: Path, row: dict, eg_bin: str) -> tuple[Pat
     workdir.mkdir()
     global_dir.mkdir()
     with tarfile.open(bundle_dir / "corpus.pack", "r:gz") as tf:
-        tf.extractall(workdir, filter="data")
+        members = (
+            entry for entry in tf
+            if (entry.isfile() or entry.isdir())
+            and not any(part == ".git" or part.startswith(".env") for part in Path(entry.name).parts)
+        )
+        tf.extractall(workdir, members=members, filter="data")
     if row["category"] == "rootcause" and row.get("mutation"):
         for edit in row["mutation"].get("edits", []):
             target = workdir / edit["file"]
@@ -148,6 +152,8 @@ class SandboxTools:
             "ENGRAM_GLOBAL_DIR": str(global_dir),
             "EG_AUTO_BUILD": "0",
         }
+        if MODEL_DIR.is_dir():
+            self.eg_env["EG_ENGRAM_MODELS"] = str(MODEL_DIR)
         self.tool_calls = 0
         self.eg_calls = 0
         self.read_calls = 0
@@ -187,7 +193,7 @@ class SandboxTools:
         hits: list[str] = []
         files = [base] if base.is_file() else sorted(base.rglob("*"))
         for f in files:
-            if not f.is_file():
+            if f.is_symlink() or not f.is_file() or not f.resolve().is_relative_to(self.workdir):
                 continue
             rel = f.relative_to(self.workdir).as_posix()
             if rel.startswith(".engram/") or "__pycache__" in rel:
@@ -211,7 +217,7 @@ class SandboxTools:
             return f"error: path not found: {path}"
         out: list[str] = []
         for f in sorted(base.rglob("*")):
-            if not f.is_file():
+            if f.is_symlink() or not f.is_file() or not f.resolve().is_relative_to(self.workdir):
                 continue
             rel = f.relative_to(self.workdir).as_posix()
             if rel.startswith(".engram/") or "__pycache__" in rel:
@@ -263,27 +269,28 @@ class SandboxTools:
             if name == "read_file":
                 return self.read_file(str(args.get("path", "")), int(args.get("start_line", 1)), int(args.get("end_line", 120)))
             if name == "eg_search":
-                return self._run_eg(["search", str(args.get("terms", "")), "--limit", str(min(25, int(args.get("limit", 10)))), "--max-bytes", "5000"])
+                cmd = ["search", "--limit", str(min(25, int(args.get("limit", 10)))), "--max-bytes", "5000"]
+                if args.get("semantic"):
+                    cmd.append("--semantic")
+                cmd.extend(["--", str(args.get("terms", ""))])
+                return self._run_eg(cmd)
             if name == "eg_context":
                 names = args.get("names") or ([args["name"]] if args.get("name") else [])
                 if not isinstance(names, list) or not names:
                     return "error: names list required"
-                cmd = ["context", *[str(n) for n in names[:10]], "--max-bytes", "5000"]
+                cmd = ["context", "--max-bytes", "5000"]
                 if args.get("body"):
                     cmd += ["--body", "--max-lines", str(min(120, int(args.get("max_lines", 60))))]
                 if int(args.get("hops", 1) or 1) == 2:
                     cmd += ["--hops", "2"]
+                cmd.extend(["--", *[str(n) for n in names[:10]]])
                 return self._run_eg(cmd)
             if name == "eg_callers":
-                return self._run_eg(["callers", str(args.get("name", "")), "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))])
+                return self._run_eg(["callers", "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30)))), "--", str(args.get("name", ""))])
             if name == "eg_callees":
-                return self._run_eg(["callees", str(args.get("name", "")), "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))])
+                return self._run_eg(["callees", "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30)))), "--", str(args.get("name", ""))])
             if name == "eg_impact":
-                cmd = ["impact"]
-                file_arg = str(args.get("file") or "").strip()
-                if file_arg:
-                    cmd.append(file_arg)
-                cmd += ["--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))]
+                cmd = ["impact", "--depth", str(min(3, int(args.get("depth", 1)))), "--limit", str(min(50, int(args.get("limit", 30))))]
                 if args.get("symbol"):
                     cmd += ["--symbol", str(args["symbol"])]
                 if args.get("split_tests"):
@@ -292,11 +299,18 @@ class SandboxTools:
                     cmd.append("--sites")
                 if args.get("edges"):
                     cmd += ["--edges", str(args["edges"])]
+                file_arg = str(args.get("file") or "").strip()
+                if file_arg:
+                    safe_file = self._safe_path(file_arg).relative_to(self.workdir).as_posix()
+                    cmd.extend(["--", safe_file])
                 return self._run_eg(cmd)
             if name == "eg_imports":
-                return self._run_eg(["imports", str(args.get("file", "")), "--limit", str(min(50, int(args.get("limit", 30))))])
+                safe_file = self._safe_path(str(args.get("file", ""))).relative_to(self.workdir).as_posix()
+                return self._run_eg(["imports", "--limit", str(min(50, int(args.get("limit", 30)))), "--", safe_file])
             if name == "eg_symbols":
-                cmd = ["symbols", str(args.get("path", "")), "--limit", str(min(50, int(args.get("limit", 30))))]
+                raw_path = str(args.get("path", ".")).strip()
+                safe_path = "." if raw_path in ("", ".") else self._safe_path(raw_path).relative_to(self.workdir).as_posix()
+                cmd = ["symbols", "--limit", str(min(50, int(args.get("limit", 30))))]
                 if args.get("outline"):
                     cmd.append("--outline")
                 if args.get("ranked"):
@@ -307,17 +321,26 @@ class SandboxTools:
                     cmd += ["--seed", str(args["seed"])]
                 if args.get("max_tokens"):
                     cmd += ["--max-tokens", str(int(args["max_tokens"]))]
+                cmd.extend(["--", safe_path])
                 return self._run_eg(cmd)
             if name == "eg_reuse":
-                paths = [str(p) for p in (args.get("paths") or [])[:5]]
-                scope_args = paths if paths else ["--all"]
-                return self._run_eg(["reuse", *scope_args, "--limit", str(min(20, int(args.get("limit", 10))))])
+                paths = [self._safe_path(str(p)).relative_to(self.workdir).as_posix() for p in (args.get("paths") or [])[:5]]
+                cmd = ["reuse", "--limit", str(min(20, int(args.get("limit", 10))))]
+                if paths:
+                    cmd.extend(["--", *paths])
+                else:
+                    cmd.append("--all")
+                return self._run_eg(cmd)
             if name == "eg_mem_query":
                 terms = str(args.get("terms", "")).strip()
-                cmd = ["mem", "query"] + ([terms] if terms else ["--all"]) + ["--local", "--limit", str(min(10, int(args.get("limit", 5)))), "--max-bytes", "4000"]
+                cmd = ["mem", "query", "--local", "--limit", str(min(10, int(args.get("limit", 5)))), "--max-bytes", "4000"]
+                if terms:
+                    cmd.extend(["--", terms])
+                else:
+                    cmd.append("--all")
                 return self._run_eg(cmd)
             if name == "eg_mem_get":
-                return self._run_eg(["mem", "get", str(args.get("key", ""))])
+                return self._run_eg(["mem", "get", "--", str(args.get("key", ""))])
             return f"error: unknown tool {name!r}"
         except Exception as exc:
             return f"error: {exc}"
@@ -333,37 +356,45 @@ FS_TOOLS_DOC = (
 # Default multi-turn arm advertises six core tools; EG_TOOLS_DOC + ROUTING_DOC
 # must stay <= 750 chars so tool-schema prose does not dominate input tokens.
 EG_TOOLS_DOC = (
-    "- eg_search(terms, limit=10): FTS5 symbol search with [callers=N].\n"
-    "- eg_context(names, body=false, hops=1): batch [sym|path:line] -> def/body/callers/callees/bridges.\n"
-    "- eg_callers(name, depth=1, limit=30): inbound call sites.\n"
-    "- eg_impact(file=\"\", symbol=\"\", split_tests=false, depth=1): callers of file or symbol.\n"
-    "- eg_symbols(path, outline=false, ranked=false, seed=\"\"): file/dir symbols or PPR map.\n"
-    "- eg_mem_query(terms, limit=5): active project rules (not superseded).\n"
+    "- eg_search(terms, semantic=false, limit=10): symbols.\n"
+    "- eg_context(names, body=false, hops=1): batch definitions.\n"
+    "- eg_callers(name, depth=1, limit=30): call sites.\n"
+    "- eg_impact(file=\"\", symbol=\"\", split_tests=false, depth=1): callers.\n"
+    "- eg_symbols(path, outline=false, ranked=false, seed=\"\"): map.\n"
+    "- eg_mem_query(terms, limit=5): active rules.\n"
 )
 
 ROUTING_DOC = (
     "Route by task:\n"
-    "- Impact: eg_impact(symbol, split_tests=true, depth=1) first.\n"
-    "- Root cause: eg_context([\"file:line\" or \"sym\"], body=true, hops=2) first.\n"
-    "- Reuse: eg_search(concept terms) first; call the helper.\n"
-    "- Memory: eg_mem_query(API identifiers) first.\n"
+    "- Impact: eg_impact(symbol=qualname, split_tests=true). Merge both sections and check references with grep_search.\n"
+    "- Root cause: eg_context([\"file:line\"], body=true, hops=2).\n"
+    "- Reuse: eg_search(concepts) then verify the helper body and call it.\n"
+    "- Memory: eg_mem_query(API names). Check defaults too. Copy the full key after key=.\n"
 )
 
 
 def output_schema_hint(category: str) -> str:
     if category == "impact":
-        return '{"affected_files": [repo-relative paths], "affected_tests": [paths under tests/]} (exclude defining file).'
+        return (
+            '{"affected_files": [all affected paths including tests], "affected_tests": [top-level tests/ subset]}. '
+            "Use repo-relative paths. Count code references and imports, exclude the defining file, comments and strings."
+        )
     if category == "rootcause":
         enum = ", ".join(f'"{c}"' for c in CAUSE_CODES)
-        return f'{{"root_file": "src/...py", "root_symbol": "src.mod.Class.method", "cause_code": one of {enum}}}.'
+        return f'{{"root_file": "<repo-relative path>", "root_symbol": "<full dotted qualname>", "cause_code": one of {enum}}}.'
     if category == "reuse":
-        return '{"reused_symbol": "<existing dotted qualname or null>", "code": "<valid python source>"}.'
-    return '{"rule_key": "<bare memory key>", "violates_rule": true|false} (use active rule, not superseded).'
+        source = "Rust" if BUNDLE_DOC["meta"].get("reuse_scoring") == "text" else "Python"
+        action = "call" if source == "Rust" else "import and call"
+        return (
+            '{"reused_symbol": "<full dotted qualname>" or null, "code": "<complete ' + source + ' source>"}. '
+            f"If an exact helper exists, {action} it instead of copying its body. Otherwise use null and implement it."
+        )
+    return '{"rule_key": "<exact active rule key including any prefix>", "violates_rule": true|false}. Omit revision metadata.'
 
 
 def clean_question(text: str) -> str:
     """Strip single-turn v1.1 JSON boilerplate so it does not override multi-turn tool calls."""
-    cleaned = re.sub(r"\s*Reply with JSON only:.*?(?=\n\nPytest failure excerpt:|$)", "", text, flags=re.DOTALL)
+    cleaned = re.sub(r"\s*(?:Reply with|Return) JSON only:.*?(?=\n\nPytest failure excerpt:|$)", "", text, flags=re.DOTALL)
     cleaned = re.sub(r"\s*Output protocol:.*", "", cleaned, flags=re.DOTALL)
     cleaned = re.sub(r"\s*Answer only with JSON:.*", "", cleaned, flags=re.DOTALL)
     return cleaned.strip()
@@ -407,7 +438,14 @@ def extract_json(text: str) -> tuple[dict | None, bool]:
 
 
 def normalize(path: str) -> str:
-    return str(path).strip().lstrip("./").replace("\\", "/")
+    norm = str(path).strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _norm_symbol(sym: object) -> str:
+    return str(sym or "").strip().replace("::", ".").removeprefix("src.")
 
 
 def f1(predicted: set[str], truth: set[str]) -> float:
@@ -429,18 +467,48 @@ def score_impact(row: dict, parsed: dict) -> tuple[float, dict]:
     return (f1(pf, tf) + f1(pt, tt)) / 2, {"f1_files": round(f1(pf, tf), 4), "f1_tests": round(f1(pt, tt), 4)}
 
 
+def root_symbol_matches(predicted: str, expected: str, root_file: str) -> bool:
+    rust = root_file.endswith(".rs")
+    if rust:
+        predicted = predicted.replace("::", ".")
+        expected = expected.replace("::", ".")
+    if predicted == expected:
+        return True
+    longer, shorter = sorted((predicted, expected), key=len, reverse=True)
+    if root_file.startswith("src/"):
+        return longer == f"src.{shorter}"
+    if not rust:
+        return False
+    # Only drop a crate's physical source directory, never a module also named src.
+    path = root_file.removesuffix(".rs").split("/")
+    if path[1:2] != ["src"] or not longer.startswith(".".join(path) + "."):
+        return False
+    return longer.replace(".src.", ".", 1) == shorter
+
+
 def score_rootcause(row: dict, parsed: dict) -> tuple[float, dict]:
     gt = row["gt"]
-    gf = normalize(parsed.get("root_file", "")) == gt["root_file"]
-    gs = str(parsed.get("root_symbol", "")).strip().removeprefix("src.") == gt["root_symbol"].removeprefix("src.")
+    gf = str(parsed.get("root_file", "")).strip().replace("\\", "/").removeprefix("./") == gt["root_file"]
+    pred_sym = str(parsed.get("root_symbol", "")).strip()
+    gt_sym = gt["root_symbol"]
+    gs = pred_sym.removeprefix("src.") == gt_sym.removeprefix("src.")
+    norm_gs = root_symbol_matches(pred_sym, gt_sym, gt["root_file"])
     gc = str(parsed.get("cause_code", "")).strip() == gt["cause_code"]
-    return (1.0 if (gf and gs and gc) else 0.0), {"file": gf, "symbol": gs, "cause": gc}
+    return float(gf and norm_gs and gc), {"file": gf, "symbol": gs, "norm_sym": norm_gs, "cause": gc}
 
 
-def calls_name(tree: ast.AST, name: str) -> bool:
+def calls_name(tree: ast.AST, name: str, qualified_name: str) -> bool:
+    module, _, _ = qualified_name.removeprefix("src.").rpartition(".")
+    aliases = {
+        imported.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == module
+        for imported in node.names
+        if imported.name == name and imported.asname
+    }
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name) and node.func.id == name:
+            if isinstance(node.func, ast.Name) and (node.func.id == name or node.func.id in aliases):
                 return True
             if isinstance(node.func, ast.Attribute) and node.func.attr == name:
                 return True
@@ -449,7 +517,7 @@ def calls_name(tree: ast.AST, name: str) -> bool:
 
 def score_reuse_text(row: dict, parsed: dict) -> tuple[float, dict]:
     """Parse-free reuse check for non-Python corpora: the answer must name the
-    canonical qualname and its code text must call the expected bare name."""
+    canonical qualname and its code text must call (not redefine) the expected bare name."""
     expected = row["gt"].get("expected_call")
     code = parsed.get("code")
     if not isinstance(code, str) or not code.strip():
@@ -458,9 +526,12 @@ def score_reuse_text(row: dict, parsed: dict) -> tuple[float, dict]:
     if expected is None:
         ok = declared in (None, "")
         return (1.0 if ok else 0.0), {"fresh_code": ok}
+    redefined = re.search(rf"\bfn\s+{re.escape(expected)}\b", code) is not None
     called = re.search(rf"\b{re.escape(expected)}\b", code) is not None
-    declared_ok = declared not in (None, "")
-    return (1.0 if (called and declared_ok) else 0.0), {"called_helper": called, "declared_ok": declared_ok}
+    expected_sym = _norm_symbol(row["gt"].get("reused_symbol"))
+    declared_ok = bool(expected_sym) and _norm_symbol(declared) == expected_sym
+    ok = called and not redefined and declared_ok
+    return (1.0 if ok else 0.0), {"called_helper": called, "redefined": redefined, "declared_ok": declared_ok}
 
 
 def score_reuse(row: dict, parsed: dict) -> tuple[float, dict]:
@@ -476,9 +547,15 @@ def score_reuse(row: dict, parsed: dict) -> tuple[float, dict]:
     if expected is None:
         ok = declared in (None, "")
         return (1.0 if ok else 0.0), {"parse": True, "fresh_code": ok}
-    used = calls_name(tree, expected)
-    declared_ok = declared not in (None, "")
-    return (1.0 if (used and declared_ok) else 0.0), {"parse": True, "called_helper": used, "declared_ok": declared == row["gt"]["reused_symbol"]}
+    redefined = any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == expected
+        for node in ast.walk(tree)
+    )
+    expected_sym = row["gt"].get("reused_symbol") or ""
+    used = calls_name(tree, expected, expected_sym)
+    declared_ok = bool(_norm_symbol(expected_sym)) and _norm_symbol(declared) == _norm_symbol(expected_sym)
+    ok = used and not redefined and declared_ok
+    return (1.0 if ok else 0.0), {"parse": True, "called_helper": used, "redefined": redefined, "declared_ok": declared_ok}
 
 
 def score_memory(row: dict, parsed: dict) -> tuple[float, dict]:
@@ -506,6 +583,11 @@ def build_rows(bundle_doc: dict) -> list[dict]:
 
 
 BUNDLE_DIR, BUNDLE_DOC = load_bundle()
+RUNTIME = tempfile.TemporaryDirectory(prefix="eg-v2-")
+MODEL_DIR = Path(RUNTIME.name) / "models"
+if (BUNDLE_DIR / "judge_models.pack").is_file():
+    with tarfile.open(BUNDLE_DIR / "judge_models.pack", "r:gz") as jtf:
+        jtf.extractall(MODEL_DIR, filter="data")
 if BUNDLE_DOC.get("meta", {}).get("reuse_scoring") == "text":
     SCORERS["reuse"] = score_reuse_text
 EG_BIN = resolve_eg_bin(BUNDLE_DIR)
@@ -572,7 +654,7 @@ def engram_eval_v2(llm, sample_id: str, arm: str) -> float:
                         parse_ok = True
                         break
                     next_msg = 'Missing "tool" or "final" key. Reply ONLY with JSON.'
-                if final_obj is None and not empty_abort:
+                if final_obj is None and not empty_abort and sandbox.tool_calls > 0:
                     exhausted = True
                     turns += 1
                     forced = llm.prompt(

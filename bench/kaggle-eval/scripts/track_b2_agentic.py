@@ -107,6 +107,18 @@ def extract_json(text: str) -> dict | None:
     return doc if isinstance(doc, dict) else None
 
 
+def _norm_rel(path: str) -> str:
+    norm = str(path).strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _skip_private(directory: str, names: list[str]) -> set[str]:
+    ignored = shutil.ignore_patterns(".git", ".env*", "target", ".engram", "__pycache__", ".tmp")(directory, names)
+    return ignored | {name for name in names if (Path(directory) / name).is_symlink()}
+
+
 class Sandbox:
     def __init__(self, root: Path, eg_bin: str, allow_eg: bool, judge: bool) -> None:
         self.root = root.resolve()
@@ -124,10 +136,10 @@ class Sandbox:
         }
 
     def _path(self, rel: str) -> Path:
-        norm = str(rel).strip().replace("\\", "/").lstrip("./")
+        norm = _norm_rel(rel)
         if not norm or ".." in Path(norm).parts or norm.startswith("/"):
             raise ValueError(f"invalid path: {rel}")
-        if norm.startswith(".engram"):
+        if norm == ".engram" or norm.startswith(".engram/"):
             raise ValueError("direct .engram access is forbidden")
         target = (self.root / norm).resolve()
         if target != self.root and self.root not in target.parents:
@@ -152,16 +164,23 @@ class Sandbox:
             if not self.allow_eg:
                 return f"error: unknown tool {name}"
             if name == "eg_search":
-                return self._eg(["search", str(args.get("terms", "")), "--limit", str(min(20, int(args.get("limit", 10))))])
+                return self._eg(["search", "--limit", str(min(20, int(args.get("limit", 10)))), "--", str(args.get("terms", ""))])
             if name == "eg_context":
-                return self._eg(["context", str(args.get("name", "")), "--max-lines", str(min(80, int(args.get("max_lines", 40))))])
+                cmd = ["context", "--max-lines", str(min(80, int(args.get("max_lines", 40))))]
+                if args.get("body"):
+                    cmd.append("--body")
+                cmd.extend(["--", str(args.get("name", ""))])
+                return self._eg(cmd)
             if name == "eg_symbols":
-                return self._eg(["symbols", str(args.get("path", "")), "--limit", str(min(30, int(args.get("limit", 20))))])
+                raw_path = str(args.get("path", "."))
+                rel = "." if raw_path in ("", ".") else self._path(raw_path).relative_to(self.root).as_posix()
+                return self._eg(["symbols", "--limit", str(min(30, int(args.get("limit", 20)))), "--", rel])
             if name == "eg_reuse":
-                paths = [str(p) for p in (args.get("paths") or [])][:3]
-                cmd = ["reuse", *paths, "--explain", "--limit", str(min(20, int(args.get("limit", 10))))]
+                paths = [self._path(str(p)).relative_to(self.root).as_posix() for p in (args.get("paths") or [])[:3]]
+                cmd = ["reuse", "--explain", "--limit", str(min(20, int(args.get("limit", 10))))]
                 if self.judge:
                     cmd.append("--deep")
+                cmd.extend(["--", *paths])
                 return self._eg(cmd)
             return f"error: unknown tool {name}"
         except Exception as exc:  # noqa: BLE001 - tool errors go back to the agent
@@ -178,7 +197,9 @@ class Sandbox:
         base = self.root if str(args.get("path", ".")) in (".", "") else self._path(args["path"])
         hits = []
         for path in sorted(base.rglob("*")):
-            if not path.is_file() or ".engram" in path.parts:
+            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(self.root):
+                continue
+            if ".engram" in path.parts or ".git" in path.parts:
                 continue
             rel = path.relative_to(self.root).as_posix()
             if args.get("glob") and not fnmatch.fnmatch(rel, args["glob"]):
@@ -194,7 +215,8 @@ class Sandbox:
         pattern = str(args.get("pattern", "*"))
         base = self.root if str(args.get("path", ".")) in (".", "") else self._path(args["path"])
         out = [p.relative_to(self.root).as_posix() for p in sorted(base.rglob("*"))
-               if p.is_file() and fnmatch.fnmatch(p.name, pattern) and ".engram" not in p.parts]
+               if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(self.root)
+               and fnmatch.fnmatch(p.name, pattern) and ".engram" not in p.parts and ".git" not in p.parts]
         return "\n".join(out[:80]) or "no matches"
 
     def read(self, args: dict) -> str:
@@ -205,17 +227,16 @@ class Sandbox:
         return "\n".join(f"{start + i}: {line}" for i, line in enumerate(lines))[:MAX_TOOL_CHARS]
 
 
-def prepare(language: str, arm: str, tasks: list[dict]) -> Path:
-    dest = WORK / f"{language}-{arm}"
+def prepare_episode(language: str, arm: str, task: dict) -> Path:
+    dest = WORK / f"{language}-{arm}-{task['task_id']}"
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
     repo = dest / "repo"
-    shutil.copytree(CORPORA[language], repo, ignore=shutil.ignore_patterns(".git", "target", ".engram", "__pycache__", ".tmp"))
+    shutil.copytree(CORPORA[language], repo, ignore=_skip_private)
     (dest / "home").mkdir()
     (dest / "global").mkdir()
-    for task in tasks:
-        (repo / task["proposal"]).write_text(task["code"] + "\n", encoding="utf-8")
+    (repo / task["proposal"]).write_text(task["code"] + "\n", encoding="utf-8")
     eg_bin = os.environ.get("EG_BIN", str(REPO / "target" / "release" / "eg"))
     env = {
         "PATH": str(Path(eg_bin).parent) + ":/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
@@ -225,79 +246,109 @@ def prepare(language: str, arm: str, tasks: list[dict]) -> Path:
         "EG_AUTO_BUILD": "0",
     }
     args = [eg_bin, "--root", str(repo), "--no-journal", "build", "--force"]
-    subprocess.run(args, capture_output=True, text=True, env=env, cwd=str(repo), check=False)
+    subprocess.run(args, capture_output=True, text=True, env=env, cwd=str(repo), check=True)
     return repo
 
 
-def run_episode(proxy, model: str, language: str, arm: str, task: dict, repo: Path) -> dict:
-    eg_bin = os.environ.get("EG_BIN", str(REPO / "target" / "release" / "eg"))
-    sandbox = Sandbox(repo, eg_bin, allow_eg=arm != "baseline-fs", judge=arm == "engram-judge")
-    tools = FS_TOOLS + (EG_TOOLS if arm != "baseline-fs" else "")
-    routing = (
-        f"MANDATORY TURN 1: Call eg_reuse(paths=[\"{task['proposal']}\"]) first before any grep_search or read_file. Then confirm with eg_context or read_file."
-        if arm == "engram-judge"
-        else (f"MANDATORY TURN 1: Call eg_reuse(paths=[\"{task['proposal']}\"]) first before any grep_search or read_file." if arm == "engram-static" else "")
-    )
-    message = PROMPT.format(repo=task["repo"], proposal=task["proposal"], language=language,
-                            code=task["code"], turns=MAX_TURNS, tools=tools, routing=routing)
-    turns = 0
-    tokens = 0
-    transport_errors = 0
-    final = None
-    parse_ok = True
-    for turn in range(1, MAX_TURNS + 1):
-        turns = turn
-        call = proxy.ask(model, message, max_tokens=2048)
-        tokens += call.prompt_tokens + call.completion_tokens
-        if call.error:
-            transport_errors += 1
-            if transport_errors >= 2:
-                break
-            continue
-        obj = extract_json(call.text)
-        if os.environ.get("B2_DEBUG") and turn <= 2:
-            print(f"    reply[{turn}] {call.text[:200]!r}")
-        if not (call.text or "").strip():
-            # Empty completions come from a truncated reasoning budget; re-send the
-            # same turn instead of telling the model its JSON was wrong.
-            continue
-        if obj is None:
-            parse_ok = False
-            message = 'Reply only with one JSON object: {"tool": ...} or {"has_duplicate": ...}.'
-            continue
-        if "final" in obj and isinstance(obj["final"], dict):
-            final = obj["final"]
-            break
-        if "tool" in obj:
-            raw_args = obj.get("args")
-            tool_args = raw_args if isinstance(raw_args, dict) else {k: v for k, v in obj.items() if k != "tool"}
-            result = sandbox.dispatch(str(obj["tool"]), tool_args)
-            message = f"Tool result ({obj['tool']}):\n{result}\n\nNext tool call or {{\"final\": ...}}."
-            continue
-        if "has_duplicate" in obj:
-            if sandbox.tool_calls == 0:
-                message = "You have not inspected the repository yet. Call a tool first, then answer."
+def run_episode(proxy, model: str, language: str, arm: str, task: dict, repo: Path | None = None) -> dict:
+    owns_repo = repo is None
+    if owns_repo:
+        repo = prepare_episode(language, arm, task)
+    try:
+        eg_bin = os.environ.get("EG_BIN", str(REPO / "target" / "release" / "eg"))
+        sandbox = Sandbox(repo, eg_bin, allow_eg=arm != "baseline-fs", judge=arm == "engram-judge")
+        tools = FS_TOOLS + (EG_TOOLS if arm != "baseline-fs" else "")
+        routing = (
+            f"MANDATORY TURN 1: Call eg_reuse(paths=[\"{task['proposal']}\"]) first before any grep_search or read_file. Then confirm with eg_context or read_file."
+            if arm == "engram-judge"
+            else (f"MANDATORY TURN 1: Call eg_reuse(paths=[\"{task['proposal']}\"]) first before any grep_search or read_file." if arm == "engram-static" else "")
+        )
+        initial_prompt = PROMPT.format(
+            repo=task["repo"], proposal=task["proposal"], language=language,
+            code=task["code"], turns=MAX_TURNS, tools=tools, routing=routing,
+        )
+        history = [initial_prompt]
+        turns = 0
+        tokens = 0
+        transport_errors = 0
+        final = None
+        parse_ok = True
+        for turn in range(1, MAX_TURNS + 1):
+            turns = turn
+            call = proxy.ask(model, "\n\n".join(history), max_tokens=2048)
+            tokens += call.prompt_tokens + call.completion_tokens
+            if call.error:
+                transport_errors += 1
+                if transport_errors >= 2:
+                    break
                 continue
-            final = obj
-            break
-        message = 'Missing "tool" or "final". Reply only with JSON.'
-    if final is None and parse_ok:
-        call = proxy.ask(model, "Reply only with JSON: {\"has_duplicate\": false, \"canonical_file\": null, \"canonical_symbol\": null}", max_tokens=256)
-        tokens += call.prompt_tokens + call.completion_tokens
-        obj = extract_json(call.text)
-        if obj:
-            final = obj.get("final") if isinstance(obj.get("final"), dict) else obj
-    truth = task["truth"]
-    predicted = bool(final.get("has_duplicate")) if final is not None else False
-    correct = final is not None and predicted == truth["has_duplicate"]
-    file_ok = (str(final.get("canonical_file") or "").lstrip("./") == truth["canonical_file"]) if predicted and truth["has_duplicate"] else True
-    return {
-        "model": model, "language": language, "arm": arm, "task_id": task["task_id"],
-        "truth": truth, "predicted": final, "correct_flag": correct, "correct_file": file_ok,
-        "exact": bool(correct and file_ok), "turns": turns, "tokens": tokens,
-        "tool_calls": sandbox.tool_calls, "eg_calls": sandbox.eg_calls, "parse_ok": parse_ok,
-        "transport_errors": transport_errors,
-    }
+            obj = extract_json(call.text)
+            if os.environ.get("B2_DEBUG") and turn <= 2:
+                print(f"    reply[{turn}] {call.text[:200]!r}")
+            if not (call.text or "").strip():
+                # Empty completions come from a truncated reasoning budget; re-send the
+                # same turn instead of telling the model its JSON was wrong.
+                continue
+            if obj is None:
+                parse_ok = False
+                history.append('Reply only with one JSON object: {"tool": ...} or {"has_duplicate": ...}.')
+                continue
+            if "final" in obj and isinstance(obj["final"], dict):
+                if sandbox.tool_calls == 0:
+                    history.append("You have not inspected the repository yet. Call a tool first, then answer.")
+                    continue
+                final = obj["final"]
+                break
+            if "tool" in obj:
+                raw_args = obj.get("args")
+                tool_args = raw_args if isinstance(raw_args, dict) else {k: v for k, v in obj.items() if k != "tool"}
+                result = sandbox.dispatch(str(obj["tool"]), tool_args)
+                history.append(f"Tool result ({obj['tool']}):\n{result}\n\nNext tool call or {{\"final\": ...}}.")
+                continue
+            if "has_duplicate" in obj:
+                if sandbox.tool_calls == 0:
+                    history.append("You have not inspected the repository yet. Call a tool first, then answer.")
+                    continue
+                final = obj
+                break
+            history.append('Missing "tool" or "final". Reply only with JSON.')
+        if final is None and parse_ok and sandbox.tool_calls > 0 and transport_errors == 0:
+            history.append(
+                'Turn limit reached. Reply only with JSON: '
+                '{"has_duplicate": true|false, "canonical_file": "<path>"|null, "canonical_symbol": "<symbol>"|null}'
+            )
+            call = proxy.ask(model, "\n\n".join(history), max_tokens=256)
+            tokens += call.prompt_tokens + call.completion_tokens
+            if call.error:
+                transport_errors += 1
+            else:
+                obj = extract_json(call.text)
+                if obj:
+                    final = obj.get("final") if isinstance(obj.get("final"), dict) else obj
+        truth = task["truth"]
+        predicted = bool(final.get("has_duplicate")) if final is not None else False
+        correct = final is not None and predicted == truth["has_duplicate"]
+        if predicted and truth["has_duplicate"]:
+            pred_file = _norm_rel(str(final.get("canonical_file") or ""))
+            exp_file = _norm_rel(str(truth["canonical_file"]))
+            file_ok = pred_file == exp_file
+            pred_sym = str(final.get("canonical_symbol") or "").strip().replace("::", ".")
+            exp_sym = str(truth.get("canonical_symbol") or "").strip().replace("::", ".")
+            sym_ok = bool(exp_sym) and (pred_sym == exp_sym or pred_sym.endswith(f".{exp_sym}"))
+        else:
+            file_ok = True
+            sym_ok = True
+        return {
+            "model": model, "language": language, "arm": arm, "task_id": task["task_id"],
+            "truth": truth, "predicted": final, "correct_flag": correct, "correct_file": file_ok,
+            "correct_symbol": sym_ok,
+            "exact": bool(correct and file_ok and sym_ok), "turns": turns, "tokens": tokens,
+            "tool_calls": sandbox.tool_calls, "eg_calls": sandbox.eg_calls, "parse_ok": parse_ok,
+            "transport_errors": transport_errors,
+        }
+    finally:
+        if owns_repo:
+            shutil.rmtree(repo.parent, ignore_errors=True)
 
 
 def main() -> int:
@@ -337,12 +388,10 @@ def main() -> int:
     proxies = Proxy(REPO / "bench" / "kaggle-eval" / ".env")
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
-    repos = {(language, arm): prepare(language, arm, [t for t in tasks if t["language"] == language])
-             for language in ("python", "rust") for arm in arms}
     jobs = [(model, arm, task) for model in models for arm in arms for task in tasks]
     rows = []
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = [pool.submit(run_episode, proxies, model, task["language"], arm, task, repos[(task["language"], arm)])
+        futures = [pool.submit(run_episode, proxies, model, task["language"], arm, task)
                    for model, arm, task in jobs]
         for idx, future in enumerate(futures, 1):
             rows.append(future.result())

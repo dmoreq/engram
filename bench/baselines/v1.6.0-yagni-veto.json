@@ -1,0 +1,107 @@
+{
+  "tp": 8,
+  "fp": 3,
+  "tn": 5,
+  "fn": 0,
+  "precision": 0.7273,
+  "recall": 1.0,
+  "fpr": 0.375,
+  "cases": [
+    {
+      "id": "py_orphan_1",
+      "expected_orphan": true,
+      "flagged": true,
+      "pass": true
+    },
+    {
+      "id": "py_orphan_2",
+      "expected_orphan": true,
+      "flagged": true,
+      "pass": true
+    },
+    {
+      "id": "py_orphan_3",
+      "expected_orphan": true,
+      "flagged": true,
+      "pass": true
+    },
+    {
+      "id": "rs_orphan_1",
+      "expected_orphan": true,
+      "flagged": true,
+      "pass": true
+    },
+    {
+      "id": "rs_orphan_2",
+      "expected_orphan": true,
+      "flagged": true,
+      "pass": true
+    },
+    {
+      "id": "rs_orphan_3",
+      "expected_orphan": true,
+      "flagged": true,
+      "pass": true
+    },
+    {
+      "id": "ts_orphan_1",
+      "expected_orphan": true,
+      "flagged": true,
+      "pass": true
+    },
+    {
+      "id": "ts_orphan_2",
+      "expected_orphan": true,
+      "flagged": true,
+      "pass": true
+    },
+    {
+      "id": "py_cb_map",
+      "expected_orphan": false,
+      "flagged": false,
+      "pass": true
+    },
+    {
+      "id": "py_cb_dict",
+      "expected_orphan": false,
+      "flagged": true,
+      "pass": false
+    },
+    {
+      "id": "py_unres_dyn",
+      "expected_orphan": false,
+      "flagged": false,
+      "pass": true
+    },
+    {
+      "id": "rs_cb_iter",
+      "expected_orphan": false,
+      "flagged": false,
+      "pass": true
+    },
+    {
+      "id": "rs_cb_fn_ptr",
+      "expected_orphan": false,
+      "flagged": true,
+      "pass": false
+    },
+    {
+      "id": "ts_cb_arr",
+      "expected_orphan": false,
+      "flagged": false,
+      "pass": true
+    },
+    {
+      "id": "ts_cb_obj",
+      "expected_orphan": false,
+      "flagged": true,
+      "pass": false
+    },
+    {
+      "id": "ts_unres_dyn",
+      "expected_orphan": false,
+      "flagged": false,
+      "pass": true
+    }
+  ]
+}

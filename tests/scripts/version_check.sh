@@ -9,6 +9,7 @@ TAG="${1:-}"
 python3 - "$ROOT" "$TAG" <<'PY'
 import pathlib
 import re
+import subprocess
 import sys
 
 root = pathlib.Path(sys.argv[1])
@@ -50,6 +51,29 @@ if released[0] != cargo_version:
         f"version_check: Cargo.toml {cargo_version} != latest CHANGELOG {released[0]}"
         " (move [Unreleased] into a release section or bump the crate)"
     )
+
+def semver_key(ver: str):
+    base, *pre = ver.split("-", 1)
+    parts = tuple(int(x) for x in base.split("."))
+    # Pre-release sorts before stable release of the same core version.
+    return (parts, 0 if pre else 1, pre[0] if pre else "")
+
+if (root / ".git").exists():
+    proc = subprocess.run(
+        ["git", "-C", str(root), "tag", "--list", "v*"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    if proc.returncode == 0:
+        sem_re = re.compile(r"^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")
+        tags = [m.group(1) for t in proc.stdout.splitlines() if (m := sem_re.match(t.strip()))]
+        if tags:
+            highest = max(tags, key=semver_key)
+            if semver_key(cargo_version) < semver_key(highest):
+                sys.exit(
+                    f"version_check: Cargo.toml {cargo_version} < highest git tag v{highest}"
+                )
 
 if tag and tag != f"v{cargo_version}":
     sys.exit(f"version_check: tag {tag} != v{cargo_version}")

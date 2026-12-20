@@ -52,6 +52,10 @@ fn cargo_toml_include_covers_fixtures_submodules_and_docs() {
         "include must ship Diataxis guide and reference docs"
     );
     assert!(
+        toml.contains("\"/tests/synthetic_judge.rs\""),
+        "include must ship tests/synthetic_judge.rs for packaged cargo test"
+    );
+    assert!(
         !toml.contains("/bench/baselines"),
         "the internal review baseline must not ship in the crate package"
     );
@@ -73,7 +77,7 @@ fn cargo_toml_include_covers_fixtures_submodules_and_docs() {
 
 /// The health automation prompt must use the real `mem write` contract
 /// (`<KEY>` is a positional argument; no `--key` flag exists), and the
-/// default/compact MCP tool counts in the CLI reference and installer must match `TOOL_SPECS`.
+/// default/compact MCP tool counts in docs/cli-reference.md must equal `TOOL_SPECS`.
 #[test]
 fn cli_reference_matches_mcp_contracts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -92,7 +96,6 @@ fn cli_reference_matches_mcp_contracts() {
         "cli-reference --compact MCP tool count drifted from TOOL_SPECS ({compact_count})"
     );
     let installer_path = root.join("scripts/install.sh");
-    // Cargo packages omit the agent installer.
     if !root.join(".git").exists() && !installer_path.exists() {
         return;
     }
