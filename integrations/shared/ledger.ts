@@ -18,13 +18,21 @@ export type Entry = {
   sym?: boolean
   h?: boolean
   code?: boolean
+  cmd?: string
+  err?: string
+  ok?: boolean
+}
+
+export type VerifyLoop = {
+  count: number
+  mode: 'same_error' | 'no_progress'
 }
 
 /** Native tools that replace an engram graph query. */
 const NATIVE_DISCOVERY = new Set(['Grep', 'Glob', 'grep_search', 'find_by_name'])
 const NATIVE_READ = new Set(['Read', 'read_file', 'view_file', 'view_file_outline', 'view_code_item'])
 const NATIVE_EDIT = new Set([
-  'Edit', 'Write', 'MultiEdit', 'NotebookEdit',
+  'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch',
   'edit_file', 'write_file', 'replace_file_content', 'multi_replace_file_content', 'write_to_file',
 ])
 const ENGRAM_PREFIX = 'mcp__engram__'
@@ -55,7 +63,7 @@ function stripPrefix(words: string[]): string[] {
 }
 
 const EG_SUBCOMMANDS = new Set([
-  'build', 'callers', 'callees', 'context', 'impact', 'imports', 'symbols', 'search', 'reuse',
+  'build', 'callers', 'callees', 'context', 'impact', 'imports', 'symbols', 'search', 'reuse', 'arch',
   'mem', 'session', 'stats', 'usage', 'doctor', 'unresolved', 'dashboard',
 ])
 
@@ -87,6 +95,23 @@ export function isCodeLookup(command: string | undefined): boolean {
 export function isCodePath(path: string | undefined): boolean {
   if (!path) return true
   return !NON_CODE_PATH.test(path) && !NON_CODE_DIR.test(path)
+}
+
+/** Extract deduplicated file paths from a Codex `apply_patch` body. */
+export function extractPatchPaths(patchText: string): string[] {
+  if (!patchText) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  const re = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/gm
+  let m: RegExpExecArray | null
+  while ((m = re.exec(patchText)) !== null) {
+    const p = m[1]!.trim()
+    if (p && !seen.has(p)) {
+      seen.add(p)
+      out.push(p)
+    }
+  }
+  return out
 }
 
 /** True when a shell discovery command targets the active repository's source code. */
@@ -275,4 +300,68 @@ export function impactCoverage(all: Entry[], since: number): Share {
     if (before.includes('eg:impact')) covered++
   }
   return { covered, total: found.length }
+}
+
+/** Graph navigation commands that inspect structure and reset verify-loop counters. */
+export const NAV_EG_RESET = new Set([
+  'eg:search', 'eg:callers', 'eg:callees', 'eg:context', 'eg:symbols', 'eg:impact', 'eg:imports',
+])
+
+/**
+ * Detect unproductive verification thrashing within `windowSecs`.
+ * - `same_error`: >= 3 failures of the same hashed command AND hashed error signature (even across edits).
+ * - `no_progress`: >= 3 consecutive failures of the same hashed command with zero intervening code edits.
+ * Any `NAV_EG_RESET` command or passing verify clears the counters.
+ */
+export function detectVerifyLoop(
+  all: Entry[],
+  windowSecs = 300,
+  now?: number,
+): VerifyLoop | null {
+  if (all.length < 3) return null
+  const refNow = now ?? all[all.length - 1]!.t
+  const recent = all.filter(x => refNow - x.t <= windowSecs)
+  if (recent.length < 3) return null
+
+  const sameErrCounts = new Map<string, number>()
+  const noEditCounts = new Map<string, number>()
+  for (const e of recent) {
+    if (NAV_EG_RESET.has(e.k)) {
+      sameErrCounts.clear()
+      noEditCounts.clear()
+      continue
+    }
+    if (e.k === 'edit' && e.code !== false) {
+      noEditCounts.clear()
+      continue
+    }
+    if (e.k !== 'verify' || !e.cmd) continue
+    if (e.ok === true) {
+      noEditCounts.delete(e.cmd)
+      const prefix = `${e.cmd}:`
+      for (const key of [...sameErrCounts.keys()]) {
+        if (key.startsWith(prefix)) sameErrCounts.delete(key)
+      }
+      continue
+    }
+    if (e.ok === false) {
+      if (e.err) {
+        const prefix = `${e.cmd}:`
+        const errKey = `${e.cmd}:${e.err}`
+        for (const key of [...sameErrCounts.keys()]) {
+          if (key.startsWith(prefix) && key !== errKey) sameErrCounts.delete(key)
+        }
+        sameErrCounts.set(errKey, (sameErrCounts.get(errKey) ?? 0) + 1)
+      }
+      noEditCounts.set(e.cmd, (noEditCounts.get(e.cmd) ?? 0) + 1)
+    }
+  }
+
+  for (const count of sameErrCounts.values()) {
+    if (count >= 3) return { count, mode: 'same_error' }
+  }
+  for (const count of noEditCounts.values()) {
+    if (count >= 3) return { count, mode: 'no_progress' }
+  }
+  return null
 }

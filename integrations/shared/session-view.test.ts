@@ -7,11 +7,14 @@ import {
 
 const base: SessionDoc = {
   schema: 'engram.session/2', calls: 10, errors: 1, misses: 1, stale: 0,
-  reliability_pct: 100, miss_rate_pct: 10, stale_rate_pct: 0, p50_ms: 20, p95_ms: 120,
+  reliability_pct: 96, miss_rate_pct: 10, stale_rate_pct: 0, p50_ms: 20, p95_ms: 120,
   saved_tokens: 12_345, saved_dollars: { low: 0.04, high: 0.12 },
-  generated_at: 1000, scope: { repo: '/w/engram', agent: 'claude-code', since: 400 },
-  previous: { calls: 8, saved_tokens: 6000, reliability_pct: 100, p95_ms: 240 },
-  timeline: [{ t: 0, calls: 4, errors: 1, saved_tokens: 1 }, { t: 1, calls: 6, errors: 0, saved_tokens: 2 }],
+  generated_at: 1000, scope: { repo: '/w/engram', agent: 'antigravity', since: 400 },
+  previous: { calls: 8, saved_tokens: 6000, reliability_pct: 98, p95_ms: 240, stale: 1, stale_rate_pct: 12.5 },
+  timeline: [
+    { t: 400, calls: 4, errors: 1, saved_tokens: 1000, graph: 2, reuse: 1, memory: 1 },
+    { t: 700, calls: 6, errors: 0, saved_tokens: 2000, graph: 3, reuse: 2, memory: 1 },
+  ],
   funnel: { ok: 8, empty_miss: 1, ambiguous: 0, errors: 1, stale: 0, truncated: 0 },
   tools: [
     { tool: 'search', calls: 6, errors: 0, misses: 1, stale: 0, miss_rate_pct: 16.7, p50_ms: 10, p95_ms: 50, saved_tokens: 9000 },
@@ -20,11 +23,11 @@ const base: SessionDoc = {
   pillars: [{ pillar: 'Graph', calls: 4, saved_tokens: 3345, share_pct: 27.1 }],
 }
 
-test('the hero answers "is engram helping": saved tokens, dollars and adoption', () => {
+test('saved hero and adoption bind cleanly', () => {
   const vm = toViewModel(base, { ledger: [500, 600, 700].map(t => ({ t, k: 'discover' })), now: 1010 })
   assert.equal(vm.kind, 'ready')
   assert.deepEqual([vm.saved.value, vm.saved.unit], ['12.3k', 'tok'])
-  assert.equal(vm.saved.caption, '~$0.04-0.12')
+  assert.equal(vm.saved.caption, 'about $0.04\u20130.12')
   assert.equal(vm.saved.delta?.text, '+106%')
   assert.equal(vm.adoption.value, '77%')
   assert.equal(vm.adoption.caption, '10 of 13 lookups')
@@ -38,189 +41,148 @@ test('adoption counts only discovery calls inside the window', () => {
   assert.equal(adoption(0, 0).pct, null)
 })
 
-test('healthy metrics stay quiet and status stays OK without Check N alarms', () => {
-  const ok = toViewModel(base)
-  assert.deepEqual(ok.tiles.map(s => s.label), ['Hit rate', 'p95', 'Errors'])
-  assert.equal(ok.status.label, 'OK')
-  assert.equal(ok.status.count, 0)
-  const sick = toViewModel({ ...base, reliability_pct: 90, stale_rate_pct: 20 })
-  assert.deepEqual(sick.tiles.map(s => s.label), ['Hit rate', 'p95', 'Errors', 'Reliability', 'Stale'])
-  assert.equal(sick.status.label, 'OK')
-  assert.equal(sick.status.level, 'ok')
-  assert.equal(sick.status.count, 0)
+test('attention collects up to 3 actionable items and clears when healthy', () => {
+  const healthy = toViewModel(base)
+  assert.equal(healthy.attention.length, 0)
+  assert.equal(healthy.status.level, 'ok')
+  assert.equal(healthy.status.count, 0)
+
+  const sick = toViewModel({
+    ...base,
+    reliability_pct: 80,
+    p95_ms: 900,
+    engine: {
+      index: { exists: true, files: 100, stale_files: 6 },
+      memory: { exists: true, notes: 10, valid: 7, changed: 1, lost: 2, stale_keys: ['alpha', 'beta'] },
+    },
+  })
+  assert.equal(sick.attention.length, 1)
+  assert.equal(sick.status.count, 1)
+  assert.equal(sick.status.level, 'warn')
+  assert.equal(sick.attention[0]!.action, 'rebuild')
+
+  const memOnly = toViewModel({
+    ...base,
+    engine: { memory: { exists: true, notes: 10, valid: 0, changed: 5, lost: 1, stale_keys: ['a', 'b', 'c'] } },
+  })
+  assert.equal(memOnly.attention.length, 0)
+  assert.equal(memOnly.status.level, 'ok')
+  assert.equal(memOnly.status.count, 0)
 })
 
-test('small previous bases show a raw count, not a percent', () => {
-  const small = toViewModel({ ...base, previous: { ...base.previous!, saved_tokens: 3 } })
+test('swimlanes mark second-look grep amber and regular grep muted', () => {
+  const ledger = [
+    { t: 500, k: 'eg:search' },
+    { t: 510, k: 'discover', code: true },
+    { t: 520, k: 'edit', code: true },
+    { t: 600, k: 'read' },
+    { t: 610, k: 'read' },
+    { t: 620, k: 'read' },
+    { t: 630, k: 'discover', code: true },
+  ]
+  const vm = toViewModel(base, { ledger, now: 1000 })
+  assert.equal(vm.swimlanes.grepCount, 2)
+  assert.equal(vm.swimlanes.secondLookCount, 1)
+  assert.equal(vm.swimlanes.grep[0]!.secondLook, true)
+  assert.equal(vm.swimlanes.grep[1]!.secondLook, false)
+  assert.equal(vm.swimlanes.editCount, 1)
+  assert.equal(vm.swimlanes.chatAdoptionPct, 33)
+  assert.equal(vm.swimlanes.spanLabel, 'last 2 minutes')
+})
+
+test('deltas colour by meaning rather than arrow direction', () => {
+  const vm = toViewModel(base)
+  assert.equal(vm.deltas.length, 4)
+  const byName = Object.fromEntries(vm.deltas.map(d => [d.name, d]))
+  assert.equal(byName.Calls!.level, 'ok')
+  assert.equal(byName.Saved!.level, 'ok')
+  assert.equal(byName.Reliable!.level, 'warn')
+  assert.equal(byName['Out of date']!.level, 'ok')
+  assert.equal(toViewModel({ ...base, previous: null }).deltas.length, 0)
+})
+
+test('small previous bases show raw count, zero-call previous hides delta, huge growth uses multiplier', () => {
+  const small = toViewModel({ ...base, previous: { ...base.previous!, calls: 2, saved_tokens: 3 } })
   assert.equal(small.saved.delta?.text, 'was 3')
+  const emptyPrev = toViewModel({ ...base, previous: { ...base.previous!, calls: 0, saved_tokens: 0 } })
+  assert.equal(emptyPrev.saved.delta, null)
+  assert.equal(emptyPrev.deltas.length, 0)
+  const huge = toViewModel({ ...base, saved_tokens: 14_000, previous: { ...base.previous!, calls: 5, saved_tokens: 1000 } })
+  assert.equal(huge.saved.delta?.text, '14\u00D7')
   assert.equal(toViewModel({ ...base, previous: null }).saved.delta, null)
 })
 
-test('tools rank by saved tokens, shares sum to 100, errors flag the row', () => {
+test('tools include abbr, savedTokens, detailLine, and rank by saved tokens', () => {
   const vm = toViewModel(base)
-  assert.equal(vm.tools[0].name, 'search')
+  assert.equal(vm.tools[0]!.name, 'search')
+  assert.equal(vm.tools[0]!.abbr, 'SE')
+  assert.equal(vm.tools[0]!.savedTokens, 9000)
+  assert.match(vm.tools[0]!.detailLine, /Time p50 \/ p95 10 \/ 50 ms/)
   assert.equal(Math.round(vm.tools.reduce((a, t) => a + t.sharePct, 0)), 100)
-  assert.equal(vm.tools[1].level, 'bad')
+  assert.equal(vm.tools[1]!.level, 'bad')
 })
 
-test('outcomes carry a level each so the legend can colour them', () => {
+test('outcomes use Story labels and levels', () => {
   const vm = toViewModel(base)
-  assert.deepEqual(vm.outcomes.map(o => [o.label, o.level]), [['Hit', 'ok'], ['Miss', 'warn'], ['Error', 'bad']])
+  assert.deepEqual(vm.outcomes.map(o => [o.label, o.level]), [['Found it', 'ok'], ['Missed', 'warn'], ['Blocked', 'bad']])
 })
 
-test('activity has a time axis, a peak and a text summary for the terminal', () => {
+test('activity carries pillar counts, peak, and time axis', () => {
   const a = toViewModel(base).activity
   assert.equal(a.peak, 6)
-  assert.equal(a.bars[1].hCalls, 1)
+  assert.equal(a.bars[0]!.graph, 2)
+  assert.equal(a.bars[0]!.reuse, 1)
+  assert.equal(a.bars[0]!.memory, 1)
   assert.match(a.from, /^\d\d:\d\d$/)
   assert.equal(a.summary, '10 calls, peak 6')
 })
 
-test('empty states are three distinct kinds', () => {
+test('empty states preserve waiting vs elsewhere with repo counts', () => {
   const waiting = toViewModel({ ...base, calls: 0 })
   assert.equal(waiting.kind, 'waiting')
-  assert.equal(waiting.status.label, '')
   assert.deepEqual(waiting.elsewhereRepos, [])
   const away = toViewModel({ ...base, calls: 0, elsewhere: { calls: 3, repos: [{ name: 'other', calls: 3 }] } })
   assert.equal(away.kind, 'elsewhere')
-  assert.equal(away.status.label, '')
-  assert.deepEqual(away.elsewhereRepos, ['other'])
+  assert.deepEqual(away.elsewhereRepos, [{ name: 'other', calls: 3 }])
 })
 
-test('footer joins scope, version and age', () => {
-  const vm = toViewModel({ ...base, engram_version: '1.4.1' }, { now: 1005 })
-  assert.match(vm.footer, /^claude-code \/ since \d\d:\d\d {2}\| {2}eg 1\.4\.1 {2}\| {2}5s ago$/)
-  assert.match(scopeLabel(base), /^claude-code \/ since \d\d:\d\d$/)
-  assert.doesNotMatch(scopeLabel(base), /engram \//)
+test('projects place current repo first, then elsewhere repos sorted by calls', () => {
+  const vm = toViewModel({
+    ...base,
+    calls: 5,
+    elsewhere: { calls: 12, repos: [{ name: 'gateway', calls: 9 }, { name: 'billing', calls: 3 }] },
+  })
+  assert.deepEqual(vm.projects.map(p => [p.name, p.calls, !!p.current]), [
+    ['engram', 5, true],
+    ['gateway', 9, false],
+    ['billing', 3, false],
+  ])
+})
+
+test('footer, scopeLabel, ageLabel, windowSince, parseSessionDoc, and TABS', () => {
+  const vm = toViewModel({ ...base, engram_version: '1.6.0' }, { now: 1005 })
+  assert.match(vm.footer, /^antigravity \/ since \d\d:\d\d {2}\| {2}eg 1\.6\.0 {2}\| {2}5s ago$/)
+  assert.match(scopeLabel(base), /^antigravity \/ since \d\d:\d\d$/)
   assert.equal(ageLabel(0, 600), '10m ago')
   assert.equal(ageLabel(undefined, 5), '')
-})
-
-test('window start, parse', () => {
   assert.equal(windowSince('session', 100, 1000), 100)
   assert.equal(windowSince('1h', 100, 10_000), 6400)
   assert.equal(parseSessionDoc('{"schema":"x"}'), null)
   assert.equal(parseSessionDoc('not json'), null)
+  assert.deepEqual(TABS.map(t => t.id), ['overview', 'evidence', 'engine', 'tools'])
 })
 
-test('an older document without the new fields still builds a view', () => {
-  const old = { schema: 'engram.session/1', calls: 2, errors: 0, misses: 0, stale: 0,
+test('an older document without new fields still builds a valid view', () => {
+  const old = {
+    schema: 'engram.session/2', calls: 2, errors: 0, misses: 0, stale: 0,
     reliability_pct: 100, miss_rate_pct: 0, stale_rate_pct: 0, p50_ms: 5, p95_ms: 9,
     saved_tokens: 100, saved_dollars: { low: 0, high: 0 },
-    tools: [{ tool: 'search', calls: 2, saved_tokens: 100 }], pillars: [] } as unknown as SessionDoc
+    tools: [{ tool: 'search', calls: 2, saved_tokens: 100 }], pillars: [],
+  } as unknown as SessionDoc
   const vm = toViewModel(old)
   assert.equal(vm.kind, 'ready')
   assert.equal(vm.saved.caption, '')
-  assert.equal(vm.tools[0].detail[1].value, '0 (0.0%)')
+  assert.equal(vm.attention.length, 0)
+  assert.equal(vm.deltas.length, 0)
   assert.equal(vm.activity.bars.length, 0)
-})
-
-test('the saved series feeds the sparkline and tiny dollar ranges collapse', () => {
-  assert.deepEqual(toViewModel(base).activity.saved, [1, 2])
-})
-
-test('tiny dollar ranges collapse', () => {
-  assert.equal(toViewModel({ ...base, saved_dollars: { low: 0.001, high: 0.004 } }).saved.caption, '<$0.01')
-})
-
-test('pillars group tools into graph, reuse and memory', () => {
-  const vm = toViewModel(base)
-  assert.deepEqual(vm.pillars.map(p => [p.key, p.calls, p.level]), [['graph', 4, 'ok'], ['reuse', 6, 'ok'], ['memory', 0, 'idle']])
-  assert.equal(vm.pillars[1]!.saved, '9.0k tok')
-})
-
-test('workflow is null without edits and reports the loop with them', () => {
-  assert.equal(toViewModel(base).workflow, null)
-  const ledger = ['eg:mem_query', 'eg:search', 'edit', 'eg:reuse'].map((k, i) => ({ t: 500 + i, k }))
-  const flow = toViewModel(base, { ledger }).workflow
-  assert.deepEqual(flow?.map(s => [s.label, s.value, s.level]), [
-    ['Memory first', 'yes', 'ok'], ['Search before edit', '1/1', 'ok'], ['Reuse after edit', '1/1', 'ok'],
-  ])
-})
-
-test('bento tiles carry captions and errors turn bad', () => {
-  const vm = toViewModel(base)
-  assert.deepEqual(vm.tiles.map(t => [t.label, t.value, t.caption]), [
-    ['Hit rate', '80%', '8 of 10'], ['p95', '120', 'p50 20 ms'], ['Errors', '1', '100.0% reliable'],
-  ])
-  assert.equal(vm.tiles[2].level, 'bad')
-})
-
-test('pillars take their hue and a share of calls', () => {
-  const vm = toViewModel(base)
-  assert.deepEqual(vm.pillars.map(p => [p.key, p.hue]), [['graph', 'accent'], ['reuse', 'accent60'], ['memory', 'accent30']])
-  assert.equal(vm.pillars[1].sharePct, 60)
-  assert.equal(Math.round(vm.pillars[0].sharePct), 40)
-})
-
-test('tool rows list only non-zero counters as chips', () => {
-  const vm = toViewModel(base)
-  assert.deepEqual(vm.tools[0].chips.map(c => c.label), ['calls', 'miss'])
-  assert.deepEqual(vm.tools[1].chips.map(c => c.label), ['calls', 'err'])
-})
-
-test('activity names the peak time and the call rate', () => {
-  const vm = toViewModel({ ...base, timeline: [{ t: 400, calls: 2, errors: 0, saved_tokens: 0 }, { t: 700, calls: 8, errors: 0, saved_tokens: 0 }] })
-  assert.equal(vm.activity.rate, '1.0/min')
-  assert.match(vm.activity.peakAt, /^\d\d:\d\d$/)
-  assert.equal(toViewModel({ ...base, timeline: [] }).activity.rate, '')
-})
-
-test('activity labels carry the date once the window spans more than a day', () => {
-  const week = toViewModel({ ...base, generated_at: 700_000, timeline: [{ t: 100_000, calls: 3, errors: 0, saved_tokens: 0 }, { t: 400_000, calls: 8, errors: 0, saved_tokens: 0 }] }).activity
-  for (const label of [week.from, week.to, week.peakAt]) assert.match(label, /^\d\d-\d\d \d\d:\d\d$/)
-})
-
-test('live feed and capsule follow the recent calls', () => {
-  const recent = [{ t: 995, tool: 'search', outcome: 'ok' as const, latency_ms: 2, items: 3, saved_tokens: 900, stale: false }]
-  const vm = toViewModel({ ...base, recent }, { now: 1000, ledger: [{ t: 990, k: 'discover' }] })
-  assert.equal(vm.live.status.text, 'engram live  5s')
-  assert.deepEqual(vm.live.rows.map(r => r.label), ['search', 'rg'])
-  assert.deepEqual(vm.capsule.map(c => c.label), ['engram', 'saved', 'last', 'idx'])
-  assert.equal(vm.capsule[2].value, '5s')
-  const none = toViewModel(base, { now: 1000 })
-  assert.deepEqual(none.capsule.map(c => c.label), ['engram', 'saved', 'idx'])
-  const stale = toViewModel({ ...base, stale: 2, stale_rate_pct: 20 }, { now: 1000 })
-  assert.equal(stale.capsule[2].value, 'stale 2')
-})
-
-test('the pill names live or idle beside the status, and updated names the age and calls', () => {
-  const recent = [{ t: 995, tool: 'search', outcome: 'ok' as const, latency_ms: 2, items: 3, saved_tokens: 900, stale: false }]
-  assert.equal(toViewModel({ ...base, errors: 0, recent }, { now: 1000 }).status.pill, 'Live \u00B7 OK')
-  assert.equal(toViewModel({ ...base, errors: 0 }, { now: 1000 }).status.pill, 'Idle \u00B7 OK')
-  assert.equal(toViewModel({ ...base, calls: 0 }, { now: 1000 }).status.pill, 'Idle')
-  assert.equal(toViewModel(base, { now: 1005 }).updated, 'updated 5s ago \u00B7 10 calls')
-  assert.equal(toViewModel({ ...base, generated_at: undefined }).updated, '10 calls')
-})
-
-test('four tabs, tools count comes from the ranked rows', () => {
-  assert.deepEqual(TABS.map(t => t.id), ['overview', 'evidence', 'engine', 'tools'])
-  assert.equal(toViewModel(base).tools.length, 2)
-})
-
-test('proof comes from measured ledger entries and is null without them', () => {
-  assert.equal(toViewModel(base).proof, null)
-  const ledger = [
-    { t: 500, k: 'eg:search', n: 400, ms: 12 }, { t: 501, k: 'discover', n: 1200, ms: 40, sym: true },
-  ]
-  const proof = toViewModel(base, { ledger })!.proof!
-  assert.equal(proof.sizes[0].avg, 100)
-  assert.equal(proof.sizes[1].avg, 300)
-})
-
-test('elsewhereRepos only populates when calls === 0', () => {
-  const active = toViewModel({
-    ...base,
-    calls: 5,
-    elsewhere: { calls: 12, repos: [{ name: 'other', calls: 12 }] },
-    index: { symbols: 100, stale_files: 7 },
-  })
-  assert.deepEqual(active.elsewhereRepos, [])
-  assert.deepEqual(active.index, { symbols: 100, staleFiles: 7 })
-  const empty = toViewModel({
-    ...base,
-    calls: 0,
-    elsewhere: { calls: 12, repos: [{ name: 'other', calls: 12 }] },
-  })
-  assert.deepEqual(empty.elsewhereRepos, ['other'])
 })

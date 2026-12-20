@@ -1,53 +1,94 @@
-// Design tokens for every engram session pane. Pure data and pure functions.
-// Minimalism: one accent, one warning, one error, everything else neutral.
-// The host exposes no light/dark mode to a plugin, so each colour is a single
-// compromise value that stays visible on a light and on a dark surface; text
-// colours are never set here (the host theme keys `warning` and `error`, and
-// the default and dim text colours, follow the person's theme and keep their
-// contrast). These values paint the terminal fallback only: Box bars and card
-// tints. The desktop panels are Svg with the design's exact light and dark
-// tables (`panel-kit.ts`). Graphics need 3:1 (WCAG 1.4.11); `tokens.test.ts`
-// checks that against a light card, a dark card and both pane grounds.
+// Design tokens for the engram sidebar ("Soft One": One Light / One Dark Pro).
+// Pure data only; CSS custom properties in `styles.css` mirror these values.
 // Static only: colour, never motion.
 
 export type Level = 'ok' | 'warn' | 'bad' | 'idle'
-/** The accent at three strengths (pillars: Graph, Reuse, Memory), warn, bad, and neutral. */
+/** Semantic hue roles used across view-model structures. */
 export type Hue = 'accent' | 'accent60' | 'accent30' | 'warn' | 'bad' | 'neutral'
-export type Paint = { color: string; alpha: number }
 
-export const ACCENT = '#3585B5'
-export const WARN = '#AD7E2C'
-export const BAD = '#C84640'
-export const NEUTRAL = '#8A8780'
-
-export const PAINT: Record<Hue, Paint> = {
-  accent: { color: ACCENT, alpha: 1 },
-  accent60: { color: ACCENT, alpha: 0.6 },
-  accent30: { color: ACCENT, alpha: 0.3 },
-  warn: { color: WARN, alpha: 1 },
-  bad: { color: BAD, alpha: 1 },
-  neutral: { color: NEUTRAL, alpha: 0.6 },
+export type SoftOneTokens = {
+  bg: string
+  surface: string
+  'surface-sunken': string
+  border: string
+  ink: string
+  'ink-muted': string
+  'ink-subtle': string
+  'on-ink': string
+  gemini: string
+  'gemini-ink': string
+  'gemini-tint': string
+  claude: string
+  'claude-ink': string
+  'claude-tint': string
+  ok: string
+  'ok-ink': string
+  'ok-tint': string
+  warn: string
+  'warn-ink': string
+  'warn-tint': string
+  danger: string
+  'danger-ink': string
+  'danger-tint': string
+  accent: string
+  'accent-tint': string
+  'accent-soft': string
 }
 
-/** Hue each outcome level draws in. */
-export const TONE: Record<Level, Hue> = { ok: 'accent', warn: 'warn', bad: 'bad', idle: 'neutral' }
-
-/** `#RRGGBB` plus an alpha in 0..1 becomes `#RRGGBBAA`, so a fill blends into a light or a dark host. */
-export function tint(color: string, alpha: number): string {
-  const a = Math.round(Math.max(0, Math.min(1, alpha)) * 255)
-  return `${color.slice(0, 7)}${a.toString(16).padStart(2, '0').toUpperCase()}`
+export const SOFT_ONE_LIGHT: SoftOneTokens = {
+  bg: '#F2F2F3',
+  surface: '#FFFFFF',
+  'surface-sunken': '#E5E5E6',
+  border: '#DBDBDC',
+  ink: '#383A42',
+  'ink-muted': '#696C77',
+  'ink-subtle': '#676A74',
+  'on-ink': '#FFFFFF',
+  gemini: '#4078F2',
+  'gemini-ink': '#2F5FC4',
+  'gemini-tint': '#E4ECFD',
+  claude: '#D7893A',
+  'claude-ink': '#9A5B0A',
+  'claude-tint': '#F7E9D9',
+  ok: '#50A14F',
+  'ok-ink': '#3B7D3A',
+  'ok-tint': '#E3F1E2',
+  warn: '#C18401',
+  'warn-ink': '#8A5F00',
+  'warn-tint': '#F8EED3',
+  danger: '#E45649',
+  'danger-ink': '#C0392B',
+  'danger-tint': '#FBE4E1',
+  accent: '#A626A4',
+  'accent-tint': '#F3E3F3',
+  'accent-soft': '#E8CCE8',
 }
 
-/** Hue as a Box colour: the paint's colour at its alpha. */
-export const boxColor = (hue: Hue): string => tint(PAINT[hue].color, PAINT[hue].alpha)
-
-/** Card, ring, track and callout recipes: one place for every alpha. */
-export const SURFACE = {
-  card: tint(NEUTRAL, 0.07),
-  line: tint(NEUTRAL, 0.35),
-  track: tint(NEUTRAL, 0.22),
-  /** Attention and callout fills, about 10%. */
-  tone: (hue: 'accent' | 'warn') => tint(PAINT[hue].color, 0.1),
-  /** Ring of a card that draws attention (the error card). */
-  ring: (hue: 'warn' | 'bad') => tint(PAINT[hue].color, 0.7),
-} as const
+export const SOFT_ONE_DARK: SoftOneTokens = {
+  bg: '#21252B',
+  surface: '#282C34',
+  'surface-sunken': '#2C313A',
+  border: '#333842',
+  ink: '#D7DAE0',
+  'ink-muted': '#8B929E',
+  'ink-subtle': '#7F848E',
+  'on-ink': '#282C34',
+  gemini: '#61AFEF',
+  'gemini-ink': '#61AFEF',
+  'gemini-tint': '#25344A',
+  claude: '#D19A66',
+  'claude-ink': '#D19A66',
+  'claude-tint': '#3C3029',
+  ok: '#98C379',
+  'ok-ink': '#98C379',
+  'ok-tint': '#2E3A2C',
+  warn: '#E5C07B',
+  'warn-ink': '#E5C07B',
+  'warn-tint': '#3A3527',
+  danger: '#E06C75',
+  'danger-ink': '#E06C75',
+  'danger-tint': '#3C2A2E',
+  accent: '#C678DD',
+  'accent-tint': '#342C42',
+  'accent-soft': '#4A3D5C',
+}

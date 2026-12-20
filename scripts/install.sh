@@ -141,6 +141,7 @@ EG_BIN="$EG_BIN" EG_INSTALL_HOOKS="$INSTALL_HOOKS" python3 - <<'PYEOF'
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 
@@ -182,6 +183,7 @@ RULE_TEXT = (
     "  - **Pillar 0 (Directives)**: When the user corrects behavior or states a lasting preference, persist it via `mem_write` (`kind: \"directive\"`, `global: true` or local, `tags` = `always` or `report`/`design`/`ui`/`code`/`test`/`benchmark`/`schema`/`docs`/`git`, `body` with `DO: ...` and `AVOID: ...` lines).\n"
     "  - **Pre-Task**: Call `mem_query` (`{\"terms\": \"...\", \"limit\": 5, \"max_bytes\": 2048, \"compact\": true}`, `{\"ref\": \"...\"}`, or `{\"all\": true, \"limit\": 10, \"max_bytes\": 2048}`; CLI: `eg mem query \"<terms>\" --limit 5 --max-bytes 2048`) first; cite matching decisions/gotchas/directives, and verify + `eg mem touch <key>` (`mem_touch` on full MCP) any `[stale-ref]` note before relying on it.\n"
     "  - **Pre-Write / Post-Edit**: Call `search` (`{\"terms\": \"...\"}`; CLI: `eg search '<terms>'`) before authoring helpers; after edits, call `reuse` (`{\"paths\": [\"<edited_files>\"], \"deep\": true}`; CLI: `eg reuse <edited_files> --deep`), record `reuse-allow/<target>-><canonical>` via `mem_write` (`confirm: true`) for intentional exceptions, and run `impact` (`{\"diff\": true, \"co_change\": true}`; CLI: `eg impact --diff --co-change`) to select affected tests and verify once before stopping.\n"
+    "  - Verify matching helpers in source and call them from new code. Copy the full value after `key=` for memory follow-up calls.\n"
     "  - **Staleness & Post-Fix**: Call `build` (`{}`; CLI: `eg build`) immediately when a query warns about stale files; call `mem_write` (`{\"key\": \"...\", \"kind\": \"gotcha\", \"refs\": \"<code_path>\", \"body\": \"...\"}` where `kind` is `decision|gotcha|fact|procedure|directive`; CLI: `eg mem write <key> --kind gotcha --refs \"<code_path>\" --body ...`) before the task ends; reuse the same key to update.\n"
 )
 
@@ -246,6 +248,28 @@ def load_json(path):
     with open(path, "r", encoding="utf-8") as f:
         return json.loads(strip_jsonc(f.read()))
 
+def write_text_atomic(path, text):
+    import tempfile
+    parent = os.path.dirname(os.path.abspath(path)) or "."
+    os.makedirs(parent, exist_ok=True)
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        bak = f"{path}.bak.{os.getpid()}"
+        if not os.path.exists(bak):
+            shutil.copy2(path, bak)
+    fd, tmp = tempfile.mkstemp(prefix=".eg-tmp-", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
 def update_json(path, updater):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     data = {}
@@ -256,9 +280,7 @@ def update_json(path, updater):
             print(f"  [warn] Could not parse JSON at {path}: {e}")
             return False
     if updater(data):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-            f.write("\n")
+        write_text_atomic(path, json.dumps(data, indent=2) + "\n")
         return True
     return False
 
@@ -298,7 +320,10 @@ def inject_rule(rules_path):
             if lines[idx].startswith(RULE_MARKER):
                 out.append(RULE_TEXT)
                 idx += 1
-                while idx < len(lines) and lines[idx].startswith("  "):
+                while idx < len(lines) and (
+                    lines[idx].startswith("  ")
+                    or lines[idx].startswith("- Verify matching helpers in source")
+                ):
                     idx += 1
                 continue
             out.append(lines[idx])
@@ -312,8 +337,7 @@ def inject_rule(rules_path):
         else:
             new_content = content + "\n" + RULE_TEXT
     if new_content != content:
-        with open(rules_path, "w", encoding="utf-8") as f:
-            f.write(new_content)
+        write_text_atomic(rules_path, new_content)
     return True
 
 def upsert_toml_engram(toml_path):
@@ -335,8 +359,7 @@ def upsert_toml_engram(toml_path):
     )
     updated = (base + block) if base else block.lstrip("\n")
     if updated != content:
-        with open(toml_path, "w", encoding="utf-8") as f:
-            f.write(updated)
+        write_text_atomic(toml_path, updated)
         return True
     return False
 
@@ -519,6 +542,93 @@ if os.path.exists(claude_desktop_dir):
     upsert_json_mcp(os.path.join(claude_desktop_dir, "claude_desktop_config.json"), ("mcpServers",), compact_mcp)
     print("  ├─ Claude Desktop: configured")
 
+# Headless A4 lifecycle steering hooks for Claude Code & Codex (zero UI, copy bundle to ~/.engram/hooks/)
+steer_src_dir = os.path.join(repo_root, "integrations", "hooks")
+steer_dst_dir = os.path.expanduser("~/.engram/hooks")
+steer_dst_mjs = os.path.join(steer_dst_dir, "steer-hook.mjs")
+claude_settings_json = os.path.expanduser("~/.claude/settings.json")
+codex_hooks_json = os.path.expanduser("~/.codex/hooks.json")
+node_hooks_ok = False
+if install_hooks and os.path.isfile(os.path.join(steer_src_dir, "steer-hook.mjs")):
+    node_bin = shutil.which("node")
+    if node_bin:
+        try:
+            ver_out = subprocess.check_output([node_bin, "-v"], text=True, timeout=5).strip().lstrip("v")
+            major = int(ver_out.split(".", 1)[0])
+            node_hooks_ok = major >= 18
+            if not node_hooks_ok:
+                print(f"  [warn] Node {ver_out} < 18; skipping Claude Code/Codex headless hooks")
+        except Exception as e:
+            print(f"  [warn] Could not check Node version; skipping headless hooks: {e}")
+    else:
+        print("  [warn] node not found; skipping Claude Code/Codex headless hooks")
+
+if node_hooks_ok:
+    shared_dst_dir = os.path.join(steer_dst_dir, "shared")
+    os.makedirs(shared_dst_dir, exist_ok=True)
+    for stale in os.listdir(shared_dst_dir):
+        if stale.endswith(".ts"):
+            os.remove(os.path.join(shared_dst_dir, stale))
+    shutil.copyfile(os.path.join(steer_src_dir, "steer-hook.mjs"), steer_dst_mjs)
+    os.chmod(steer_dst_mjs, 0o755)
+    for mod in ("hook-core.mjs", "ledger.mjs", "steer.mjs"):
+        shutil.copyfile(os.path.join(steer_src_dir, "shared", mod), os.path.join(shared_dst_dir, mod))
+
+    def _upsert_steer_hooks(path, host, tool_matcher):
+        cmd = f'node "{steer_dst_mjs}" --host {host}'
+        desired_events = {
+            "SessionStart": "",
+            "UserPromptSubmit": "",
+            "PreToolUse": tool_matcher,
+            "PostToolUse": tool_matcher,
+            "Stop": "",
+        }
+        def _upd(data):
+            hooks_root = data.setdefault("hooks", {})
+            changed = False
+            for ev, matcher in desired_events.items():
+                existing = hooks_root.get(ev, [])
+                if not isinstance(existing, list):
+                    existing = []
+                filtered = []
+                for grp in existing:
+                    if not isinstance(grp, dict):
+                        filtered.append(grp)
+                        continue
+                    subhooks = [
+                        h for h in (grp.get("hooks") if isinstance(grp.get("hooks"), list) else [])
+                        if not (isinstance(h, dict) and "steer-hook.mjs" in str(h.get("command", "")))
+                    ]
+                    if subhooks:
+                        new_grp = dict(grp)
+                        new_grp["hooks"] = subhooks
+                        filtered.append(new_grp)
+                new_grp = {
+                    "matcher": matcher,
+                    "hooks": [{"type": "command", "command": cmd, "timeout": 5}],
+                }
+                updated_list = filtered + [new_grp]
+                if hooks_root.get(ev) != updated_list:
+                    hooks_root[ev] = updated_list
+                    changed = True
+            return changed
+        return update_json(path, _upd)
+
+    if os.path.exists(os.path.expanduser("~/.claude")):
+        _upsert_steer_hooks(
+            claude_settings_json,
+            "claude",
+            "Bash|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|mcp__engram__.*",
+        )
+        print("  ├─ Claude Code: configured headless steering hooks (~/.claude/settings.json)")
+    if os.path.exists(os.path.expanduser("~/.codex")):
+        _upsert_steer_hooks(
+            codex_hooks_json,
+            "codex",
+            "Bash|apply_patch|mcp__engram__.*",
+        )
+        print("  ├─ OpenAI Codex: configured headless steering hooks (~/.codex/hooks.json; run /hooks once in Codex to trust)")
+
 # --- Post-Install Verification Gate ---
 failures, checked = [], 0
 def ok(m): print(f"  [ok]   {m}")
@@ -607,6 +717,38 @@ if install_hooks and os.path.exists(hooks_json):
             fail("Antigravity hooks.json missing engram-auto-build or executable script")
     except Exception as e:
         fail(f"Antigravity hooks.json invalid: {e}")
+
+if node_hooks_ok:
+    import tempfile
+    for label, host, cfg_path in [
+        ("Claude Code steer hooks", "claude", claude_settings_json),
+        ("Codex steer hooks", "codex", codex_hooks_json),
+    ]:
+        if not os.path.exists(cfg_path):
+            continue
+        checked += 1
+        try:
+            cfg_txt = read_text(cfg_path)
+            if "steer-hook.mjs" not in cfg_txt or not os.path.isfile(steer_dst_mjs):
+                fail(f"{label} missing steer-hook.mjs registration in {cfg_path}")
+                continue
+            with tempfile.TemporaryDirectory(prefix="eg-hook-smoke-") as tmp_en:
+                smoke_env = dict(os.environ)
+                smoke_env["ENGRAM_GLOBAL_DIR"] = tmp_en
+                smoke = subprocess.run(
+                    ["node", steer_dst_mjs, "--host", host],
+                    input='{"session_id":"install-smoke","cwd":"/tmp","hook_event_name":"SessionStart"}',
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    env=smoke_env,
+                )
+            if smoke.returncode == 0 and smoke.stdout.strip() == "{}":
+                ok(f"{label} ({os.path.basename(cfg_path)})")
+            else:
+                fail(f"{label} smoke failed: rc={smoke.returncode} out={smoke.stdout!r} err={smoke.stderr!r}")
+        except Exception as e:
+            fail(f"{label} invalid config: {e}")
 
 if failures:
     print(f"\nVerification failed ({len(failures)} error(s)) across {checked} agent(s).", file=sys.stderr)

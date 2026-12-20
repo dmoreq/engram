@@ -3,12 +3,12 @@
 // deduplication, single-flight build guard, and eg CLI argument/error helpers.
 // Zero Node/host APIs so it runs identically in Node, Bun, and Claude Mods.
 
-import type { SessionDoc, WindowId } from './session-view.ts'
+
 
 export const ENGINE_COOLDOWN_MS = 5000
 export const SESSION_CACHE_MAX = 32
 
-export const WINDOW_TTL_MS: Record<WindowId, number> = {
+export const WINDOW_TTL_MS                           = {
   session: Infinity,
   '1h': 15_000,
   '24h': 60_000,
@@ -16,17 +16,17 @@ export const WINDOW_TTL_MS: Record<WindowId, number> = {
   '30d': 120_000,
 }
 
-export type SessionArgsInput = {
-  root: string
-  since?: number
-  window?: WindowId | string
-  compare?: boolean
-  agent?: string
-  engineOnly?: boolean
-}
+
+
+
+
+
+
+
+
 
 /** Build `eg session --json` argv consistently across all host adapters. */
-export function buildSessionArgs(opts: SessionArgsInput): string[] {
+export function buildSessionArgs(opts                  )           {
   const args = ['session', '--json']
   if (opts.engineOnly) {
     args.push('--engine-only', '--root', opts.root)
@@ -44,10 +44,10 @@ export function buildSessionArgs(opts: SessionArgsInput): string[] {
 
 /** Human-readable error line for `eg` spawn or exit failures. */
 export function describeEgFailure(
-  code: number | string | null | undefined,
+  code                                    ,
   stderrOrMsg = '',
   timedOut = false,
-): string {
+)         {
   if (code === 'ENOENT' || code === null || code === undefined) {
     if (code === 'ENOENT') return 'eg not found on PATH: install it or put it in ~/.local/bin'
     if (timedOut) return 'eg session timed out'
@@ -64,83 +64,83 @@ export function describeEgFailure(
   return line || 'eg failed'
 }
 
-export type RunSessionResult = {
-  doc: SessionDoc | null
-  engine: SessionDoc['engine'] | null
-  error: string
-}
 
-export type RunBuildResult = {
-  ok: boolean
-  error: string
-  durationMs: number
-}
 
-export type ProbeDelta = {
-  usageChanged?: boolean
-  engineChanged?: boolean
-}
 
-type CacheEntry = {
-  repo: string
-  rawDoc: SessionDoc
-  error: string
-  usageVersion: number
-  engineVersion: number
-  fetchedAt: number
-  scopedKey: string
-  scopedDoc: SessionDoc | null
-}
 
-export type ControllerDeps = {
-  runSession: (opts: {
-    root: string
-    since: number
-    window: WindowId
-    compare: boolean
-    agent: string
-    engineOnly?: boolean
-  }) => Promise<RunSessionResult>
-  runBuild?: (root: string) => Promise<RunBuildResult>
-  scopeSession?: (rawDoc: SessionDoc) => SessionDoc
-}
 
-export type GetSessionRequest = {
-  cacheKey: string
-  repo: string
-  winId: WindowId
-  since: number
-  agent: string
-  force?: boolean
-  nowMs?: number
-  scopedKey?: string
-  scopeDoc?: (rawDoc: SessionDoc) => SessionDoc
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 export class SessionController {
-  private readonly deps: ControllerDeps
-  private readonly repoVersions = new Map<string, { usage: number; engine: number }>()
-  private readonly sessionCache = new Map<string, CacheEntry>()
-  private readonly inFlightEg = new Map<string, Promise<RunSessionResult>>()
-  private lastEngineOnlyAt = 0
-  private buildInFlight = false
+                   deps
+                   repoVersions = new Map                                           ()
+                   sessionCache = new Map                    ()
+                   inFlightEg = new Map                                   ()
+          lastEngineOnlyAt = 0
+          buildInFlight = false
 
-  constructor(deps: ControllerDeps) {
+  constructor(deps                ) {
     this.deps = deps
   }
 
-  get isBuilding(): boolean {
+  get isBuilding()          {
     return this.buildInFlight
   }
 
-  clear(): void {
+  clear()       {
     this.repoVersions.clear()
     this.sessionCache.clear()
     this.inFlightEg.clear()
     this.lastEngineOnlyAt = 0
   }
 
-  clearRepo(repo: string): void {
+  clearRepo(repo        )       {
     this.repoVersions.delete(repo)
     for (const [key, entry] of this.sessionCache) {
       if (entry.repo === repo) this.sessionCache.delete(key)
@@ -150,22 +150,24 @@ export class SessionController {
     }
   }
 
-  recordProbe(repo: string, delta: ProbeDelta): { usage: number; engine: number } {
-    const ver = this.repoVersions.get(repo) ?? { usage: 0, engine: 0 }
-    if (delta.usageChanged) ver.usage++
-    if (delta.engineChanged) ver.engine++
-    this.repoVersions.set(repo, ver)
-    return ver
+  recordProbe(repo        , delta            )                                    {
+    const prev = this.repoVersions.get(repo) ?? { usage: 0, engine: 0 }
+    const next = {
+      usage: prev.usage + (delta.usageChanged ? 1 : 0),
+      engine: prev.engine + (delta.engineChanged ? 1 : 0),
+    }
+    this.repoVersions.set(repo, next)
+    return { ...next }
   }
 
-  async getSession(req: GetSessionRequest): Promise<{ doc: SessionDoc | null; rawDoc: SessionDoc | null; error: string }> {
+  async getSession(req                   )                                                                                {
     const nowMs = req.nowMs ?? Date.now()
     const force = Boolean(req.force)
     if (force) {
       this.clearRepo(req.repo)
     }
 
-    const ver = this.repoVersions.get(req.repo) ?? { usage: 0, engine: 0 }
+    const ver = { ...(this.repoVersions.get(req.repo) ?? { usage: 0, engine: 0 }) }
     const cached = this.sessionCache.get(req.cacheKey)
     const ttl = WINDOW_TTL_MS[req.winId] ?? 30_000
     const needsRefresh =
@@ -174,7 +176,7 @@ export class SessionController {
       cached.usageVersion !== ver.usage ||
       (req.winId !== 'session' && nowMs - cached.fetchedAt >= ttl)
 
-    let rawDoc: SessionDoc | null = cached?.rawDoc ?? null
+    let rawDoc                    = cached?.rawDoc ?? null
     let error = cached?.error ?? ''
 
     if (needsRefresh) {
@@ -262,7 +264,7 @@ export class SessionController {
     return { doc, rawDoc, error }
   }
 
-  async runSingleFlightBuild(root: string): Promise<RunBuildResult & { conflict?: boolean }> {
+  async runSingleFlightBuild(root        )                                                   {
     if (!this.deps.runBuild) {
       return { ok: false, error: 'build runner unavailable', durationMs: 0 }
     }

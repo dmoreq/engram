@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { describeEgFailure, inferLatestRepoFromGlobalLog, runEgSession } from '../../shared/eg-runner.mjs';
-import { scopeSessionDocToConversation } from '../../shared/session-scope.ts';
+import { scopeSessionDocToConversation } from '../../shared/session-scope.mjs';
 import { TailCache } from '../../shared/tail-cache.mjs';
 import {
   brainPath,

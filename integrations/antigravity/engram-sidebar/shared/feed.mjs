@@ -3,44 +3,44 @@
 // with the host's discovery and edit entries, so "the agent ran rg and skipped
 // engram" shows up next to the engram calls. Pure; kinds and times only.
 
-import type { Level } from './tokens.ts'
-import type { Entry } from './ledger.ts'
 
-export type Recent = {
-  t: number
-  tool: string
-  outcome: string
-  latency_ms: number | null
-  items: number
-  saved_tokens: number
-  net_saved_tokens?: number
-  src_bytes?: number
-  output_bytes?: number | null
-  dup?: boolean
-  autobuild_ms?: number | null
-  mem_keys?: string[]
-  sub?: boolean
-  stale: boolean
-}
-export type FeedRow = { t: number; age: string; label: string; detail: string; level: Level; engram: boolean }
-export type Live = { status: { text: string; level: Level }; rows: FeedRow[]; lastEngramAgo: number | null }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 export const FEED_LIMIT = 10
 /** An engram call newer than this counts as live. */
 export const LIVE_SECS = 120
 
 /** `3s`, `4m`, `2h`: the shortest honest age. */
-export function ageShort(secs: number): string {
+export function ageShort(secs        )         {
   const s = Math.max(0, Math.round(secs))
   if (s < 90) return `${s}s`
   if (s < 5400) return `${Math.round(s / 60)}m`
   return `${Math.round(s / 3600)}h`
 }
 
-const LEVEL: Record<string, Level> = { ok: 'ok', empty: 'warn', miss: 'warn', ambiguous: 'idle', error: 'bad' }
-const HOST_LABEL: Record<string, string> = { discover: 'rg', edit: 'edit' }
+const LEVEL                        = { ok: 'ok', empty: 'warn', miss: 'warn', ambiguous: 'idle', error: 'bad' }
+const HOST_LABEL                         = { discover: 'rg', edit: 'edit' }
 
-function engramRow(r: Recent, now: number): FeedRow {
+function engramRow(r        , now        )          {
   const badges = [
     r.sub ? '[sub]' : '',
     r.dup ? '[dup]' : '',
@@ -58,7 +58,7 @@ function engramRow(r: Recent, now: number): FeedRow {
   return { t: r.t, age: ageShort(now - r.t), label: r.tool, detail, level: r.stale && r.outcome === 'ok' ? 'warn' : lvl, engram: true }
 }
 
-function hostRow(e: Entry, now: number): FeedRow {
+function hostRow(e       , now        )          {
   const base = e.k === 'discover' ? 'discovery, not engram' : 'file edit'
   const detail = [
     e.sub ? '[sub]' : '',
@@ -71,7 +71,7 @@ function hostRow(e: Entry, now: number): FeedRow {
  * Newest first. Ledger entries of engram calls are dropped: the journal row
  * already carries them, with latency and result size.
  */
-export function liveOf(recent: Recent[] | undefined, ledger: Entry[], now: number, limit = FEED_LIMIT): Live {
+export function liveOf(recent                      , ledger         , now        , limit = FEED_LIMIT)       {
   const calls = recent ?? []
   const oldest = calls.length >= limit ? calls[calls.length - 1].t : 0
   const host = ledger.filter(e => HOST_LABEL[e.k] !== undefined && e.t >= oldest)

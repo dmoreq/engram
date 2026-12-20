@@ -150,11 +150,13 @@ export class SessionController {
   }
 
   recordProbe(repo: string, delta: ProbeDelta): { usage: number; engine: number } {
-    const ver = this.repoVersions.get(repo) ?? { usage: 0, engine: 0 }
-    if (delta.usageChanged) ver.usage++
-    if (delta.engineChanged) ver.engine++
-    this.repoVersions.set(repo, ver)
-    return ver
+    const prev = this.repoVersions.get(repo) ?? { usage: 0, engine: 0 }
+    const next = {
+      usage: prev.usage + (delta.usageChanged ? 1 : 0),
+      engine: prev.engine + (delta.engineChanged ? 1 : 0),
+    }
+    this.repoVersions.set(repo, next)
+    return { ...next }
   }
 
   async getSession(req: GetSessionRequest): Promise<{ doc: SessionDoc | null; rawDoc: SessionDoc | null; error: string }> {
@@ -164,7 +166,7 @@ export class SessionController {
       this.clearRepo(req.repo)
     }
 
-    const ver = this.repoVersions.get(req.repo) ?? { usage: 0, engine: 0 }
+    const ver = { ...(this.repoVersions.get(req.repo) ?? { usage: 0, engine: 0 }) }
     const cached = this.sessionCache.get(req.cacheKey)
     const ttl = WINDOW_TTL_MS[req.winId] ?? 30_000
     const needsRefresh =

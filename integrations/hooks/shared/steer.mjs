@@ -3,8 +3,8 @@
 // where each string goes. The model is never blocked; it reads one short
 // reminder after a discovery command, at most once per quiet window.
 
-import { isCodeLookup } from './ledger.ts'
-import type { Entry } from './ledger.ts'
+import { isCodeLookup } from './ledger.mjs'
+
 
 const RECENT_ENTRIES = 12
 const QUIET_SECS = 120
@@ -15,17 +15,17 @@ export const HINT =
 
 /** The reminder to attach to a discovery command's result, or null when it would only be noise. */
 export function hintAfter(
-  ledger: Entry[], lastHint: number, now: number, command: string | undefined,
-): string | null {
+  ledger         , lastHint        , now        , command                    ,
+)                {
   if (!isCodeLookup(command)) return null
   if (now - lastHint < QUIET_SECS) return null
   if (ledger.slice(-RECENT_ENTRIES).some(x => NAV_EG.has(x.k))) return null
   return HINT
 }
 
-export const DOMAIN_FACETS = ['report', 'design', 'ui', 'code', 'test', 'benchmark', 'schema', 'docs', 'git'] as const
+export const DOMAIN_FACETS = ['report', 'design', 'ui', 'code', 'test', 'benchmark', 'schema', 'docs', 'git']
 
-const DOMAIN_PATTERNS: Record<(typeof DOMAIN_FACETS)[number], RegExp> = {
+const DOMAIN_PATTERNS                                                 = {
   report: /\b(?:report|summary|memo|dossier|analysis|metrics?|kpi)\b|(?:^|[^\p{L}])(?:báo cáo|tóm tắt|phân tích)(?:$|[^\p{L}])/iu,
   design: /\b(?:design|architecture|spec|layout|palette|tokens?|theme)\b|(?:^|[^\p{L}])(?:thiết kế|kiến trúc|đặc tả|bố cục|bảng màu)(?:$|[^\p{L}])/iu,
   ui: /\b(?:ui|ux|frontend|component|button|modal|sidebar|dashboard|chart|css|html|svg|wcag|accessibility)\b|(?:^|[^\p{L}])(?:giao diện|biểu đồ)(?:$|[^\p{L}])/iu,
@@ -38,8 +38,8 @@ const DOMAIN_PATTERNS: Record<(typeof DOMAIN_FACETS)[number], RegExp> = {
 }
 
 /** Match bilingual VN+EN keywords to the 9 canonical directive domain facets. */
-export function detectPromptDomains(text: string): string[] {
-  const out: string[] = []
+export function detectPromptDomains(text        )           {
+  const out           = []
   for (const facet of DOMAIN_FACETS) {
     if (DOMAIN_PATTERNS[facet].test(text)) out.push(facet)
   }
@@ -61,7 +61,7 @@ const CONTRASTIVE_CUE =
   /(?:(?:^|[^\p{L}])cứ\s+[\s\S]*?rồi mới\s+[\s\S]*?đừng(?:$|[^\p{L}])|(?:^|[^\p{L}])hãy\s+[\s\S]*?đừng\s+(?:trả|đưa|hỏi)(?:$|[^\p{L}])|(?:^|[^\p{L}])nhưng\s+[\s\S]*?phải có\s+[\s\S]*?đừng(?:$|[^\p{L}])|(?:^|[^\p{L}])thay vì\s+[\s\S]*?hãy(?:$|[^\p{L}])|(?:^|[^\p{L}])(?:dùng|chạy|sài|xài)\s+[\s\S]{1,40}?\s+(?:chứ không phải|chứ đừng|thay vì)(?:$|[^\p{L}])|\binstead of\b[\s\S]*?\balways\b|\balways\b[\s\S]*?\b(?:never|don't|do not|before asking)\b|\b(?:don't|do not|never)\s+(?:use|run)\s+[^.?\n]{1,40},\s*(?:use|run|prefer)\b|\b(?:use|run|prefer)\s+[\w./-]+\s+instead of\s+[\w./-]+(?:\b|$))/iu
 
 /** Detect high-precision bilingual VN+EN preference, env-location reminder, or contrastive workflow cues. */
-export function hasPreferenceCue(prompt: string): boolean {
+export function hasPreferenceCue(prompt        )          {
   const stripped = prompt.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`]*`/g, ' ').trim()
   if (stripped.length < 12) return false
   if (DIRECT_QUESTION_CUE.test(stripped)) return false
@@ -92,7 +92,7 @@ const PROMPT_STOPWORDS = new Set([
 ])
 const TECH_2CHAR_ALLOW = new Set(['s3', 'ci', 'cd', 'k8', 'db', 'go', 'ts', 'js', 'py', 'rs', 'sh', 'ip', 'vm', 'ca', 'pr', 'mr', 'ui', 'ux'])
 
-function scoreEntityToken(rawSeg: string, lower: string, fromRichSpan: boolean): number {
+function scoreEntityToken(rawSeg        , lower        , fromRichSpan         )         {
   if (fromRichSpan || /[_-]/.test(rawSeg) || /[A-Z]/.test(rawSeg) || (/[a-z]/i.test(lower) && /\d/.test(lower))) {
     return 3
   }
@@ -101,10 +101,10 @@ function scoreEntityToken(rawSeg: string, lower: string, fromRichSpan: boolean):
 }
 
 /** Extract up to 6 entity-ranked lowercase keywords from a prompt, returning "" on chitchat/generic prose. */
-export function extractPromptKeywords(prompt: string): string {
+export function extractPromptKeywords(prompt        )         {
   const stripped = prompt.replace(/```[\s\S]*?```/g, ' ')
   const spans = stripped.match(/`?[\p{L}\p{N}_./-]{2,}`?/gu) ?? []
-  const best = new Map<string, { score: number; idx: number }>()
+  const best = new Map                                        ()
   let seq = 0
   for (const span of spans) {
     const isRich = span.startsWith('`') || span.endsWith('`') || span.includes('/') || /^\.[a-z0-9_-]+/i.test(span)
@@ -135,8 +135,40 @@ export const DIRECTIVE_CAPTURE_HINT = [
 export const WRITE_HINT =
   'engram: you have made multiple code edits and checked `reuse` without recording a project note — if you learned a non-obvious invariant or fix, persist it with `mem_write` (`confirm: true` for `reuse-allow/`), or refresh `[stale-ref]` notes with `mem_touch`.'
 
+export const LOOP_QUIET_SECS = 300
+
+const ERR_LINE_RE = /error|fail|panic|traceback|exception|assert/i
+
+/** Extract a normalized, path/line/timestamp-stripped error signature for in-memory hashing. */
+export function normalizeErrorSignature(raw         , exitCode         )         {
+  const text = typeof raw === 'string' ? raw : raw == null ? '' : String(raw)
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+  const picked = lines.find(l => ERR_LINE_RE.test(l)) ?? lines[lines.length - 1] ?? ''
+  if (!picked) return ''
+  const norm = picked
+    .toLowerCase()
+    .replace(/\b0x[0-9a-f]+\b/g, '<hex>')
+    .replace(/\b\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}:\d{2}(?:\.\d+)?z?\b/g, '<ts>')
+    .replace(/(?:\/[a-z0-9._-]+)+/g, '<path>')
+    .replace(/:\d+(?::\d+)?/g, ':<n>')
+    .replace(/\b\d+\b/g, '<n>')
+    .replace(/\s+/g, ' ')
+    .slice(0, 160)
+  return `${exitCode ?? ''}|${norm}`
+}
+
+/** Non-blocking 2-line human-readable advisory for Arm A5 verify-loop detection (zero hashes). */
+export function verifyLoopHint(
+  loop                                                       ,
+  repo         ,
+)         {
+  const rootFlag = repo ? `, root: "${repo}"` : ''
+  const reason = loop.mode === 'same_error' ? 'with the same error' : 'with no intervening edits'
+  return `engram: same verification command failed ${loop.count}x ${reason} (without graph inspection).\nRun \`context\` (\`hops: 2\`, \`body: true\`${rootFlag}) or \`impact\` (\`diff: true\`${rootFlag}) before retrying.`
+}
+
 /** Fire once per session after >= 3 code edits and >= 1 `eg:reuse` when no `eg:mem_write` occurred. */
-export function writeHintAfter(ledger: Entry[], lastWriteHint: number): string | null {
+export function writeHintAfter(ledger         , lastWriteHint        )                {
   if (lastWriteHint !== 0) return null
   let edits = 0
   let hasReuse = false
@@ -146,4 +178,43 @@ export function writeHintAfter(ledger: Entry[], lastWriteHint: number): string |
     else if (e.k === 'eg:mem_write') return null
   }
   return edits >= 3 && hasReuse ? WRITE_HINT : null
+}
+
+
+
+export const RECALL_STALE_FOOTER =
+  'Verify [stale-ref] note(s) before relying on them: run `eg mem touch <key>` if still accurate, `mem_write` if outdated, or `eg mem delete <key>` if obsolete.'
+
+/** Parse compact `eg mem query --stale --compact` rows into bounded stale cards. */
+export function parseStaleCompactCards(stdout        , maxItems = 3)              {
+  if (!stdout || maxItems <= 0) return []
+  const out              = []
+  const seen = new Set        ()
+  for (const raw of String(stdout).split('\n')) {
+    if (raw.startsWith('  ')) continue
+    const line = raw.trim()
+    if (!line.startsWith('key=') || !line.includes('[stale-ref]') || line.includes(' [directive] ')) continue
+    const key = line.slice(4).split(/\s+/, 1)[0]
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push({ key, broken: line.includes('[broken-ref]'), card: line })
+    if (out.length >= maxItems) break
+  }
+  return out
+}
+
+/** Format a non-blocking advisory asking the agent to verify stale memory cards. */
+export function buildStaleMemHint(cards             , mode                     , repo         )         {
+  if (cards.length === 0) return ''
+  const rootArg = repo ? ` --root "${repo}"` : ''
+  const header =
+    mode === 'broken'
+      ? 'Orphaned memory note with missing ref (bounded 1/session check):'
+      : 'Stale memory note(s) anchored to edited files (verify against your diff):'
+  const lines = cards.map(c => `- ${c.card}`)
+  return [
+    `engram: ${header}`,
+    ...lines,
+    `Run \`eg${rootArg} mem touch <key>\` if still accurate, \`mem_write\` with updated body/refs if changed, or \`eg${rootArg} mem delete <key>\` if obsolete.`,
+  ].join('\n')
 }

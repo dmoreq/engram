@@ -1,10 +1,21 @@
 // I/O helpers shared by the hook (hooks/) and the sidecar (sidecars/engram_sidebar/).
 // The plugin directory is installed whole, so both sides resolve this file by relative path.
 import { spawnSync } from 'node:child_process';
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { LEDGER_MAX } from '../shared/ledger.ts';
+import { LEDGER_MAX } from '../shared/ledger.mjs';
 
 export function readJson(path, fallback) {
   try {
@@ -124,6 +135,85 @@ export function nearestUnusedIndex(items, used, target, getT, accept, maxDiff = 
     }
   }
   return bestIdx;
+}
+
+const COMPACT_LOCK_STALE_MS = 10_000;
+const COMPACT_MIN_BYTES = 32 * 1024;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function acquireCompactLock(lockPath) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let fd = -1;
+    try {
+      fd = openSync(lockPath, 'wx');
+      writeFileSync(fd, `${process.pid} ${Date.now()}\n`);
+      closeSync(fd);
+      fd = -1;
+      return true;
+    } catch (err) {
+      if (fd >= 0) {
+        try { closeSync(fd); } catch {}
+      }
+      if (err?.code !== 'EEXIST') return false;
+      if (attempt === 1) return false;
+      try {
+        const st = statSync(lockPath);
+        const ageMs = Date.now() - st.mtimeMs;
+        let stale = ageMs > COMPACT_LOCK_STALE_MS;
+        if (!stale) {
+          const content = readFileSync(lockPath, 'utf8').trim();
+          const pid = Number.parseInt(content.split(/\s+/)[0] || '', 10);
+          if (Number.isInteger(pid) && pid > 0 && !isPidAlive(pid)) {
+            stale = true;
+          }
+        }
+        if (stale) {
+          unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // Another process reclaimed or holds the lock.
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+/** Append one entry and atomically compact via `readLedgerRows` when oversized. */
+export function appendLedgerWithCompaction(ledgerPath, entry, cutoffSec, compactThreshold = LEDGER_MAX + 250) {
+  const line = `${JSON.stringify(entry)}\n`;
+  appendFileSync(ledgerPath, line);
+  try {
+    if (statSync(ledgerPath).size < COMPACT_MIN_BYTES) return;
+    const raw = readFileSync(ledgerPath, 'utf8');
+    const lines = raw.split('\n').filter(Boolean);
+    if (lines.length <= compactThreshold) return;
+
+    const lockPath = `${ledgerPath}.compact.lock`;
+    if (!acquireCompactLock(lockPath)) return;
+    try {
+      const latestLines = readFileSync(ledgerPath, 'utf8').split('\n').filter(Boolean);
+      if (latestLines.length <= compactThreshold) return;
+      const kept = readLedgerRows(ledgerPath, cutoffSec).map((r) => JSON.stringify(r)).join('\n');
+      const tmp = `${ledgerPath}.tmp.${process.pid}`;
+      writeFileSync(tmp, kept ? `${kept}\n` : '');
+      renameSync(tmp, ledgerPath);
+    } finally {
+      try { unlinkSync(lockPath); } catch {}
+    }
+  } catch {
+    // Best effort.
+  }
 }
 
 /** Run `eg` synchronously; returns stdout, or null when no binary exists or it exits non-zero. */

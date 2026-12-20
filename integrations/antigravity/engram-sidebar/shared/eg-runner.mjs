@@ -1,11 +1,43 @@
 // GENERATED from integrations/shared/runtime/eg-runner.mjs by scripts/sync-sidebar-view.sh. Do not edit.
 import { execFile } from 'node:child_process'
-import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve as resolvePath } from 'node:path'
 import { promisify } from 'node:util'
-import { buildSessionArgs, describeEgFailure as describeFailure } from './controller.ts'
-import { parseSessionDoc } from './session-view.ts'
+import { buildSessionArgs, describeEgFailure as describeFailure } from './controller.mjs'
+import { parseSessionDoc } from './session-view.mjs'
+
+/**
+ * Validate and normalize a candidate repository root.
+ * Rejects null bytes, `/`, `homedir()`, and paths whose `.engram` resolves to `globalDir`.
+ */
+export function normalizeRepoRoot(candidate, globalDir = process.env.ENGRAM_GLOBAL_DIR || join(homedir(), '.engram')) {
+  if (typeof candidate !== 'string' || !candidate || candidate.includes('\0')) return ''
+  if (!candidate.startsWith('/')) return ''
+  const resolved = resolvePath(candidate)
+  if (resolved === '/') return ''
+  const home = resolvePath(homedir())
+  if (resolved === home) return ''
+  const realHome = (() => {
+    try { return realpathSync(home) } catch { return home }
+  })()
+  const realCandidate = (() => {
+    try { return realpathSync(resolved) } catch { return resolved }
+  })()
+  if (realCandidate === '/' || realCandidate === realHome) return ''
+  if (globalDir) {
+    const resolvedGlobal = resolvePath(globalDir)
+    const realGlobal = (() => {
+      try { return realpathSync(resolvedGlobal) } catch { return resolvedGlobal }
+    })()
+    const candEn = join(realCandidate, '.engram')
+    const realCandEn = (() => {
+      try { return realpathSync(candEn) } catch { return candEn }
+    })()
+    if (realCandEn === realGlobal) return ''
+  }
+  return resolved
+}
 
 const execFileAsync = promisify(execFile)
 
@@ -80,6 +112,33 @@ export async function runEgSession({
   return { doc: null, engine: null, error: describeEgFailure(lastErr) }
 }
 
+export async function runEgEngineDeep(root) {
+  if (!root) return { arch: null, reuse: null, error: 'Waiting for workspace path from conversation.' }
+  if (!existsSync(root)) return { arch: null, reuse: null, error: 'Workspace directory no longer exists.' }
+  const list = cachedBin ? [cachedBin] : candidates()
+  let lastErr = null
+  for (const bin of list) {
+    try {
+      const { stdout } = await execFileAsync(bin, ['session', '--json', '--engine-deep', '--root', root], {
+        cwd: root,
+        timeout: 5000,
+        maxBuffer: 2 * 1024 * 1024,
+      })
+      cachedBin = bin
+      const parsed = JSON.parse(stdout)
+      return { arch: parsed?.arch ?? null, reuse: parsed?.reuse ?? null, error: '' }
+    } catch (err) {
+      lastErr = err
+      if (err?.code === 'ENOENT') {
+        if (bin === cachedBin) cachedBin = ''
+        continue
+      }
+      return { arch: null, reuse: null, error: describeEgFailure(err) }
+    }
+  }
+  return { arch: null, reuse: null, error: describeEgFailure(lastErr) }
+}
+
 export async function runEgBuild(root) {
   if (!root) return { ok: false, error: 'Waiting for workspace path from conversation.', durationMs: 0 }
   if (!existsSync(root)) return { ok: false, error: 'Workspace directory no longer exists.', durationMs: 0 }
@@ -130,8 +189,9 @@ export function inferLatestRepoFromGlobalLog(logPath = join(homedir(), '.engram'
       if (!line) continue
       try {
         const obj = JSON.parse(line)
-        if (typeof obj?.repo === 'string' && obj.repo.startsWith('/')) {
-          return obj.repo
+        const normalized = normalizeRepoRoot(obj?.repo)
+        if (normalized) {
+          return normalized
         }
       } catch {
         // Ignore partial first line or malformed line.

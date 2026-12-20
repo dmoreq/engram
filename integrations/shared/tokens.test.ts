@@ -1,39 +1,66 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ACCENT, BAD, NEUTRAL, PAINT, SURFACE, TONE, WARN, boxColor, tint, type Hue, type Level } from './tokens.ts'
-
-test('tint appends a two-digit alpha and clamps it', () => {
-  assert.equal(tint('#22C55E', 0), '#22C55E00')
-  assert.equal(tint('#22C55E', 0.1), '#22C55E1A')
-  assert.equal(tint('#22C55E', 1), '#22C55EFF')
-  assert.equal(tint('#22C55E', 2), '#22C55EFF')
-  assert.equal(tint('#22C55EFF', 0.5), '#22C55E80')
-})
-
-test('every level maps to a hue and the palette has one accent, warning and error', () => {
-  for (const level of ['ok', 'warn', 'bad', 'idle'] as Level[]) assert.ok(TONE[level] in PAINT)
-  assert.deepEqual(Object.keys(PAINT), ['accent', 'accent60', 'accent30', 'warn', 'bad', 'neutral'])
-  assert.deepEqual(['accent60', 'accent30'].map(h => PAINT[h as Hue].color), [ACCENT, ACCENT])
-  assert.deepEqual([PAINT.accent.alpha, PAINT.accent60.alpha, PAINT.accent30.alpha], [1, 0.6, 0.3])
-})
-
-test('surface recipes and box colours are translucent', () => {
-  for (const v of [SURFACE.card, SURFACE.line, SURFACE.track, SURFACE.tone('warn'), SURFACE.ring('bad'), boxColor('accent60')]) assert.match(v, /^#[0-9A-F]{8}$/)
-})
+import { SOFT_ONE_DARK, SOFT_ONE_LIGHT, type SoftOneTokens } from './tokens.ts'
 
 const lum = (hex: string) => {
-  const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+  const c = [1, 3, 5]
+    .map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!
 }
 const contrast = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
 
-test('graphic colours keep 3:1 on light and dark cards and grounds', () => {
-  const grounds = ['#FFFFFF', '#F6F5F2', '#1D1C19', '#151412']
-  for (const [name, color] of Object.entries({ ACCENT, WARN, BAD, NEUTRAL })) {
-    for (const ground of grounds) assert.ok(contrast(color, ground) >= 3, `${name} on ${ground}: ${contrast(color, ground).toFixed(2)}`)
+test('both Soft One themes define the exact same token keys as valid #RRGGBB hex', () => {
+  const lightKeys = Object.keys(SOFT_ONE_LIGHT).sort()
+  const darkKeys = Object.keys(SOFT_ONE_DARK).sort()
+  assert.deepEqual(lightKeys, darkKeys)
+  for (const [name, table] of [['light', SOFT_ONE_LIGHT], ['dark', SOFT_ONE_DARK]] as const) {
+    for (const [k, v] of Object.entries(table)) {
+      assert.match(v, /^#[0-9A-F]{6}$/i, `${name}.${k}=${v}`)
+    }
   }
 })
 
-test('the palette is not the violet or teal of the old one', () => {
-  for (const old of ['#8B5CF6', '#14B8A6', '#7C3AED', '#0D9488']) assert.ok(![ACCENT, WARN, BAD].includes(old))
+test('Soft One matches exact ds/soft-one/tokens.json values', () => {
+  assert.equal(SOFT_ONE_LIGHT['ink-muted'], '#696C77')
+  assert.equal(SOFT_ONE_LIGHT['ok-ink'], '#3B7D3A')
+  assert.equal(SOFT_ONE_LIGHT['danger-ink'], '#C0392B')
+  assert.equal(SOFT_ONE_DARK['ink-muted'], '#8B929E')
+  assert.equal(SOFT_ONE_DARK['ink-subtle'], '#7F848E')
+  assert.equal(SOFT_ONE_DARK['danger-ink'], '#E06C75')
+})
+
+test('Soft One text tokens keep readable contrast on their paired grounds', () => {
+  const checks: [string, (t: SoftOneTokens) => [string, string]][] = [
+    ['ink on bg', t => [t.ink, t.bg]],
+    ['ink on surface', t => [t.ink, t.surface]],
+    ['ink-muted on bg', t => [t['ink-muted'], t.bg]],
+    ['ink-muted on surface', t => [t['ink-muted'], t.surface]],
+    ['ink-subtle on bg', t => [t['ink-subtle'], t.bg]],
+    ['ink-subtle on surface', t => [t['ink-subtle'], t.surface]],
+    ['on-ink on ink', t => [t['on-ink'], t.ink]],
+    ['ok-ink on ok-tint', t => [t['ok-ink'], t['ok-tint']]],
+    ['warn-ink on warn-tint', t => [t['warn-ink'], t['warn-tint']]],
+    ['danger-ink on danger-tint', t => [t['danger-ink'], t['danger-tint']]],
+  ]
+  for (const [theme, table] of [['light', SOFT_ONE_LIGHT], ['dark', SOFT_ONE_DARK]] as const) {
+    for (const [label, pair] of checks) {
+      const [fg, bg] = pair(table)
+      const ratio = contrast(fg, bg)
+      assert.ok(ratio >= 3.7, `${theme} ${label} (${fg} on ${bg}): ${ratio.toFixed(2)} < 3.7`)
+    }
+  }
+})
+
+test('Soft One graphic marks remain distinguishable on surface and sunken grounds', () => {
+  const onSurface: (keyof SoftOneTokens)[] = ['ok', 'warn', 'danger', 'gemini']
+  for (const [theme, table] of [['light', SOFT_ONE_LIGHT], ['dark', SOFT_ONE_DARK]] as const) {
+    for (const key of onSurface) {
+      const fg = table[key]
+      const r = contrast(fg, table.surface)
+      assert.ok(r >= 3.0, `${theme} ${key} on surface (${fg} on ${table.surface}): ${r.toFixed(2)} < 3.0`)
+      const rs = contrast(fg, table['surface-sunken'])
+      assert.ok(rs >= 2.5, `${theme} ${key} on surface-sunken (${fg} on ${table['surface-sunken']}): ${rs.toFixed(2)} < 2.5`)
+    }
+  }
 })

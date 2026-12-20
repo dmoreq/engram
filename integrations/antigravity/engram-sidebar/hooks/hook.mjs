@@ -1,12 +1,10 @@
 import { createHash } from 'node:crypto';
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
-  rmdirSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -14,39 +12,55 @@ import {
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { firstTranscriptTs, readJson, readLedgerTail, runEgSync } from './node_io.mjs';
+import { appendLedgerWithCompaction, firstTranscriptTs, readJson, readLedgerTail, runEgSync } from './node_io.mjs';
+import {
+  DEFAULT_STEER_ARM,
+  DIRECTIVE_INJECT_MAX_BYTES,
+  DISC_QUIET_ARM_SECS,
+  MEM_CLEAR_TOOLS,
+  MEM_STALE_KEYS_CAP,
+  NAV_EG_SET,
+  VALID_ARMS,
+  extractProbeHits,
+  formatRecallCandidateBlock,
+  parseDirectiveLines,
+  parseRecallCards,
+  pushUniqueCapped,
+} from '../shared/hook-core.mjs';
 import {
   classifyShellAll,
   classifyTool,
+  detectVerifyLoop,
   isCodeLookup,
   isCodePath,
   isPureSymbolSearch,
   isRepoDiscovery,
   isVerifyCommand,
   LEDGER_KEEP_SECS,
-  LEDGER_MAX,
-} from '../shared/ledger.ts';
+} from '../shared/ledger.mjs';
 import {
   DIRECTIVE_CAPTURE_HINT,
+  LOOP_QUIET_SECS,
+  RECALL_STALE_FOOTER,
   WRITE_HINT,
+  buildStaleMemHint,
   detectPromptDomains,
   extractPromptKeywords,
   hasPreferenceCue,
   hintAfter,
+  normalizeErrorSignature,
+  parseStaleCompactCards,
+  verifyLoopHint,
   writeHintAfter,
-} from '../shared/steer.ts';
+} from '../shared/steer.mjs';
 
 const HINT_TEXT =
   'engram: call `search` (pass `terms`, not `query`, and `root` in worktrees), `callers`, or `context` on the `engram` MCP server for path:line and caller counts in one call. Fall back to shell or grep only when engram has no answer.';
 const EDIT_HINT_TEXT =
   'engram: before or after editing source code, check `impact` and `reuse` on the `engram` MCP server (pass `root` in worktrees) to catch affected callers and duplicate helpers.';
 const EDIT_LOOKBACK_TOOLS = new Set(['eg:search', 'eg:context', 'eg:callers', 'eg:impact', 'eg:reuse']);
-const NAV_EG_SET = new Set(['eg:search', 'eg:callers', 'eg:callees', 'eg:context', 'eg:symbols', 'eg:impact', 'eg:imports']);
 const QUIET_SECS = 120;
-const DISC_QUIET_ARM_SECS = 60;
 const EDIT_QUIET_SECS = 180;
-const DEFAULT_STEER_ARM = 'A4';
-const VALID_ARMS = new Set(['A0', 'A1', 'A2', 'A3', 'A4']);
 
 function resolveSteerArm() {
   const fromEnv = typeof process.env.ENGRAM_STEER_ARM === 'string' ? process.env.ENGRAM_STEER_ARM.trim() : '';
@@ -65,18 +79,51 @@ function hasEngramIndex(repo) {
   return Boolean(repo && existsSync(join(repo, '.engram', 'index.db')));
 }
 
+function hasMemoryDb(repo) {
+  return Boolean(repo && existsSync(join(repo, '.engram', 'memory.db')));
+}
+
+function queryStaleNotesForFiles(repo, globalDir, files, seenKeys, maxItems = 3) {
+  if (!hasMemoryDb(repo) || !Array.isArray(files) || files.length === 0) return [];
+  const env = { ...process.env, ENGRAM_GLOBAL_DIR: globalDir };
+  const collected = [];
+  const seen = new Set(seenKeys);
+  for (const file of files.slice(-3)) {
+    const stdout = runEgSync(
+      ['--root', repo, '--no-journal', 'mem', 'query', '--local', '--stale', '--ref', file, '--compact', '--limit', String(maxItems), '--max-bytes', '768'],
+      400,
+      env,
+    );
+    if (!stdout) continue;
+    for (const card of parseStaleCompactCards(stdout, maxItems)) {
+      if (seen.has(card.key)) continue;
+      seen.add(card.key);
+      collected.push(card);
+      if (collected.length >= maxItems) return collected;
+    }
+  }
+  return collected;
+}
+
+function queryOneBrokenNote(repo, globalDir, seenKeys) {
+  if (!hasMemoryDb(repo)) return null;
+  const env = { ...process.env, ENGRAM_GLOBAL_DIR: globalDir };
+  const stdout = runEgSync(
+    ['--root', repo, '--no-journal', 'mem', 'query', '--local', '--stale', '--compact', '--limit', '5', '--max-bytes', '768'],
+    400,
+    env,
+  );
+  if (!stdout) return null;
+  const seen = new Set(seenKeys);
+  return parseStaleCompactCards(stdout, 5).find((c) => c.broken && !seen.has(c.key)) || null;
+}
+
 function normalizeRepoRel(targetPath, repo) {
   if (typeof targetPath !== 'string' || !targetPath) return '';
   if (!repo || !targetPath.startsWith('/')) return targetPath;
   const rel = relative(repo, targetPath);
   if (!rel || rel.startsWith('..')) return targetPath;
   return rel;
-}
-
-function pushUniqueCapped(arr, val, cap = 8) {
-  const base = Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x && x !== val) : [];
-  if (!val) return base.slice(-cap);
-  return [...base, val].slice(-cap);
 }
 
 function routingCardText(repo) {
@@ -102,22 +149,12 @@ function buildPostEditHint(repo, needReuse, needImpact) {
   return `engram: source edits pending post-edit verification (${needReuse.length || needImpact.length} file(s)). Run:\n- ${calls.join('\n- ')}`;
 }
 
-function extractProbeHits(stdout) {
-  if (!stdout) return [];
-  const hits = [];
-  for (const raw of String(stdout).split('\n')) {
-    const line = raw.trim();
-    if (!line || line.startsWith('eg:') || line.startsWith('showing ') || line.startsWith('[')) continue;
-    hits.push(line);
-    if (hits.length >= 5) break;
-  }
-  return hits;
-}
-
 function extractGrepSearchTerm(toolCall) {
   if (!toolCall || toolCall.name !== 'grep_search') return '';
   const args = toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : {};
-  if (args.IsRegex || args.isRegex) return '';
+  if (args.IsRegex || args.isRegex || args.is_regex || args.Includes?.length || args.glob) return '';
+  const scope = args.SearchPath || args.Path || args.path;
+  if (scope && scope !== '.') return '';
   const q = typeof args.Query === 'string' ? args.Query : typeof args.query === 'string' ? args.query : '';
   const trimmed = q.trim();
   return /^[A-Za-z_][A-Za-z0-9_.:-]{2,63}$/.test(trimmed) ? trimmed : '';
@@ -175,51 +212,8 @@ function readLedger(ledgerPath, now) {
   return readLedgerTail(ledgerPath, now - LEDGER_KEEP_SECS, 32768);
 }
 
-const COMPACT_LOCK_STALE_MS = 10_000;
-
-function acquireCompactLock(lockDir) {
-  try {
-    mkdirSync(lockDir);
-    return true;
-  } catch (err) {
-    if (err?.code !== 'EEXIST') return false;
-    try {
-      if (Date.now() - statSync(lockDir).mtimeMs > COMPACT_LOCK_STALE_MS) {
-        rmdirSync(lockDir);
-        mkdirSync(lockDir);
-        return true;
-      }
-    } catch {
-      // Another process reclaimed or holds the lock.
-    }
-    return false;
-  }
-}
-
 export function appendLedger(ledgerPath, entry, now) {
-  const line = `${JSON.stringify(entry)}\n`;
-  appendFileSync(ledgerPath, line);
-  // Periodically compact if the file has grown well past LEDGER_MAX.
-  try {
-    const raw = readFileSync(ledgerPath, 'utf8');
-    const lines = raw.split('\n').filter(Boolean);
-    if (lines.length <= LEDGER_MAX + 250) return;
-
-    const lockDir = `${ledgerPath}.compact.lock`;
-    if (!acquireCompactLock(lockDir)) return;
-    try {
-      const latestLines = readFileSync(ledgerPath, 'utf8').split('\n').filter(Boolean);
-      if (latestLines.length <= LEDGER_MAX + 250) return;
-      const kept = readLedger(ledgerPath, now).map((r) => JSON.stringify(r)).join('\n');
-      const tmp = `${ledgerPath}.tmp.${process.pid}`;
-      writeFileSync(tmp, kept ? `${kept}\n` : '');
-      renameSync(tmp, ledgerPath);
-    } finally {
-      try { rmdirSync(lockDir); } catch {}
-    }
-  } catch {
-    // Best effort.
-  }
+  appendLedgerWithCompaction(ledgerPath, entry, now - LEDGER_KEEP_SECS);
 }
 
 function firstWorkspace(payload) {
@@ -258,9 +252,6 @@ function resolveStartedAt(prevStartedAt, transcriptPath, now) {
   return candidates.length > 0 ? Math.min(...candidates) : now;
 }
 
-const DIRECTIVE_LINE_RE = /^key=(\S+)\s+\[directive\]\s+\(([^)]+)\)\s+(.+)$/;
-const DIRECTIVE_INJECT_MAX_BYTES = 768;
-
 function globalEnDir() {
   return process.env.ENGRAM_GLOBAL_DIR || join(homedir(), '.engram');
 }
@@ -279,25 +270,9 @@ function dbStampMs(dbPath) {
   return Math.max(fileMtimeMs(dbPath), fileMtimeMs(`${dbPath}-wal`));
 }
 
-function parseDirectiveLines(stdout) {
-  const items = [];
-  for (const line of String(stdout || '').split('\n')) {
-    const m = DIRECTIVE_LINE_RE.exec(line.trim());
-    if (!m) continue;
-    const [, key, scope, rest] = m;
-    items.push({
-      key,
-      always: scope === 'always',
-      domains: scope === 'always' ? [] : scope.split(',').map((s) => s.trim()).filter(Boolean),
-      card: `[${key}] (${scope}) ${rest}`,
-    });
-  }
-  return items;
-}
-
 function queryDirectives(repo, globalDir) {
   const env = { ...process.env, ENGRAM_GLOBAL_DIR: globalDir };
-  const args = ['--root', repo || process.cwd(), '--no-journal', 'mem', 'query', '--kind', 'directive', '--compact', '--limit', '20', '--max-bytes', '1536'];
+  const args = ['--root', repo || process.cwd(), '--no-journal', 'mem', 'query', '--global', '--kind', 'directive', '--compact', '--limit', '20', '--max-bytes', '1536'];
   const stdout = runEgSync(args, 2500, env);
   return stdout === null ? [] : parseDirectiveLines(stdout);
 }
@@ -306,28 +281,20 @@ function queryPromptRecall(repo, globalDir, keywords) {
   const env = { ...process.env, ENGRAM_GLOBAL_DIR: globalDir };
   const args = ['--root', repo || process.cwd(), '--no-journal', 'mem', 'query', '--compact', '--limit', '2', '--max-bytes', '384', '--', keywords];
   const stdout = runEgSync(args, 1500, env);
-  if (stdout === null) return [];
-  const items = [];
-  for (const raw of stdout.split('\n')) {
-    if (raw.startsWith('  ')) continue;
-    const line = raw.trim();
-    if (!line.startsWith('key=') || line.includes(' [directive] ')) continue;
-    const key = line.slice(4).split(/\s+/, 1)[0];
-    if (key) items.push({ key, card: line });
-  }
-  return items;
+  return stdout === null ? [] : parseRecallCards(stdout);
 }
 
 function loadDirectiveCache(prevCache, repo) {
   const globalDir = globalEnDir();
   const localMtimeMs = repo ? dbStampMs(join(repo, '.engram', 'memory.db')) : 0;
   const globalMtimeMs = dbStampMs(join(globalDir, 'memory.db'));
-  if (localMtimeMs === 0 && globalMtimeMs === 0) {
-    const unchanged = prevCache?.localMtimeMs === 0 && prevCache?.globalMtimeMs === 0;
-    return { cache: { localMtimeMs: 0, globalMtimeMs: 0, items: [] }, changed: !unchanged };
+  if (globalMtimeMs === 0) {
+    const unchanged = prevCache?.localMtimeMs === localMtimeMs && prevCache?.globalMtimeMs === 0;
+    return { cache: { localMtimeMs, globalMtimeMs: 0, items: [] }, changed: !unchanged };
   }
-  if (prevCache && prevCache.localMtimeMs === localMtimeMs && prevCache.globalMtimeMs === globalMtimeMs) {
-    return { cache: prevCache, changed: false };
+  if (prevCache && prevCache.globalMtimeMs === globalMtimeMs) {
+    const changed = prevCache.localMtimeMs !== localMtimeMs;
+    return { cache: changed ? { ...prevCache, localMtimeMs } : prevCache, changed };
   }
   return {
     cache: { localMtimeMs, globalMtimeMs, items: queryDirectives(repo, globalDir) },
@@ -362,9 +329,16 @@ function handleSessionStart(payload, dir, metaPath, now, nowMs) {
 function tryPreToolRedirect(payload, meta, repo, ledgerPath, now, nowMs, command) {
   const toolName = payload.toolCall?.name;
   let term = '';
+  let scope = '';
   if (toolName === 'run_command') {
     const parsed = isPureSymbolSearch(command);
-    if (parsed.ok) term = parsed.term;
+    if (!parsed.ok) return null;
+    term = parsed.term;
+    // Preserve text search when the requested scope cannot be verified.
+    const words = command.trim().split(/\s+/);
+    const index = words.findIndex((word) => word.replace(/^['"]|['"]$/g, '') === term);
+    if (index < 1 || words.length > index + 2) return null;
+    scope = (words[index + 1] || '').replace(/\/$/, '').replace(/^\.\/?$/, '');
   } else if (toolName === 'grep_search') {
     term = extractGrepSearchTerm(payload.toolCall);
   }
@@ -380,7 +354,7 @@ function tryPreToolRedirect(payload, meta, repo, ledgerPath, now, nowMs, command
 
   const env = { ...process.env, ENGRAM_GLOBAL_DIR: globalEnDir() };
   const stdout = runEgSync(['--root', repo, '--no-journal', 'search', '--limit', '5', '--', term], 600, env);
-  const hits = extractProbeHits(stdout);
+  const hits = extractProbeHits(stdout, term, scope);
   if (hits.length === 0) return null;
 
   redirectedTerms[term] = now;
@@ -423,7 +397,7 @@ function handlePreToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
         ? isCodePath(targetPath)
         : undefined;
 
-  if (arm === 'A4' && kind === 'discover' && code === true && hasEngramIndex(repo)) {
+  if ((arm === 'A4' || arm === 'A5') && kind === 'discover' && code === true && hasEngramIndex(repo)) {
     const redir = tryPreToolRedirect(payload, baseMeta, repo, ledgerPath, now, nowMs, command);
     if (redir) {
       writeJsonAtomic(metaPath, {
@@ -460,32 +434,93 @@ function handlePostToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
   }
   const finalKind = pending?.k || kind;
   const arm = resolveSteerArm();
-  const isPhaseArm = arm === 'A2' || arm === 'A3' || arm === 'A4';
+  const isPhaseArm = arm === 'A2' || arm === 'A3' || arm === 'A4' || arm === 'A5';
   const meta = readJson(metaPath, { lastHint: 0, pendingHint: '' });
   const repo = meta.repo || firstWorkspace(payload);
 
-  // Even for non-ledger tools (e.g. `cargo test`, `pytest`), track verification transition in A2..A4.
+  // Even for non-ledger tools (e.g. `cargo test`, `pytest`), track verification transition in A2..A5.
   if (!finalKind) {
+    let lastLoopHint = typeof meta.lastLoopHint === 'number' ? meta.lastLoopHint : 0;
+    let loopPending = '';
+    if (arm === 'A5' && typeof command === 'string' && isVerifyCommand(command)) {
+      const hasError = Boolean(payload.error);
+      const exitCode = typeof payload.exitCode === 'number' ? payload.exitCode : typeof payload.exit_code === 'number' ? payload.exit_code : undefined;
+      if (hasError || exitCode !== undefined) {
+        const ok = !hasError && (exitCode === undefined || exitCode === 0);
+        const errSig = ok ? '' : normalizeErrorSignature(payload.error, exitCode);
+        const cmdHash = createHash('sha256').update(command.trim().toLowerCase().replace(/\s+/g, ' ')).digest('hex').slice(0, 12);
+        const errHash = errSig ? createHash('sha256').update(errSig).digest('hex').slice(0, 12) : '';
+        const vEntry = {
+          t: now,
+          ts_ms: nowMs,
+          k: 'verify',
+          ...(repo ? { repo } : {}),
+          cmd: cmdHash,
+          ...(errHash ? { err: errHash } : {}),
+          ok,
+        };
+        const recent = readLedgerTail(ledgerPath, now - 300);
+        appendLedger(ledgerPath, vEntry, now);
+        if (!ok && now - lastLoopHint >= LOOP_QUIET_SECS) {
+          const loop = detectVerifyLoop([...recent, vEntry], 300, now);
+          if (loop) {
+            loopPending = verifyLoopHint(loop, repo);
+            lastLoopHint = now;
+          }
+        }
+      }
+    }
     if (isPhaseArm && !payload.error && hasEngramIndex(repo)) {
       const needReuse = Array.isArray(meta.editedFilesSinceReuse) ? meta.editedFilesSinceReuse : [];
       const needImpact = Array.isArray(meta.editedFilesSinceImpact) ? meta.editedFilesSinceImpact : [];
-      if (needReuse.length > 0 || needImpact.length > 0) {
+      const needMem = Array.isArray(meta.editedFilesSinceMemCheck) ? meta.editedFilesSinceMemCheck : [];
+      if (needReuse.length > 0 || needImpact.length > 0 || needMem.length > 0) {
         const nextNonEdit = (meta.nonEditSinceLastEdit || 0) + 1;
         const editSeq = meta.editSeq || 0;
         const shouldRemind = meta.lastPostEditRemindedSeq !== editSeq && (isVerifyCommand(command) || nextNonEdit >= 2);
+        let remindedKeys = Array.isArray(meta.staleMemRemindedKeys) ? [...meta.staleMemRemindedKeys] : [];
+        let nextNeedMem = needMem;
+        let pendingHint = meta.pendingHint;
+        if (shouldRemind) {
+          const hintParts = [];
+          if (needReuse.length > 0 || needImpact.length > 0) {
+            hintParts.push(buildPostEditHint(repo, needReuse, needImpact));
+          }
+          if (needMem.length > 0 && hasMemoryDb(repo)) {
+            const staleCards = queryStaleNotesForFiles(repo, globalEnDir(), needMem, remindedKeys, 3);
+            if (staleCards.length > 0) {
+              hintParts.push(buildStaleMemHint(staleCards, 'edited', repo));
+              for (const c of staleCards) remindedKeys = pushUniqueCapped(remindedKeys, c.key, MEM_STALE_KEYS_CAP);
+            }
+            nextNeedMem = [];
+          }
+          if (hintParts.length > 0) pendingHint = hintParts.join('\n\n');
+        }
         writeJsonAtomic(metaPath, {
           ...meta,
           steerArm: arm,
           nonEditSinceLastEdit: nextNonEdit,
+          editedFilesSinceMemCheck: nextNeedMem,
+          staleMemRemindedKeys: remindedKeys,
           ...(shouldRemind
             ? {
                 lastEditHint: now,
                 lastPostEditRemindedSeq: editSeq,
-                pendingHint: buildPostEditHint(repo, needReuse, needImpact),
+                ...(pendingHint ? { pendingHint } : {}),
               }
             : {}),
         });
+        return {};
       }
+    }
+    if (loopPending) {
+      const mergedHint = [meta.pendingHint, loopPending].filter(Boolean).join('\n');
+      writeJsonAtomic(metaPath, {
+        ...meta,
+        steerArm: arm,
+        lastLoopHint,
+        pendingHint: mergedHint,
+      });
     }
     return {};
   }
@@ -563,6 +598,8 @@ function handlePostToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
       // Phase-aligned A2..A4 state machine with independent discovery and post-edit cooldowns.
       let needReuse = Array.isArray(meta.editedFilesSinceReuse) ? [...meta.editedFilesSinceReuse] : [];
       let needImpact = Array.isArray(meta.editedFilesSinceImpact) ? [...meta.editedFilesSinceImpact] : [];
+      let needMem = Array.isArray(meta.editedFilesSinceMemCheck) ? [...meta.editedFilesSinceMemCheck] : [];
+      let remindedKeys = Array.isArray(meta.staleMemRemindedKeys) ? [...meta.staleMemRemindedKeys] : [];
       let editSeq = typeof meta.editSeq === 'number' ? meta.editSeq : 0;
       let nonEditSinceLastEdit = typeof meta.nonEditSinceLastEdit === 'number' ? meta.nonEditSinceLastEdit : 0;
       let lastDiscoveryHint = typeof meta.lastDiscoveryHint === 'number' ? meta.lastDiscoveryHint : 0;
@@ -576,6 +613,7 @@ function handlePostToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
         const rel = normalizeRepoRel(targetPath, repo) || 'edited-file';
         needReuse = pushUniqueCapped(needReuse, rel);
         needImpact = pushUniqueCapped(needImpact, rel);
+        needMem = pushUniqueCapped(needMem, rel);
         editSeq += 1;
         nonEditSinceLastEdit = 0;
         metaDirty = true;
@@ -596,7 +634,15 @@ function handlePostToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
             metaDirty = true;
           }
         }
-        if (!allEgKinds.has('eg:reuse') && !allEgKinds.has('eg:impact') && (needReuse.length > 0 || needImpact.length > 0)) {
+        if ([...MEM_CLEAR_TOOLS].some((k) => allEgKinds.has(k)) && needMem.length > 0) {
+          needMem = [];
+          metaDirty = true;
+        }
+        if (
+          !allEgKinds.has('eg:reuse') &&
+          !allEgKinds.has('eg:impact') &&
+          (needReuse.length > 0 || needImpact.length > 0 || needMem.length > 0)
+        ) {
           nonEditSinceLastEdit += 1;
           metaDirty = true;
         }
@@ -616,13 +662,26 @@ function handlePostToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
         !nextHint &&
         finalKind !== 'edit' &&
         hasEngramIndex(repo) &&
-        (needReuse.length > 0 || needImpact.length > 0) &&
+        (needReuse.length > 0 || needImpact.length > 0 || needMem.length > 0) &&
         lastPostEditRemindedSeq !== editSeq &&
         (isVerifyCommand(command) || nonEditSinceLastEdit >= 2)
       ) {
-        nextHint = buildPostEditHint(repo, needReuse, needImpact);
+        const hintParts = [];
+        if (needReuse.length > 0 || needImpact.length > 0) {
+          hintParts.push(buildPostEditHint(repo, needReuse, needImpact));
+        }
+        if (needMem.length > 0 && hasMemoryDb(repo)) {
+          const staleCards = queryStaleNotesForFiles(repo, globalEnDir(), needMem, remindedKeys, 3);
+          if (staleCards.length > 0) {
+            hintParts.push(buildStaleMemHint(staleCards, 'edited', repo));
+            for (const c of staleCards) remindedKeys = pushUniqueCapped(remindedKeys, c.key, MEM_STALE_KEYS_CAP);
+          }
+          needMem = [];
+        }
+        if (hintParts.length > 0) nextHint = hintParts.join('\n\n');
         lastEditHint = now;
         lastPostEditRemindedSeq = editSeq;
+        metaDirty = true;
       }
 
       if (nextHint) {
@@ -642,6 +701,8 @@ function handlePostToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
           lastWriteHint: nextLastWriteHint,
           editedFilesSinceReuse: needReuse,
           editedFilesSinceImpact: needImpact,
+          editedFilesSinceMemCheck: needMem,
+          staleMemRemindedKeys: remindedKeys,
           editSeq,
           lastPostEditRemindedSeq,
           nonEditSinceLastEdit,
@@ -730,10 +791,21 @@ function handlePreInvocation(payload, metaPath, now) {
           injectedRecall[item.key] = item.card;
         }
         if (recallLines.length > 0) {
-          parts.push(`Relevant memory:\n${recallLines.join('\n')}`);
+          parts.push(formatRecallCandidateBlock(recallLines, RECALL_STALE_FOOTER));
           nextMeta.injectedRecallCards = injectedRecall;
           metaChanged = true;
         }
+      }
+    }
+    if (arm !== 'A0' && hasMemoryDb(repo) && !nextMeta.brokenMemReminded) {
+      let remindedKeys = Array.isArray(nextMeta.staleMemRemindedKeys) ? [...nextMeta.staleMemRemindedKeys] : [];
+      const broken = queryOneBrokenNote(repo, globalEnDir(), remindedKeys);
+      nextMeta.brokenMemReminded = true;
+      metaChanged = true;
+      if (broken) {
+        parts.push(buildStaleMemHint([broken], 'broken', repo));
+        remindedKeys = pushUniqueCapped(remindedKeys, broken.key, MEM_STALE_KEYS_CAP);
+        nextMeta.staleMemRemindedKeys = remindedKeys;
       }
     }
   }
@@ -757,7 +829,7 @@ function handlePreInvocation(payload, metaPath, now) {
 
 function handleStop(payload, metaPath) {
   const arm = resolveSteerArm();
-  if (arm !== 'A3' && arm !== 'A4') return {};
+  if (arm !== 'A3' && arm !== 'A4' && arm !== 'A5') return {};
   if (payload?.terminationReason !== 'NO_TOOL_CALL') return {};
   if (payload?.continuationActive) return {};
   if (payload?.fullyIdle === false) return {};
@@ -773,15 +845,30 @@ function handleStop(payload, metaPath) {
   const editSeq = typeof meta.editSeq === 'number' ? meta.editSeq : 0;
   if (meta.lastStopGateEditSeq === editSeq) return {};
 
+  const needMem = Array.isArray(meta.editedFilesSinceMemCheck) ? meta.editedFilesSinceMemCheck : [];
+  let remindedKeys = Array.isArray(meta.staleMemRemindedKeys) ? [...meta.staleMemRemindedKeys] : [];
+  let reason = buildPostEditHint(repo, needReuse, needImpact);
+  let nextNeedMem = needMem;
+  if (needMem.length > 0 && hasMemoryDb(repo)) {
+    const staleCards = queryStaleNotesForFiles(repo, globalEnDir(), needMem, remindedKeys, 3);
+    if (staleCards.length > 0) {
+      reason = `${reason}\n\n${buildStaleMemHint(staleCards, 'edited', repo)}`;
+      for (const c of staleCards) remindedKeys = pushUniqueCapped(remindedKeys, c.key, MEM_STALE_KEYS_CAP);
+    }
+    nextNeedMem = [];
+  }
+
   writeJsonAtomic(metaPath, {
     ...meta,
     steerArm: arm,
+    editedFilesSinceMemCheck: nextNeedMem,
+    staleMemRemindedKeys: remindedKeys,
     lastStopGateEditSeq: editSeq,
     stopGateCount: (typeof meta.stopGateCount === 'number' ? meta.stopGateCount : 0) + 1,
   });
   return {
     decision: 'continue',
-    reason: buildPostEditHint(repo, needReuse, needImpact),
+    reason,
   };
 }
 

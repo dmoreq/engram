@@ -4,7 +4,7 @@
 // conversation's ledger, preventing cross-chat leakage.
 // Zero Node/host APIs: callers inject `readUsageEntries`.
 
-import type { SessionDoc } from './session-view.ts'
+
 
 const TIMELINE_BUCKETS = 24
 const PRICE_PER_TOKEN = 0.000003
@@ -12,46 +12,47 @@ const CACHE_LOW = 0.05
 const CACHE_HIGH = 0.1
 
 const DIAG_TOOLS = new Set(['session', 'usage', 'stats', 'doctor', 'dashboard', 'other', 'build'])
-const GRAPH_TOOLS = new Set(['callers', 'callees', 'context', 'impact', 'imports', 'symbols'])
+const GRAPH_TOOLS = new Set(['arch', 'callers', 'callees', 'context', 'impact', 'imports', 'symbols'])
 const SEARCH_TOOLS = new Set(['search', 'reuse'])
 
-export type ConvEgCall = {
-  t: number
-  ts_ms?: number
-  repo?: string
-  tool: string
-  ms?: number
-  sub?: boolean
-}
 
-export type UsageLogRow = {
-  ts: number
-  ts_ms?: number
-  tool: string
-  repo?: string
-  agent?: string
-  exit_code?: number
-  result_count?: number
-  shown?: number
-  latency_us?: number
-  output_bytes?: number
-  src_bytes?: number
-  net_tokens_saved?: number
-  stale?: boolean
-  truncated?: boolean
-  dup?: boolean | number
-  autobuild_us?: number
-  mem_keys?: string[]
-  outcome?: string
-}
 
-export type ReadUsageFn = (
-  usageLogPath: string,
-  since: number,
-  agent: string,
-) => { readable: boolean; entries: UsageLogRow[] }
 
-function estimatedTokensSaved(tool: string, shown: number, resultCount: number): number {
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function estimatedTokensSaved(tool        , shown        , resultCount        )         {
   if (GRAPH_TOOLS.has(tool) && tool !== 'symbols') return shown * 350 + 100
   if (tool === 'search') return shown * 300 + 100
   if (tool === 'reuse') return resultCount === 0 ? 0 : resultCount * 800 + 1200
@@ -61,20 +62,20 @@ function estimatedTokensSaved(tool: string, shown: number, resultCount: number):
   return 0
 }
 
-function exitClass(code: number): 'ok' | 'empty' | 'ambiguous' | 'error' {
+function exitClass(code        )                                         {
   if (code === 0) return 'ok'
   if (code === 1) return 'empty'
   if (code === 2) return 'ambiguous'
   return 'error'
 }
 
-function percentile(sorted: number[], q: number): number | null {
+function percentile(sorted          , q        )                {
   if (sorted.length === 0) return null
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * q) - 1))
   return sorted[idx] ?? null
 }
 
-function pillarFor(tool: string): string {
+function pillarFor(tool        )         {
   if (tool === 'reuse') return 'Reuse'
   if (tool === 'search') return 'Search'
   if (tool === 'symbols') return 'Symbols'
@@ -84,20 +85,20 @@ function pillarFor(tool: string): string {
   return 'Other'
 }
 
-export function nearestUnusedIndex<T>(
-  items: T[],
-  used: Set<number>,
-  target: number | { start: number; end: number },
-  getT: (item: T) => number,
-  accept: (item: T) => boolean,
+export function nearestUnusedIndex   (
+  items     ,
+  used             ,
+  target                                         ,
+  getT                     ,
+  accept                      ,
   maxDiff = 20,
-): number {
+)         {
   const end = typeof target === 'object' && target !== null ? target.end : target
   const start = typeof target === 'object' && target !== null ? target.start : target
   let bestIdx = -1
   let bestDiff = maxDiff
   for (let i = 0; i < items.length; i++) {
-    const item = items[i]!
+    const item = items[i]
     if (used.has(i) || !accept(item)) continue
     const itemT = getT(item)
     const diff = itemT < start ? start - itemT : itemT > end ? itemT - end : 0
@@ -110,12 +111,12 @@ export function nearestUnusedIndex<T>(
   return bestIdx
 }
 
-function matchEntriesToConv(entries: UsageLogRow[], convEgCalls: ConvEgCall[]): UsageLogRow[] {
-  const used = new Set<number>()
-  const matched: UsageLogRow[] = []
+function matchEntriesToConv(entries               , convEgCalls              )                {
+  const used = new Set        ()
+  const matched                = []
   for (const call of convEgCalls) {
     const hasMs = typeof call.ts_ms === 'number' && call.ts_ms > 0
-    const endMs = hasMs ? call.ts_ms! : call.t * 1000
+    const endMs = hasMs ? call.ts_ms  : call.t * 1000
     const startedMs = typeof call.ms === 'number' && call.ms > 0 ? endMs - call.ms : endMs
     const bestIdx = nearestUnusedIndex(
       entries,
@@ -133,7 +134,7 @@ function matchEntriesToConv(entries: UsageLogRow[], convEgCalls: ConvEgCall[]): 
     )
     if (bestIdx >= 0) {
       used.add(bestIdx)
-      matched.push(entries[bestIdx]!)
+      matched.push(entries[bestIdx] )
     }
   }
   return matched.sort((a, b) => (a.ts_ms ?? a.ts * 1000) - (b.ts_ms ?? b.ts * 1000))
@@ -151,7 +152,7 @@ function emptyMeasured() {
   }
 }
 
-function emptyDoc(doc: SessionDoc, nowSec: number): SessionDoc {
+function emptyDoc(doc            , nowSec        )             {
   return {
     ...doc,
     generated_at: nowSec,
@@ -165,6 +166,9 @@ function emptyDoc(doc: SessionDoc, nowSec: number): SessionDoc {
     p50_ms: null,
     p95_ms: null,
     saved_tokens: 0,
+    net_saved_tokens: 0,
+    src_bytes: 0,
+    out_bytes: 0,
     saved_dollars: { low: 0, high: 0 },
     previous: null,
     timeline: [],
@@ -176,7 +180,7 @@ function emptyDoc(doc: SessionDoc, nowSec: number): SessionDoc {
   }
 }
 
-function measuredGroup(rows: UsageLogRow[], pred: (tool: string) => boolean) {
+function measuredGroup(rows               , pred                           ) {
   let calls = 0
   let sumBytes = 0
   let sized = 0
@@ -196,14 +200,14 @@ function measuredGroup(rows: UsageLogRow[], pred: (tool: string) => boolean) {
  * THIS conversation's ledger, preventing cross-chat leakage.
  */
 export function scopeSessionDocToConversation(
-  doc: SessionDoc,
-  usageLogPath: string,
-  convEgCalls: ConvEgCall[],
-  since: number,
-  nowSec: number,
-  readUsage: ReadUsageFn,
+  doc            ,
+  usageLogPath        ,
+  convEgCalls              ,
+  since        ,
+  nowSec        ,
+  readUsage             ,
   globalUsageLogPath = '',
-): SessionDoc {
+)             {
   if (!doc) return doc
   if (!Array.isArray(convEgCalls) || convEgCalls.length === 0) {
     return emptyDoc(doc, nowSec)
@@ -240,13 +244,14 @@ export function scopeSessionDocToConversation(
   let savedTokens = 0
   let netSavedTokens = 0
   let srcBytesTotal = 0
-  const allLats: number[] = []
+  let outBytesTotal = 0
+  const allLats           = []
   const funnel = { ok: 0, empty_miss: 0, ambiguous: 0, errors: 0, stale: 0, truncated: 0 }
-  const toolMap = new Map<
-    string,
-    { tool: string; calls: number; errors: number; misses: number; stale: number; lats: number[]; saved_tokens: number; items: number }
-  >()
-  const pillarMap = new Map<string, { pillar: string; calls: number; saved_tokens: number }>()
+  const toolMap = new Map
+
+
+   ()
+  const pillarMap = new Map                                                                 ()
 
   for (const e of matched) {
     const cls = exitClass(e.exit_code ?? 0)
@@ -269,9 +274,10 @@ export function scopeSessionDocToConversation(
     else if (cls === 'empty') misses++
     else if (cls === 'ok') {
       savedTokens += saved
-      const net = typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved
+      const net = typeof e.net_saved_tokens === 'number' ? e.net_saved_tokens : typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved
       netSavedTokens += net
       if (typeof e.src_bytes === 'number') srcBytesTotal += e.src_bytes
+      if (typeof e.output_bytes === 'number') outBytesTotal += e.output_bytes
     }
 
     if (latMs !== null) allLats.push(latMs)
@@ -341,7 +347,7 @@ export function scopeSessionDocToConversation(
       const rc = Math.max(0, Number(e.result_count) || 0)
       const shown = Math.max(0, Number(e.shown ?? e.result_count) || 0)
       const saved = cls === 'ok' ? estimatedTokensSaved(e.tool, shown, rc) : 0
-      const netSaved = typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved
+      const netSaved = typeof e.net_saved_tokens === 'number' ? e.net_saved_tokens : typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved
       return {
         t: Math.floor(e.ts),
         tool: e.tool,
@@ -359,7 +365,7 @@ export function scopeSessionDocToConversation(
       }
     })
 
-  const start = since > 0 ? since : Math.floor(matched[0]!.ts)
+  const start = since > 0 ? since : Math.floor(matched[0] .ts)
   const step = Math.max(1, (nowSec - start) / TIMELINE_BUCKETS)
   const timeline = Array.from({ length: TIMELINE_BUCKETS }, (_, i) => {
     const lo = start + step * i
@@ -367,7 +373,13 @@ export function scopeSessionDocToConversation(
     const bucket = matched.filter((e) => e.ts >= lo && e.ts < hi)
     let bErr = 0
     let bSaved = 0
+    let bGraph = 0
+    let bReuse = 0
+    let bMemory = 0
     for (const e of bucket) {
+      if (GRAPH_TOOLS.has(e.tool)) bGraph++
+      else if (SEARCH_TOOLS.has(e.tool)) bReuse++
+      else if (e.tool.startsWith('mem_')) bMemory++
       const cls = exitClass(e.exit_code ?? 0)
       if (cls === 'error') bErr++
       else if (cls === 'ok') {
@@ -376,13 +388,13 @@ export function scopeSessionDocToConversation(
         bSaved += estimatedTokensSaved(e.tool, shown, rc)
       }
     }
-    return { t: Math.floor(lo), calls: bucket.length, errors: bErr, saved_tokens: bSaved }
+    return { t: Math.floor(lo), calls: bucket.length, errors: bErr, saved_tokens: bSaved, graph: bGraph, reuse: bReuse, memory: bMemory }
   })
 
   const nonDiag = matched.filter((e) => !DIAG_TOOLS.has(e.tool))
   const mLats = nonDiag
     .map((e) => (typeof e.latency_us === 'number' ? e.latency_us / 1000 : null))
-    .filter((v): v is number => v !== null)
+    .filter((v)              => v !== null)
     .sort((a, b) => a - b)
   let sumBytes = 0
   let sized = 0
@@ -418,6 +430,7 @@ export function scopeSessionDocToConversation(
     saved_tokens: savedTokens,
     net_saved_tokens: netSavedTokens,
     src_bytes: srcBytesTotal,
+    out_bytes: outBytesTotal,
     saved_dollars: { low: dollars * CACHE_LOW, high: dollars * CACHE_HIGH },
     timeline,
     recent,
