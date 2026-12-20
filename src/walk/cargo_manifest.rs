@@ -40,7 +40,14 @@ fn cached_cargo_crate_name(manifest: &Path) -> Option<String> {
     if let Some(v) = cache.lock().ok().and_then(|g| g.get(manifest).cloned()) {
         return v;
     }
-    let parsed = parse_cargo_crate_name(&std::fs::read_to_string(manifest).ok()?);
+    if std::fs::symlink_metadata(manifest)
+        .ok()?
+        .file_type()
+        .is_symlink()
+    {
+        return None;
+    }
+    let parsed = parse_cargo_crate_name(&crate::walk::read_capped(manifest, 256 * 1024)?);
     if let Ok(mut g) = cache.lock() {
         g.insert(manifest.to_path_buf(), parsed.clone());
     }

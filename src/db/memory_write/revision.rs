@@ -140,7 +140,7 @@ pub(super) fn update_existing_memory(
     hash: i64,
     fts_unicode: &str,
 ) -> Result<i64> {
-    let new_rev = (row.rev + 1).max(note.initial_rev.unwrap_or(0));
+    let new_rev = row.rev.saturating_add(1);
     let updated_at = note.updated_at.unwrap_or(now);
     tx.execute(
         "UPDATE memories SET rev = ?1, kind = ?2, session = ?3, body = ?4, tags = ?5, refs = ?6,

@@ -12,9 +12,19 @@ pub fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<()> {
 }
 
 /// Read one meta-manifest value (built_at, source_rev, counters).
+/// Returns `None` on missing row or error; callers needing strict corruption
+/// propagation should use [`try_meta_get`].
 pub fn meta_get(conn: &Connection, key: &str) -> Option<String> {
-    conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
-        .ok()
+    try_meta_get(conn, key).ok().flatten()
+}
+
+/// Fallible meta lookup: `Ok(None)` when the key is absent, `Err` on SQLite
+/// errors such as `SQLITE_CORRUPT`.
+pub fn try_meta_get(conn: &Connection, key: &str) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    Ok(conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .optional()?)
 }
 
 /// Meta key names — the single vocabulary shared by the build-time writers

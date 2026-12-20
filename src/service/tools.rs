@@ -246,7 +246,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "reuse",
-        description: "Duplicate/reuse scan; limit=0 count-only; deep=semantic/arbitrate",
+        description: "Scan for duplicate logic. Verify a matching helper in source and call it. limit=0 counts; deep enables semantic checks.",
         params: &[
             p_str_arr!("paths", "Paths (default git diff)"),
             p_bool!("all", "Scan entire repo instead of git diff"),
@@ -318,7 +318,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "mem_query",
-        description: "Rank memory notes (pass 'terms', not 'query'; not with all=true)",
+        description: "Rank memory notes by terms. Copy the full value after key= for follow-up calls. Use terms or all=true.",
         params: &[
             p_str!("terms", false, "Terms (not with all)"),
             p_bool!("all", "List by recency, not rank"),

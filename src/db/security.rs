@@ -22,15 +22,35 @@ pub(crate) fn harden_mode(_: &Path, _: u32) -> Result<()> {
 /// Reject a symlinked path before any write or open: a symlink can redirect
 /// every later operation outside the intended confinement root.
 pub(crate) fn reject_symlink(path: &Path, label: &str) -> Result<()> {
-    if let Ok(meta) = fs::symlink_metadata(path) {
+    // Strip trailing path separators so `/tmp/sym/` checks the symlink itself,
+    // not the directory it resolves to.
+    let target = strip_trailing_seps(path);
+    if let Ok(meta) = fs::symlink_metadata(target) {
         if meta.file_type().is_symlink() {
             return Err(EgError::Internal(format!(
                 "refusing symlinked {label}: {}",
-                path.display()
+                target.display()
             )));
         }
     }
     Ok(())
+}
+
+fn strip_trailing_seps(path: &Path) -> &Path {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = path.as_os_str().as_bytes();
+        let trimmed = match bytes.iter().rposition(|&b| b != b'/') {
+            Some(pos) => &bytes[..=pos],
+            None => bytes, // all slashes ("/")
+        };
+        Path::new(std::ffi::OsStr::from_bytes(trimmed))
+    }
+    #[cfg(not(unix))]
+    {
+        path
+    }
 }
 
 /// Reject a symlinked or non-regular journal file. `File::open` follows a
@@ -39,18 +59,30 @@ pub(crate) fn reject_symlink(path: &Path, label: &str) -> Result<()> {
 pub(crate) fn reject_unsafe_journal(root: &Path) -> Result<()> {
     let dir = eg_dir(root);
     reject_symlink(&dir, ".engram directory")?;
-    for name in ["usage.log", "usage.log.1"] {
-        let path = dir.join(name);
-        if let Ok(meta) = fs::symlink_metadata(&path) {
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                return Err(EgError::Internal(format!(
-                    "refusing unsafe journal file: {}",
-                    path.display()
-                )));
-            }
-        }
+    for name in [
+        "usage.log",
+        "usage.log.1",
+        "usage.lock",
+        "usage.rollup.jsonl",
+    ] {
+        reject_unsafe_journal_file(&dir.join(name))?;
     }
     reject_tracked_eg_dir(root)
+}
+
+pub(crate) fn reject_unsafe_journal_file(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        reject_symlink(parent, ".engram directory")?;
+    }
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(EgError::Internal(format!(
+                "refusing unsafe journal file: {}",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Create or validate the machine-wide confinement directory and keep it

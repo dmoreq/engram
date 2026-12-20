@@ -51,11 +51,12 @@ pub fn discover_root(explicit: Option<&Path>) -> Result<PathBuf> {
                     p.display()
                 )));
             }
-            p.to_path_buf()
+            std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
         }
         None => {
             let cwd = std::env::current_dir()
                 .map_err(|e| EgError::Internal(format!("cannot read cwd: {e}")))?;
+            let cwd = std::fs::canonicalize(&cwd).unwrap_or(cwd);
             find_git_root(&cwd).ok_or_else(|| {
                 EgError::Usage("no git root ancestor found — pass --root <path>".to_string())
             })?

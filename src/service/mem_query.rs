@@ -257,8 +257,9 @@ fn render_items(
             };
             let statuses = collect_ref_statuses(ic, r, cr, row, recs, *is_global);
             let status = aggregate_ref_status(&statuses);
-            let full = crate::memory::render_row_tagged(row, &mem_row_tag(row, *is_global, status));
-            let summary = crate::memory::render_row_compact(row, false);
+            let tag = mem_row_tag(row, *is_global, status);
+            let full = crate::memory::render_row_tagged(row, &tag);
+            let summary = crate::memory::render_row_compact(row, false, &tag);
             (full, summary)
         })
         .collect()

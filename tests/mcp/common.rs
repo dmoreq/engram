@@ -225,7 +225,9 @@ impl AsRef<OsStr> for TempRepo {
 }
 
 fn make_dir(prefix: &str) -> TempRepo {
-    let dir = std::env::temp_dir().join(format!("{prefix}-{}", std::process::id()));
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     TempRepo(Arc::new(TempRepoInner(dir)))

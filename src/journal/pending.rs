@@ -100,9 +100,11 @@ fn is_zero_u64(v: &u64) -> bool {
     *v == 0
 }
 
+pub(super) static DISABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 thread_local! {
     pub(super) static PENDING: RefCell<Option<Pending>> = const { RefCell::new(None) };
-    pub(super) static DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub(super) fn derive_outcome(exit_code: i32, result_count: usize) -> &'static str {

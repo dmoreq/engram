@@ -20,7 +20,7 @@ use crate::extract::{Confidence, EdgeKind, NewSymbol, SCHEMA_VERSION};
 pub const GRAMMAR_VERSION: &str = env!("ENGRAM_GRAMMAR_VERSION");
 /// Extraction revision: older indexes must be re-extracted when capture or
 /// resolution rules change. This does not change the table shape.
-pub const SIGNATURE_VERSION: &str = "6";
+pub const SIGNATURE_VERSION: &str = "7";
 /// Per-symbol metric-rule version (Amendment 19); a mismatch disables the fast path.
 pub const METRICS_VERSION: &str = "2";
 
@@ -28,11 +28,7 @@ fn unsafe_lock(path: &Path) -> EgError {
     EgError::Internal(format!("refusing unsafe build lock: {}", path.display()))
 }
 
-/// Create or validate a directory, refusing a symlinked path (a symlink can
-/// redirect every later write outside the confinement root). `recursive`
-/// creates missing parents for the global store; the repo-local `.engram`
-/// must not nest. A creation race (two first-time writers) re-validates the
-/// winner's directory. Shared by the local and global `.engram` sides.
+/// Create or validate a directory, refusing symlinks. `recursive` is for global store.
 pub(crate) fn ensure_dir_validated(path: &Path, label: &str, recursive: bool) -> Result<()> {
     reject_symlink(path, label)?;
     match fs::symlink_metadata(path) {
@@ -73,10 +69,7 @@ fn unexpected_gitignore(marker: &Path) -> EgError {
     ))
 }
 
-/// Write the tool-owned `.engram/.gitignore` (`*`) on first build so the
-/// directory disappears from `git status` without touching the repo's own
-/// .gitignore. Fail-closed: a symlink, non-regular file (FIFO/device —
-/// rejected before any open), over-cap file, or wrong content is an error.
+/// Write tool-owned `.engram/.gitignore` (`*`) on first build. Fail-closed on symlinks/non-regular files.
 pub fn ensure_eg_gitignore(root: &Path) -> Result<()> {
     let dir = ensure_eg_dir(root)?;
     let marker = dir.join(".gitignore");
@@ -147,7 +140,6 @@ pub(crate) fn link_count(meta: &fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     meta.nlink()
 }
-
 #[cfg(not(unix))]
 pub(crate) fn link_count(_: &fs::Metadata) -> u64 {
     1
@@ -292,6 +284,15 @@ pub fn publish_new_index(root: &Path) -> Result<()> {
         .open(&new)?
         .sync_all()?;
     fs::rename(&new, db_path(root))?;
+    // Remove any stale SQLite sidecars left behind by a crashed RW session
+    // (such as upsert_symbol_embeddings) so they never replay onto the new DB.
+    let published = db_path(root);
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let sidecar = PathBuf::from(format!("{}{suffix}", published.display()));
+        if fs::symlink_metadata(&sidecar).is_ok_and(|m| !m.file_type().is_symlink()) {
+            let _ = fs::remove_file(&sidecar);
+        }
+    }
     // Best-effort directory fsync: makes the rename durable. If it fails, a
     // crash can revert to the previous index, never expose a missing one.
     if let Ok(dir) = File::open(eg_dir(root)) {
@@ -300,22 +301,8 @@ pub fn publish_new_index(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Outcome of `upsert_symbol_embeddings`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpsertEmbeddingsOutcome {
-    Written(usize),
-    LockBusy,
-    StaleSnapshot,
-}
-
-/// Embedding row paired with its symbol span for in-transaction identity verification.
-#[derive(Debug, Clone)]
-pub struct VerifiedEmbeddingRow {
-    pub row: SymbolEmbeddingRow,
-    pub file_path: String,
-    pub line_start: i64,
-    pub line_end: i64,
-}
+mod types;
+pub use types::{UpsertEmbeddingsOutcome, VerifiedEmbeddingRow};
 
 fn open_embeddings_rw(path: &Path) -> Result<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
@@ -338,6 +325,10 @@ pub fn upsert_symbol_embeddings(
     reject_symlink(&eg_dir(root), ".engram directory")?;
     let path = db_path(root);
     reject_symlink(&path, "index.db")?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = PathBuf::from(format!("{}{suffix}", path.display()));
+        reject_symlink(&sidecar, "index sidecar")?;
+    }
     let _lock = match BuildLock::acquire(root) {
         Ok(lock) => lock,
         Err(EgError::Locked(_)) => return Ok(UpsertEmbeddingsOutcome::LockBusy),
@@ -363,39 +354,26 @@ pub fn upsert_symbol_embeddings(
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    //! Filesystem mutation helpers for db tests: every fs write performed by
-    //! the db test modules is defined here, lexically inside `db.rs`.
-
     use std::fs;
     use std::path::{Path, PathBuf};
-
-    /// Fresh throwaway test root (`eg-{name}-{pid}`), wiped from any previous
-    /// run; shared by journal, doctor, and walk tests.
     pub(crate) fn temp_root(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("eg-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
     }
-
     pub(crate) fn write_file(path: impl AsRef<Path>, bytes: &[u8]) -> std::io::Result<()> {
         fs::write(path, bytes)
     }
-
     pub(crate) fn unlink_file(path: impl AsRef<Path>) -> std::io::Result<()> {
         fs::remove_file(path)
     }
-
-    /// A git command for fixtures with every `GIT_*` variable stripped.
     pub(crate) fn stripped_git() -> std::process::Command {
         crate::repo::clean_git_command(None, &[])
     }
-
     pub(crate) fn make_dir_all(path: impl AsRef<Path>) -> std::io::Result<()> {
         fs::create_dir_all(path)
     }
-
-    /// Symlink fixture for liveness tests (`link` -> `target`); Unix-only.
     #[cfg(unix)]
     pub(crate) fn make_symlink(
         target: impl AsRef<Path>,
@@ -403,7 +381,6 @@ pub(crate) mod test_support {
     ) -> std::io::Result<()> {
         std::os::unix::fs::symlink(target, link)
     }
-
     pub(crate) fn remove_tree(path: impl AsRef<Path>) {
         let _ = fs::remove_dir_all(path);
     }
@@ -434,10 +411,17 @@ pub fn archive_and_reinit_memory_db(path: &Path) -> Result<PathBuf> {
         }
         backup = parent.join(format!("{base}.bak.{epoch}.{seq}"));
     }
-    fs::rename(path, &backup)?;
-    for suffix in ["-wal", "-shm"] {
+    for suffix in ["-wal", "-shm", "-journal"] {
         let sidecar = PathBuf::from(format!("{}{suffix}", path.display()));
-        if sidecar.exists() && reject_symlink(&sidecar, "memory sidecar").is_ok() {
+        if fs::symlink_metadata(&sidecar).is_ok() {
+            reject_symlink(&sidecar, "memory sidecar")?;
+        }
+    }
+    fs::rename(path, &backup)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = PathBuf::from(format!("{}{suffix}", path.display()));
+        if fs::symlink_metadata(&sidecar).is_ok() {
+            reject_symlink(&sidecar, "memory sidecar")?;
             let sidecar_bak = PathBuf::from(format!("{}{suffix}", backup.display()));
             if fs::rename(&sidecar, &sidecar_bak).is_err() {
                 let _ = fs::remove_file(&sidecar);
@@ -446,6 +430,25 @@ pub fn archive_and_reinit_memory_db(path: &Path) -> Result<PathBuf> {
     }
     memory_store::init_fresh_memory_db(path)?;
     Ok(backup)
+}
+
+/// Atomically publish a freshly initialized temporary `memory.db` into `path`
+/// only when no competing creator beat us to it. Lives in top-level `db.rs` to
+/// keep filesystem rename/remove primitives strictly confined.
+pub(crate) fn publish_init_memory_db(tmp: &Path, path: &Path) -> Result<()> {
+    match fs::hard_link(tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Clean up a temporary `memory.db` init file and any SQLite sidecars.
+pub(crate) fn cleanup_init_memory_db(tmp: &Path) {
+    let _ = fs::remove_file(tmp);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let _ = fs::remove_file(PathBuf::from(format!("{}{suffix}", tmp.display())));
+    }
 }
 
 mod git_index;
@@ -465,6 +468,16 @@ mod query_state;
 mod security;
 mod sql;
 
+pub(crate) use git_index::{index_file_path, read_dirc_entries, DircEntry};
+pub use inserts::SymbolEmbeddingRow;
+pub(crate) use inserts::*;
+pub use inserts_batch::insert_symbols;
+#[cfg(feature = "judge")]
+pub(crate) use memory_embed::*;
+pub(crate) use memory_query::*;
+pub(crate) use memory_store::{map_memory_err, *};
+pub(crate) use memory_write::*;
+pub(crate) use meta::*;
 pub use open::{
     check_schema_version, evict_mcp_cache, open_cached_for_mcp, open_for_query, try_open_index,
     CachedConnection, IndexOpenError,
@@ -473,18 +486,6 @@ pub(crate) use open::{
     current_index_stamp, evict_mcp_mem_cache, mcp_cache_epoch, open_cached_global_memory,
     open_cached_local_memory, open_readonly_hardened, CachedMemConnection, McpIndexStamp,
 };
-
-pub(crate) use git_index::{index_file_path, read_dirc_entries, DircEntry};
-pub use inserts::SymbolEmbeddingRow;
-pub(crate) use inserts::*;
-pub use inserts_batch::insert_symbols;
-#[cfg(feature = "judge")]
-pub(crate) use memory_embed::*;
-pub(crate) use memory_query::*;
-pub(crate) use memory_store::map_memory_err;
-pub(crate) use memory_store::*;
-pub(crate) use memory_write::*;
-pub(crate) use meta::*;
 pub(crate) use paths::file_size;
 pub use paths::{db_new_path, db_path, eg_dir};
 pub(crate) use query_state::*;

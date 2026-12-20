@@ -173,31 +173,40 @@ impl ParserSlot {
 /// Blank a leading run of XML/DOCTYPE declarations with spaces, preserving
 /// newlines so row numbers stay identical. `None` when nothing was blanked.
 fn sanitize_svg(src: &[u8]) -> Option<Vec<u8>> {
-    let mut out = src.to_vec();
     let mut cursor = 0usize;
-    let mut changed = false;
+    let mut blank_ranges = Vec::new();
     loop {
-        while cursor < out.len() && out[cursor].is_ascii_whitespace() {
+        while cursor < src.len() && src[cursor].is_ascii_whitespace() {
             cursor += 1;
         }
-        let rest = &out[cursor..];
-        let end = if rest.starts_with(b"<?") {
-            find_bytes(rest, b"?>").map(|i| i + 2)
+        let rest = &src[cursor..];
+        let (end, blank) = if rest.starts_with(b"<?") {
+            (find_bytes(rest, b"?>").map(|i| i + 2), true)
         } else if starts_with_ignore_case(rest, b"<!doctype") {
-            find_doctype_end(rest)
+            (find_doctype_end(rest), true)
+        } else if rest.starts_with(b"<!--") {
+            (find_bytes(rest, b"-->").map(|i| i + 3), false)
         } else {
-            None
+            (None, false)
         };
         let Some(end) = end else { break };
-        for byte in &mut out[cursor..cursor + end] {
+        if blank {
+            blank_ranges.push(cursor..cursor + end);
+        }
+        cursor += end;
+    }
+    if blank_ranges.is_empty() {
+        return None;
+    }
+    let mut out = src.to_vec();
+    for range in blank_ranges {
+        for byte in &mut out[range] {
             if *byte != b'\n' && *byte != b'\r' {
                 *byte = b' ';
             }
         }
-        cursor += end;
-        changed = true;
     }
-    changed.then_some(out)
+    Some(out)
 }
 
 fn starts_with_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {

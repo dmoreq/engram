@@ -281,10 +281,16 @@ impl std::error::Error for EgError {}
 
 impl From<rusqlite::Error> for EgError {
     fn from(e: rusqlite::Error) -> Self {
-        // Amendment 11a: corruption is detected where SQLite reports it (open
-        // or any statement), replacing the per-open quick_check scan.
         if is_sqlite_corruption(&e) {
             EgError::CorruptIndex(CORRUPT_INDEX_MSG.to_string())
+        } else if let rusqlite::Error::SqliteFailure(err, _) = &e {
+            if matches!(
+                err.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ) {
+                return EgError::Locked(0);
+            }
+            EgError::Internal(format!("database error: {e}"))
         } else {
             EgError::Internal(format!("database error: {e}"))
         }

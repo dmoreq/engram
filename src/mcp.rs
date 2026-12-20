@@ -5,7 +5,7 @@
 //! table, and every call dispatches through `service::execute`, so the MCP
 //! surface cannot drift from the CLI.
 
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -107,6 +107,7 @@ struct McpState {
     roots_queried: bool,
     bg_embed: BgEmbedWorker,
     directives_sent: std::collections::HashSet<PathBuf>,
+    pending_frames: std::collections::VecDeque<Value>,
 }
 
 /// Serve until stdin closes. All protocol output goes to stdout; the only
@@ -125,9 +126,10 @@ pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate:
         roots_queried: false,
         bg_embed,
         directives_sent: std::collections::HashSet::new(),
+        pending_frames: std::collections::VecDeque::new(),
     };
     if no_journal {
-        // Amendment 6 opt-out must hold on the MCP surface too (R6d A7).
+        // Opt-out must hold on the MCP surface too.
         crate::journal::disable();
     }
     // One telemetry session tag per MCP connection: every journal line and
@@ -144,6 +146,10 @@ pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate:
     let mut out = stdout.lock();
     let mut buf: Vec<u8> = Vec::new();
     loop {
+        if let Some(msg) = state.pending_frames.pop_front() {
+            handle_message(msg, &mut state, compact, &mut reader, &mut out)?;
+            continue;
+        }
         match read_frame(&mut reader, &mut out, &mut buf)? {
             Frame::Eof => return Ok(()),
             Frame::Skip => continue,
@@ -152,77 +158,8 @@ pub fn serve(root_arg: Option<&Path>, no_journal: bool, compact: bool) -> crate:
     }
 }
 
-/// One bounded input frame: a parsed message, a skipped frame (error already
-/// written), or end of input.
-enum Frame {
-    Eof,
-    Skip,
-    Message(Value),
-}
-
-/// Read one newline-delimited frame. The MCP input is untrusted: the 8 MiB
-/// cap keeps memory bounded, and an oversized frame is drained in chunks so
-/// the next request still starts at a clean line.
-fn read_frame(
-    reader: &mut impl BufRead,
-    out: &mut impl Write,
-    buf: &mut Vec<u8>,
-) -> std::io::Result<Frame> {
-    const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
-    buf.clear();
-    let read = reader
-        .by_ref()
-        .take(MAX_FRAME_BYTES + 1)
-        .read_until(b'\n', buf)?;
-    if read == 0 {
-        return Ok(Frame::Eof);
-    }
-    let newline_seen = buf.last() == Some(&b'\n');
-    if read as u64 > MAX_FRAME_BYTES {
-        // Drain the rest of the oversized frame. If the bounded read already
-        // consumed the delimiter, do not drain: the next line is a fresh request.
-        if !newline_seen {
-            drain_oversized_frame(reader)?;
-        }
-        write_error(out, Some(Value::Null), -32600, "frame too large")?;
-        return Ok(Frame::Skip);
-    }
-    let frame = match std::str::from_utf8(buf) {
-        Ok(text) => text.trim(),
-        Err(_) => {
-            write_error(out, Some(Value::Null), -32700, "parse error")?;
-            return Ok(Frame::Skip);
-        }
-    };
-    if frame.is_empty() {
-        return Ok(Frame::Skip);
-    }
-    match serde_json::from_str(frame) {
-        Ok(v) => Ok(Frame::Message(v)),
-        Err(_) => {
-            write_error(out, Some(Value::Null), -32700, "parse error")?;
-            Ok(Frame::Skip)
-        }
-    }
-}
-
-/// Drain an oversized frame chunk by chunk until its newline delimiter (or
-/// EOF), so the next request starts at a clean line.
-fn drain_oversized_frame(reader: &mut impl BufRead) -> std::io::Result<()> {
-    loop {
-        let chunk = reader.fill_buf()?;
-        if chunk.is_empty() {
-            break;
-        }
-        let nl = chunk.iter().position(|&b| b == b'\n');
-        let take = nl.map(|i| i + 1).unwrap_or(chunk.len());
-        reader.consume(take);
-        if nl.is_some() {
-            break;
-        }
-    }
-    Ok(())
-}
+mod frame;
+use frame::{read_frame, Frame};
 
 /// Validate the JSON-RPC envelope guards (object shape, protocol version, a
 /// string method) and return the frame id with its method; `None` when the
@@ -237,21 +174,48 @@ fn validate_envelope(
         write_error(out, Some(Value::Null), -32600, "invalid request")?;
         return Ok(None);
     }
-    let id = msg.get("id").cloned();
+    let id = match msg.get("id") {
+        None => None,
+        Some(v) if v.is_string() || v.is_number() || v.is_null() => Some(v.clone()),
+        Some(_) => {
+            write_error(
+                out,
+                Some(Value::Null),
+                -32600,
+                "invalid request: id must be a string, number, or null",
+            )?;
+            return Ok(None);
+        }
+    };
     if msg.get("jsonrpc").and_then(|v| v.as_str()) != Some("2.0") {
-        write_error(out, id, -32600, "invalid request: jsonrpc must be \"2.0\"")?;
+        write_error(
+            out,
+            Some(id.unwrap_or(Value::Null)),
+            -32600,
+            "invalid request: jsonrpc must be \"2.0\"",
+        )?;
         return Ok(None);
     }
     let Some(method_value) = msg.get("method") else {
         // A client response carries result/error and no method; ignore it.
         // Any other envelope without a method is an invalid request.
         if msg.get("result").is_none() && msg.get("error").is_none() {
-            write_error(out, id, -32600, "invalid request: missing method")?;
+            write_error(
+                out,
+                Some(id.unwrap_or(Value::Null)),
+                -32600,
+                "invalid request: missing method",
+            )?;
         }
         return Ok(None);
     };
     let Some(method) = method_value.as_str().map(str::to_string) else {
-        write_error(out, id, -32600, "invalid request: method must be a string")?;
+        write_error(
+            out,
+            Some(id.unwrap_or(Value::Null)),
+            -32600,
+            "invalid request: method must be a string",
+        )?;
         return Ok(None);
     };
     Ok(Some((id, method)))

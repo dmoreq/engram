@@ -50,11 +50,13 @@ pub(super) fn handle_initialize(
     }
     let requested = params
         .and_then(|p| p.get("protocolVersion"))
-        .and_then(|v| v.as_str())
-        .unwrap_or(PROTOCOL_VERSION)
-        .to_string();
+        .and_then(|v| v.as_str());
+    let negotiated = match requested {
+        Some(v) if v == PROTOCOL_VERSION => v,
+        _ => PROTOCOL_VERSION,
+    };
     let result = json!({
-        "protocolVersion": requested,
+        "protocolVersion": negotiated,
         "capabilities": {"tools": {}},
         "serverInfo": {"name": "engram", "version": env!("CARGO_PKG_VERSION")},
     });
@@ -103,10 +105,12 @@ pub(super) fn root_from_path(start: &Path) -> Option<PathBuf> {
 fn request_client_roots(
     root: &mut Option<PathBuf>,
     roots_queried: &mut bool,
+    pending_frames: &mut std::collections::VecDeque<Value>,
     reader: &mut impl BufRead,
     out: &mut impl Write,
 ) -> std::io::Result<()> {
     const ROOTS_REQ_ID: &str = "eg-roots-1";
+    const MAX_PENDING_FRAMES: usize = 64;
     *roots_queried = true;
     let req = json!({
         "jsonrpc": "2.0",
@@ -124,6 +128,10 @@ fn request_client_roots(
             Frame::Message(msg) => msg,
         };
         if msg.get("id").and_then(|v| v.as_str()) != Some(ROOTS_REQ_ID) {
+            pending_frames.push_back(msg);
+            if pending_frames.len() >= MAX_PENDING_FRAMES {
+                return Ok(());
+            }
             continue;
         }
         if let Some(resolved) = first_resolvable_root(&msg) {
@@ -168,7 +176,7 @@ fn infer_active_root(root: &mut Option<PathBuf>, explicit: bool, arguments: &Val
             arguments
                 .get("refs")
                 .and_then(|v| v.as_str())
-                .and_then(|s| s.split(',').next().map(str::trim))
+                .and_then(|s| s.split_whitespace().next())
                 .filter(|s| !s.is_empty() && !s.starts_with("symbol:") && !s.starts_with("key:"))
         });
     if let Some(file_val) = path_candidate {
@@ -240,7 +248,13 @@ pub(super) fn resolve_state_root(
     out: &mut impl Write,
 ) -> std::io::Result<Option<PathBuf>> {
     if state.root.is_none() && state.client_supports_roots && !state.roots_queried {
-        request_client_roots(&mut state.root, &mut state.roots_queried, reader, out)?;
+        request_client_roots(
+            &mut state.root,
+            &mut state.roots_queried,
+            &mut state.pending_frames,
+            reader,
+            out,
+        )?;
         state.root_explicit |= state.root.is_some();
     }
     infer_active_root(&mut state.root, state.root_explicit, arguments);

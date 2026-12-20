@@ -224,46 +224,109 @@ pub fn no_memory_error(root: &Path) -> EgError {
     ))
 }
 
+fn check_memory_sidecars(path: &Path) -> Result<()> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
+        crate::db::reject_symlink(&sidecar, "memory sidecar")?;
+    }
+    Ok(())
+}
+
+fn check_existing_memory_size(path: &Path) -> Result<()> {
+    let meta =
+        fs::symlink_metadata(path).map_err(|e| EgError::Internal(format!("io error: {e}")))?;
+    if !meta.is_file() || meta.len() < 100 {
+        return Err(EgError::CorruptMemory {
+            path: Some(path.to_path_buf()),
+            detail: "memory.db failed integrity check".to_string(),
+        });
+    }
+    Ok(())
+}
+
 fn open_memory_conn_path(
     path: &Path,
     create: bool,
     missing_err: impl FnOnce() -> EgError,
 ) -> Result<Connection> {
+    crate::db::security::reject_symlink(path, "memory.db")?;
+    check_memory_sidecars(path)?;
     let existed = path.exists();
     if !existed && !create {
         return Err(missing_err());
     }
-    let conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-    )
-    .map_err(|e| map_memory_err_at(Some(path), e))?;
-    memory_pragmas(&conn, path, false)?;
-    let version: i32 = conn
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(|e| map_memory_err_at(Some(path), e))?;
-    if version == 0 {
-        create_memory_schema(&conn)?;
+    if existed {
+        check_existing_memory_size(path)?;
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|e| map_memory_err_at(Some(path), e))?;
+        crate::db::open::harden_connection(&conn)?;
+        memory_pragmas(&conn, path, false)?;
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(|e| map_memory_err_at(Some(path), e))?;
+        if version == 0 {
+            return Err(EgError::CorruptMemory {
+                path: Some(path.to_path_buf()),
+                detail: "memory.db failed integrity check".to_string(),
+            });
+        }
+        check_memory_version(&conn, path)?;
+        let _ = crate::db::harden_mode(path, 0o600);
+        return Ok(conn);
     }
+    // Atomic initialization: build schema + stamp user_version into a sibling
+    // temp DB before renaming into place so concurrent readers never observe
+    // user_version == 0 on a live memory.db.
+    init_fresh_memory_db(path)?;
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| map_memory_err_at(Some(path), e))?;
+    crate::db::open::harden_connection(&conn)?;
+    memory_pragmas(&conn, path, false)?;
     check_memory_version(&conn, path)?;
-    // Owner-only mode: notes are private primary data.
-    let _ = crate::db::harden_mode(path, 0o600);
     Ok(conn)
 }
 
-/// Initialize a brand-new `memory.db` at `MEMORY_SCHEMA_VERSION` after the
-/// caller archived an incompatible or corrupt file.
+/// Initialize a brand-new `memory.db` at `MEMORY_SCHEMA_VERSION` atomically.
 pub(super) fn init_fresh_memory_db(path: &Path) -> Result<()> {
-    let conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-    )
-    .map_err(|e| map_memory_err_at(Some(path), e))?;
-    memory_pragmas(&conn, path, false)?;
-    create_memory_schema(&conn)?;
-    check_memory_version(&conn, path)?;
-    let _ = crate::db::harden_mode(path, 0o600);
-    Ok(())
+    crate::db::security::reject_symlink(path, "memory.db")?;
+    check_memory_sidecars(path)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| EgError::Internal("memory.db has no parent".into()))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("memory.db");
+    let tmp = parent.join(format!(
+        ".{name}.init.{}.{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let res = (|| -> Result<()> {
+        let conn = Connection::open_with_flags(
+            &tmp,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )
+        .map_err(|e| map_memory_err_at(Some(path), e))?;
+        crate::db::open::harden_connection(&conn)?;
+        memory_pragmas(&conn, &tmp, false)?;
+        create_memory_schema(&conn)?;
+        check_memory_version(&conn, &tmp)?;
+        // Switch back from WAL cleanly so no dangling temp -wal/-shm survive rename.
+        let _ = conn.execute_batch("PRAGMA journal_mode = DELETE;");
+        drop(conn);
+        let _ = crate::db::harden_mode(&tmp, 0o600);
+        // Only publish if no competing creator already placed a valid DB there.
+        crate::db::publish_init_memory_db(&tmp, path)?;
+        Ok(())
+    })();
+    if res.is_err() || tmp.exists() {
+        crate::db::cleanup_init_memory_db(&tmp);
+    }
+    res
 }
 
 /// Create the memory schema under SQLite's write lock.
@@ -297,11 +360,15 @@ fn open_memory_query_path(
     path: &Path,
     missing_err: impl FnOnce() -> EgError,
 ) -> Result<Connection> {
+    crate::db::security::reject_symlink(path, "memory.db")?;
+    check_memory_sidecars(path)?;
     if !path.exists() {
         return Err(missing_err());
     }
+    check_existing_memory_size(path)?;
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| map_memory_err_at(Some(path), e))?;
+    crate::db::open::harden_connection(&conn)?;
     memory_pragmas(&conn, path, true)?;
     check_memory_version(&conn, path)?;
     Ok(conn)
