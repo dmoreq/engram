@@ -95,6 +95,7 @@ fn all_commands() -> Vec<Cmd> {
             agent: None,
             window: None,
             engine_only: false,
+            engine_deep: false,
         },
         Cmd::Mem {
             action: MemAction::Write {

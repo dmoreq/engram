@@ -1,12 +1,16 @@
-//! Integration tests: dashboard context, security gates, snapshot collection, and Ratatui TestBackend rendering.
+//! Integration tests: dashboard context, security gates, Story TUI rendering across
+//! 80x24 / 120x36 / 160x48 in EN and VI, ASCII fallback, no-color, and --recap determinism.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
 use engram::dashboard::data::collect_snapshot;
+use engram::dashboard::tui::i18n::Lang;
+use engram::dashboard::tui::palette::ThemeMode;
+use engram::dashboard::tui::recap_print::render_recap_text;
 use engram::dashboard::tui::resolve_dashboard_context;
-use engram::dashboard::tui::state::{AppState, KeyAction, Tab};
+use engram::dashboard::tui::state::{AppState, KeyAction, Screen};
 use engram::dashboard::tui::views;
 
 use super::common::*;
@@ -54,18 +58,7 @@ fn dashboard_local_rejects_tracked_engram_dir() {
     assert!(err.to_string().contains("git-tracked"), "{err}");
 }
 
-#[test]
-fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
-    let repo = temp_repo("dash-tui-render");
-    fs::create_dir_all(repo.join("src")).unwrap();
-    fs::write(
-        repo.join("src/lib.rs"),
-        "pub fn alpha() {\n    let x = 1;\n}\n",
-    )
-    .unwrap();
-    let (code, _, _) = mem_write(&repo, "dash-note", "dashboard memory note", "fact");
-    assert_eq!(code, 0);
-
+fn write_fixture_log(repo: &std::path::Path) -> std::path::PathBuf {
     let log = repo.join(".engram/usage.log");
     fs::create_dir_all(log.parent().unwrap()).unwrap();
     let repo_str = repo.to_string_lossy();
@@ -75,28 +68,79 @@ fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
         .as_secs() as f64;
     let entries = [
         serde_json::json!({
-            "ts": now - 120.0,
-            "surface": "cli",
-            "tool": "callers",
+            "ts": now - 900.0,
+            "surface": "mcp",
+            "tool": "search",
+            "session": "sess-1",
             "repo": repo_str.as_ref(),
-            "repo_name": "dash-tui-render",
+            "repo_name": "dash-story",
             "agent": "codex",
-            "shown": 2,
-            "result_count": 2,
-            "latency_us": 1200.0,
+            "shown": 5,
+            "result_count": 5,
+            "src_bytes": 40960,
+            "output_bytes": 512,
+            "net_saved_tokens": 13000,
+            "latency_us": 1900.0,
+            "args": { "terms": "stale-ref anchor" },
             "exit_code": 0
         }),
         serde_json::json!({
-            "ts": now - 60.0,
+            "ts": now - 840.0,
             "surface": "mcp",
-            "tool": "search",
+            "tool": "mem_query",
+            "session": "sess-1",
             "repo": repo_str.as_ref(),
-            "repo_name": "dash-tui-render",
+            "repo_name": "dash-story",
             "agent": "codex",
             "shown": 1,
-            "latency_us": 800.0,
-            "args": { "terms": "alpha" },
+            "result_count": 1,
+            "net_saved_tokens": 600,
+            "mem_keys": ["dash-note"],
+            "latency_us": 1100.0,
+            "args": { "terms": "dash-note" },
             "exit_code": 0
+        }),
+        serde_json::json!({
+            "ts": now - 600.0,
+            "surface": "mcp",
+            "tool": "impact",
+            "session": "sess-1",
+            "repo": repo_str.as_ref(),
+            "repo_name": "dash-story",
+            "agent": "codex",
+            "shown": 0,
+            "result_count": 0,
+            "latency_us": 800.0,
+            "args": { "target": "MissingSym" },
+            "exit_code": 1
+        }),
+        serde_json::json!({
+            "ts": now - 595.0,
+            "surface": "mcp",
+            "tool": "impact",
+            "session": "sess-1",
+            "repo": repo_str.as_ref(),
+            "repo_name": "dash-story",
+            "agent": "codex",
+            "shown": 0,
+            "result_count": 0,
+            "latency_us": 700.0,
+            "args": { "target": "MissingSym" },
+            "exit_code": 1
+        }),
+        serde_json::json!({
+            "ts": now - 590.0,
+            "surface": "mcp",
+            "tool": "impact",
+            "session": "sess-1",
+            "repo": repo_str.as_ref(),
+            "repo_name": "dash-story",
+            "agent": "codex",
+            "shown": 0,
+            "result_count": 0,
+            "latency_us": 700.0,
+            "args": { "target": "MissingSym" },
+            "exit_code": 1
         }),
     ];
     let body = entries
@@ -106,85 +150,146 @@ fn dashboard_tui_renders_all_tabs_and_preserves_selection_on_refresh() {
         .join("\n")
         + "\n";
     fs::write(&log, body).unwrap();
+    log
+}
 
+#[test]
+fn story_screens_render_en_and_vi_across_all_widths() {
+    let repo = temp_repo("dash-story-render");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/lib.rs"), "pub fn alpha() {}\n").unwrap();
+    let (code, _, _) = mem_write(&repo, "dash-note", "story dashboard note", "fact");
+    assert_eq!(code, 0);
+    let log = write_fixture_log(&repo);
     let snap = collect_snapshot(Some(&repo), &log, false);
-    assert_eq!(snap.summary.total_calls, 2);
 
-    let mut state = AppState::new(false, false);
-    state.apply_snapshot(snap.clone(), "updated (live)".to_string());
+    for lang in [Lang::En, Lang::Vi] {
+        for (w, h) in [(80, 24), (120, 36), (160, 48)] {
+            let mut state = AppState::new(false, false, lang, ThemeMode::Dark, false);
+            state.apply_snapshot(snap.clone(), "live".to_string());
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
 
-    let mut term = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            for (key_ch, expected_screen) in [
+                ('1', Screen::Recap),
+                ('2', Screen::Replay),
+                ('3', Screen::Memory),
+                ('4', Screen::Health),
+            ] {
+                state.handle_key(key(KeyCode::Char(key_ch)));
+                assert_eq!(state.screen, expected_screen);
+                term.draw(|f| views::render(f, &state)).unwrap();
+                let txt = buffer_text(&term);
+                assert!(
+                    txt.contains("ngram"),
+                    "missing wordmark at {w}x{h} {lang:?}"
+                );
+                assert!(!txt.contains("5 Details"), "legacy tab 5 must not exist");
+            }
+        }
+    }
+}
+
+#[test]
+fn story_drawers_filters_ticker_and_ascii_fallback() {
+    let repo = temp_repo("dash-story-keys");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/lib.rs"), "pub fn beta() {}\n").unwrap();
+    let log = write_fixture_log(&repo);
+    let snap = collect_snapshot(Some(&repo), &log, false);
+
+    let mut state = AppState::new(false, true, Lang::En, ThemeMode::Light, true);
+    state.apply_snapshot(snap.clone(), "live".to_string());
+
+    let mut term = Terminal::new(TestBackend::new(120, 36)).unwrap();
     term.draw(|f| views::render(f, &state)).unwrap();
-    let pulse_txt = buffer_text(&term);
-    assert!(pulse_txt.contains("Total Calls"), "{pulse_txt}");
-    assert!(pulse_txt.contains("Pillar Token ROI"), "{pulse_txt}");
-    assert!(pulse_txt.contains("Anomalies"), "{pulse_txt}");
+    let recap_txt = buffer_text(&term);
+    assert!(recap_txt.contains("measured"), "{recap_txt}");
+    assert!(recap_txt.contains("Graph"), "{recap_txt}");
+    assert!(recap_txt.contains("Notable moments"), "{recap_txt}");
 
-    // Switch to Efficiency tab (2) and check funnel, tool matrix, and agent scorecard.
+    // Live refresh with a new entry triggers 5s ticker while keeping cursor/screen.
     state.handle_key(key(KeyCode::Char('2')));
-    assert_eq!(state.tab, Tab::Efficiency);
-    term.draw(|f| views::render(f, &state)).unwrap();
-    let eff_txt = buffer_text(&term);
-    assert!(eff_txt.contains("Tool Efficiency Matrix"), "{eff_txt}");
-    assert!(eff_txt.contains("codex"), "{eff_txt}");
-    assert!(eff_txt.contains("callers"), "{eff_txt}");
-
-    // Surface filter [s] -> cli -> updates analytics consistently.
-    state.handle_key(key(KeyCode::Char('s')));
-    assert_eq!(state.analytics.summary.total_calls, 1);
-    state.handle_key(key(KeyCode::Char('c')));
-    assert_eq!(state.analytics.summary.total_calls, 2);
-
-    // Switch to Reuse tab (3) and check pre-write search + candidate headings.
-    state.handle_key(key(KeyCode::Char('3')));
-    assert_eq!(state.tab, Tab::Reuse);
-    term.draw(|f| views::render(f, &state)).unwrap();
-    let reuse_txt = buffer_text(&term);
-    assert!(reuse_txt.contains("Preventable LOC"), "{reuse_txt}");
-    assert!(reuse_txt.contains("alpha"), "{reuse_txt}");
-
-    // Switch to Memories tab (4), open detail pane, and verify note + analytics KPIs.
-    state.handle_key(key(KeyCode::Char('4')));
-    assert_eq!(state.tab, Tab::Memories);
-    // Filter to this repository's note: the machine-wide store is read from
-    // the developer's home and can hold many other notes.
-    state.handle_key(key(KeyCode::Char('/')));
-    for c in "dash-note".chars() {
-        state.handle_key(key(KeyCode::Char(c)));
-    }
     state.handle_key(key(KeyCode::Enter));
-    state.handle_key(key(KeyCode::Enter));
-    assert!(state.detail_open);
-    term.draw(|f| views::render(f, &state)).unwrap();
-    let mem_txt = buffer_text(&term);
-    assert!(mem_txt.contains("Recall Utilization"), "{mem_txt}");
-    assert!(mem_txt.contains("dash-note"), "{mem_txt}");
-    assert!(mem_txt.contains("Note Detail"), "{mem_txt}");
+    assert!(state.replay_drawer_open);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as f64;
+    let extra = serde_json::json!({
+        "ts": now - 10.0,
+        "surface": "mcp",
+        "tool": "search",
+        "session": "sess-1",
+        "repo": repo.to_string_lossy().as_ref(),
+        "repo_name": "dash-story",
+        "agent": "codex",
+        "shown": 5,
+        "result_count": 5,
+        "net_saved_tokens": 13000,
+        "exit_code": 0
+    });
+    let mut existing = fs::read_to_string(&log).unwrap();
+    existing.push_str(&format!("{extra}\n"));
+    fs::write(&log, existing).unwrap();
+    let updated = collect_snapshot(Some(&repo), &log, false);
+    state.apply_snapshot(updated, "live".to_string());
+    assert_eq!(state.screen, Screen::Replay);
+    assert!(state.replay_drawer_open);
+    assert!(state.active_ticker().is_some());
 
-    // Refresh snapshot preserves active tab, detail_open, and filters.
-    state.handle_key(key(KeyCode::Char('f')));
-    assert!(state.repo_filter.is_some());
-    state.apply_snapshot(snap, "updated (live)".to_string());
-    assert_eq!(state.tab, Tab::Memories);
-    assert!(state.detail_open);
-    assert!(state.repo_filter.is_some());
-
-    // Search mode filters notes and Esc exits search mode.
-    state.handle_key(key(KeyCode::Char('/')));
-    assert!(state.search_mode);
-    for c in "nomatch".chars() {
-        state.handle_key(key(KeyCode::Char(c)));
-    }
-    assert!(state.filtered_notes().is_empty());
+    // Help overlay opens with ? and closes with Esc.
+    state.handle_key(key(KeyCode::Char('?')));
+    assert!(state.help_open);
     state.handle_key(key(KeyCode::Esc));
-    assert!(!state.search_mode);
-    state.handle_key(key(KeyCode::Char('c')));
-    assert!(state.mem_search.is_empty());
+    assert!(!state.help_open);
 
-    // Narrow 80x24 viewport renders without panic.
-    let mut small = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    small.draw(|f| views::render(f, &state)).unwrap();
+    // Health screen key b requests RunBuild.
+    state.handle_key(key(KeyCode::Char('4')));
+    assert_eq!(
+        state.handle_key(key(KeyCode::Char('b'))),
+        KeyAction::RunBuild
+    );
 
     // Quit key returns KeyAction::Quit.
     assert_eq!(state.handle_key(key(KeyCode::Char('q'))), KeyAction::Quit);
+}
+
+#[test]
+fn recap_print_is_deterministic_and_handles_empty_journal() {
+    let repo = temp_repo("dash-story-recap");
+    let log = repo.join(".engram/usage.log");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let empty = render_recap_text(
+        Some(&repo),
+        true,
+        true,
+        Some(Lang::En),
+        ThemeMode::Dark,
+        Some(100),
+    )
+    .unwrap();
+    assert!(empty.contains("Nothing yet"), "{empty}");
+
+    write_fixture_log(&repo);
+    let r1 = render_recap_text(
+        Some(&repo),
+        true,
+        true,
+        Some(Lang::En),
+        ThemeMode::Dark,
+        Some(100),
+    )
+    .unwrap();
+    let r2 = render_recap_text(
+        Some(&repo),
+        true,
+        true,
+        Some(Lang::En),
+        ThemeMode::Dark,
+        Some(100),
+    )
+    .unwrap();
+    assert_eq!(r1, r2);
+    assert!(r1.contains("answered"), "{r1}");
+    assert!(r1.contains("measured"), "{r1}");
 }

@@ -132,6 +132,8 @@ pub struct DashboardSnapshot {
     pub reuse: ReuseData,
     pub memories: MemoriesData,
     pub arch: Option<ArchSnapshot>,
+    pub engine: Option<super::engine::EngineHealth>,
+    pub(crate) rollups: Vec<crate::journal::rollup::RollupBucket>,
     pub(crate) entries: Arc<Vec<crate::journal::UsageEntry>>,
 }
 

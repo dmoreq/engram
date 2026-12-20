@@ -9,6 +9,7 @@ mod context_body;
 mod cross_pillar;
 mod cuj;
 mod dashboard;
+mod dashboard_story;
 mod doc_summary;
 mod force_parse;
 mod global_usage;

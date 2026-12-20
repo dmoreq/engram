@@ -22,7 +22,7 @@ pub(super) fn engine_snapshot_with_health(root: &Path) -> (Value, Option<Value>)
     let snapshot = json!({
         "index": index,
         "judge": judge_block(root, conn.as_ref(), now_ms),
-        "memory": memory_block(root),
+        "memory": memory_block(root, conn.as_ref()),
     });
     (snapshot, health)
 }
@@ -35,12 +35,14 @@ fn index_block(
     let exists = db_path.is_file();
     let db_bytes = crate::db::file_size(db_path);
     let building = crate::doctor::build_lock_held(root);
+    let orphans = crate::doctor::count_orphans(root);
     if !exists {
         return (
             json!({
                 "exists": false,
                 "db_bytes": 0,
                 "building": building,
+                "orphans": orphans,
             }),
             None,
         );
@@ -52,6 +54,7 @@ fn index_block(
                 "corrupt": true,
                 "db_bytes": db_bytes,
                 "building": building,
+                "orphans": orphans,
             }),
             None,
         );
@@ -65,10 +68,11 @@ fn index_block(
     let index_health = bounded
         .as_ref()
         .map(|h| json!({"symbols": h.symbols, "stale_files": h.stale_files}));
-    let stale_files = bounded.and_then(|h| h.stale_files).unwrap_or(0);
+    let stale_files = bounded.as_ref().and_then(|h| h.stale_files);
     let schema_version: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap_or(0);
+    let working_tree_dirty = crate::query::has_dirty_tracked_paths(root);
     let block = json!({
         "exists": true,
         "files": meta_i64(crate::db::meta_keys::FILE_COUNT),
@@ -82,6 +86,8 @@ fn index_block(
         "built_at": crate::db::meta_get(conn, crate::db::meta_keys::BUILT_AT),
         "schema_version": schema_version,
         "building": building,
+        "working_tree_dirty": working_tree_dirty,
+        "orphans": orphans,
     });
     (block, index_health)
 }
@@ -180,7 +186,7 @@ fn read_embed_status(root: &Path, now_ms: u64) -> Value {
     val
 }
 
-fn memory_block(root: &Path) -> Value {
+fn memory_block(root: &Path, index_conn: Option<&rusqlite::Connection>) -> Value {
     let mem_path = crate::db::eg_dir(root).join("memory.db");
     let exists = mem_path.is_file();
     let db_bytes = crate::db::file_size(&mem_path);
@@ -213,10 +219,88 @@ fn memory_block(root: &Path) -> Value {
             }
         }
     }
-    json!({
+    let mut block = json!({
         "exists": true,
         "notes": notes,
         "kind_mix": kind_mix,
         "db_bytes": db_bytes,
+    });
+    if let (Some(ic), true) = (index_conn, notes > 0) {
+        if let Some(h) = crate::doctor::memory_ref_health(&conn, ic, root) {
+            let valid = (notes.max(0) as usize).saturating_sub(h.broken + h.modified);
+            if let Some(obj) = block.as_object_mut() {
+                obj.insert("valid".into(), json!(valid));
+                obj.insert("changed".into(), json!(h.modified));
+                obj.insert("lost".into(), json!(h.broken));
+                obj.insert("stale_keys".into(), json!(h.stale_keys));
+            }
+        }
+    }
+    block
+}
+
+/// On-demand read-only snapshot for the Engine tab's `Code shape` and
+/// `Reinvented code` cards (`eg session --json --engine-deep`).
+pub(super) fn engine_deep_snapshot(root: &Path) -> Value {
+    let arch = crate::dashboard::data::collect_arch(Some(root)).map(|s| {
+        json!({
+            "cycles": s.cycle_count,
+            "hotspots": s.hotspot_count,
+            "hubs": s.hub_count,
+            "unstable": s.unstable_count,
+            "slim_count": s.slim_count,
+            "potential_cut_loc": s.potential_cut_loc,
+        })
+    });
+    let reuse = reuse_summary(root);
+    json!({
+        "arch": arch,
+        "reuse": reuse,
+    })
+}
+
+fn reuse_summary(root: &Path) -> Value {
+    let Ok(conn) = crate::db::try_open_index(root) else {
+        return Value::Null;
+    };
+    let ctx = crate::query::QueryCtx { conn: &conn, root };
+    let allowed = crate::query::reuse::load_allowlist(&ctx);
+    let Ok((raw, _, _)) =
+        crate::query::reuse::analyze_corpus(root, &conn, None, None, crate::query::MAX_LIMIT)
+    else {
+        return Value::Null;
+    };
+    let found = raw.len();
+    let mut open: Vec<_> = raw
+        .into_iter()
+        .filter(|c| allowed.is_empty() || !crate::query::reuse::allowlist::is_allowed(&allowed, c))
+        .collect();
+    let sorted_out = found.saturating_sub(open.len());
+    open.sort_by(|a, b| {
+        b.overlap_pct
+            .cmp(&a.overlap_pct)
+            .then_with(|| a.symbol.cmp(&b.symbol))
+    });
+    let top = open.first().map(|c| {
+        let loc_saving: i64 = conn
+            .query_row(
+                "SELECT line_start, line_end FROM symbols
+                 WHERE qualname = ?1 OR qualname LIKE ?2 ESCAPE '\\'
+                 ORDER BY (qualname = ?1) DESC, line_start ASC, file_path ASC LIMIT 1",
+                rusqlite::params![c.symbol, format!("%{}", crate::db::like_escape(&c.symbol))],
+                |r| Ok((r.get::<_, i64>(1)? - r.get::<_, i64>(0)? + 1).max(1)),
+            )
+            .unwrap_or(10);
+        json!({
+            "symbol": crate::query::reuse::sanitize(&c.symbol),
+            "canonical": crate::query::reuse::sanitize(&c.canonical),
+            "overlap_pct": c.overlap_pct,
+            "loc_saving": loc_saving,
+        })
+    });
+    json!({
+        "found": found,
+        "sorted_out": sorted_out,
+        "top": top,
     })
 }

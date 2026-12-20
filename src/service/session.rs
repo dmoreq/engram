@@ -3,6 +3,9 @@
 //! Reuses the dashboard analytics engine so every number matches `eg usage`
 //! and `eg dashboard`; this module only slices the journal and renders.
 
+mod render;
+use render::{previous_json, text_summary};
+
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -31,6 +34,7 @@ pub(super) struct SessionParams<'a> {
     pub compare: bool,
     pub window: Option<&'a str>,
     pub engine_only: bool,
+    pub engine_deep: bool,
 }
 
 pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<ArmOut> {
@@ -40,6 +44,22 @@ pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs()) as f64;
+    if p.engine_deep {
+        let deep = engine::engine_deep_snapshot(&root);
+        let doc = json!({
+            "schema": SCHEMA,
+            "engram_version": env!("CARGO_PKG_VERSION"),
+            "generated_at": now as u64,
+            "arch": deep["arch"],
+            "reuse": deep["reuse"],
+        });
+        let stdout = if p.json {
+            format!("{doc}\n")
+        } else {
+            "eg session: engine deep snapshot\n".to_string()
+        };
+        return Ok(ArmOut::plain(stdout, String::new()));
+    }
     let (engine, index) = engine::engine_snapshot_with_health(&root);
     if p.engine_only {
         let doc = json!({
@@ -81,6 +101,7 @@ pub(super) fn run_session(root_arg: Option<&Path>, p: &SessionParams) -> Result<
         index,
         engine,
         measured: measured_summary(&base, lo, &filter),
+        totals: window_totals(&base, lo, &filter),
         view: &view,
         previous: previous.as_ref(),
         timeline,
@@ -133,11 +154,32 @@ fn timeline_start(entries: &[UsageEntry], lo: f64, now: f64) -> f64 {
         .min(now)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SessionPillar {
+    Graph,
+    Reuse,
+    Memory,
+}
+
+fn session_pillar(tool: &str) -> Option<SessionPillar> {
+    match tool {
+        "arch" | "callers" | "callees" | "context" | "impact" | "imports" | "symbols" => {
+            Some(SessionPillar::Graph)
+        }
+        "search" | "reuse" => Some(SessionPillar::Reuse),
+        t if t.starts_with("mem_") => Some(SessionPillar::Memory),
+        _ => None,
+    }
+}
+
 fn timeline(entries: &[UsageEntry], start: f64, now: f64, filter: &AnalyticsFilter) -> Vec<Value> {
     let step = ((now - start) / TIMELINE_BUCKETS as f64).max(1.0);
     let mut calls = [0usize; TIMELINE_BUCKETS];
     let mut errors = [0usize; TIMELINE_BUCKETS];
     let mut saved = [0usize; TIMELINE_BUCKETS];
+    let mut graph = [0usize; TIMELINE_BUCKETS];
+    let mut reuse = [0usize; TIMELINE_BUCKETS];
+    let mut memory = [0usize; TIMELINE_BUCKETS];
     for e in entries {
         let Some(ts) = e.ts else { continue };
         if ts < start || !crate::dashboard::data::analytics::entry_matches_filter(e, filter) {
@@ -146,10 +188,17 @@ fn timeline(entries: &[UsageEntry], start: f64, now: f64, filter: &AnalyticsFilt
         let idx = (((ts - start) / step).floor() as isize).clamp(0, (TIMELINE_BUCKETS - 1) as isize)
             as usize;
         calls[idx] += 1;
+        match session_pillar(&e.tool) {
+            Some(SessionPillar::Graph) => graph[idx] += 1,
+            Some(SessionPillar::Reuse) => reuse[idx] += 1,
+            Some(SessionPillar::Memory) => memory[idx] += 1,
+            None => {}
+        }
         let cls = crate::error::ExitClass::of(e.exit_code);
+        let noop_build = e.tool == "build" && e.mode.as_deref() == Some("noop");
         if cls == crate::error::ExitClass::Error {
             errors[idx] += 1;
-        } else if cls == crate::error::ExitClass::Ok {
+        } else if cls == crate::error::ExitClass::Ok && !e.dup && !noop_build {
             let result_count = e.result_count.max(0) as usize;
             let shown = e.shown.unwrap_or(e.result_count).max(0) as usize;
             saved[idx] += crate::journal::estimated_tokens_saved(&e.tool, shown, result_count, 1);
@@ -157,12 +206,15 @@ fn timeline(entries: &[UsageEntry], start: f64, now: f64, filter: &AnalyticsFilt
     }
     (0..TIMELINE_BUCKETS)
         .map(|i| {
-            let lo = start + step * i as f64;
+            let lo = (start + step * i as f64).min(now);
             json!({
                 "t": lo as i64,
                 "calls": calls[i],
                 "errors": errors[i],
                 "saved_tokens": saved[i],
+                "graph": graph[i],
+                "reuse": reuse[i],
+                "memory": memory[i],
             })
         })
         .collect()
@@ -328,10 +380,53 @@ fn measured_summary(entries: &[UsageEntry], lo: f64, filter: &AnalyticsFilter) -
     let (p50_ms, _, _) = crate::journal::percentiles_ms(&mut lats);
     json!({
         "calls": calls, "sized_calls": sized_calls, "avg_bytes": avg_bytes, "p50_ms": p50_ms,
-        "graph": measured_group(&rows, |t| matches!(t, "callers" | "callees" | "context" | "impact" | "imports" | "symbols")),
-        "search": measured_group(&rows, |t| matches!(t, "search" | "reuse")),
-        "memory": measured_group(&rows, |t| t.starts_with("mem_")),
+        "graph": measured_group(&rows, |t| session_pillar(t) == Some(SessionPillar::Graph)),
+        "search": measured_group(&rows, |t| session_pillar(t) == Some(SessionPillar::Reuse)),
+        "memory": measured_group(&rows, |t| session_pillar(t) == Some(SessionPillar::Memory)),
     })
+}
+
+struct WindowTotals {
+    net_saved_tokens: u64,
+    src_bytes: u64,
+    out_bytes: u64,
+}
+
+fn window_totals(entries: &[UsageEntry], lo: f64, filter: &AnalyticsFilter) -> WindowTotals {
+    let mut t = WindowTotals {
+        net_saved_tokens: 0,
+        src_bytes: 0,
+        out_bytes: 0,
+    };
+    for e in entries {
+        if !e.ts.is_some_and(|ts| ts >= lo)
+            || !crate::dashboard::data::analytics::entry_matches_filter(e, filter)
+            || is_diagnostic_tool(&e.tool)
+        {
+            continue;
+        }
+        if crate::error::ExitClass::of(e.exit_code) == crate::error::ExitClass::Ok {
+            let net = e.net_saved_tokens.unwrap_or_else(|| {
+                let s = e.shown.unwrap_or(e.result_count).max(0) as usize;
+                let c = e.result_count.max(0) as usize;
+                let noop = e.tool == "build" && e.mode.as_deref() == Some("noop");
+                crate::journal::net_tokens_saved(
+                    &e.tool,
+                    s,
+                    c,
+                    e.output_bytes.unwrap_or(0),
+                    e.dup,
+                    noop,
+                ) as u64
+            });
+            t.net_saved_tokens = t.net_saved_tokens.saturating_add(net);
+        }
+        t.src_bytes = t.src_bytes.saturating_add(e.src_bytes);
+        t.out_bytes = t
+            .out_bytes
+            .saturating_add(e.output_bytes.unwrap_or(0) as u64);
+    }
+    t
 }
 
 struct Render<'a> {
@@ -339,6 +434,7 @@ struct Render<'a> {
     index: Option<Value>,
     engine: Value,
     measured: Value,
+    totals: WindowTotals,
     view: &'a AnalyticsView,
     previous: Option<&'a AnalyticsView>,
     timeline: Vec<Value>,
@@ -347,14 +443,6 @@ struct Render<'a> {
     now: f64,
     p: &'a SessionParams<'a>,
     agent: Option<&'a str>,
-}
-
-fn previous_json(prev: Option<&AnalyticsView>) -> Value {
-    prev.map_or(Value::Null, |v| {
-        let s = &v.summary;
-        json!({"calls": s.total_calls, "saved_tokens": s.saved_tokens,
-               "reliability_pct": s.reliability_pct, "p95_ms": s.p95_ms})
-    })
 }
 
 fn render_json(r: &Render) -> Value {
@@ -382,8 +470,9 @@ fn render_json(r: &Render) -> Value {
         "p50_ms": s.p50_ms,
         "p95_ms": s.p95_ms,
         "saved_tokens": s.saved_tokens,
-        "net_saved_tokens": r.recent.iter().filter_map(|v| v["net_saved_tokens"].as_u64()).sum::<u64>(),
-        "src_bytes": r.recent.iter().filter_map(|v| v["src_bytes"].as_u64()).sum::<u64>(),
+        "net_saved_tokens": r.totals.net_saved_tokens,
+        "src_bytes": r.totals.src_bytes,
+        "out_bytes": r.totals.out_bytes,
         "saved_dollars": {"low": s.cache_weighted_dollars_low, "high": s.cache_weighted_dollars_high},
         "previous": previous_json(r.previous),
         "timeline": r.timeline,
@@ -399,78 +488,5 @@ fn render_json(r: &Render) -> Value {
     })
 }
 
-fn text_summary(doc: &Value) -> String {
-    let n = |k: &str| doc[k].as_u64().unwrap_or(0);
-    format!(
-        "eg session: {} calls, {} errors, {} misses, {} tokens saved (est.)\n",
-        n("calls"),
-        n("errors"),
-        n("misses"),
-        n("saved_tokens")
-    )
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entry(ts: f64, session: &str) -> UsageEntry {
-        UsageEntry {
-            ts: Some(ts),
-            session: Some(session.into()),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn scope_applies_since_and_session() {
-        let all = vec![entry(10.0, "a"), entry(20.0, "a"), entry(30.0, "b")];
-        assert_eq!(scope_entries(&all, Some(20), None).len(), 2);
-        assert_eq!(scope_entries(&all, None, Some("a")).len(), 2);
-        assert_eq!(scope_entries(&all, Some(20), Some("a")).len(), 1);
-        assert_eq!(scope_entries(&all, None, None).len(), 3);
-    }
-
-    #[test]
-    fn scope_canonicalizes_desktop_agent_name() {
-        let mut e = entry(10.0, "a");
-        e.agent = Some("local-agent-mode-engram".into());
-        assert_eq!(
-            scope_entries(&[e], None, None)[0].agent.as_deref(),
-            Some("claude-code")
-        );
-    }
-
-    #[test]
-    fn index_health_is_none_without_index() {
-        let dir = std::env::temp_dir().join(format!("eg-sess-idx-{}", std::process::id()));
-        assert!(engine::engine_snapshot_with_health(&dir).1.is_none());
-    }
-
-    #[test]
-    fn measured_summary_aggregates_output_bytes_and_skips_diagnostics() {
-        let mk = |tool: &str, bytes: Option<usize>, us: f64| UsageEntry {
-            tool: tool.into(),
-            ts: Some(100.0),
-            repo: Some("/r".into()),
-            latency_us: Some(us),
-            output_bytes: bytes,
-            ..Default::default()
-        };
-        let all = vec![
-            mk("session", Some(9999), 1000.0),
-            mk("search", Some(400), 10_000.0),
-            mk("context", Some(800), 20_000.0),
-            mk("mem_query", Some(600), 30_000.0),
-        ];
-        let f = AnalyticsFilter::default();
-        let m = measured_summary(&all, 0.0, &f);
-        assert_eq!(m["calls"], 3);
-        assert_eq!(m["sized_calls"], 3);
-        assert_eq!(m["avg_bytes"], 600);
-        assert_eq!(m["p50_ms"], 20.0);
-        assert_eq!(m["graph"]["calls"], 1);
-        assert_eq!(m["search"]["avg_bytes"], 400);
-        assert_eq!(m["memory"]["calls"], 1);
-    }
-}
+mod tests;
