@@ -55,3 +55,4 @@ Arm `A4` was activated as default (`DEFAULT_STEER_ARM = 'A4'`) because it matche
 ## Threats to Validity
 
 - **Controlled Live Sample Size:** Experiment 2 ran `2` standardized tasks per arm (`n = 6` total) on a small Python corpus (`bench/corpus/python`); long-horizon live production sessions remain monitored post-activation.
+- **Post-Activation Field Follow-Up:** Multi-day live production telemetry (`n = 115` sessions, `3,049` calls) confirming sustained `85.0%` code adoption and `97.1%` post-edit `reuse`/`impact` is recorded in [`2026-12-21_antigravity-live-activity.md`](2026-12-21_antigravity-live-activity.md).
