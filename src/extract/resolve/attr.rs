@@ -365,6 +365,16 @@ pub(super) fn nearest_alias_scoped<'a>(
 /// A parameter or local variable in the current or an enclosing function
 /// shadows module and file-level bindings. Python class scope is not lexical.
 pub(super) fn is_local_binding(fctx: &FileCtx, site: &CallSite, name: &str) -> bool {
+    local_before_scope(fctx, site, name, &fctx.module)
+}
+
+/// Stop at the import's own scope. Only a closer binding can hide its alias.
+pub(super) fn local_before_scope(
+    fctx: &FileCtx,
+    site: &CallSite,
+    name: &str,
+    boundary: &str,
+) -> bool {
     // Anonymous callback parameters shadow only inside their line range.
     if fctx.bindings.arrow_params.iter().any(|p| {
         (p.scope_func == site.scope_func
@@ -379,7 +389,7 @@ pub(super) fn is_local_binding(fctx: &FileCtx, site: &CallSite, name: &str) -> b
         return true;
     }
     let mut scope = site.scope_func.as_str();
-    while !scope.is_empty() && scope != fctx.module {
+    while !scope.is_empty() && scope != boundary {
         if fctx
             .bindings
             .locals

@@ -138,6 +138,21 @@ impl<'a, 's> Walker<'a, 's, '_> {
         if let Some(body) = self.node.child_by_field_name("body") {
             self.ctx.func_stack.push(spec.qualname.to_string());
             self.work.push(Step::PopFunc);
+            if self.fx.lang == Lang::Rust
+                && self
+                    .node
+                    .child_by_field_name("return_type")
+                    .is_some_and(|ty| ty.kind() == "function_type")
+            {
+                let mut cursor = body.walk();
+                let tail = body
+                    .named_children(&mut cursor)
+                    .filter(|child| !child.is_extra())
+                    .last();
+                if let Some(value) = tail {
+                    dispatch::record_callback(value, self.src, self.fx, self.ctx);
+                }
+            }
             push_children_rev(self.work, self.cursor, body);
         }
     }

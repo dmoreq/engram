@@ -75,10 +75,20 @@ impl WebIndex {
     /// the SVG element); scripts prefer element symbols and fall back to CSS
     /// for classes/ids declared only in a stylesheet; styles look up only
     /// custom properties and keyframes.
-    fn targets(&self, origin: WebOrigin, kind: WebRefKind, target: &str) -> Vec<usize> {
+    fn targets(
+        &self,
+        origin: WebOrigin,
+        kind: WebRefKind,
+        target: &str,
+        scoped: bool,
+    ) -> Vec<usize> {
         let (first, fallback) = match (origin, kind) {
-            (WebOrigin::Markup, WebRefKind::DomId) => (&self.css_ids, &self.html_ids),
-            (WebOrigin::Markup, WebRefKind::DomClass) => (&self.css_classes, &self.html_classes),
+            // Only scoped markup references (e.g. `<use href="sprite.svg#icon">`)
+            // fall back to html_ids; unscoped utility classes/ids must never
+            // fabricate mutual Extracted cycles between unrelated HTML files.
+            (WebOrigin::Markup, WebRefKind::DomId) if scoped => (&self.css_ids, &self.html_ids),
+            (WebOrigin::Markup, WebRefKind::DomId) => return lookup(&self.css_ids, target),
+            (WebOrigin::Markup, WebRefKind::DomClass) => return lookup(&self.css_classes, target),
             (WebOrigin::Markup, _) => return Vec::new(),
             (WebOrigin::Script, WebRefKind::DomId) => (&self.html_ids, &self.css_ids),
             (WebOrigin::Script, WebRefKind::DomClass) => (&self.html_classes, &self.css_classes),
@@ -114,7 +124,12 @@ pub(super) fn resolve_web_refs(t: &mut Tables) {
         for reference in &fctx.web_refs {
             let src_idx = symbol_in_file(t, fctx, &reference.src_qualname);
             let mut dsts: Vec<usize> = index
-                .targets(reference.origin, reference.kind, &reference.target)
+                .targets(
+                    reference.origin,
+                    reference.kind,
+                    &reference.target,
+                    reference.scope.is_some(),
+                )
                 .into_iter()
                 .filter(|&dst| dst != src_idx)
                 .collect();

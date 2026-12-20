@@ -116,5 +116,6 @@ pub(super) fn is_allowed_pair(
     symbol: &str,
     canonical: &str,
 ) -> bool {
-    pairs.iter().any(|(s, c)| s == symbol && c == canonical)
+    pairs.contains(&(symbol.to_string(), canonical.to_string()))
+        || pairs.contains(&(canonical.to_string(), symbol.to_string()))
 }

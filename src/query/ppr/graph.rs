@@ -65,7 +65,7 @@ pub(super) fn add_term_seeds(
         "SELECT ft.rowid FROM symbols_fts ft
          JOIN symbols s ON s.id = ft.rowid
          WHERE symbols_fts MATCH ?1 AND s.kind != 'module'
-         ORDER BY bm25(symbols_fts) LIMIT 25",
+         ORDER BY bm25(symbols_fts), s.qualname, s.file_path, s.line_start LIMIT 25",
     ) else {
         return;
     };

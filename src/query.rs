@@ -124,6 +124,7 @@ pub use callgraph::{
 };
 /// Re-exported for the service boundary: `--edges` is validated where the
 /// request is built, not at query time.
+pub(crate) use impact::git_cache::has_dirty_tracked_paths;
 pub(crate) use impact::parse_edge_kinds;
 pub use impact::{impact, impact_cochange, impact_diff, impact_with_memory, ImpactOpts};
 pub use ppr::{ranked_symbols_map, PprMapOpts, DEFAULT_MAP_TOKENS, MAX_MAP_TOKENS, MIN_MAP_TOKENS};

@@ -105,34 +105,47 @@ pub(crate) fn parse_diff_hunks(diff_text: &str) -> Vec<DiffFileHunks> {
     let mut files: Vec<DiffFileHunks> = Vec::new();
     let mut pending_old: Option<String> = None;
     let mut current: Option<DiffFileHunks> = None;
+    let mut in_header = true;
 
     for line in diff_text.lines() {
-        if let Some(rest) = line.strip_prefix("--- ") {
+        if line.starts_with("diff --git ") {
             if let Some(prev) = current.take() {
                 files.push(prev);
             }
-            pending_old = strip_diff_prefix(rest, "a/");
-        } else if let Some(rest) = line.strip_prefix("+++ ") {
-            let trimmed = rest.trim();
-            if trimmed == "/dev/null" {
-                if let Some(old_path) = pending_old.take() {
+            pending_old = None;
+            in_header = true;
+            continue;
+        }
+        if in_header {
+            if let Some(rest) = line.strip_prefix("--- ") {
+                if let Some(prev) = current.take() {
+                    files.push(prev);
+                }
+                pending_old = strip_diff_prefix(rest, "a/");
+            } else if let Some(rest) = line.strip_prefix("+++ ") {
+                let trimmed = rest.trim();
+                if trimmed == "/dev/null" {
+                    if let Some(old_path) = pending_old.take() {
+                        current = Some(DiffFileHunks {
+                            rel_path: old_path,
+                            deleted: true,
+                            old_ranges: Vec::new(),
+                            new_ranges: Vec::new(),
+                        });
+                    }
+                } else if let Some(new_path) = strip_diff_prefix(trimmed, "b/") {
+                    pending_old = None;
                     current = Some(DiffFileHunks {
-                        rel_path: old_path,
-                        deleted: true,
+                        rel_path: new_path,
+                        deleted: false,
                         old_ranges: Vec::new(),
                         new_ranges: Vec::new(),
                     });
                 }
-            } else if let Some(new_path) = strip_diff_prefix(trimmed, "b/") {
-                pending_old = None;
-                current = Some(DiffFileHunks {
-                    rel_path: new_path,
-                    deleted: false,
-                    old_ranges: Vec::new(),
-                    new_ranges: Vec::new(),
-                });
             }
-        } else if line.starts_with("@@ ") {
+        }
+        if line.starts_with("@@ ") {
+            in_header = false;
             if let (Some(file), Some((old_r, new_r))) = (current.as_mut(), parse_hunk_range(line)) {
                 file.old_ranges.push(old_r);
                 file.new_ranges.push(new_r);

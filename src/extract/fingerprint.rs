@@ -199,12 +199,23 @@ fn is_callee_ident(node: Node<'_>) -> bool {
     false
 }
 
+fn is_scoped_variant_rhs(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    parent.kind() == "scoped_identifier"
+        && parent
+            .child_by_field_name("name")
+            .is_some_and(|f| f.id() == node.id())
+}
+
 fn leaf_token(node: Node<'_>, src: &[u8]) -> &'static str {
     let kind = node.kind();
     if matches!(
         kind,
         "identifier" | "shorthand_property_identifier" | "shorthand_property_identifier_pattern"
     ) && !is_callee_ident(node)
+        && !is_scoped_variant_rhs(node)
     {
         return "VAR";
     }

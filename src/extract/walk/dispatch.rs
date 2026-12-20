@@ -102,6 +102,13 @@ fn visit_node<'a>(w: &mut Walker<'a, '_, '_>) {
     }
     match w.node.kind() {
         "call" | "call_expression" => visit_call(w),
+        "pair" | "keyword_argument" => {
+            if let Some(value) = w.node.child_by_field_name("value") {
+                record_callback(value, w.src, w.fx, w.ctx);
+            }
+            push_children_rev(w.work, w.cursor, w.node);
+        }
+        "shorthand_property_identifier" => record_callback(w.node, w.src, w.fx, w.ctx),
         _ => push_children_rev(w.work, w.cursor, w.node),
     }
 }
@@ -217,64 +224,67 @@ pub(super) fn record_call(node: Node<'_>, src: &[u8], fx: &mut FileExtraction, c
         .or_else(|| node.child_by_field_name("constructor"));
     let Some(f) = f else { return };
     record_dom_refs(node, src, fx, ctx);
-    record_callback_refs(node, src, fx);
+    if let Some(args) = node.child_by_field_name("arguments") {
+        let mut cursor = args.walk();
+        for arg in args.named_children(&mut cursor) {
+            record_callback(arg, src, fx, ctx);
+        }
+    }
     if try_ts_module_import(node, f, src, fx, ctx) {
         return;
     }
-    let callee = match dotted_chain(f, src) {
-        Some(chain) if chain.len() == 1 => Callee::Name(chain.into_iter().next().unwrap()),
-        Some(mut chain) => {
-            if fx.lang == Lang::Rust && f.kind() == "scoped_identifier" {
-                match chain.first().map(String::as_str) {
-                    Some("self") => chain[0] = "self::".to_string(),
-                    Some("super") => chain[0] = "super::".to_string(),
-                    _ => {}
-                }
-            }
-            Callee::Attr(chain)
+    if let Some(callee) = callee_for(f, src, fx.lang) {
+        fx.calls.push(call_site(node, ctx, callee));
+    }
+}
+
+fn callee_for(node: Node<'_>, src: &[u8], lang: Lang) -> Option<Callee> {
+    let mut chain = dotted_chain(node, src)?;
+    if chain.len() == 1 {
+        return chain.pop().map(Callee::Name);
+    }
+    if lang == Lang::Rust && node.kind() == "scoped_identifier" {
+        match chain.first().map(String::as_str) {
+            Some("self") => chain[0] = "self::".to_string(),
+            Some("super") => chain[0] = "super::".to_string(),
+            _ => {}
         }
-        None => return,
-    };
-    fx.calls.push(CallSite {
+    }
+    Some(Callee::Attr(chain))
+}
+
+fn call_site(node: Node<'_>, ctx: &WalkCtx, callee: Callee) -> CallSite {
+    CallSite {
         line: node.start_position().row + 1,
         scope_func: ctx.scope_func(),
         scope_class: ctx.class_stack.last().cloned(),
         scope_mod: ctx.mod_stack.last().cloned(),
         callee,
-    });
+    }
 }
 
-fn record_callback_refs(node: Node<'_>, src: &[u8], fx: &mut FileExtraction) {
-    let Some(args) = node.child_by_field_name("arguments") else {
-        return;
-    };
-    let mut cursor = args.walk();
-    for arg in args.named_children(&mut cursor) {
-        let leaf = match arg.kind() {
-            "identifier" => Some(node_str(arg, src)),
-            "scoped_identifier" => arg.child_by_field_name("name").map(|n| node_str(n, src)),
-            "attribute" => arg
-                .child_by_field_name("attribute")
-                .map(|n| node_str(n, src)),
-            "member_expression" => arg
-                .child_by_field_name("property")
-                .map(|n| node_str(n, src)),
-            "reference_expression" => {
-                arg.child_by_field_name("value")
-                    .and_then(|v| match v.kind() {
-                        "identifier" => Some(node_str(v, src)),
-                        "scoped_identifier" => {
-                            v.child_by_field_name("name").map(|n| node_str(n, src))
-                        }
-                        _ => None,
-                    })
-            }
-            _ => None,
+pub(super) fn record_callback(node: Node<'_>, src: &[u8], fx: &mut FileExtraction, ctx: &WalkCtx) {
+    let value = if node.kind() == "reference_expression" {
+        let Some(value) = node.child_by_field_name("value") else {
+            return;
         };
-        if let Some(name) = leaf.filter(|s| !s.is_empty()) {
-            fx.bindings.callback_refs.insert(name.to_string());
+        value
+    } else {
+        node
+    };
+    let callee = match value.kind() {
+        "identifier" | "shorthand_property_identifier" => Callee::Name(text(value, src)),
+        "scoped_identifier" | "attribute" | "member_expression" => {
+            let Some(callee) = callee_for(value, src, fx.lang) else {
+                return;
+            };
+            callee
         }
-    }
+        _ => return,
+    };
+    fx.bindings
+        .callback_refs
+        .push(call_site(value, ctx, callee));
 }
 
 fn try_ts_module_import(

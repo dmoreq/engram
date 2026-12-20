@@ -309,3 +309,29 @@ fn external_urls_json_scripts_and_dynamic_selectors_are_ignored() {
         "dynamic querySelector must not manufacture an edge"
     );
 }
+
+#[test]
+fn callback_inline_script_offsets_preserve_arrow_shadowing() {
+    use engram::extract::fingerprint::AST_FLAG_CALLBACK_REF;
+
+    let html = r#"<!DOCTYPE html>
+<html>
+<body>
+<script>
+function active() {}
+function shadowed() {}
+register(active);
+items.map(shadowed => register(shadowed));
+</script>
+</body>
+</html>"#;
+    let result = resolve(vec![extract(0, "page.html", html)], Default::default());
+    let callbacks: Vec<_> = result
+        .symbols
+        .iter()
+        .filter(|s| s.ast_flags & AST_FLAG_CALLBACK_REF != 0)
+        .map(|s| s.qualname.as_str())
+        .collect();
+    assert_eq!(callbacks, ["page.html.active"]);
+    assert!(!edge(&result, EdgeKind::Calls, "page.html.active"));
+}

@@ -136,22 +136,88 @@ fn with_dirc_state<T>(root: &Path, f: impl FnOnce(&CachedDircState) -> Option<T>
     res
 }
 
-fn entry_is_dirty(state: &CachedDircState, path: &str, entry: &DircEntry) -> bool {
-    if state.staged.contains(path) || (entry.mtime_sec as i64) >= state.idx_mtime_sec {
-        return true;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DircDirtyState {
+    Clean,
+    Racy,
+    Dirty,
+}
+
+fn classify_entry(state: &CachedDircState, path: &str, entry: &DircEntry) -> DircDirtyState {
+    if state.staged.contains(path) {
+        return DircDirtyState::Dirty;
     }
     let Ok(meta) = std::fs::symlink_metadata(state.root.join(path)) else {
-        return true;
+        return DircDirtyState::Dirty;
     };
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() != entry.size as u64 {
-        return true;
+        return DircDirtyState::Dirty;
     }
     let Some(mtime_ns) = crate::db::metadata_mtime(&meta) else {
-        return true;
+        return DircDirtyState::Dirty;
     };
     let sec = (mtime_ns / 1_000_000_000) as u32;
     let nsec = (mtime_ns % 1_000_000_000) as u32;
-    sec != entry.mtime_sec || nsec != entry.mtime_nsec
+    if sec != entry.mtime_sec || nsec != entry.mtime_nsec {
+        return DircDirtyState::Dirty;
+    }
+    // Same second as .git/index (or smudged size==0): stat alone cannot prove
+    // cleanliness, so flag as racy rather than definitively dirty.
+    if (entry.mtime_sec as i64) >= state.idx_mtime_sec || entry.size == 0 {
+        return DircDirtyState::Racy;
+    }
+    DircDirtyState::Clean
+}
+
+fn entry_is_dirty(state: &CachedDircState, path: &str, entry: &DircEntry) -> bool {
+    classify_entry(state, path, entry) != DircDirtyState::Clean
+}
+
+/// Fast working-tree dirty boolean for `engine.index.working_tree_dirty`.
+/// Uses the pure-Rust DIRC stat fast path in steady state (0 subprocesses),
+/// and verifies only racy-git entries via `git --literal-pathspecs diff-index
+/// --quiet HEAD -- <paths>` when written in the same second as `.git/index`.
+pub(crate) fn has_dirty_tracked_paths(root: &Path) -> Option<bool> {
+    let outcome = with_dirc_state(root, |state| {
+        for path in &state.staged {
+            if crate::parse::Lang::from_rel(path).is_some()
+                && !state.entries.contains_key(path.as_str())
+            {
+                return Some((true, Vec::new()));
+            }
+        }
+        let mut racy = Vec::new();
+        for (path, entry) in &state.entries {
+            if crate::parse::Lang::from_rel(path).is_none() {
+                continue;
+            }
+            match classify_entry(state, path, entry) {
+                DircDirtyState::Dirty => return Some((true, Vec::new())),
+                DircDirtyState::Racy => racy.push(path.clone()),
+                DircDirtyState::Clean => {}
+            }
+        }
+        Some((false, racy))
+    })?;
+    if outcome.0 {
+        return Some(true);
+    }
+    if outcome.1.is_empty() {
+        return Some(false);
+    }
+    for chunk in outcome.1.chunks(200) {
+        let mut cmd = crate::repo::clean_git_command(
+            Some(root),
+            &["--literal-pathspecs", "diff-index", "--quiet", "HEAD", "--"],
+        );
+        cmd.args(chunk);
+        match cmd.status() {
+            Ok(status) if status.code() == Some(0) => {}
+            Ok(status) if status.code() == Some(1) => return Some(true),
+            _ => return None,
+        }
+    }
+    Some(false)
 }
 
 /// Fast working-tree dirty-file probe over DIRC entries.
@@ -292,6 +358,7 @@ pub(crate) fn cached_git_diff_head(
         let mut cmd = crate::repo::clean_git_command(
             Some(&canon_root),
             &[
+                "--literal-pathspecs",
                 "diff",
                 "-U0",
                 "--no-ext-diff",

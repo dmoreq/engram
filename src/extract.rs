@@ -275,8 +275,8 @@ struct FileBindings {
     return_types: Vec<(String, Vec<String>)>,
     /// Cross-language web references (DOM ids/classes, CSS vars/keyframes).
     web_refs: Vec<WebRef>,
-    /// Bare/leaf identifier names passed as value arguments (callback / fn-pointer veto, schema v22).
-    callback_refs: HashSet<String>,
+    /// Value references share call-site lookup rules but never emit call edges.
+    callback_refs: Vec<CallSite>,
 }
 
 #[derive(Clone)]

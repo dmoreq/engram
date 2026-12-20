@@ -124,3 +124,45 @@ fn impact_diff_rust_body_only_and_test_filtering() {
     );
     assert!(!stdout.contains("test_other"), "{stdout}");
 }
+
+#[test]
+fn callback_aliases_follow_imports_across_incremental_builds() {
+    use engram::extract::fingerprint::AST_FLAG_CALLBACK_REF;
+
+    let repo = temp_repo("callback-imports");
+    git(&repo.0, &["init", "-q"]);
+    for rel in ["first.py", "second.py"] {
+        write(&repo.0, rel, "def handler(): pass\n");
+    }
+    let flagged = |force| {
+        engram::build::run_build(Some(&repo.0), force, 0.0).unwrap();
+        let db = rusqlite::Connection::open(repo.0.join(".engram/index.db")).unwrap();
+        let mut statement = db
+            .prepare("SELECT qualname FROM symbols WHERE ast_flags & ?1 != 0 ORDER BY qualname")
+            .unwrap();
+        statement
+            .query_map([AST_FLAG_CALLBACK_REF], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    write(
+        &repo.0,
+        "main.py",
+        "from first import handler\nregister(handler)\n",
+    );
+    assert_eq!(flagged(false), ["first.handler"]);
+    write(
+        &repo.0,
+        "main.py",
+        "from second import handler as cb\nhandlers = {'value': cb}\n",
+    );
+    assert_eq!(flagged(false), ["second.handler"]);
+    assert_eq!(flagged(true), ["second.handler"]);
+    write(
+        &repo.0,
+        "main.py",
+        "def setup(handler):\n    register(handler)\n",
+    );
+    assert!(flagged(false).is_empty());
+}

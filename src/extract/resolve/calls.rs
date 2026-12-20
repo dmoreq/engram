@@ -273,7 +273,10 @@ pub(super) fn resolve_name_callee(ctx: &CallCtx<'_>, name: &str) -> Outcome {
     // shadows the file-wide binding for this function.
     if let Some((alias_scope, target)) = nearest_alias_scoped(ctx.fctx, &ctx.site.scope_func, name)
     {
-        if !alias_scope.is_empty() && ctx.site.scope_mod.as_deref() != Some(alias_scope) {
+        if !alias_scope.is_empty()
+            && ctx.site.scope_mod.as_deref() != Some(alias_scope)
+            && !local_before_scope(ctx.fctx, ctx.site, name, alias_scope)
+        {
             return alias_target_outcome(ctx.t, target, name).unwrap_or(Outcome::Unresolved);
         }
     }
@@ -330,6 +333,9 @@ pub(super) fn lexical_scope_lookup(ctx: &CallCtx<'_>, name: &str) -> Option<Outc
     }
     let mut scope = ctx.site.scope_func.clone();
     while Some(scope.as_str()) != ctx.site.scope_class.as_deref() && scope != ctx.fctx.module {
+        if local_before_scope(ctx.fctx, ctx.site, name, &scope) {
+            return None;
+        }
         let candidate = format!("{scope}.{name}");
         if let Some(out) = bare_candidates(ctx.t, ctx.t.qualname_child(&candidate), name, false) {
             return Some(out);

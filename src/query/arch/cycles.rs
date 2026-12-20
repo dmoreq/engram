@@ -1,6 +1,7 @@
 //! Contracted Tarjan SCC + Greedy Minimal Feedback Arc Set (FAS) with
 //! explanation-augmented source sites and blast radius.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::extract::SymbolKind;
@@ -95,21 +96,19 @@ pub(super) fn detect_cycles(
 
     let sccs = tarjan_scc(n, &adj);
     let mut findings = Vec::new();
-    for comp in sccs {
+    for mut comp in sccs {
         if comp.len() < 2 {
             continue;
         }
-        let members: Vec<String> = comp.iter().map(|&i| units[i].clone()).collect();
         if let Some(scope) = path_scope {
-            let hits_scope = members.iter().any(|m| {
-                m == scope
-                    || m.starts_with(&format!("{scope}/"))
-                    || scope.starts_with(&format!("{m}/"))
-            });
-            if !hits_scope {
+            if !comp.iter().any(|&i| matches_scope(&units[i], scope)) {
                 continue;
             }
+            if level == ArchLevel::File && comp.len() > super::CYCLE_PREVIEW {
+                prioritize_scoped_pairs(&mut comp, scope, &units, &adj);
+            }
         }
+        let members: Vec<String> = comp.iter().map(|&i| units[i].clone()).collect();
         let (fas_edges, total_cross_edges) = compute_fas_breaks(&comp, &units, &adj);
         findings.push(CycleFinding {
             members,
@@ -122,10 +121,43 @@ pub(super) fn detect_cycles(
         b.members
             .len()
             .cmp(&a.members.len())
-            .then_with(|| a.members.cmp(&b.members))
+            .then_with(|| a.members.iter().min().cmp(&b.members.iter().min()))
     });
     findings.truncate(limit);
     findings
+}
+
+fn matches_scope(unit: &str, scope: &str) -> bool {
+    let unit = std::path::Path::new(unit);
+    unit.starts_with(scope) || std::path::Path::new(scope).starts_with(unit)
+}
+
+// Large SCCs can span many directories. Lead with a direct two-way dependency
+// inside the requested scope, breaking ties by the two paths (sorted unit IDs).
+fn prioritize_scoped_pairs(
+    comp: &mut [usize],
+    scope: &str,
+    units: &[String],
+    adj: &[BTreeMap<usize, Vec<UnitEdge>>],
+) {
+    let scoped = |u: usize| matches_scope(&units[u], scope);
+    comp.sort_by_cached_key(|&u| {
+        let in_scope = scoped(u);
+        let strongest = adj[u]
+            .iter()
+            .filter_map(|(&v, forward)| {
+                // A reverse edge guarantees that v belongs to this SCC.
+                let reverse = adj[v].get(&u)?;
+                let peer_in_scope = scoped(v);
+                (in_scope || peer_in_scope).then_some((
+                    peer_in_scope,
+                    forward.len() + reverse.len(),
+                    Reverse((u.min(v), u.max(v))),
+                ))
+            })
+            .max();
+        (!in_scope, Reverse(strongest), u)
+    });
 }
 
 fn tarjan_scc(n: usize, adj: &[BTreeMap<usize, Vec<UnitEdge>>]) -> Vec<Vec<usize>> {
