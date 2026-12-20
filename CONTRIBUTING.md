@@ -45,12 +45,12 @@ claim that a particular run passed.
 | Queries and analysis | `src/query.rs`, `src/query/`, `src/insights.rs` |
 | Diagnostics and usage journal | `src/doctor.rs`, `src/journal.rs` |
 | MCP integration | `src/mcp.rs` (schemas from `src/service.rs`) |
-| Behavior fixtures and safety checks | `tests/fixtures.rs`, `tests/scripts/` |
+| Behavior fixtures and safety checks | `tests/fixtures/`, `tests/scripts/` |
 
 ## Make and verify a change
 
 Keep diffs small and focused. Separate refactoring from behavior changes.
-Every resolution-behavior change needs a fixture in `tests/fixtures.rs` that
+Every resolution-behavior change needs a fixture in `tests/fixtures/` that
 asserts the exact outcome, including what must **not** resolve.
 
 Run focused tests while developing. Before submitting runtime changes, use the
@@ -60,6 +60,7 @@ same main checks as CI:
 cargo fmt --all -- --check
 cargo build --locked --release
 cargo clippy --all-targets -- -D warnings
+bash tests/scripts/hygiene_check.sh
 cargo test --locked
 bash tests/scripts/allowlist_check.sh Cargo.lock
 bash tests/scripts/write_path_check.sh

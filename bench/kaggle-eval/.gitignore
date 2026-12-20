@@ -1,4 +1,5 @@
 corpus/
+corpus-history/
 .venv/
 results/
 *.run.json

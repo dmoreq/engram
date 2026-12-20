@@ -11,7 +11,7 @@ const CACHE_LOW = 0.05
 const CACHE_HIGH = 0.1
 
 const DIAG_TOOLS = new Set(['session', 'usage', 'stats', 'doctor', 'dashboard', 'other', 'build'])
-const GRAPH_TOOLS = new Set(['callers', 'callees', 'context', 'impact', 'imports', 'symbols'])
+const GRAPH_TOOLS = new Set(['arch', 'callers', 'callees', 'context', 'impact', 'imports', 'symbols'])
 const SEARCH_TOOLS = new Set(['search', 'reuse'])
 
 export type ConvEgCall = {
@@ -35,6 +35,7 @@ export type UsageLogRow = {
   latency_us?: number
   output_bytes?: number
   src_bytes?: number
+  net_saved_tokens?: number
   net_tokens_saved?: number
   stale?: boolean
   truncated?: boolean
@@ -164,6 +165,9 @@ function emptyDoc(doc: SessionDoc, nowSec: number): SessionDoc {
     p50_ms: null,
     p95_ms: null,
     saved_tokens: 0,
+    net_saved_tokens: 0,
+    src_bytes: 0,
+    out_bytes: 0,
     saved_dollars: { low: 0, high: 0 },
     previous: null,
     timeline: [],
@@ -239,6 +243,7 @@ export function scopeSessionDocToConversation(
   let savedTokens = 0
   let netSavedTokens = 0
   let srcBytesTotal = 0
+  let outBytesTotal = 0
   const allLats: number[] = []
   const funnel = { ok: 0, empty_miss: 0, ambiguous: 0, errors: 0, stale: 0, truncated: 0 }
   const toolMap = new Map<
@@ -268,9 +273,10 @@ export function scopeSessionDocToConversation(
     else if (cls === 'empty') misses++
     else if (cls === 'ok') {
       savedTokens += saved
-      const net = typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved
+      const net = typeof e.net_saved_tokens === 'number' ? e.net_saved_tokens : typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved
       netSavedTokens += net
       if (typeof e.src_bytes === 'number') srcBytesTotal += e.src_bytes
+      if (typeof e.output_bytes === 'number') outBytesTotal += e.output_bytes
     }
 
     if (latMs !== null) allLats.push(latMs)
@@ -340,7 +346,7 @@ export function scopeSessionDocToConversation(
       const rc = Math.max(0, Number(e.result_count) || 0)
       const shown = Math.max(0, Number(e.shown ?? e.result_count) || 0)
       const saved = cls === 'ok' ? estimatedTokensSaved(e.tool, shown, rc) : 0
-      const netSaved = typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved
+      const netSaved = typeof e.net_saved_tokens === 'number' ? e.net_saved_tokens : typeof e.net_tokens_saved === 'number' ? e.net_tokens_saved : saved
       return {
         t: Math.floor(e.ts),
         tool: e.tool,
@@ -366,7 +372,13 @@ export function scopeSessionDocToConversation(
     const bucket = matched.filter((e) => e.ts >= lo && e.ts < hi)
     let bErr = 0
     let bSaved = 0
+    let bGraph = 0
+    let bReuse = 0
+    let bMemory = 0
     for (const e of bucket) {
+      if (GRAPH_TOOLS.has(e.tool)) bGraph++
+      else if (SEARCH_TOOLS.has(e.tool)) bReuse++
+      else if (e.tool.startsWith('mem_')) bMemory++
       const cls = exitClass(e.exit_code ?? 0)
       if (cls === 'error') bErr++
       else if (cls === 'ok') {
@@ -375,7 +387,7 @@ export function scopeSessionDocToConversation(
         bSaved += estimatedTokensSaved(e.tool, shown, rc)
       }
     }
-    return { t: Math.floor(lo), calls: bucket.length, errors: bErr, saved_tokens: bSaved }
+    return { t: Math.floor(lo), calls: bucket.length, errors: bErr, saved_tokens: bSaved, graph: bGraph, reuse: bReuse, memory: bMemory }
   })
 
   const nonDiag = matched.filter((e) => !DIAG_TOOLS.has(e.tool))
@@ -417,6 +429,7 @@ export function scopeSessionDocToConversation(
     saved_tokens: savedTokens,
     net_saved_tokens: netSavedTokens,
     src_bytes: srcBytesTotal,
+    out_bytes: outBytesTotal,
     saved_dollars: { low: dollars * CACHE_LOW, high: dollars * CACHE_HIGH },
     timeline,
     recent,

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { annotate, inflight, classifyShell, classifyShellAll, classifyTool, discoveryCalls, impactCoverage, isCodeLookup, isCodePath, isPureEgShell, isPureSymbolSearch, isRepoDiscovery, isVerifyCommand, record, workflowCoverage, LEDGER_MAX, type Entry } from './ledger.ts'
+import { annotate, inflight, classifyShell, classifyShellAll, classifyTool, discoveryCalls, extractPatchPaths, impactCoverage, isCodeLookup, isCodePath, isPureEgShell, isPureSymbolSearch, isRepoDiscovery, isVerifyCommand, record, workflowCoverage, LEDGER_MAX, type Entry } from './ledger.ts'
 
 test('shell discovery is the first stage of a pipeline, not a filter', () => {
   assert.equal(classifyShell('rg -n foo src | head -20'), 'discover')
@@ -151,4 +151,24 @@ test('path-qualified eg, isPureSymbolSearch, and isVerifyCommand classify accura
   assert.equal(isVerifyCommand('node --test hooks/hook.test.mjs'), true)
   assert.equal(isVerifyCommand('git diff --stat'), true)
   assert.equal(isVerifyCommand('rg foo src/'), false)
+})
+
+test('apply_patch, eg arch, and extractPatchPaths classify accurately', () => {
+  assert.equal(classifyTool({ tool: 'apply_patch' }), 'edit')
+  assert.equal(classifyShell('eg arch --diff'), 'eg:arch')
+  assert.deepEqual(classifyShellAll('eg build && eg arch --diff'), ['eg:build', 'eg:arch'])
+  const patch = [
+    '*** Begin Patch',
+    '*** Update File: src/main.rs',
+    '@@',
+    '-let x = 1;',
+    '+let x = 2;',
+    '*** Add File: src/helper.rs',
+    '+pub fn ok() {}',
+    '*** Delete File: src/old.rs',
+    '*** Update File: src/main.rs',
+    '*** End Patch',
+  ].join('\n')
+  assert.deepEqual(extractPatchPaths(patch), ['src/main.rs', 'src/helper.rs', 'src/old.rs'])
+  assert.deepEqual(extractPatchPaths(''), [])
 })

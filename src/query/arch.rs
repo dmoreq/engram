@@ -15,6 +15,7 @@ mod drspaces;
 mod render;
 mod slim;
 
+const CYCLE_PREVIEW: usize = 6;
 pub const DEFAULT_ARCH_MAX_BYTES: usize = 4096;
 pub const MIN_ARCH_MAX_BYTES: usize = 256;
 pub const MAX_ARCH_MAX_BYTES: usize = 32_768;
@@ -338,7 +339,16 @@ fn collect_referenced_paths(report: &ArchReport) -> BTreeSet<String> {
 pub fn run_arch(ctx: &QueryCtx<'_>, opts: ArchOpts) -> Result<LineQuery> {
     let max_bytes = opts.max_bytes.clamp(MIN_ARCH_MAX_BYTES, MAX_ARCH_MAX_BYTES);
     let csr = CsrGraph::load_cached(ctx.root, ctx.conn)?;
-    let report = analyze_arch_with_csr(&csr, &opts)?;
+    // Avoid truncating global candidate lists before diff filtering drops untouched items.
+    let detect_opts = if opts.diff {
+        ArchOpts {
+            limit: usize::MAX,
+            ..opts.clone()
+        }
+    } else {
+        opts.clone()
+    };
+    let report = analyze_arch_with_csr(&csr, &detect_opts)?;
     let (lines, total_items, truncated, ref_paths) = if opts.diff {
         let diff_rep = diff::analyze_diff(ctx, &csr, &opts, &report)?;
         let paths: BTreeSet<String> = diff_rep.touched_files.iter().take(50).cloned().collect();

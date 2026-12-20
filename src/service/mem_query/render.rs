@@ -36,7 +36,15 @@ pub(super) fn render_mem_list(
         }
     }
 
-    let stale = stdout.contains("[stale-ref]");
+    let stale = items.iter().take(final_shown).any(|(full, summary)| {
+        full.lines()
+            .next()
+            .is_some_and(|h| h.contains("[stale-ref]"))
+            || summary
+                .lines()
+                .next()
+                .is_some_and(|h| h.contains("[stale-ref]"))
+    });
     let mem_keys: Vec<String> = stdout
         .lines()
         .filter_map(|line| {

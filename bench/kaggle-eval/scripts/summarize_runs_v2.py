@@ -34,16 +34,17 @@ def load_runs(root: Path) -> list[dict]:
         except (OSError, json.JSONDecodeError):
             continue
         model = (payload.get("modelVersion") or {}).get("slug") or "unknown"
-        chat = next((c for c in payload.get("conversations") or [] if "|" in str(c.get("id", ""))), None)
-        if chat is None:
+        chats = [c for c in payload.get("conversations") or [] if "|" in str(c.get("id", ""))]
+        if not chats:
             continue
-        arm, category, raw_sample = str(chat["id"]).split("|", 2)
+        arm, category, raw_sample = str(chats[0]["id"]).split("|", 2)
         m = SAMPLE_RE.search(raw_sample)
         if not m:
             continue
 
         # Multi-turn: sum tokens, cost, latency, and max output_tokens across ALL requests.
-        reqs = chat.get("requests") or []
+        # An empty completion may start a paid |retry chat in the same episode.
+        reqs = [req for chat in chats for req in (chat.get("requests") or [chat])]
         in_tok = 0
         out_tok = 0
         max_req_out = 0
@@ -55,14 +56,6 @@ def load_runs(root: Path) -> list[dict]:
             out_tok += ot
             max_req_out = max(max_req_out, ot)
             cost_nano += int(mt.get("inputTokensCostNanodollars") or 0) + int(
-                mt.get("outputTokensCostNanodollars") or 0
-            )
-        if not reqs:
-            mt = chat.get("metrics") or {}
-            in_tok = int(mt.get("inputTokens") or 0)
-            out_tok = int(mt.get("outputTokens") or 0)
-            max_req_out = out_tok
-            cost_nano = int(mt.get("inputTokensCostNanodollars") or 0) + int(
                 mt.get("outputTokensCostNanodollars") or 0
             )
 

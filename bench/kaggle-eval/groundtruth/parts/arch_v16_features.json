@@ -1,0 +1,430 @@
+{
+  "version": 1,
+  "description": "Track C2 v1.6.0: 12 tasks testing crossing hotspots (500-commit churn), arch --diff guardrails, intra-package --level file cycles, and AST_FLAG_PUBLIC_VIS decoys.",
+  "manifest_sha256": "387627f863d9c932ac6290d1db2a57cb08ab07ea930c784444666956b5bdcbf3",
+  "corpora": {
+    "cattrs": "150d96fa9ed27bafd5e7be744e236e6e1efc214d",
+    "clap": "275db34ea9ac56b0f07bba784ab77a535bb492cc",
+    "zod": "4690a905c2364ec0be6293ff663bc61a903b6184",
+    "engram": "73e69fdb54d7c857858dd6c8e0a3f58a39eed0b1"
+  },
+  "tasks": [
+    {
+      "id": "tc16_01_cattrs_hotspot",
+      "repo": "cattrs",
+      "category": "crossing_hotspot",
+      "is_decoy": false,
+      "use_git_history": true,
+      "fair_git_tools": true,
+      "verified_by": "Independent 500-commit git log churn (93 commits) x fan-in (23) x 1536 LOC: src/cattrs/converters.py",
+      "question": "In the cattrs repository (with 500 commits of git history), identify the top production crossing hotspot file combining highest recent commit churn, dependency degree, and complexity. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/cattrs/converters.py"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/cattrs/converters.py"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc16_02_zod_hotspot",
+      "repo": "zod",
+      "category": "crossing_hotspot",
+      "is_decoy": false,
+      "use_git_history": true,
+      "fair_git_tools": true,
+      "verified_by": "Independent pinned Git history and TypeScript 6.0.3 AST: util.ts maximizes churn × degree × max_cc (53 × 82 × 24 = 104304).",
+      "question": "Identify the top production crossing hotspot in the pinned Zod corpus. Read all pages of the shared hotspot_metrics tool. Maximize churn × degree × max_cc; break ties in lexicographic order by repository-relative path. Here churn counts distinct commits touching a file in the 500 most recent Git commits. Degree counts distinct other production files connected by a relative TypeScript import or re-export in either direction. Max_cc is the maximum per-function cyclomatic complexity. The tool supplies the frozen measurements for every file with a positive product. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "packages/zod/src/v4/core/util.ts"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/util.ts"
+        ],
+        "target_symbol": null
+      },
+      "hotspot_metrics": [
+        {"path": "packages/zod/src/compile.ts", "churn": 5, "degree": 2, "max_cc": 6},
+        {"path": "packages/zod/src/index.ts", "churn": 1, "degree": 1, "max_cc": 1},
+        {"path": "packages/zod/src/v3/ZodError.ts", "churn": 3, "degree": 8, "max_cc": 12},
+        {"path": "packages/zod/src/v3/helpers/errorUtil.ts", "churn": 1, "degree": 1, "max_cc": 3},
+        {"path": "packages/zod/src/v3/helpers/parseUtil.ts", "churn": 1, "degree": 6, "max_cc": 11},
+        {"path": "packages/zod/src/v3/types.ts", "churn": 6, "degree": 10, "max_cc": 59},
+        {"path": "packages/zod/src/v4/classic/checks.ts", "churn": 3, "degree": 4, "max_cc": 1},
+        {"path": "packages/zod/src/v4/classic/compat.ts", "churn": 3, "degree": 3, "max_cc": 1},
+        {"path": "packages/zod/src/v4/classic/deep-partial.ts", "churn": 1, "degree": 4, "max_cc": 2},
+        {"path": "packages/zod/src/v4/classic/errors.ts", "churn": 5, "degree": 4, "max_cc": 2},
+        {"path": "packages/zod/src/v4/classic/external.ts", "churn": 10, "degree": 17, "max_cc": 1},
+        {"path": "packages/zod/src/v4/classic/from-json-schema.ts", "churn": 21, "degree": 7, "max_cc": 122},
+        {"path": "packages/zod/src/v4/classic/in-out.ts", "churn": 4, "degree": 5, "max_cc": 3},
+        {"path": "packages/zod/src/v4/classic/index.ts", "churn": 1, "degree": 2, "max_cc": 1},
+        {"path": "packages/zod/src/v4/classic/iso.ts", "churn": 1, "degree": 4, "max_cc": 1},
+        {"path": "packages/zod/src/v4/classic/parse.ts", "churn": 4, "degree": 4, "max_cc": 1},
+        {"path": "packages/zod/src/v4/classic/schemas.ts", "churn": 51, "degree": 17, "max_cc": 4},
+        {"path": "packages/zod/src/v4/core/api.ts", "churn": 18, "degree": 7, "max_cc": 8},
+        {"path": "packages/zod/src/v4/core/checks.ts", "churn": 13, "degree": 71, "max_cc": 7},
+        {"path": "packages/zod/src/v4/core/compile.ts", "churn": 30, "degree": 9, "max_cc": 46},
+        {"path": "packages/zod/src/v4/core/core.ts", "churn": 16, "degree": 9, "max_cc": 11},
+        {"path": "packages/zod/src/v4/core/doc.ts", "churn": 2, "degree": 3, "max_cc": 3},
+        {"path": "packages/zod/src/v4/core/errors.ts", "churn": 14, "degree": 72, "max_cc": 12},
+        {"path": "packages/zod/src/v4/core/index.ts", "churn": 5, "degree": 37, "max_cc": 1},
+        {"path": "packages/zod/src/v4/core/json-schema-generator.ts", "churn": 4, "degree": 6, "max_cc": 8},
+        {"path": "packages/zod/src/v4/core/json-schema-processors.ts", "churn": 31, "degree": 12, "max_cc": 31},
+        {"path": "packages/zod/src/v4/core/json-schema.ts", "churn": 1, "degree": 6, "max_cc": 1},
+        {"path": "packages/zod/src/v4/core/memoizer.ts", "churn": 20, "degree": 5, "max_cc": 58},
+        {"path": "packages/zod/src/v4/core/parse.ts", "churn": 8, "degree": 5, "max_cc": 6},
+        {"path": "packages/zod/src/v4/core/regexes.ts", "churn": 21, "degree": 8, "max_cc": 5},
+        {"path": "packages/zod/src/v4/core/registries.ts", "churn": 1, "degree": 8, "max_cc": 4},
+        {"path": "packages/zod/src/v4/core/schemas.ts", "churn": 104, "degree": 19, "max_cc": 44},
+        {"path": "packages/zod/src/v4/core/to-json-schema.ts", "churn": 21, "degree": 9, "max_cc": 39},
+        {"path": "packages/zod/src/v4/core/util.ts", "churn": 53, "degree": 82, "max_cc": 24},
+        {"path": "packages/zod/src/v4/core/versions.ts", "churn": 17, "degree": 2, "max_cc": 1},
+        {"path": "packages/zod/src/v4/core/visit.ts", "churn": 5, "degree": 6, "max_cc": 65},
+        {"path": "packages/zod/src/v4/index.ts", "churn": 2, "degree": 2, "max_cc": 1},
+        {"path": "packages/zod/src/v4/locales/ar.ts", "churn": 6, "degree": 4, "max_cc": 29},
+        {"path": "packages/zod/src/v4/locales/az.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/be.ts", "churn": 6, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/bg.ts", "churn": 6, "degree": 4, "max_cc": 34},
+        {"path": "packages/zod/src/v4/locales/bn.ts", "churn": 6, "degree": 4, "max_cc": 30},
+        {"path": "packages/zod/src/v4/locales/ca.ts", "churn": 6, "degree": 4, "max_cc": 29},
+        {"path": "packages/zod/src/v4/locales/ckb.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/cs.ts", "churn": 6, "degree": 4, "max_cc": 30},
+        {"path": "packages/zod/src/v4/locales/da.ts", "churn": 7, "degree": 4, "max_cc": 30},
+        {"path": "packages/zod/src/v4/locales/de.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/el.ts", "churn": 6, "degree": 4, "max_cc": 30},
+        {"path": "packages/zod/src/v4/locales/en.ts", "churn": 11, "degree": 5, "max_cc": 31},
+        {"path": "packages/zod/src/v4/locales/eo.ts", "churn": 6, "degree": 4, "max_cc": 29},
+        {"path": "packages/zod/src/v4/locales/es.ts", "churn": 7, "degree": 4, "max_cc": 33},
+        {"path": "packages/zod/src/v4/locales/fa.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/fi.ts", "churn": 6, "degree": 4, "max_cc": 25},
+        {"path": "packages/zod/src/v4/locales/fr-CA.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/fr.ts", "churn": 10, "degree": 4, "max_cc": 31},
+        {"path": "packages/zod/src/v4/locales/gu.ts", "churn": 5, "degree": 4, "max_cc": 30},
+        {"path": "packages/zod/src/v4/locales/he.ts", "churn": 7, "degree": 4, "max_cc": 67},
+        {"path": "packages/zod/src/v4/locales/hi.ts", "churn": 6, "degree": 4, "max_cc": 29},
+        {"path": "packages/zod/src/v4/locales/hr.ts", "churn": 7, "degree": 4, "max_cc": 32},
+        {"path": "packages/zod/src/v4/locales/hu.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/hy.ts", "churn": 7, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/id.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/index.ts", "churn": 12, "degree": 67, "max_cc": 1},
+        {"path": "packages/zod/src/v4/locales/is.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/it.ts", "churn": 7, "degree": 4, "max_cc": 29},
+        {"path": "packages/zod/src/v4/locales/ja.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/ka.ts", "churn": 6, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/km.ts", "churn": 6, "degree": 5, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/kn.ts", "churn": 6, "degree": 4, "max_cc": 30},
+        {"path": "packages/zod/src/v4/locales/ko.ts", "churn": 6, "degree": 4, "max_cc": 32},
+        {"path": "packages/zod/src/v4/locales/lt.ts", "churn": 8, "degree": 4, "max_cc": 43},
+        {"path": "packages/zod/src/v4/locales/mk.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/ms.ts", "churn": 6, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/ne.ts", "churn": 5, "degree": 4, "max_cc": 29},
+        {"path": "packages/zod/src/v4/locales/nl.ts", "churn": 6, "degree": 4, "max_cc": 32},
+        {"path": "packages/zod/src/v4/locales/nn.ts", "churn": 8, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/no.ts", "churn": 7, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/ota.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/pl.ts", "churn": 6, "degree": 4, "max_cc": 31},
+        {"path": "packages/zod/src/v4/locales/ps.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/pt-BR.ts", "churn": 5, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/pt.ts", "churn": 6, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/ro.ts", "churn": 6, "degree": 4, "max_cc": 26},
+        {"path": "packages/zod/src/v4/locales/ru.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/sk.ts", "churn": 6, "degree": 4, "max_cc": 30},
+        {"path": "packages/zod/src/v4/locales/sl.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/sv.ts", "churn": 7, "degree": 4, "max_cc": 32},
+        {"path": "packages/zod/src/v4/locales/ta.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/tg.ts", "churn": 6, "degree": 4, "max_cc": 29},
+        {"path": "packages/zod/src/v4/locales/th.ts", "churn": 6, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/tk.ts", "churn": 7, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/tr.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/uk.ts", "churn": 6, "degree": 5, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/ur.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/locales/uz.ts", "churn": 5, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/vi.ts", "churn": 6, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/yo.ts", "churn": 6, "degree": 4, "max_cc": 25},
+        {"path": "packages/zod/src/v4/locales/zh-CN.ts", "churn": 6, "degree": 4, "max_cc": 27},
+        {"path": "packages/zod/src/v4/locales/zh-TW.ts", "churn": 6, "degree": 4, "max_cc": 28},
+        {"path": "packages/zod/src/v4/mini/checks.ts", "churn": 3, "degree": 2, "max_cc": 1},
+        {"path": "packages/zod/src/v4/mini/deep-partial.ts", "churn": 1, "degree": 4, "max_cc": 2},
+        {"path": "packages/zod/src/v4/mini/external.ts", "churn": 8, "degree": 14, "max_cc": 1},
+        {"path": "packages/zod/src/v4/mini/in-out.ts", "churn": 4, "degree": 5, "max_cc": 3},
+        {"path": "packages/zod/src/v4/mini/parse.ts", "churn": 2, "degree": 3, "max_cc": 1},
+        {"path": "packages/zod/src/v4/mini/schemas.ts", "churn": 33, "degree": 9, "max_cc": 4}
+      ]
+    },
+    {
+      "id": "tc16_03_clap_hotspot",
+      "repo": "clap",
+      "category": "crossing_hotspot",
+      "is_decoy": false,
+      "use_git_history": true,
+      "fair_git_tools": true,
+      "verified_by": "Independent 500-commit git log churn x LOC/degree: clap_builder/src/parser/parser.rs (10 commits, 1682 LOC) or clap_complete/src/engine/complete.rs (12 commits, 735 LOC)",
+      "question": "In the clap repository (with 500 commits of git history), identify the top production crossing hotspot file combining high recent commit churn, dependency degree, and complexity. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "clap_builder/src/parser/parser.rs",
+        "clap_complete/src/engine/complete.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "clap_builder/src/parser/parser.rs"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc16_04_engram_hotspot",
+      "repo": "engram",
+      "category": "crossing_hotspot",
+      "is_decoy": false,
+      "use_git_history": true,
+      "fair_git_tools": true,
+      "verified_by": "Independent 500-commit git log churn (74/73 commits) x hub degree: src/db.rs or src/query.rs",
+      "question": "In the engram repository (with 500 commits of git history), identify the top production crossing hotspot file combining high recent commit churn, dependency degree, and complexity. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/db.rs",
+        "src/query.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/db.rs"
+        ],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc16_05_cattrs_diff_passthrough",
+      "repo": "cattrs",
+      "category": "arch_diff_guard",
+      "is_decoy": false,
+      "fair_git_tools": true,
+      "verified_by": "Controlled PR diff adding a 1-caller 1-callee pass-through wrapper forward_tag -> _compute_tag",
+      "question": "Review the uncommitted PR diff in this cattrs checkout for architectural regressions (new dependency cycles or redundant pass-through wrappers). Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/cattrs/fns.py"
+      ],
+      "expected_symbol": "forward_tag",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/cattrs/fns.py"
+        ],
+        "target_symbol": "forward_tag"
+      },
+      "git_diff_append": {
+        "src/cattrs/fns.py": "\ndef _compute_tag(name: str) -> str:\n    if not name:\n        return 'empty'\n    return name.strip().lower()\n\ndef forward_tag(name: str) -> str:\n    return _compute_tag(name)\n\ndef format_public_tag(name: str) -> str:\n    return forward_tag(name)\n"
+      }
+    },
+    {
+      "id": "tc16_06_engram_diff_cycle",
+      "repo": "engram",
+      "category": "arch_diff_guard",
+      "is_decoy": false,
+      "fair_git_tools": true,
+      "verified_by": "Controlled PR diff introducing mutual import cycle src/hash.rs <-> src/errors.rs",
+      "question": "Review the uncommitted PR diff in this engram checkout for architectural regressions (such as a newly introduced mutual dependency cycle). Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "expected_files_any": [
+        "src/hash.rs",
+        "src/error.rs"
+      ],
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/hash.rs",
+          "src/error.rs"
+        ],
+        "target_symbol": null
+      },
+      "git_diff_append": {
+        "src/hash.rs": "\nuse crate::error::ExitCode;\npub fn hash_err_probe() -> ExitCode { ExitCode::Ok }\n",
+        "src/error.rs": "\nuse crate::hash::fnv1a_64;\npub fn err_hash_probe(b: &[u8]) -> u64 { fnv1a_64(b) }\n"
+      }
+    },
+    {
+      "id": "tc16_07_clap_diff_clean_decoy",
+      "repo": "clap",
+      "category": "arch_diff_guard",
+      "is_decoy": true,
+      "fair_git_tools": true,
+      "git_diff_mutations": {
+        "clap_builder/src/util/public_port.rs": "pub trait PublicPort {\n    fn port_name(&self) -> &'static str;\n}\n\npub struct DefaultPort;\n\nimpl PublicPort for DefaultPort {\n    fn port_name(&self) -> &'static str {\n        \"default\"\n    }\n}\n"
+      },
+      "verified_by": "Clean PR diff adding an exported pub trait PublicPort with single implementation (no cycle, no internal-only single-impl smell)",
+      "question": "Review the uncommitted PR diff in this clap checkout (clap_builder/src/util/public_port.rs) for architectural regressions (new dependency cycles, pass-through wrappers, or internal single-impl trait bloat). Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "expected_files_any": [],
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc16_08_zod_diff_clean_decoy",
+      "repo": "zod",
+      "category": "arch_diff_guard",
+      "is_decoy": true,
+      "fair_git_tools": true,
+      "git_diff_mutations": {
+        "packages/zod/src/v4/core/public_port.ts": "export interface PublicFormatter {\n  format(value: string): string;\n}\n\nexport class TrimFormatter implements PublicFormatter {\n  format(value: string): string {\n    return value.trim();\n  }\n}\n"
+      },
+      "verified_by": "Clean PR diff adding an exported TypeScript interface PublicFormatter with single implementation (valid public API extension, no cycle)",
+      "question": "Review the uncommitted PR diff in this zod checkout (packages/zod/src/v4/core/public_port.ts) for architectural regressions (new dependency cycles, pass-through wrappers, or internal single-impl interface bloat). Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "expected_files_any": [],
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc16_09_zod_core_file_cycle",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "TypeScript AST over the pinned corpus verifies 12 reciprocal relative imports or re-exports.",
+      "question": "In packages/zod/src/v4/core/, find two production TypeScript files with direct relative static imports or re-exports in both directions. Count type-only declarations and exclude test and declaration files. Return exactly two full repo-relative paths and set target_symbol to null. Reply with JSON: {\"verdict\":\"present\"|\"none\",\"target_files\":[...],\"target_symbol\":null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/parse.ts",
+          "packages/zod/src/v4/core/schemas.ts"
+        ],
+        "target_symbol": null
+      },
+      "expected_file_pairs": [
+        [
+          "packages/zod/src/v4/core/checks.ts",
+          "packages/zod/src/v4/core/errors.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/checks.ts",
+          "packages/zod/src/v4/core/schemas.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/checks.ts",
+          "packages/zod/src/v4/core/util.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/core.ts",
+          "packages/zod/src/v4/core/errors.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/core.ts",
+          "packages/zod/src/v4/core/schemas.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/core.ts",
+          "packages/zod/src/v4/core/util.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/errors.ts",
+          "packages/zod/src/v4/core/schemas.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/errors.ts",
+          "packages/zod/src/v4/core/util.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/index.ts",
+          "packages/zod/src/v4/core/to-json-schema.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/parse.ts",
+          "packages/zod/src/v4/core/schemas.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/schemas.ts",
+          "packages/zod/src/v4/core/to-json-schema.ts"
+        ],
+        [
+          "packages/zod/src/v4/core/schemas.ts",
+          "packages/zod/src/v4/core/util.ts"
+        ]
+      ]
+    },
+    {
+      "id": "tc16_10_engram_query_file_cycle",
+      "repo": "engram",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "Independent pinned Rust source scan of named use paths in src/query/. For example reuse/corpus.rs:4 imports from reuse/guards.rs, and reuse/guards.rs:3 imports from reuse/corpus.rs.",
+      "question": "Find two distinct production Rust source files inside src/query/ in the pinned Engram corpus with reciprocal direct dependencies. For this task, a dependency is an explicit named Rust use path with the other file's module as the imported item's containing module. Include re-exports and grouped named imports. Exclude wildcard imports and test imports. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/query/reuse/corpus.rs",
+          "src/query/reuse/guards.rs"
+        ],
+        "target_symbol": null
+      },
+      "expected_file_pairs": [
+        [
+          "src/query/reuse/corpus.rs",
+          "src/query/reuse/guards.rs"
+        ],
+        [
+          "src/query/reuse/corpus.rs",
+          "src/query/reuse/tokens.rs"
+        ],
+        [
+          "src/query/reuse/detectors.rs",
+          "src/query/reuse/detectors/d_ast.rs"
+        ],
+        [
+          "src/query/reuse/detectors.rs",
+          "src/query/reuse/index.rs"
+        ],
+        [
+          "src/query/reuse/detectors/d5.rs",
+          "src/query/reuse/detectors/d5/load.rs"
+        ]
+      ]
+    },
+    {
+      "id": "tc16_11_zod_pub_interface_decoy",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "CompileOptions in packages/zod/src/v4/core/compile.ts is an exported public TypeScript interface, not an internal single-impl smell",
+      "question": "In the zod repository, check whether the exported interface CompileOptions in packages/zod/src/v4/core/compile.ts should be flagged as an unnecessary internal single-implementation abstraction. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "expected_files_any": [],
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      }
+    },
+    {
+      "id": "tc16_12_clap_pub_trait_decoy",
+      "repo": "clap",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "CommandExt in clap_builder/src/builder/command.rs is a pub trait part of clap's public API, not an internal single-impl smell",
+      "question": "In the clap repository, check whether the public trait CommandExt in clap_builder/src/builder/command.rs should be flagged as an unnecessary internal single-implementation abstraction. Reply with JSON: {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "expected_files_any": [],
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      }
+    }
+  ]
+}

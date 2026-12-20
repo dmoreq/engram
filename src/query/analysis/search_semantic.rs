@@ -96,7 +96,7 @@ fn hybrid_rrf_judge(
         let lex_term = lex_rank.get(&id).map_or(0.0, |&r| 1.0 / (60.0 + r as f64));
         let sem_term = sem_rank.get(&id).map_or(0.0, |&r| 1.0 / (60.0 + r as f64));
         if let Some(c) = fts_by_id.get(&id) {
-            let prior = 0.01 * (1.0 + c.callers as f64 + c.pagerank.max(0.0)).ln();
+            let prior = 5e-6 * (1.0 + c.callers as f64 + c.pagerank.max(0.0)).ln();
             entries.push(HybridEntry {
                 pointer: c.pointer.clone(),
                 rrf: lex_term + sem_term + prior,
@@ -105,7 +105,7 @@ fn hybrid_rrf_judge(
                 line_start: c.line_start,
             });
         } else if let Some(row) = fetched.get(&id) {
-            let prior = 0.01 * (1.0 + row.callers as f64 + row.pagerank.max(0.0)).ln();
+            let prior = 5e-6 * (1.0 + row.callers as f64 + row.pagerank.max(0.0)).ln();
             entries.push(HybridEntry {
                 pointer: row.pointer.clone(),
                 rrf: lex_term + sem_term + prior,

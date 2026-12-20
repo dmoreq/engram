@@ -85,7 +85,7 @@ fn seed_impact(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalStat
 fn walk_levels(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalState) -> Result<bool> {
     let total_files = impact_source_files(conn, ctx)?;
     for d in 2..=ctx.depth {
-        if state.files.len() >= total_files || state.frontier.is_empty() {
+        if (!ctx.split_tests && state.files.len() >= total_files) || state.frontier.is_empty() {
             return Ok(false);
         }
         let next = level_impact(conn, ctx, state, d)?;
@@ -94,7 +94,7 @@ fn walk_levels(conn: &Connection, ctx: &ImpactCtx<'_>, state: &mut TraversalStat
         }
         state.frontier = next;
     }
-    if state.files.len() < total_files && !state.frontier.is_empty() {
+    if (ctx.split_tests || state.files.len() < total_files) && !state.frontier.is_empty() {
         return has_unvisited_in_edge(conn, ctx, &state.frontier, &state.visited);
     }
     Ok(false)

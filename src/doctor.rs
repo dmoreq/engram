@@ -171,18 +171,30 @@ pub(crate) fn snapshot_from_conn(conn: &Connection, root: &Path) -> Result<Index
     })
 }
 
-fn count_stale_refs(mem_conn: &Connection, index_conn: &Connection, root: &Path) -> (usize, usize) {
+pub(crate) struct MemoryRefHealth {
+    pub broken: usize,
+    pub modified: usize,
+    pub stale_keys: Vec<String>,
+}
+
+const STALE_KEYS_CAP: usize = 5;
+
+pub(crate) fn memory_ref_health(
+    mem_conn: &Connection,
+    index_conn: &Connection,
+    root: &Path,
+) -> Option<MemoryRefHealth> {
     let filter = db::MemFilter {
         kind: None,
         now: db::unix_now(),
     };
-    let Ok(rows) = db::memory_current_rows_with_refs(mem_conn, &filter, None, true) else {
-        return (0, 0);
-    };
+    let rows = db::memory_current_rows_with_refs(mem_conn, &filter, None, true).ok()?;
     let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
     let refs_map = db::memory_refs_for_ids(mem_conn, &ids).unwrap_or_default();
     let canon_root = std::fs::canonicalize(root).ok();
     let (mut broken, mut modified) = (0usize, 0usize);
+    let mut broken_keys = Vec::new();
+    let mut modified_keys = Vec::new();
     for row in &rows {
         let stored = refs_map.get(&row.id).map(Vec::as_slice).unwrap_or(&[]);
         let parsed: Vec<db::MemoryRefRecord>;
@@ -222,11 +234,26 @@ fn count_stale_refs(mem_conn: &Connection, index_conn: &Connection, root: &Path)
         }
         if is_broken {
             broken += 1;
+            broken_keys.push(row.key.clone());
         } else if has_modified {
             modified += 1;
+            modified_keys.push(row.key.clone());
         }
     }
-    (broken, modified)
+    broken_keys.sort();
+    modified_keys.sort();
+    let mut stale_keys = broken_keys;
+    stale_keys.extend(modified_keys);
+    stale_keys.truncate(STALE_KEYS_CAP);
+    Some(MemoryRefHealth {
+        broken,
+        modified,
+        stale_keys,
+    })
+}
+
+fn count_stale_refs(mem_conn: &Connection, index_conn: &Connection, root: &Path) -> (usize, usize) {
+    memory_ref_health(mem_conn, index_conn, root).map_or((0, 0), |h| (h.broken, h.modified))
 }
 
 /// One read-only line about the project-memory store: presence, integrity,
@@ -307,11 +334,42 @@ pub(crate) fn stale_ratio_bounded(
     )
 }
 
+/// Compute the count of indexed files changed on disk plus up to `sample_cap`
+/// relative paths. Returns `Ok(None)` when `max_files` is exceeded.
+pub(crate) fn stale_files_with_samples(
+    conn: &Connection,
+    root: &Path,
+    max_files: usize,
+    sample_cap: usize,
+) -> Result<Option<(usize, Vec<String>)>> {
+    stale_scan(conn, root, Some(max_files), sample_cap)
+        .map(|opt| opt.map(|(changed, _total, samples)| (changed, samples)))
+}
+
 fn stale_counts_bounded(
     conn: &Connection,
     root: &Path,
     max_files: Option<usize>,
 ) -> Result<Option<(usize, usize)>> {
+    stale_scan(conn, root, max_files, 0)
+        .map(|opt| opt.map(|(changed, total, _samples)| (changed, total)))
+}
+
+fn stale_scan(
+    conn: &Connection,
+    root: &Path,
+    max_files: Option<usize>,
+    sample_cap: usize,
+) -> Result<Option<(usize, usize, Vec<String>)>> {
+    if let Some(cap) = max_files {
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))?;
+        if count as usize > cap {
+            return Ok(None);
+        }
+        if count == 0 {
+            return Ok(Some((0, 0, Vec::new())));
+        }
+    }
     let mut stmt = conn.prepare("SELECT path, mtime, size, content_hash FROM files")?;
     let rows = stmt
         .query_map(rusqlite::params![], |r| {
@@ -324,18 +382,22 @@ fn stale_counts_bounded(
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     if rows.is_empty() {
-        return Ok(Some((0, 0)));
+        return Ok(Some((0, 0, Vec::new())));
     }
     if max_files.is_some_and(|cap| rows.len() > cap) {
         return Ok(None);
     }
-    let changed = rows
-        .iter()
-        .filter(|(rel, stored_mtime, stored_size, stored_hash)| {
-            row_changed(root, rel, *stored_mtime, *stored_size, *stored_hash)
-        })
-        .count();
-    Ok(Some((changed, rows.len())))
+    let mut changed = 0usize;
+    let mut samples = Vec::new();
+    for (rel, stored_mtime, stored_size, stored_hash) in &rows {
+        if row_changed(root, rel, *stored_mtime, *stored_size, *stored_hash) {
+            changed += 1;
+            if samples.len() < sample_cap {
+                samples.push(rel.clone());
+            }
+        }
+    }
+    Ok(Some((changed, rows.len(), samples)))
 }
 
 fn row_changed(
@@ -360,10 +422,30 @@ pub(crate) fn build_lock_held(root: &Path) -> bool {
     }
 }
 
+fn is_orphan_sidecar_name(name: &str) -> bool {
+    (name.ends_with("-journal") || name.ends_with("-wal") || name.ends_with("-shm"))
+        && !name.starts_with("memory.db-")
+}
+
+/// Count leftover build artifacts (`index.db.new`) and orphan SQLite sidecars.
+pub(crate) fn count_orphans(root: &Path) -> usize {
+    let dir = db::eg_dir(root);
+    let building = build_lock_held(root);
+    let mut count = usize::from(!building && db::db_new_path(root).exists());
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if is_orphan_sidecar_name(&name) && !(building && name.starts_with("index.db.new")) {
+            count += 1;
+        }
+    }
+    count
+}
+
 fn report_orphans(root: &Path, out: &mut Vec<String>) {
     let dir = db::eg_dir(root);
     let new = db::db_new_path(root);
-    if new.exists() {
+    let building = build_lock_held(root);
+    if !building && new.exists() {
         out.push(format!(
             "  orphan: {} (leftover build — rerun eg build or delete)",
             new.display()
@@ -373,7 +455,7 @@ fn report_orphans(root: &Path, out: &mut Vec<String>) {
     // A leftover lock file after a completed build is normal: the advisory
     // flock is released on drop. Only a lock another process still holds is
     // actionable, so probe it instead of testing path existence.
-    if build_lock_held(root) {
+    if building {
         out.push(format!(
             "  lock file: {} held by a running build",
             lock.display()
@@ -381,9 +463,7 @@ fn report_orphans(root: &Path, out: &mut Vec<String>) {
     }
     for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if (name.ends_with("-journal") || name.ends_with("-wal") || name.ends_with("-shm"))
-            && !name.starts_with("memory.db-")
-        {
+        if is_orphan_sidecar_name(&name) && !(building && name.starts_with("index.db.new")) {
             out.push(format!("  orphan sidecar: {}", entry.path().display()));
         }
     }

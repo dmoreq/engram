@@ -1,18 +1,116 @@
-//! Pure-ASCII chart primitives and delta formatters for the analytics TUI.
+//! Story TUI chart primitives: cumulative sparkline, proportional bars,
+//! wide-mode activity lanes, and thin numeric formatters.
 
-use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use ratatui::Frame;
 
-use crate::dashboard::data::types::{DeltaMetric, HistMetric, OutcomeFunnel, TimeBucket};
+use super::glyphs::Glyphs;
+use super::i18n::Lang;
+use super::palette::Palette;
 
-use super::views::{boxed, fmt_num, Theme};
+pub fn fmt_tok_thin(n: usize) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 100_000 {
+        format!("{}k", (n as f64 / 1_000.0).round() as usize)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
 
-pub fn ascii_bar(ratio: f64, width: usize) -> String {
+pub fn fmt_ms_thin(ms: f64) -> String {
+    if ms >= 10.0 {
+        format!("{} ms", ms.round() as usize)
+    } else {
+        format!("{ms:.1} ms")
+    }
+}
+
+pub fn fmt_dollars_range(lo: f64, hi: f64) -> String {
+    format!("${lo:.2}–{hi:.2}")
+}
+
+pub fn fmt_duration(secs: u64, lang: Lang) -> String {
+    let mins = (secs / 60).max(1);
+    if mins >= 60 {
+        let h = mins / 60;
+        let m = mins % 60;
+        match lang {
+            Lang::En => format!("{h}h {m}m"),
+            Lang::Vi => format!("{h}g {m}p"),
+        }
+    } else {
+        match lang {
+            Lang::En => format!("{mins}m"),
+            Lang::Vi => format!("{mins} phút"),
+        }
+    }
+}
+
+pub fn fmt_hhmm(ts_secs: f64) -> String {
+    let secs = ts_secs.max(0.0) as i64;
+    let tod = secs.rem_euclid(86_400);
+    format!("{:02}:{:02}", tod / 3600, (tod % 3600) / 60)
+}
+
+pub fn fmt_hhmmss(ts_secs: f64) -> String {
+    let secs = ts_secs.max(0.0) as i64;
+    let tod = secs.rem_euclid(86_400);
+    format!("{:02}:{:02}:{:02}", tod / 3600, (tod % 3600) / 60, tod % 60)
+}
+
+pub fn fmt_num_thin(n: usize) -> String {
+    crate::journal::format_number_with_commas(n)
+}
+
+/// Resample cumulative running values to `width` cells; newest cell renders in full `ok`.
+pub fn render_spark(
+    values: &[usize],
+    width: usize,
+    glyphs: &Glyphs,
+    pal: &Palette,
+) -> Vec<Span<'static>> {
     if width == 0 {
-        return String::new();
+        return Vec::new();
+    }
+    if values.is_empty() {
+        let track = glyphs.bar_track.repeat(width);
+        return vec![Span::styled(track, pal.subtle())];
+    }
+    let max_val = values.iter().copied().max().unwrap_or(1).max(1);
+    let levels = glyphs.spark.len();
+    let mut out = Vec::with_capacity(width);
+    for i in 0..width {
+        let src_idx = if width == 1 {
+            values.len() - 1
+        } else {
+            (i * (values.len() - 1)) / (width - 1)
+        };
+        let v = values[src_idx];
+        let bucket = ((v as f64 / max_val as f64) * (levels - 1) as f64).round() as usize;
+        let ch = glyphs.spark[bucket.min(levels - 1)];
+        let style = if i + 1 == width {
+            pal.ok()
+        } else {
+            pal.muted()
+        };
+        out.push(Span::styled(ch.to_string(), style));
+    }
+    out
+}
+
+/// Fixed-width horizontal proportional bar using Story fill/track glyphs.
+pub fn render_bar(
+    ratio: f64,
+    width: usize,
+    glyphs: &Glyphs,
+    fill_style: Style,
+    track_style: Style,
+) -> Vec<Span<'static>> {
+    if width == 0 {
+        return Vec::new();
     }
     let clamped = if ratio.is_finite() {
         ratio.clamp(0.0, 1.0)
@@ -21,239 +119,53 @@ pub fn ascii_bar(ratio: f64, width: usize) -> String {
     };
     let filled = (clamped * width as f64).round() as usize;
     let filled = filled.min(width);
-    let mut s = String::with_capacity(width + 2);
-    s.push('[');
-    for i in 0..width {
-        s.push(if i < filled { '#' } else { '.' });
-    }
-    s.push(']');
-    s
+    let empty = width.saturating_sub(filled);
+    vec![
+        Span::styled(glyphs.bar_fill.repeat(filled), fill_style),
+        Span::styled(glyphs.bar_track.repeat(empty), track_style),
+    ]
 }
 
-pub fn fmt_compact(n: usize) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1_000_000.0)
-    } else if n >= 10_000 {
-        format!("{:.1}k", n as f64 / 1_000.0)
-    } else {
-        fmt_num(n)
-    }
-}
-
-pub fn fmt_delta(
-    m: &DeltaMetric,
-    is_pp: bool,
-    lower_better: bool,
-    unit: &str,
-    theme: &Theme,
-) -> (String, Style) {
-    let Some(prev) = m.previous else {
-        return (
-            if m.prev_base > 0 { "-" } else { "no prior" }.to_string(),
-            theme.muted(),
-        );
-    };
-    if m.prev_base < 5 {
-        return (format!("was {}", m.prev_base), theme.muted());
-    }
-    let diff = m.current - prev;
-    let text = if is_pp {
-        format!("{diff:+.1}pp vs prev")
-    } else if !unit.is_empty() {
-        format!("{diff:+.1}{unit} vs prev")
-    } else if prev > 0.0 {
-        let pct = 100.0 * diff / prev;
-        format!("{pct:+.1}% vs prev")
-    } else {
-        "new".to_string()
-    };
-    let style = if diff.abs() < 0.05 {
-        theme.muted()
-    } else {
-        let good = if lower_better { diff < 0.0 } else { diff > 0.0 };
-        if good {
-            theme.accent()
+/// Render 3 activity lanes (`engram`, optional `grep`, optional `edit`) for wide mode.
+pub fn render_activity_lanes(
+    engram: &[bool],
+    grep: &[Option<bool>],
+    edits: &[usize],
+    has_ledger: bool,
+    glyphs: &Glyphs,
+    pal: &Palette,
+) -> Vec<Line<'static>> {
+    let mut eg_spans = vec![Span::styled("engram ", pal.muted())];
+    for &ok in engram {
+        if ok {
+            eg_spans.push(Span::styled(glyphs.engram_call, pal.ok()));
         } else {
-            theme.warn()
+            eg_spans.push(Span::styled(glyphs.error, pal.danger()));
         }
-    };
-    (text, style)
-}
-
-pub fn render_histogram(
-    frame: &mut Frame,
-    area: Rect,
-    title: &str,
-    buckets: &[TimeBucket],
-    metric: HistMetric,
-    theme: &Theme,
-) {
-    let block = boxed(title, theme);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    if inner.height < 2 || inner.width < 12 {
-        return;
     }
-    if buckets.is_empty() {
-        frame.render_widget(
-            Paragraph::new(Span::styled("No activity in window", theme.muted())),
-            inner,
-        );
-        return;
-    }
-
-    let values: Vec<usize> = buckets
-        .iter()
-        .map(|b| match metric {
-            HistMetric::Calls => b.calls,
-            HistMetric::SavedTokens => b.saved_tokens,
-        })
-        .collect();
-    let peak = values.iter().copied().max().unwrap_or(0);
-    let chart_h = (inner.height as usize).saturating_sub(1).clamp(1, 6);
-    let y_w = 6usize;
-    let plot_w = (inner.width as usize).saturating_sub(y_w + 2);
-    if plot_w < buckets.len() {
-        frame.render_widget(
-            Paragraph::new(Span::styled(
-                format!("peak {} ({} buckets)", fmt_compact(peak), buckets.len()),
-                theme.muted(),
-            )),
-            inner,
-        );
-        return;
-    }
-    let col_step = (plot_w / buckets.len()).max(1);
-    let mut lines: Vec<Line<'_>> = Vec::with_capacity(chart_h + 1);
-
-    for row in 0..chart_h {
-        let level_idx = chart_h - row;
-        let tick = if row == 0 {
-            fmt_compact(peak)
-        } else if row + 1 == chart_h {
-            "0".to_string()
-        } else {
-            String::new()
-        };
-        let mut spans = vec![Span::styled(format!("{tick:>5} |"), theme.muted())];
-        for (i, &val) in values.iter().enumerate() {
-            let filled_rows = if peak == 0 {
-                0
-            } else {
-                ((val as f64 / peak as f64) * chart_h as f64).ceil() as usize
-            };
-            let ch = if filled_rows >= level_idx && val > 0 {
-                if buckets[i].incomplete {
-                    ':'
-                } else {
-                    '#'
-                }
-            } else if row + 1 == chart_h {
-                '.'
-            } else {
-                ' '
-            };
-            let pad = " ".repeat(col_step.saturating_sub(1));
-            let style = if ch == '#' {
-                theme.accent()
-            } else if ch == ':' {
-                theme.warn()
-            } else {
-                theme.muted()
-            };
-            spans.push(Span::styled(format!(" {ch}{pad}"), style));
-        }
-        lines.push(Line::from(spans));
-    }
-
-    let first = buckets.first().map(|b| b.label.as_str()).unwrap_or("");
-    let last = buckets
-        .last()
-        .map(|b| {
-            if b.incomplete {
-                format!("{}*", b.label)
-            } else {
-                b.label.clone()
+    let mut lines = vec![Line::from(eg_spans)];
+    if has_ledger {
+        let mut g_spans = vec![Span::styled("grep   ", pal.muted())];
+        for slot in grep {
+            match slot {
+                Some(true) => g_spans.push(Span::styled(glyphs.second_look, pal.warn())),
+                Some(false) => g_spans.push(Span::styled(glyphs.neutral, pal.subtle())),
+                None => g_spans.push(Span::raw(" ")),
             }
-        })
-        .unwrap_or_default();
-    let mid = buckets
-        .get(buckets.len() / 2)
-        .map(|b| b.label.as_str())
-        .unwrap_or("");
-    let axis = format!(
-        "{:>7}{first:<w1$}{mid:^w2$}{last:>w3$}",
-        "",
-        w1 = plot_w / 3,
-        w2 = plot_w / 3,
-        w3 = plot_w.saturating_sub(2 * (plot_w / 3)),
-    );
-    lines.push(Line::from(Span::styled(axis, theme.muted())));
+        }
+        lines.push(Line::from(g_spans));
 
-    frame.render_widget(Paragraph::new(lines), inner);
-}
-
-pub fn render_outcome_funnel(frame: &mut Frame, area: Rect, funnel: &OutcomeFunnel, theme: &Theme) {
-    let block = boxed("Outcome & Surface Funnel", theme);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.height < 2 || inner.width < 20 {
-        return;
+        let mut e_spans = vec![Span::styled("edit   ", pal.muted())];
+        for &count in edits {
+            if count > 0 {
+                e_spans.push(Span::styled(glyphs.edit, pal.subtle()));
+            } else {
+                e_spans.push(Span::raw(" "));
+            }
+        }
+        lines.push(Line::from(e_spans));
     }
-
-    let total = funnel.ok + funnel.empty_miss + funnel.usage_ambig + funnel.engine_err;
-    let bar_w = (inner.width as usize).saturating_sub(4).clamp(10, 48);
-    let mut bar = String::with_capacity(bar_w);
-    if let Some(total_nz) = std::num::NonZeroUsize::new(total) {
-        let ok_w = (funnel.ok * bar_w) / total_nz;
-        let miss_w = (funnel.empty_miss * bar_w) / total_nz;
-        let amb_w = (funnel.usage_ambig * bar_w) / total_nz;
-        let err_w = bar_w.saturating_sub(ok_w + miss_w + amb_w);
-        bar.push_str(&"=".repeat(ok_w));
-        bar.push_str(&"-".repeat(miss_w));
-        bar.push_str(&":".repeat(amb_w));
-        bar.push_str(&"!".repeat(err_w));
-    } else {
-        bar.push_str(&".".repeat(bar_w));
-    }
-
-    let surf_total = funnel.cli_calls + funnel.mcp_calls;
-    let cli_pct = if surf_total > 0 {
-        100.0 * funnel.cli_calls as f64 / surf_total as f64
-    } else {
-        0.0
-    };
-    let mcp_pct = if surf_total > 0 { 100.0 - cli_pct } else { 0.0 };
-
-    let lines = vec![
-        Line::from(vec![
-            Span::raw(" ["),
-            Span::styled(bar, theme.accent()),
-            Span::raw("]"),
-        ]),
-        Line::from(vec![
-            Span::styled(format!(" =ok:{} ", fmt_num(funnel.ok)), theme.accent()),
-            Span::styled(
-                format!("-miss:{} ", fmt_num(funnel.empty_miss)),
-                theme.warn(),
-            ),
-            Span::styled(
-                format!(":usage:{} ", fmt_num(funnel.usage_ambig)),
-                theme.muted(),
-            ),
-            Span::styled(format!("!err:{} ", fmt_num(funnel.engine_err)), theme.err()),
-            Span::styled(
-                format!(
-                    "| stale:{} trunc:{} | cli {cli_pct:.0}% mcp {mcp_pct:.0}%",
-                    fmt_num(funnel.stale),
-                    fmt_num(funnel.truncated)
-                ),
-                theme.muted(),
-            ),
-        ]),
-    ];
-    frame.render_widget(Paragraph::new(lines), inner);
+    lines
 }
 
 #[cfg(test)]
@@ -261,28 +173,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ascii_primitives_emit_only_ascii() {
-        let bar = ascii_bar(0.42, 10);
-        assert!(bar.is_ascii());
-        assert_eq!(bar, "[####......]");
-        assert_eq!(ascii_bar(f64::NAN, 4), "[....]");
-
-        let theme = Theme::resolve(false);
-        let small = DeltaMetric {
-            current: 4.0,
-            previous: Some(2.0),
-            prev_base: 2,
-        };
-        assert_eq!(fmt_delta(&small, false, false, "", &theme).0, "was 2");
-
-        let large = DeltaMetric {
-            current: 100.0,
-            previous: Some(80.0),
-            prev_base: 20,
-        };
-        assert_eq!(
-            fmt_delta(&large, false, false, "", &theme).0,
-            "+25.0% vs prev"
-        );
+    fn thin_formatters_match_handoff_examples() {
+        assert_eq!(fmt_tok_thin(212_000), "212k");
+        assert_eq!(fmt_tok_thin(13_000), "13.0k");
+        assert_eq!(fmt_tok_thin(850), "850");
+        assert_eq!(fmt_ms_thin(1.9), "1.9 ms");
+        assert_eq!(fmt_ms_thin(4.0), "4.0 ms");
+        assert_eq!(fmt_ms_thin(12.3), "12 ms");
+        assert_eq!(fmt_dollars_range(0.03, 0.06), "$0.03–0.06");
     }
 }

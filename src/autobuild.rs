@@ -169,6 +169,12 @@ pub fn refresh_if_stale(root_arg: Option<&Path>) -> bool {
     if !crate::db::db_path(&root).exists() {
         return false;
     }
+    let Ok(stats) = crate::walk::walk(&root, &crate::walk::source_exts()) else {
+        return false;
+    };
+    if stats.files.len() > file_cap() {
+        return false;
+    }
     build(&root).is_ok()
 }
 

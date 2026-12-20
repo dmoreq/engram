@@ -124,6 +124,7 @@ fn g10_initialize_tools_list_and_parity() {
             vec!["imports", "app.py"],
         ),
         ("reuse", json!({}), vec!["reuse"]),
+        ("arch", json!({}), vec!["arch"]),
     ] {
         let cli = eg_cmd(&repo).args(&cli_args).output().unwrap();
         assert_eq!(cli.status.code(), Some(0), "{tool} CLI failed");
@@ -196,7 +197,7 @@ fn g10_initialize_tools_list_and_parity() {
         .lines()
         .filter(|l| l.contains("\"surface\":\"mcp\""))
         .count();
-    assert_eq!(mcp_lines, 12, "{log}");
+    assert_eq!(mcp_lines, 13, "{log}");
 
     let _ = fs::remove_dir_all(&repo);
 }

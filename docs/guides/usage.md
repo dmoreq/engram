@@ -95,7 +95,7 @@ Every candidate prints `confidence=low|provisional|medium|high`. A target or can
 
 For an intentional exception, write a local memory note keyed `reuse-allow/<target>-><canonical>` and add `--refs` for the source files. High-confidence pairs cannot be suppressed; `--show-suppressed` keeps the candidate visible and reports the count. `--deep` uses the in-process judge when the binary includes the `judge` feature and local models are available. Otherwise, it returns static results. See [Judge models](getting-started.md#judge-models) for setup.
 
-With `--deep`, Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-*`, `High` `D1`) are preserved while ambiguous `D2`/`D3`/`Medium`/`Low` `D1` candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence, and `--explain` appends `judge_sim=<score>`. Both CLI and MCP run in-process `engram-judge` inference (`--features judge`) routed per language via `~/.engram/judge/models/index.json` (`$EG_ENGRAM_MODELS`). `--deep` also lazily populates up to 64 `symbol_embeddings` per CLI call (`eg build --embed` populates the full repo) and runs **D5** semantic clone recall for supported registry languages. Unsupported languages are skipped explicitly, and `judge` totals flow into `eg usage --quality` and the dashboard's Reuse tab.
+With `--deep`, Layer 1 authoritative detectors (`D4`, `D_AST`, `YAGNI-*`, `High` `D1`) are preserved while ambiguous `D2`/`D3`/`Medium`/`Low` `D1` candidates are arbitrated before the display filter: a `distinct` verdict removes the candidate, a `duplicate` verdict caps promotion at `medium` confidence, and `--explain` appends `judge_sim=<score>`. Both CLI and MCP run in-process `engram-judge` inference (`--features judge`) routed per language via `~/.engram/judge/models/index.json` (`$EG_ENGRAM_MODELS`). `--deep` also lazily populates up to 64 `symbol_embeddings` per CLI call (`eg build --embed` populates the full repo) and runs **D5** semantic clone recall for supported registry languages. Unsupported languages are skipped explicitly, and `judge` totals flow into `eg usage --quality` and the dashboard.
 
 `eg reuse` executes Layer 1 structural, AST, and diff-scoped YAGNI detectors (plus opt-in `--deep` D5 semantic recall) across files and within the same file:
 - **D1: Callee Footprint Overlap ($C_{dup} \ge 80\%$)**: Flags functions that invoke virtually identical sets of subroutines (symmetric containment with size ratio guard).
@@ -268,7 +268,7 @@ eg usage --quality
 # View machine-wide telemetry across all repositories and worktrees
 eg usage --global
 
-# Launch interactive multi-repo terminal dashboard
+# Launch interactive Story terminal dashboard (or add --recap for stdout)
 eg dashboard
 
 # Disable journaling for a single command

@@ -392,3 +392,74 @@ fn adaptive_max_bytes_emits_full_plus_summary_overflow() {
     );
     assert!(out_compact.contains("overflow-"), "{out_compact}");
 }
+
+#[test]
+fn compact_query_preserves_stale_ref_tags_and_leaves_valid_notes_untagged() {
+    let repo = temp_repo("compact-stale");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/fresh.py"), "def fresh():\n    return 1\n").unwrap();
+    std::fs::write(repo.join("src/mod.py"), "def changed():\n    return 1\n").unwrap();
+    std::fs::write(repo.join("src/gone.py"), "def gone():\n    return 1\n").unwrap();
+    let built = eg(&repo).args(["build"]).output().unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    for (key, r) in [
+        ("fresh-note", "src/fresh.py"),
+        ("mod-note", "src/mod.py"),
+        ("gone-note", "src/gone.py"),
+    ] {
+        let (c, out, e) = mem_out(
+            &repo,
+            &[
+                "write",
+                key,
+                "--kind",
+                "fact",
+                "--refs",
+                r,
+                "--body",
+                "note body",
+            ],
+        );
+        assert_eq!(c, 0, "{out}{e}");
+    }
+
+    std::fs::write(repo.join("src/mod.py"), "def changed():\n    return 2\n").unwrap();
+    std::fs::remove_file(repo.join("src/gone.py")).unwrap();
+
+    let (c, all_out, e) = mem_out(&repo, &["query", "--all", "--compact", "--limit", "10"]);
+    assert_eq!(c, 0, "{all_out}{e}");
+    let fresh_line = all_out
+        .lines()
+        .find(|l| l.starts_with("key=fresh-note "))
+        .expect("missing fresh-note");
+    assert!(
+        fresh_line.starts_with("key=fresh-note [fact] ("),
+        "valid note should stay untagged: {fresh_line}"
+    );
+    assert!(!fresh_line.contains("[stale-ref]"), "{fresh_line}");
+
+    let (c, stale_out, e) = mem_out(&repo, &["query", "--stale", "--compact", "--limit", "10"]);
+    assert_eq!(c, 0, "{stale_out}{e}");
+    let mod_line = stale_out
+        .lines()
+        .find(|l| l.starts_with("key=mod-note "))
+        .expect("missing mod-note");
+    let gone_line = stale_out
+        .lines()
+        .find(|l| l.starts_with("key=gone-note "))
+        .expect("missing gone-note");
+    assert!(
+        mod_line.contains("[fact] [stale-ref] [modified-ref] ("),
+        "modified note missing tags: {mod_line}"
+    );
+    assert!(
+        gone_line.contains("[fact] [stale-ref] [broken-ref] ("),
+        "broken note missing tags: {gone_line}"
+    );
+    assert!(!stale_out.contains("fresh-note"), "{stale_out}");
+}

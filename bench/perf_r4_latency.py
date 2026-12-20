@@ -57,15 +57,28 @@ def make_sandbox(dst: Path) -> None:
         target.write_text(target.read_text(encoding="utf-8") + "\n// bench dirty marker\n", encoding="utf-8")
 
 
+def sandbox_env(sandbox: Path) -> dict[str, str]:
+    home = sandbox.parent / f"{sandbox.name}-home"
+    global_dir = sandbox.parent / f"{sandbox.name}-global"
+    home.mkdir(parents=True, exist_ok=True)
+    global_dir.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["ENGRAM_GLOBAL_DIR"] = str(global_dir)
+    return env
+
+
 def seed_memory(eg_bin: Path, sandbox: Path) -> None:
     notes = [
         ("bench/note-1", "decision", "resolver ranking uses PageRank and FTS5 BM25 fusion"),
         ("bench/note-2", "gotcha", "build.lock serializes index.db atomic rename swaps"),
         ("bench/note-3", "fact", "engram-judge-core runs deterministic veto without IPC"),
     ]
+    env = sandbox_env(sandbox)
     for key, kind, body in notes:
         subprocess.run(
             [str(eg_bin), "--no-journal", "--root", str(sandbox), "mem", "write", key, "--kind", kind, "--body", body],
+            env=env,
             check=True,
             capture_output=True,
             text=True,
@@ -74,14 +87,15 @@ def seed_memory(eg_bin: Path, sandbox: Path) -> None:
 
 def bench_cli(eg_bin: Path, sandbox: Path, args: list[str], warmup: int, runs: int, allow_exit1: bool = False) -> dict:
     cmd = [str(eg_bin), "--no-journal", "--root", str(sandbox), *args]
+    env = sandbox_env(sandbox)
     for _ in range(warmup):
-        p = subprocess.run(cmd, cwd=sandbox, capture_output=True, text=True)
+        p = subprocess.run(cmd, cwd=sandbox, env=env, capture_output=True, text=True)
         if p.returncode not in ((0, 1) if allow_exit1 else (0,)):
             raise RuntimeError(f"CLI failed ({p.returncode}): {' '.join(args)}\n{p.stderr}")
     samples = []
     for _ in range(runs):
         t0 = time.perf_counter()
-        p = subprocess.run(cmd, cwd=sandbox, capture_output=True, text=True)
+        p = subprocess.run(cmd, cwd=sandbox, env=env, capture_output=True, text=True)
         dt = (time.perf_counter() - t0) * 1000.0
         if p.returncode not in ((0, 1) if allow_exit1 else (0,)):
             raise RuntimeError(f"CLI failed ({p.returncode}): {' '.join(args)}\n{p.stderr}")
@@ -92,8 +106,9 @@ def bench_cli(eg_bin: Path, sandbox: Path, args: list[str], warmup: int, runs: i
 class McpClient:
     def __init__(self, eg_bin: Path, sandbox: Path) -> None:
         self.proc = subprocess.Popen(
-            [str(eg_bin), "mcp"],
+            [str(eg_bin), "--no-journal", "mcp"],
             cwd=sandbox,
+            env=sandbox_env(sandbox),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

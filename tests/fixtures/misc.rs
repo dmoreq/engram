@@ -89,3 +89,39 @@ fn deep_call_nesting_stays_iterative() {
     let fx = extract_file(0, "deep.py", src.as_bytes(), &parsed);
     assert!(fx.symbols.iter().all(|s| s.kind == SymbolKind::Module));
 }
+
+#[test]
+fn callback_values_exclude_keys_invocations_and_shadowed_names() {
+    use engram::extract::{fingerprint::AST_FLAG_CALLBACK_REF, resolve, EdgeKind};
+
+    let cases = [
+        (Lang::Python, "app.py",
+            "def callback(): pass\ndef unused(): pass\ndef invoke(): pass\nhandlers = {unused: callback, 'key': invoke()}\n"),
+        (Lang::TypeScript, "app.ts",
+            "function callback() {} function unused() {} function invoke() {} const handlers = {unused: callback, key: invoke()};"),
+        (Lang::JavaScript, "app.js",
+            "function callback() {} function unused() {} function invoke() {} const handlers = {callback, unused: invoke()};"),
+        (Lang::Rust, "app.rs",
+            "fn callback() {} fn unused() {} fn invoke() {} fn get() -> fn() { invoke(); callback /* tail */ } fn shadow(unused: i32) -> i32 { unused }"),
+    ];
+    for (lang, path, source) in cases {
+        let parsed = parse_source(source.as_bytes(), lang).unwrap();
+        let file = extract_file(0, path, source.as_bytes(), &parsed);
+        let result = resolve(vec![file], Default::default());
+        let callbacks: Vec<_> = result
+            .symbols
+            .iter()
+            .filter(|s| s.ast_flags & AST_FLAG_CALLBACK_REF != 0)
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(callbacks, ["callback"], "{path}");
+        let calls: Vec<_> = result
+            .edges
+            .iter()
+            .filter(|edge| edge.kind == EdgeKind::Calls)
+            .map(|edge| edge.dst_name.as_str())
+            .collect();
+        assert_eq!(calls, ["app.invoke"], "{path}");
+        assert!(result.unresolved_calls.is_empty(), "{path}");
+    }
+}

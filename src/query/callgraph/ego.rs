@@ -2,7 +2,7 @@
 //! call, inheritance, and type_ref bridges, shared caller/callee motifs, and
 //! top-ranked 2-hop neighborhood hubs (`--hops 2`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::*;
 
@@ -184,7 +184,7 @@ pub(super) fn find_two_hop_hubs(
     let is_het =
         |k: EdgeKind| matches!(k, EdgeKind::Calls | EdgeKind::Inherits | EdgeKind::TypeRef);
 
-    let seed_set: HashSet<usize> = seed_ids
+    let seed_set: std::collections::BTreeSet<usize> = seed_ids
         .iter()
         .filter_map(|id| csr.id_to_idx.get(id).copied().map(|u| u as usize))
         .collect();
@@ -192,7 +192,8 @@ pub(super) fn find_two_hop_hubs(
         return Ok(Vec::new());
     }
 
-    let mut hop1: HashMap<usize, &'static str> = HashMap::new();
+    let mut hop1: std::collections::BTreeMap<usize, &'static str> =
+        std::collections::BTreeMap::new();
     for &s_idx in &seed_set {
         for e in csr.out_of(s_idx).iter().chain(csr.in_of(s_idx).iter()) {
             if !is_het(e.kind) {
@@ -205,7 +206,8 @@ pub(super) fn find_two_hop_hubs(
         }
     }
 
-    let mut scores: HashMap<usize, (f64, &'static str)> = HashMap::new();
+    let mut scores: std::collections::BTreeMap<usize, (f64, &'static str)> =
+        std::collections::BTreeMap::new();
     for (&m, &via) in &hop1 {
         let mid_deg = csr.out_of(m).len() + csr.in_of(m).len();
         let aa = 1.0 / (2.0 + mid_deg as f64).ln();
@@ -218,6 +220,7 @@ pub(super) fn find_two_hop_hubs(
             let vn = &csr.nodes[v];
             if vn.kind == SymbolKind::Module
                 || seed_set.contains(&v)
+                || hop1.contains_key(&v)
                 || exclude_qns.contains(&vn.qualname)
             {
                 continue;

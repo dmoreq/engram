@@ -15,7 +15,9 @@ mod judge_cache;
 mod pending;
 mod render;
 pub(crate) mod rollup;
+mod status;
 mod tokens;
+pub(crate) use status::write_embed_status;
 
 use pending::{derive_outcome, Pending, PendingRecord, DISABLED, PENDING};
 
@@ -59,8 +61,14 @@ pub(crate) fn judge_cache_path(root: &Path) -> PathBuf {
     crate::db::eg_dir(root).join("judge-cache.jsonl")
 }
 
-pub(crate) fn embed_status_path(root: &Path) -> PathBuf {
-    crate::db::eg_dir(root).join("embed-status.json")
+fn open_mode_600() -> OpenOptions {
+    let mut opts = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts
 }
 
 /// Atomically write `bytes` to `target` via a sibling `.tmp.<pid>` file + rename.
@@ -72,35 +80,22 @@ pub(crate) fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<
         ));
     };
     let _ = fs::create_dir_all(dir);
+    let _ = crate::db::harden_mode(dir, 0o700);
     let name = target
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("state");
+    crate::db::reject_symlink(dir, ".engram directory")
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
+    crate::db::reject_symlink(target, "journal state file")
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
     let tmp = dir.join(format!(".{name}.tmp.{}", std::process::id()));
-    let mut f = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&tmp)?;
+    let _ = fs::remove_file(&tmp);
+    let mut f = open_mode_600().create_new(true).write(true).open(&tmp)?;
     f.write_all(bytes)?;
     f.sync_all()?;
     drop(f);
     fs::rename(&tmp, target)
-}
-
-/// Best-effort write of `.engram/embed-status.json` (`<= 256` bytes target).
-pub(crate) fn write_embed_status(root: &Path, payload: &serde_json::Value) {
-    if crate::db::reject_symlink(&crate::db::eg_dir(root), ".engram directory").is_err() {
-        return;
-    }
-    let path = embed_status_path(root);
-    if crate::db::reject_symlink(&path, "embed status").is_err() {
-        return;
-    }
-    if let Ok(mut bytes) = serde_json::to_vec(payload) {
-        bytes.push(b'\n');
-        let _ = atomic_write_file(&path, &bytes);
-    }
 }
 
 pub(in crate::journal) fn with_pending(f: impl FnOnce(&mut Pending)) {
@@ -117,14 +112,14 @@ fn no_journal_requested() -> bool {
 
 /// Disable journaling for this process without mutating the environment.
 pub fn disable() {
-    DISABLED.with(|d| d.set(true));
+    DISABLED.store(true, Ordering::Release);
 }
 
 pub type JournalArgs = Vec<(&'static str, String)>;
 
 /// Arm the journal for this invocation. No-op when opted out.
 pub fn begin(surface: &'static str, tool: &str, args: &JournalArgs) {
-    if DISABLED.with(|d| d.get()) || no_journal_requested() {
+    if DISABLED.load(Ordering::Acquire) || no_journal_requested() {
         return;
     }
     let args: serde_json::Map<String, serde_json::Value> = args
@@ -284,7 +279,7 @@ fn global_log_if_writable() -> Option<PathBuf> {
 /// Record a global-only error event (such as an MCP call with no resolvable
 /// repository root) without requiring a `.engram/` directory.
 pub fn record_global_error(surface: &'static str, tool: &str, exit_code: i32) {
-    if DISABLED.with(|d| d.get()) || no_journal_requested() {
+    if DISABLED.load(Ordering::Acquire) || no_journal_requested() {
         return;
     }
     let Some(global_log) = global_log_if_writable() else {
@@ -310,6 +305,15 @@ pub fn record_global_error(surface: &'static str, tool: &str, exit_code: i32) {
 }
 
 fn is_v1_log(path: &Path) -> bool {
+    if crate::db::reject_unsafe_journal_file(path).is_err() {
+        return false;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
     let Ok(file) = fs::File::open(path) else {
         return false;
     };
@@ -329,11 +333,17 @@ fn is_v1_log(path: &Path) -> bool {
 }
 
 fn append_usage_v2(path: &Path, line: &str, seq: u64) {
+    if crate::db::reject_unsafe_journal_file(path).is_err() {
+        return;
+    }
     if is_v1_log(path) {
         let _ = fs::remove_file(path);
         let mut rot = path.as_os_str().to_owned();
         rot.push(".1");
-        let _ = fs::remove_file(PathBuf::from(rot));
+        let rot_path = PathBuf::from(rot);
+        if crate::db::reject_unsafe_journal_file(&rot_path).is_ok() {
+            let _ = fs::remove_file(rot_path);
+        }
     }
     append_line(path, line);
     if std::env::var_os("EG_NO_ROLLUP").as_deref() == Some(std::ffi::OsStr::new("1")) {
@@ -351,8 +361,14 @@ fn maybe_compact_usage(log_path: &Path) {
     let Some(dir) = log_path.parent() else {
         return;
     };
+    if crate::db::reject_unsafe_journal_file(log_path).is_err() {
+        return;
+    }
     let lock_path = dir.join("usage.lock");
-    let Ok(lock_file) = OpenOptions::new()
+    if crate::db::reject_unsafe_journal_file(&lock_path).is_err() {
+        return;
+    }
+    let Ok(lock_file) = open_mode_600()
         .create(true)
         .write(true)
         .truncate(false)
@@ -426,10 +442,11 @@ fn append_line(path: &Path, line: &str) {
             if !dir_exists {
                 if let Some(dir) = path.parent() {
                     let _ = fs::create_dir_all(dir);
+                    let _ = crate::db::harden_mode(dir, 0o700);
                 }
             }
             recreate_journal(path, eg_created_here);
-            let Ok(file) = OpenOptions::new().create(true).append(true).open(path) else {
+            let Ok(file) = open_mode_600().create(true).append(true).open(path) else {
                 return;
             };
             let _ = crate::db::harden_mode(path, 0o600);
@@ -449,22 +466,19 @@ fn recreate_journal(path: &Path, eg_created_here: bool) {
             return;
         }
     }
-    let Some(root) = path.parent().and_then(Path::parent) else {
-        return;
-    };
-    let _ = crate::db::ensure_eg_gitignore(root);
+    if let Some(root) = path.parent().and_then(Path::parent) {
+        let _ = crate::db::ensure_eg_gitignore(root);
+    }
 }
 
 fn rotate_if_needed(path: &Path, max: u64) {
     let Ok(file) = OpenOptions::new().read(true).open(path) else {
         return;
     };
-    match file.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock | std::fs::TryLockError::Error(_)) => return,
+    if file.try_lock().is_err() {
+        return;
     }
-    let oversized = file.metadata().map(|m| m.len() > max).unwrap_or(false);
-    if !oversized {
+    if !file.metadata().map(|m| m.len() > max).unwrap_or(false) {
         return;
     }
     let mut rotated = path.as_os_str().to_owned();
@@ -474,27 +488,4 @@ fn rotate_if_needed(path: &Path, max: u64) {
 
 #[cfg(unix)]
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::test_support::{make_dir_all, remove_tree, temp_root, write_file};
-
-    #[test]
-    fn judge_cache_rejects_symlink_and_caps_oversized_reads() {
-        let root = temp_root("journal-cache-sec");
-        let eg_dir = root.join(".engram");
-        make_dir_all(&eg_dir).unwrap();
-        let outside = root.join("outside.jsonl");
-        write_file(&outside, br#"{"key":"k","verdict":"v"}"#).unwrap();
-        std::os::unix::fs::symlink(&outside, eg_dir.join("judge-cache.jsonl")).unwrap();
-        assert!(load_judge_cache(&root).is_empty());
-
-        std::fs::remove_file(eg_dir.join("judge-cache.jsonl")).unwrap();
-        let big = format!(
-            "{{\"key\":\"k\",\"verdict\":\"{}\"}}\n",
-            "a".repeat(ROTATE_BYTES as usize + 64)
-        );
-        write_file(eg_dir.join("judge-cache.jsonl"), big.as_bytes()).unwrap();
-        assert!(load_judge_cache(&root).is_empty());
-        remove_tree(&root);
-    }
-}
+mod tests;

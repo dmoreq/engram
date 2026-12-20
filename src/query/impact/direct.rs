@@ -154,6 +154,11 @@ fn impact_site_total(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<usize> {
 }
 
 fn impact_site_rows(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<Vec<Pointer>> {
+    let order_prefix = if ctx.split_tests {
+        "MAX(s.is_test) ASC, "
+    } else {
+        ""
+    };
     let sql = format!(
         "SELECT MIN(e.site_line), MAX(e.confidence), s.file_path, MAX(s.is_test)
          FROM edges e
@@ -161,7 +166,7 @@ fn impact_site_rows(conn: &Connection, ctx: &ImpactCtx<'_>) -> Result<Vec<Pointe
          {EDGE_SRC_JOIN}
          WHERE ds.file_path = ?1{} AND e.kind IN ({})
          GROUP BY {}
-         ORDER BY s.file_path, MIN(e.site_line), MIN(s.qualname) LIMIT ?2",
+         ORDER BY {order_prefix}s.file_path, MIN(e.site_line), MIN(s.qualname) LIMIT ?2",
         ctx.dst_scope(),
         ctx.kind_sql,
         impact_site_key()

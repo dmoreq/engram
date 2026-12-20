@@ -87,11 +87,11 @@ pub fn render_row_tagged(row: &crate::db::MemRow, tag: &str) -> String {
     out
 }
 
-pub fn render_row_compact(row: &crate::db::MemRow, overflow_prefix: bool) -> String {
+pub fn render_row_compact(row: &crate::db::MemRow, overflow_prefix: bool, tag: &str) -> String {
     let prefix = if overflow_prefix { "+ " } else { "" };
     if row.kind == "directive" {
         return format!(
-            "{prefix}{}",
+            "{prefix}{}{tag}",
             crate::memory::directive::render_directive_card(row)
         );
     }
@@ -110,9 +110,10 @@ pub fn render_row_compact(row: &crate::db::MemRow, overflow_prefix: bool) -> Str
         first_raw.to_string()
     };
     format!(
-        "{prefix}key={} [{}] ({}B) refs={}: {}",
+        "{prefix}key={} [{}]{} ({}B) refs={}: {}",
         row.key,
         row.kind,
+        tag,
         row.body.len(),
         refs_lbl,
         first_line

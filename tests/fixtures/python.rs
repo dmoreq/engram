@@ -426,3 +426,40 @@ fn attribute_assignment_does_not_shadow_module_function() {
         "attribute assignment must not erase the module function: {e:?}"
     );
 }
+
+#[test]
+fn callback_keyword_arguments_use_values_and_respect_inner_parameters() {
+    use engram::extract::fingerprint::AST_FLAG_CALLBACK_REF;
+
+    let app = r#"def key(): pass
+def _normalize(value): return value
+def run(xs):
+    return sorted(xs, key=_normalize)
+
+def setup():
+    from first import handler as cb, other as active
+    def inner(cb):
+        register(cb)
+        register(active)
+"#;
+    let files = [
+        ("first.py", "def handler(): pass\ndef other(): pass\n"),
+        ("app.py", app),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (path, source))| {
+        let parsed = parse_source(source.as_bytes(), Lang::Python).unwrap();
+        extract_file(index, path, source.as_bytes(), &parsed)
+    })
+    .collect();
+    let result = resolve(files, Default::default());
+    let callbacks: Vec<_> = result
+        .symbols
+        .iter()
+        .filter(|s| s.ast_flags & AST_FLAG_CALLBACK_REF != 0)
+        .map(|s| s.qualname.as_str())
+        .collect();
+    assert_eq!(callbacks, ["first.other", "app._normalize"]);
+    assert!(!result.edges.iter().any(|edge| edge.kind == EdgeKind::Calls));
+}

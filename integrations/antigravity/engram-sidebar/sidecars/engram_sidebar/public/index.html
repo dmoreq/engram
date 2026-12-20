@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="so-light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="sidecar-build-token" content="__SIDECAR_BUILD_TOKEN__">
-  <meta http-equiv="Content-Security-Policy" content="frame-src 'none'; child-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'none'; child-src 'none'">
   <title>engram</title>
   <script src="/preload.js"></script>
   <link rel="stylesheet" href="/styles.css?v=__BOOT_TAG__">
@@ -12,11 +12,10 @@
 <body>
   <div class="shell-wrap">
     <div id="app" class="shell">
-      <div class="card state-card">
-        <span class="eb">engram</span>
-        <span class="mono-wait">&gt; waiting for first poll_</span>
-        <span class="sub">Reading session telemetry from eg...</span>
-      </div>
+      <section class="card" aria-live="polite">
+        <span class="title">Loading engram session</span>
+        <span class="caption">Reading telemetry from eg...</span>
+      </section>
     </div>
   </div>
   <script src="/patch_dom.js?v=__BOOT_TAG__"></script>

@@ -77,14 +77,16 @@ for f in "${FILES[@]}"; do
   fi
 done
 
-# 2. Zero-Emoji & Sparkline Discipline (no exceptions)
+# 2. Zero-Emoji & Sparkline Discipline (Story sparkline/bar glyphs confined to glyphs.rs)
 python3 - "${FILES[@]}" <<'PY' || ERRORS=$((ERRORS + 1))
 import re, sys
-emoji_re = re.compile(r'[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF\U0001F1E6-\U0001F1FF\u2581-\u258F]')
+emoji_re = re.compile(r'[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF\U0001F1E6-\U0001F1FF]')
+spark_re = re.compile(r'[\u2581-\u258F]')
+SPARK_ALLOW = {"src/dashboard/tui/glyphs.rs"}
 failed = False
 for arg in sys.argv[1:]:
     p = arg
-    if not (p.startswith("src/") or p.startswith("skills/") or p.endswith(".md")):
+    if not (p.startswith("src/") or p.startswith("skills/") or p.endswith(".md") or p.endswith(".mjs") or p.endswith(".ts")):
         continue
     # Frozen historical review records keep their original wording, like the
     # leakage scan above.
@@ -94,7 +96,10 @@ for arg in sys.argv[1:]:
         with open(p, "r", encoding="utf-8", errors="replace") as fh:
             for i, line in enumerate(fh, 1):
                 if emoji_re.search(line):
-                    print(f"HYGIENE ERROR [zero-emoji]: Forbidden emoji or sparkline in {p}:{i}:\n  {line.strip()}", file=sys.stderr)
+                    print(f"HYGIENE ERROR [zero-emoji]: Forbidden emoji in {p}:{i}:\n  {line.strip()}", file=sys.stderr)
+                    failed = True
+                elif p not in SPARK_ALLOW and spark_re.search(line):
+                    print(f"HYGIENE ERROR [zero-emoji]: Forbidden sparkline/bar glyph in {p}:{i}:\n  {line.strip()}", file=sys.stderr)
                     failed = True
     except FileNotFoundError:
         pass

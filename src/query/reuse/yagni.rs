@@ -223,9 +223,9 @@ pub(crate) fn parse_git_diff_added_lines(
         }
     }
     let diff_args: &[&str] = if has_head {
-        &["diff", "-U0", "HEAD", "--"]
+        &["--literal-pathspecs", "diff", "-U0", "HEAD", "--"]
     } else {
-        &["diff", "-U0", "--cached", "--"]
+        &["--literal-pathspecs", "diff", "-U0", "--cached", "--"]
     };
     for chunk in files.chunks(200) {
         let mut cmd = crate::repo::clean_git_command(Some(root), diff_args);

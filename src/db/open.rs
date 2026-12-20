@@ -20,11 +20,37 @@ use crate::error::{EgError, Result};
 /// non-SQLite file, SQLITE_CORRUPT when a query hits a malformed page, and
 /// both map to the contract message via `EgError::from(rusqlite::Error)`.
 /// Deep integrity remains `eg doctor` (`PRAGMA integrity_check`).
+fn reject_sqlite_sidecars(path: &Path, label: &str) -> Result<()> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
+        reject_symlink(&sidecar, label)?;
+    }
+    Ok(())
+}
+
+fn reject_truncated_sqlite(path: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Err(EgError::CorruptIndex(
+            crate::error::CORRUPT_INDEX_MSG.to_string(),
+        ));
+    }
+    // Every valid SQLite database has a 100-byte header; a 0-byte file opens
+    // under SQLITE_OPEN_READ_ONLY as user_version=0 instead of SQLITE_NOTADB.
+    if meta.len() < 100 {
+        return Err(EgError::CorruptIndex(
+            crate::error::CORRUPT_INDEX_MSG.to_string(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_index_path(root: &Path) -> Result<std::path::PathBuf> {
     reject_tracked_eg_dir(root)?;
     reject_symlink(&eg_dir(root), ".engram directory")?;
     let path = db_path(root);
     reject_symlink(&path, "index.db")?;
+    reject_sqlite_sidecars(&path, "index sidecar")?;
     Ok(path)
 }
 
@@ -36,6 +62,7 @@ pub fn open_for_query(root: &Path) -> Result<Connection> {
             root.display()
         )));
     }
+    reject_truncated_sqlite(&path)?;
     // Hardened before the schema check: the version probe itself is the first
     // statement against repository-controlled bytes.
     let conn = open_readonly_hardened(&path)?;
@@ -90,17 +117,27 @@ pub enum IndexOpenError {
 }
 
 pub fn try_open_index(root: &Path) -> std::result::Result<Connection, IndexOpenError> {
+    if reject_tracked_eg_dir(root).is_err() {
+        return Err(IndexOpenError::Symlink);
+    }
     let dir = eg_dir(root);
     let path = db_path(root);
-    for candidate in [&dir, &path] {
-        match fs::symlink_metadata(candidate) {
-            Ok(meta) if meta.file_type().is_symlink() => return Err(IndexOpenError::Symlink),
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(IndexOpenError::Missing)
-            }
-            Err(_) => return Err(IndexOpenError::Corrupt),
-        }
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.file_type().is_symlink() => return Err(IndexOpenError::Symlink),
+        Ok(meta) if !meta.is_dir() => return Err(IndexOpenError::Corrupt),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(IndexOpenError::Missing),
+        Err(_) => return Err(IndexOpenError::Corrupt),
+    }
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_symlink() => return Err(IndexOpenError::Symlink),
+        Ok(meta) if !meta.is_file() || meta.len() < 100 => return Err(IndexOpenError::Corrupt),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(IndexOpenError::Missing),
+        Err(_) => return Err(IndexOpenError::Corrupt),
+    }
+    if reject_sqlite_sidecars(&path, "index sidecar").is_err() {
+        return Err(IndexOpenError::Symlink);
     }
     let conn = open_readonly_hardened(&path).map_err(|_| IndexOpenError::Corrupt)?;
     let have: i32 = conn
@@ -381,97 +418,4 @@ pub fn evict_mcp_cache(root: Option<&Path>) {
 }
 
 #[cfg(test)]
-mod cache_tests {
-    use super::*;
-
-    #[test]
-    fn mcp_cache_hits_on_same_stamp_and_invalidates_on_build() {
-        let root = crate::db::test_support::temp_root("mcp-conn-cache");
-        crate::db::test_support::write_file(root.join("a.py"), b"def f():\n    return 1\n")
-            .unwrap();
-        crate::build::run_build(Some(&root), false, 0.05).unwrap();
-
-        let first = open_cached_for_mcp(&root).unwrap();
-        let count1: i64 = first
-            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(count1, 1);
-        drop(first);
-
-        // Cache hit: connection is returned from MCP_INDEX_CACHE.
-        {
-            let cell = MCP_INDEX_CACHE.get().unwrap();
-            assert!(cell.lock().unwrap().is_some());
-        }
-        let second = open_cached_for_mcp(&root).unwrap();
-        drop(second);
-
-        // Explicit eviction clears the cache; rebuild also changes stamp.
-        evict_mcp_cache(Some(&root));
-        assert!(MCP_INDEX_CACHE.get().unwrap().lock().unwrap().is_none());
-
-        crate::db::test_support::write_file(root.join("b.py"), b"def g():\n    return 2\n")
-            .unwrap();
-        crate::build::run_build(Some(&root), true, 0.05).unwrap();
-        let third = open_cached_for_mcp(&root).unwrap();
-        let count2: i64 = third
-            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(count2, 2);
-        drop(third);
-        evict_mcp_cache(None);
-        crate::db::test_support::remove_tree(&root);
-    }
-
-    #[test]
-    fn mcp_mem_cache_hits_and_invalidates_on_evict() {
-        let root = crate::db::test_support::temp_root("mcp-mem-cache");
-        {
-            let mut conn = crate::db::open_memory(
-                crate::db::StoreLocation::Local(&root),
-                crate::db::StoreMode::Store,
-            )
-            .unwrap();
-            let input = crate::db::MemNoteInput {
-                key: "k1",
-                kind: "fact",
-                tags: "",
-                refs: "",
-                ref_records: &[],
-                session: "",
-                body: "cached memory test",
-                source: "agent",
-                created_at: None,
-                updated_at: None,
-                initial_rev: None,
-            };
-            crate::db::memory_write(&mut conn, &input, 1).unwrap();
-        }
-        let c1 = open_cached_local_memory(&root).unwrap();
-        drop(c1);
-        assert!(MCP_LOCAL_MEM_CACHE.get().unwrap().lock().unwrap().is_some());
-
-        let c2 = open_cached_local_memory(&root).unwrap();
-        drop(c2);
-        evict_mcp_mem_cache();
-        assert!(MCP_LOCAL_MEM_CACHE.get().unwrap().lock().unwrap().is_none());
-        crate::db::test_support::remove_tree(&root);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn open_cached_local_memory_refuses_symlinked_eg_dir() {
-        let root = crate::db::test_support::temp_root("mcp-mem-symlink");
-        let target = crate::db::test_support::temp_root("mcp-mem-symlink-target");
-        std::os::unix::fs::symlink(&target, root.join(".engram")).unwrap();
-        let err = open_cached_local_memory(&root)
-            .err()
-            .expect("must refuse symlink");
-        assert!(
-            err.to_string().contains("symlinked .engram directory"),
-            "{err}"
-        );
-        crate::db::test_support::remove_tree(&root);
-        crate::db::test_support::remove_tree(&target);
-    }
-}
+mod cache_tests;

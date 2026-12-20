@@ -1,0 +1,1321 @@
+{
+  "version": 1,
+  "description": "C2 follow-up with frozen exploratory and held-out confirmation tasks.",
+  "manifest_sha256": "63886ac7d57dd23dc2502662d513f149747c0a4c13b0483720aed7f062a54b9e",
+  "corpora": {
+    "cattrs": "150d96fa9ed27bafd5e7be744e236e6e1efc214d",
+    "clap": "275db34ea9ac56b0f07bba784ab77a535bb492cc",
+    "zod": "4690a905c2364ec0be6293ff663bc61a903b6184",
+    "engram": "73e69fdb54d7c857858dd6c8e0a3f58a39eed0b1"
+  },
+  "splits": {
+    "exploratory": {
+      "models": [
+        "anthropic/claude-haiku-5-5",
+        "google/gemini-3.8-flash",
+        "openai/gpt-6.2-sol"
+      ],
+      "task_count": 24
+    },
+    "confirmation": {
+      "models": [
+        "anthropic/claude-haiku-5-5",
+        "google/gemini-3.8-flash",
+        "openai/gpt-6.2-sol",
+        "google/gemini-4-argon-vertex",
+        "xai/grok-4.7"
+      ],
+      "task_count": 12
+    }
+  },
+  "tasks": [
+    {
+      "id": "c2_followup_diff_coercion_reverse",
+      "cluster_id": "c2_followup_diff_coercion_reverse",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "arch_diff_guard",
+      "is_decoy": false,
+      "verified_by": "Directional source lines before [2, None] and after [2, 2951]. Null indicates no edge.",
+      "question": "Did the uncommitted change introduce a direct two-file cycle between packages/zod/src/v4/classic/coerce.ts and packages/zod/src/v4/classic/schemas.ts? Count relative static imports and re-exports, including type-only references. Check whether both directions exist after the diff and whether at least one direction is new. Return both paths for a new cycle. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/classic/coerce.ts",
+          "packages/zod/src/v4/classic/schemas.ts"
+        ],
+        "target_symbol": null
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "packages/zod/src/v4/classic/schemas.ts": "\nimport type * as C2Dependency from \"./coerce.js\";\nexport type C2DependencyShape = typeof C2Dependency;\n"
+      },
+      "expected_file_pairs": [
+        [
+          "packages/zod/src/v4/classic/coerce.ts",
+          "packages/zod/src/v4/classic/schemas.ts"
+        ]
+      ]
+    },
+    {
+      "id": "c2_followup_diff_document_visit_pair",
+      "cluster_id": "c2_followup_diff_document_visit_pair",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "arch_diff_guard",
+      "is_decoy": false,
+      "verified_by": "Directional source lines before [None, None] and after [54, 195]. Null indicates no edge.",
+      "question": "Did the uncommitted change introduce a direct two-file cycle between packages/zod/src/v4/core/doc.ts and packages/zod/src/v4/core/visit.ts? Count relative static imports and re-exports, including type-only references. Check whether both directions exist after the diff and whether at least one direction is new. Return both paths for a new cycle. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/doc.ts",
+          "packages/zod/src/v4/core/visit.ts"
+        ],
+        "target_symbol": null
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "packages/zod/src/v4/core/doc.ts": "\nimport type * as C2Dependency from \"./visit.js\";\nexport type C2DependencyShape = typeof C2Dependency;\n",
+        "packages/zod/src/v4/core/visit.ts": "\nimport type * as C2Dependency from \"./doc.js\";\nexport type C2DependencyShape = typeof C2Dependency;\n"
+      },
+      "expected_file_pairs": [
+        [
+          "packages/zod/src/v4/core/doc.ts",
+          "packages/zod/src/v4/core/visit.ts"
+        ]
+      ]
+    },
+    {
+      "id": "c2_followup_diff_generic_mapping",
+      "cluster_id": "c2_followup_diff_generic_mapping",
+      "split": "exploratory",
+      "repo": "cattrs",
+      "category": "arch_diff_guard",
+      "is_decoy": true,
+      "verified_by": "AST confirms added caller and existing callee generate_mapping. Transparent arguments: False.",
+      "question": "Review the uncommitted additions to src/cattrs/gen/_generics.py for a redundant transparent pass-through. A hit consists of one return that calls an existing local function with the same arguments in the same order and without constants or extra keywords. Name the new function. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "src/cattrs/gen/_generics.py": "\n\ndef _c2_generic_mapping(typ):\n    return generate_mapping(typ, {})\n\ndef _c2_inspect_generic_mapping(typ):\n    return (_c2_generic_mapping(typ),)\n"
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_diff_mini_check_incoming",
+      "cluster_id": "c2_followup_diff_mini_check_incoming",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "arch_diff_guard",
+      "is_decoy": true,
+      "verified_by": "Directional source lines before [None, None] and after [None, 47]. Null indicates no edge.",
+      "question": "Did the uncommitted change introduce a direct two-file cycle between packages/zod/src/v4/mini/checks.ts and packages/zod/src/v4/mini/in-out.ts? Count relative static imports and re-exports, including type-only references. Check whether both directions exist after the diff and whether at least one direction is new. Return both paths for a new cycle. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "packages/zod/src/v4/mini/in-out.ts": "\nimport type * as C2Dependency from \"./checks.js\";\nexport type C2DependencyShape = typeof C2Dependency;\n"
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_diff_optionality",
+      "cluster_id": "c2_followup_diff_optionality",
+      "split": "exploratory",
+      "repo": "cattrs",
+      "category": "arch_diff_guard",
+      "is_decoy": false,
+      "verified_by": "AST confirms added caller and existing callee is_optional. Transparent arguments: True.",
+      "question": "Review the uncommitted additions to src/cattrs/_compat.py for a redundant transparent pass-through. A hit consists of one return that calls an existing local function with the same arguments in the same order and without constants or extra keywords. Name the new function. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/cattrs/_compat.py"
+        ],
+        "target_symbol": "_c2_optionality"
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "src/cattrs/_compat.py": "\n\ndef _c2_optionality(typ):\n    return is_optional(typ)\n\ndef _c2_inspect_optionality(typ):\n    return (_c2_optionality(typ),)\n"
+      },
+      "expected_files_any": [
+        "src/cattrs/_compat.py"
+      ],
+      "expected_symbol": "_c2_optionality"
+    },
+    {
+      "id": "c2_followup_diff_orjson_options",
+      "cluster_id": "c2_followup_diff_orjson_options",
+      "split": "exploratory",
+      "repo": "cattrs",
+      "category": "arch_diff_guard",
+      "is_decoy": true,
+      "verified_by": "AST confirms added caller and existing callee make_converter. Transparent arguments: False.",
+      "question": "Review the uncommitted additions to src/cattrs/preconf/orjson.py for a redundant transparent pass-through. A hit consists of one return that calls an existing local function with the same arguments in the same order and without constants or extra keywords. Name the new function. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "src/cattrs/preconf/orjson.py": "\n\ndef _c2_orjson_options():\n    return make_converter(forbid_extra_keys=True)\n\ndef _c2_inspect_orjson_options():\n    return (_c2_orjson_options(),)\n"
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_diff_standard_schema_forward",
+      "cluster_id": "c2_followup_diff_standard_schema_forward",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "arch_diff_guard",
+      "is_decoy": true,
+      "verified_by": "Directional source lines before [None, None] and after [161, None]. Null indicates no edge.",
+      "question": "Did the uncommitted change introduce a direct two-file cycle between packages/zod/src/v4/core/standard-schema.ts and packages/zod/src/v4/core/regexes.ts? Count relative static imports and re-exports, including type-only references. Check whether both directions exist after the diff and whether at least one direction is new. Return both paths for a new cycle. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "packages/zod/src/v4/core/standard-schema.ts": "\nimport type * as C2Dependency from \"./regexes.js\";\nexport type C2DependencyShape = typeof C2Dependency;\n"
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_diff_union_tag",
+      "cluster_id": "c2_followup_diff_union_tag",
+      "split": "exploratory",
+      "repo": "cattrs",
+      "category": "arch_diff_guard",
+      "is_decoy": false,
+      "verified_by": "AST confirms added caller and existing callee default_tag_generator. Transparent arguments: True.",
+      "question": "Review the uncommitted additions to src/cattrs/strategies/_unions.py for a redundant transparent pass-through. A hit consists of one return that calls an existing local function with the same arguments in the same order and without constants or extra keywords. Name the new function. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/cattrs/strategies/_unions.py"
+        ],
+        "target_symbol": "_c2_union_tag"
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "src/cattrs/strategies/_unions.py": "\n\ndef _c2_union_tag(typ):\n    return default_tag_generator(typ)\n\ndef _c2_inspect_union_tag(typ):\n    return (_c2_union_tag(typ),)\n"
+      },
+      "expected_files_any": [
+        "src/cattrs/strategies/_unions.py"
+      ],
+      "expected_symbol": "_c2_union_tag"
+    },
+    {
+      "id": "c2_followup_hotspot_v3",
+      "cluster_id": "c2_followup_hotspot_v3",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "crossing_hotspot",
+      "is_decoy": false,
+      "verified_by": "Independent pinned measurements: 6 × 10 × 59.",
+      "question": "Within packages/zod/src/v3/, identify the top production hotspot using the frozen shared measurements. Read all hotspot_metrics pages. Maximize churn × degree × max_cc. Break ties by lexicographic repository-relative path. Degree and complexity use the shared C2 metric definitions. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v3/types.ts"
+        ],
+        "target_symbol": null
+      },
+      "expected_files_any": [
+        "packages/zod/src/v3/types.ts"
+      ],
+      "hotspot_metrics": [
+        {
+          "path": "packages/zod/src/v3/ZodError.ts",
+          "churn": 3,
+          "degree": 8,
+          "max_cc": 12
+        },
+        {
+          "path": "packages/zod/src/v3/helpers/errorUtil.ts",
+          "churn": 1,
+          "degree": 1,
+          "max_cc": 3
+        },
+        {
+          "path": "packages/zod/src/v3/helpers/parseUtil.ts",
+          "churn": 1,
+          "degree": 6,
+          "max_cc": 11
+        },
+        {
+          "path": "packages/zod/src/v3/types.ts",
+          "churn": 6,
+          "degree": 10,
+          "max_cc": 59
+        }
+      ],
+      "report_group": "shared_input_ranking"
+    },
+    {
+      "id": "c2_followup_hotspot_v4_classic",
+      "cluster_id": "c2_followup_hotspot_v4_classic",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "crossing_hotspot",
+      "is_decoy": false,
+      "verified_by": "Independent pinned measurements: 21 × 7 × 122.",
+      "question": "Within packages/zod/src/v4/classic/, identify the top production hotspot using the frozen shared measurements. Read all hotspot_metrics pages. Maximize churn × degree × max_cc. Break ties by lexicographic repository-relative path. Degree and complexity use the shared C2 metric definitions. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/classic/from-json-schema.ts"
+        ],
+        "target_symbol": null
+      },
+      "expected_files_any": [
+        "packages/zod/src/v4/classic/from-json-schema.ts"
+      ],
+      "hotspot_metrics": [
+        {
+          "path": "packages/zod/src/v4/classic/checks.ts",
+          "churn": 3,
+          "degree": 4,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/classic/compat.ts",
+          "churn": 3,
+          "degree": 3,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/classic/deep-partial.ts",
+          "churn": 1,
+          "degree": 4,
+          "max_cc": 2
+        },
+        {
+          "path": "packages/zod/src/v4/classic/errors.ts",
+          "churn": 5,
+          "degree": 4,
+          "max_cc": 2
+        },
+        {
+          "path": "packages/zod/src/v4/classic/external.ts",
+          "churn": 10,
+          "degree": 17,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/classic/from-json-schema.ts",
+          "churn": 21,
+          "degree": 7,
+          "max_cc": 122
+        },
+        {
+          "path": "packages/zod/src/v4/classic/in-out.ts",
+          "churn": 4,
+          "degree": 5,
+          "max_cc": 3
+        },
+        {
+          "path": "packages/zod/src/v4/classic/index.ts",
+          "churn": 1,
+          "degree": 2,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/classic/iso.ts",
+          "churn": 1,
+          "degree": 4,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/classic/parse.ts",
+          "churn": 4,
+          "degree": 4,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/classic/schemas.ts",
+          "churn": 51,
+          "degree": 17,
+          "max_cc": 4
+        }
+      ],
+      "report_group": "shared_input_ranking"
+    },
+    {
+      "id": "c2_followup_hotspot_v4_mini",
+      "cluster_id": "c2_followup_hotspot_v4_mini",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "crossing_hotspot",
+      "is_decoy": false,
+      "verified_by": "Independent pinned measurements: 33 × 9 × 4.",
+      "question": "Within packages/zod/src/v4/mini/, identify the top production hotspot using the frozen shared measurements. Read all hotspot_metrics pages. Maximize churn × degree × max_cc. Break ties by lexicographic repository-relative path. Degree and complexity use the shared C2 metric definitions. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/mini/schemas.ts"
+        ],
+        "target_symbol": null
+      },
+      "expected_files_any": [
+        "packages/zod/src/v4/mini/schemas.ts"
+      ],
+      "hotspot_metrics": [
+        {
+          "path": "packages/zod/src/v4/mini/checks.ts",
+          "churn": 3,
+          "degree": 2,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/mini/deep-partial.ts",
+          "churn": 1,
+          "degree": 4,
+          "max_cc": 2
+        },
+        {
+          "path": "packages/zod/src/v4/mini/external.ts",
+          "churn": 8,
+          "degree": 14,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/mini/in-out.ts",
+          "churn": 4,
+          "degree": 5,
+          "max_cc": 3
+        },
+        {
+          "path": "packages/zod/src/v4/mini/parse.ts",
+          "churn": 2,
+          "degree": 3,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/mini/schemas.ts",
+          "churn": 33,
+          "degree": 9,
+          "max_cc": 4
+        }
+      ],
+      "report_group": "shared_input_ranking"
+    },
+    {
+      "id": "c2_followup_pair_collection_converter",
+      "cluster_id": "c2_followup_pair_collection_converter",
+      "split": "exploratory",
+      "repo": "cattrs",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "Directional source lines in named-file order: [41, 63]. Null indicates no edge.",
+      "question": "Do src/cattrs/cols.py and src/cattrs/converters.py directly depend on each other? Count a direct Python from-import of the other module, including imports under TYPE_CHECKING. Report both paths for a reciprocal dependency. Report none if either direction is absent. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/cattrs/cols.py",
+          "src/cattrs/converters.py"
+        ],
+        "target_symbol": null
+      },
+      "expected_file_pairs": [
+        [
+          "src/cattrs/cols.py",
+          "src/cattrs/converters.py"
+        ]
+      ]
+    },
+    {
+      "id": "c2_followup_pair_core_check_errors",
+      "cluster_id": "c2_followup_pair_core_check_errors",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "Directional source lines in named-file order: [4, 1]. Null indicates no edge.",
+      "question": "Do packages/zod/src/v4/core/checks.ts and packages/zod/src/v4/core/errors.ts directly depend on each other? Count a relative static import or re-export, including type-only forms. Report both paths for a reciprocal dependency. Report none if either direction is absent. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/checks.ts",
+          "packages/zod/src/v4/core/errors.ts"
+        ],
+        "target_symbol": null
+      },
+      "expected_file_pairs": [
+        [
+          "packages/zod/src/v4/core/checks.ts",
+          "packages/zod/src/v4/core/errors.ts"
+        ]
+      ]
+    },
+    {
+      "id": "c2_followup_pair_dispatch_predicate",
+      "cluster_id": "c2_followup_pair_dispatch_predicate",
+      "split": "exploratory",
+      "repo": "cattrs",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "Directional source lines in named-file order: [9, None]. Null indicates no edge.",
+      "question": "Do src/cattrs/dispatch.py and src/cattrs/fns.py directly depend on each other? Count a direct Python from-import of the other module, including imports under TYPE_CHECKING. Report both paths for a reciprocal dependency. Report none if either direction is absent. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_pair_mini_coercion",
+      "cluster_id": "c2_followup_pair_mini_coercion",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "Directional source lines in named-file order: [2, None]. Null indicates no edge.",
+      "question": "Do packages/zod/src/v4/mini/coerce.ts and packages/zod/src/v4/mini/schemas.ts directly depend on each other? Count a relative static import or re-export, including type-only forms. Report both paths for a reciprocal dependency. Report none if either direction is absent. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_pair_v3_partial_util",
+      "cluster_id": "c2_followup_pair_v3_partial_util",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "Directional source lines in named-file order: [10, 32]. Null indicates no edge.",
+      "question": "Do packages/zod/src/v3/helpers/partialUtil.ts and packages/zod/src/v3/types.ts directly depend on each other? Count a relative static import or re-export, including type-only forms. Report both paths for a reciprocal dependency. Report none if either direction is absent. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v3/helpers/partialUtil.ts",
+          "packages/zod/src/v3/types.ts"
+        ],
+        "target_symbol": null
+      },
+      "expected_file_pairs": [
+        [
+          "packages/zod/src/v3/helpers/partialUtil.ts",
+          "packages/zod/src/v3/types.ts"
+        ]
+      ]
+    },
+    {
+      "id": "c2_followup_visibility_anyvalueparser",
+      "cluster_id": "c2_followup_visibility_anyvalueparser",
+      "split": "exploratory",
+      "repo": "clap",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "clap_builder/src/builder/value_parser.rs:591 declares AnyValueParser with visibility None.",
+      "question": "Check the explicit-public guard for trait AnyValueParser in clap_builder/src/builder/value_parser.rs. Return none if its declaration has `pub` without a scope qualifier. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "clap_builder/src/builder/value_parser.rs"
+        ],
+        "target_symbol": "AnyValueParser"
+      },
+      "expected_files_any": [
+        "clap_builder/src/builder/value_parser.rs"
+      ],
+      "expected_symbol": "AnyValueParser"
+    },
+    {
+      "id": "c2_followup_visibility_argext",
+      "cluster_id": "c2_followup_visibility_argext",
+      "split": "exploratory",
+      "repo": "clap",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "clap_builder/src/builder/arg.rs:4842 declares ArgExt with visibility 'pub'.",
+      "question": "Check the explicit-public guard for trait ArgExt in clap_builder/src/builder/arg.rs. Return none if its declaration has `pub` without a scope qualifier. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_visibility_entry",
+      "cluster_id": "c2_followup_visibility_entry",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "packages/zod/src/v4/core/memoizer.ts:12 declares Entry with visibility None.",
+      "question": "Check the explicit-public guard for interface Entry in packages/zod/src/v4/core/memoizer.ts. Return none if its declaration has `export` on the declaration. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/memoizer.ts"
+        ],
+        "target_symbol": "Entry"
+      },
+      "expected_files_any": [
+        "packages/zod/src/v4/core/memoizer.ts"
+      ],
+      "expected_symbol": "Entry"
+    },
+    {
+      "id": "c2_followup_visibility_errorformatter",
+      "cluster_id": "c2_followup_visibility_errorformatter",
+      "split": "exploratory",
+      "repo": "clap",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "clap_builder/src/error/format.rs:21 declares ErrorFormatter with visibility 'pub'.",
+      "question": "Check the explicit-public guard for trait ErrorFormatter in clap_builder/src/error/format.rs. Return none if its declaration has `pub` without a scope qualifier. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_visibility_globalthiswithregistry",
+      "cluster_id": "c2_followup_visibility_globalthiswithregistry",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "packages/zod/src/v4/core/registries.ts:94 declares GlobalThisWithRegistry with visibility None.",
+      "question": "Check the explicit-public guard for interface GlobalThisWithRegistry in packages/zod/src/v4/core/registries.ts. Return none if its declaration has `export` on the declaration. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/registries.ts"
+        ],
+        "target_symbol": "GlobalThisWithRegistry"
+      },
+      "expected_files_any": [
+        "packages/zod/src/v4/core/registries.ts"
+      ],
+      "expected_symbol": "GlobalThisWithRegistry"
+    },
+    {
+      "id": "c2_followup_visibility_osstrext",
+      "cluster_id": "c2_followup_visibility_osstrext",
+      "split": "exploratory",
+      "repo": "clap",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "clap_lex/src/ext.rs:4 declares OsStrExt with visibility 'pub'.",
+      "question": "Check the explicit-public guard for trait OsStrExt in clap_lex/src/ext.rs. Return none if its declaration has `pub` without a scope qualifier. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_visibility_spanerror",
+      "cluster_id": "c2_followup_visibility_spanerror",
+      "split": "exploratory",
+      "repo": "clap",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "clap_derive/src/utils/error.rs:1 declares SpanError with visibility 'pub(crate)'.",
+      "question": "Check the explicit-public guard for trait SpanError in clap_derive/src/utils/error.rs. Return none if its declaration has `pub` without a scope qualifier. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "clap_derive/src/utils/error.rs"
+        ],
+        "target_symbol": "SpanError"
+      },
+      "expected_files_any": [
+        "clap_derive/src/utils/error.rs"
+      ],
+      "expected_symbol": "SpanError"
+    },
+    {
+      "id": "c2_followup_visibility_zsfobject",
+      "cluster_id": "c2_followup_visibility_zsfobject",
+      "split": "exploratory",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "packages/zod/src/v4/core/zsf.ts:75 declares $ZSFObject with visibility 'export'.",
+      "question": "Check the explicit-public guard for interface $ZSFObject in packages/zod/src/v4/core/zsf.ts. Return none if its declaration has `export` on the declaration. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_diff_legacy_error_type_reverse",
+      "cluster_id": "c2_followup_diff_legacy_error_type_reverse",
+      "split": "confirmation",
+      "repo": "zod",
+      "category": "arch_diff_guard",
+      "is_decoy": false,
+      "verified_by": "Directional source lines before [1, None] and after [1, 4]. Null indicates no edge.",
+      "question": "Did the uncommitted change introduce a direct two-file cycle between packages/zod/src/v3/ZodError.ts and packages/zod/src/v3/helpers/typeAliases.ts? Count relative static imports and re-exports, including type-only references. Check whether both directions exist after the diff and whether at least one direction is new. Return both paths for a new cycle. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v3/ZodError.ts",
+          "packages/zod/src/v3/helpers/typeAliases.ts"
+        ],
+        "target_symbol": null
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "packages/zod/src/v3/helpers/typeAliases.ts": "\nimport type * as C2Dependency from \"../ZodError.js\";\nexport type C2DependencyShape = typeof C2Dependency;\n"
+      },
+      "expected_file_pairs": [
+        [
+          "packages/zod/src/v3/ZodError.ts",
+          "packages/zod/src/v3/helpers/typeAliases.ts"
+        ]
+      ]
+    },
+    {
+      "id": "c2_followup_diff_legacy_shape_incoming",
+      "cluster_id": "c2_followup_diff_legacy_shape_incoming",
+      "split": "confirmation",
+      "repo": "zod",
+      "category": "arch_diff_guard",
+      "is_decoy": true,
+      "verified_by": "Directional source lines before [None, None] and after [115, None]. Null indicates no edge.",
+      "question": "Did the uncommitted change introduce a direct two-file cycle between packages/zod/src/v3/standard-schema.ts and packages/zod/src/v3/external.ts? Count relative static imports and re-exports, including type-only references. Check whether both directions exist after the diff and whether at least one direction is new. Return both paths for a new cycle. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "packages/zod/src/v3/standard-schema.ts": "\nimport type * as C2Dependency from \"./external.js\";\nexport type C2DependencyShape = typeof C2Dependency;\n"
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_diff_tomlkit_options",
+      "cluster_id": "c2_followup_diff_tomlkit_options",
+      "split": "confirmation",
+      "repo": "cattrs",
+      "category": "arch_diff_guard",
+      "is_decoy": true,
+      "verified_by": "AST confirms added caller and existing callee make_converter. Transparent arguments: False.",
+      "question": "Review the uncommitted additions to src/cattrs/preconf/tomlkit.py for a redundant transparent pass-through. A hit consists of one return that calls an existing local function with the same arguments in the same order and without constants or extra keywords. Name the new function. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "src/cattrs/preconf/tomlkit.py": "\n\ndef _c2_tomlkit_options():\n    return make_converter(detailed_validation=False)\n\ndef _c2_inspect_tomlkit_options():\n    return (_c2_tomlkit_options(),)\n"
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_diff_union_support",
+      "cluster_id": "c2_followup_diff_union_support",
+      "split": "confirmation",
+      "repo": "cattrs",
+      "category": "arch_diff_guard",
+      "is_decoy": false,
+      "verified_by": "AST confirms added caller and existing callee is_supported_union. Transparent arguments: True.",
+      "question": "Review the uncommitted additions to src/cattrs/disambiguators.py for a redundant transparent pass-through. A hit consists of one return that calls an existing local function with the same arguments in the same order and without constants or extra keywords. Name the new function. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "src/cattrs/disambiguators.py"
+        ],
+        "target_symbol": "_c2_union_support"
+      },
+      "fair_git_tools": true,
+      "git_diff_append": {
+        "src/cattrs/disambiguators.py": "\n\ndef _c2_union_support(typ):\n    return is_supported_union(typ)\n\ndef _c2_inspect_union_support(typ):\n    return (_c2_union_support(typ),)\n"
+      },
+      "expected_files_any": [
+        "src/cattrs/disambiguators.py"
+      ],
+      "expected_symbol": "_c2_union_support"
+    },
+    {
+      "id": "c2_followup_hotspot_v4_locales",
+      "cluster_id": "c2_followup_hotspot_v4_locales",
+      "split": "confirmation",
+      "repo": "zod",
+      "category": "crossing_hotspot",
+      "is_decoy": false,
+      "verified_by": "Independent pinned measurements: 7 × 4 × 67.",
+      "question": "Within packages/zod/src/v4/locales/, identify the top production hotspot using the frozen shared measurements. Read all hotspot_metrics pages. Maximize churn × degree × max_cc. Break ties by lexicographic repository-relative path. Degree and complexity use the shared C2 metric definitions. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/locales/he.ts"
+        ],
+        "target_symbol": null
+      },
+      "expected_files_any": [
+        "packages/zod/src/v4/locales/he.ts"
+      ],
+      "hotspot_metrics": [
+        {
+          "path": "packages/zod/src/v4/locales/ar.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 29
+        },
+        {
+          "path": "packages/zod/src/v4/locales/az.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/be.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/bg.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 34
+        },
+        {
+          "path": "packages/zod/src/v4/locales/bn.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 30
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ca.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 29
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ckb.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/cs.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 30
+        },
+        {
+          "path": "packages/zod/src/v4/locales/da.ts",
+          "churn": 7,
+          "degree": 4,
+          "max_cc": 30
+        },
+        {
+          "path": "packages/zod/src/v4/locales/de.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/el.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 30
+        },
+        {
+          "path": "packages/zod/src/v4/locales/en.ts",
+          "churn": 11,
+          "degree": 5,
+          "max_cc": 31
+        },
+        {
+          "path": "packages/zod/src/v4/locales/eo.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 29
+        },
+        {
+          "path": "packages/zod/src/v4/locales/es.ts",
+          "churn": 7,
+          "degree": 4,
+          "max_cc": 33
+        },
+        {
+          "path": "packages/zod/src/v4/locales/fa.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/fi.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 25
+        },
+        {
+          "path": "packages/zod/src/v4/locales/fr-CA.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/fr.ts",
+          "churn": 10,
+          "degree": 4,
+          "max_cc": 31
+        },
+        {
+          "path": "packages/zod/src/v4/locales/gu.ts",
+          "churn": 5,
+          "degree": 4,
+          "max_cc": 30
+        },
+        {
+          "path": "packages/zod/src/v4/locales/he.ts",
+          "churn": 7,
+          "degree": 4,
+          "max_cc": 67
+        },
+        {
+          "path": "packages/zod/src/v4/locales/hi.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 29
+        },
+        {
+          "path": "packages/zod/src/v4/locales/hr.ts",
+          "churn": 7,
+          "degree": 4,
+          "max_cc": 32
+        },
+        {
+          "path": "packages/zod/src/v4/locales/hu.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/hy.ts",
+          "churn": 7,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/id.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/index.ts",
+          "churn": 12,
+          "degree": 67,
+          "max_cc": 1
+        },
+        {
+          "path": "packages/zod/src/v4/locales/is.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/it.ts",
+          "churn": 7,
+          "degree": 4,
+          "max_cc": 29
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ja.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ka.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/km.ts",
+          "churn": 6,
+          "degree": 5,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/kn.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 30
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ko.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 32
+        },
+        {
+          "path": "packages/zod/src/v4/locales/lt.ts",
+          "churn": 8,
+          "degree": 4,
+          "max_cc": 43
+        },
+        {
+          "path": "packages/zod/src/v4/locales/mk.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ms.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ne.ts",
+          "churn": 5,
+          "degree": 4,
+          "max_cc": 29
+        },
+        {
+          "path": "packages/zod/src/v4/locales/nl.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 32
+        },
+        {
+          "path": "packages/zod/src/v4/locales/nn.ts",
+          "churn": 8,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/no.ts",
+          "churn": 7,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ota.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/pl.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 31
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ps.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/pt-BR.ts",
+          "churn": 5,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/pt.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ro.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 26
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ru.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/sk.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 30
+        },
+        {
+          "path": "packages/zod/src/v4/locales/sl.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/sv.ts",
+          "churn": 7,
+          "degree": 4,
+          "max_cc": 32
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ta.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/tg.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 29
+        },
+        {
+          "path": "packages/zod/src/v4/locales/th.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/tk.ts",
+          "churn": 7,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/tr.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/uk.ts",
+          "churn": 6,
+          "degree": 5,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/ur.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        },
+        {
+          "path": "packages/zod/src/v4/locales/uz.ts",
+          "churn": 5,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/vi.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/yo.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 25
+        },
+        {
+          "path": "packages/zod/src/v4/locales/zh-CN.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 27
+        },
+        {
+          "path": "packages/zod/src/v4/locales/zh-TW.ts",
+          "churn": 6,
+          "degree": 4,
+          "max_cc": 28
+        }
+      ],
+      "report_group": "shared_input_ranking"
+    },
+    {
+      "id": "c2_followup_pair_classic_parse_errors",
+      "cluster_id": "c2_followup_pair_classic_parse_errors",
+      "split": "confirmation",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "Directional source lines in named-file order: [2, None]. Null indicates no edge.",
+      "question": "Do packages/zod/src/v4/classic/parse.ts and packages/zod/src/v4/classic/errors.ts directly depend on each other? Count a relative static import or re-export, including type-only forms. Report both paths for a reciprocal dependency. Report none if either direction is absent. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_pair_json_schema_barrel",
+      "cluster_id": "c2_followup_pair_json_schema_barrel",
+      "split": "confirmation",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "Directional source lines in named-file order: [16, 1]. Null indicates no edge.",
+      "question": "Do packages/zod/src/v4/core/index.ts and packages/zod/src/v4/core/to-json-schema.ts directly depend on each other? Count a relative static import or re-export, including type-only forms. Report both paths for a reciprocal dependency. Report none if either direction is absent. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/index.ts",
+          "packages/zod/src/v4/core/to-json-schema.ts"
+        ],
+        "target_symbol": null
+      },
+      "expected_file_pairs": [
+        [
+          "packages/zod/src/v4/core/index.ts",
+          "packages/zod/src/v4/core/to-json-schema.ts"
+        ]
+      ]
+    },
+    {
+      "id": "c2_followup_pair_msgpack_literals",
+      "cluster_id": "c2_followup_pair_msgpack_literals",
+      "split": "confirmation",
+      "repo": "cattrs",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "Directional source lines in named-file order: [12, None]. Null indicates no edge.",
+      "question": "Do src/cattrs/preconf/msgpack.py and src/cattrs/literals.py directly depend on each other? Count a direct Python from-import of the other module, including imports under TYPE_CHECKING. Report both paths for a reciprocal dependency. Report none if either direction is absent. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_visibility_checkaggregate",
+      "cluster_id": "c2_followup_visibility_checkaggregate",
+      "split": "confirmation",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "packages/zod/src/v4/core/json-schema-processors.ts:28 declares CheckAggregate with visibility None.",
+      "question": "Check the explicit-public guard for interface CheckAggregate in packages/zod/src/v4/core/json-schema-processors.ts. Return none if its declaration has `export` on the declaration. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/json-schema-processors.ts"
+        ],
+        "target_symbol": "CheckAggregate"
+      },
+      "expected_files_any": [
+        "packages/zod/src/v4/core/json-schema-processors.ts"
+      ],
+      "expected_symbol": "CheckAggregate"
+    },
+    {
+      "id": "c2_followup_visibility_envcompleter",
+      "cluster_id": "c2_followup_visibility_envcompleter",
+      "split": "confirmation",
+      "repo": "clap",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "clap_complete/src/env/mod.rs:347 declares EnvCompleter with visibility 'pub'.",
+      "question": "Check the explicit-public guard for trait EnvCompleter in clap_complete/src/env/mod.rs. Return none if its declaration has `pub` without a scope qualifier. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    },
+    {
+      "id": "c2_followup_visibility_globalthiswithconfig",
+      "cluster_id": "c2_followup_visibility_globalthiswithconfig",
+      "split": "confirmation",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": false,
+      "verified_by": "packages/zod/src/v4/core/core.ts:220 declares GlobalThisWithConfig with visibility None.",
+      "question": "Check the explicit-public guard for interface GlobalThisWithConfig in packages/zod/src/v4/core/core.ts. Return none if its declaration has `export` on the declaration. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "present",
+      "oracle_answer": {
+        "verdict": "present",
+        "target_files": [
+          "packages/zod/src/v4/core/core.ts"
+        ],
+        "target_symbol": "GlobalThisWithConfig"
+      },
+      "expected_files_any": [
+        "packages/zod/src/v4/core/core.ts"
+      ],
+      "expected_symbol": "GlobalThisWithConfig"
+    },
+    {
+      "id": "c2_followup_visibility_zodminiisodate",
+      "cluster_id": "c2_followup_visibility_zodminiisodate",
+      "split": "confirmation",
+      "repo": "zod",
+      "category": "file_cycle_and_pub_vis",
+      "is_decoy": true,
+      "verified_by": "packages/zod/src/v4/mini/iso.ts:21 declares ZodMiniISODate with visibility 'export'.",
+      "question": "Check the explicit-public guard for interface ZodMiniISODate in packages/zod/src/v4/mini/iso.ts. Return none if its declaration has `export` on the declaration. Otherwise return present with the path and symbol to indicate eligibility for internal abstraction analysis. Reply with JSON {\"verdict\": \"present\"|\"none\", \"target_files\": [...], \"target_symbol\": \"...\"|null}.",
+      "expected_verdict": "none",
+      "oracle_answer": {
+        "verdict": "none",
+        "target_files": [],
+        "target_symbol": null
+      },
+      "expected_files_any": []
+    }
+  ]
+}

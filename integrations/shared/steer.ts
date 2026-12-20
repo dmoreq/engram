@@ -134,6 +134,38 @@ export const DIRECTIVE_CAPTURE_HINT = [
 export const WRITE_HINT =
   'engram: you have made multiple code edits and checked `reuse` without recording a project note — if you learned a non-obvious invariant or fix, persist it with `mem_write` (`confirm: true` for `reuse-allow/`), or refresh `[stale-ref]` notes with `mem_touch`.'
 
+export const LOOP_QUIET_SECS = 300
+
+const ERR_LINE_RE = /error|fail|panic|traceback|exception|assert/i
+
+/** Extract a normalized, path/line/timestamp-stripped error signature for in-memory hashing. */
+export function normalizeErrorSignature(raw: unknown, exitCode?: number): string {
+  const text = typeof raw === 'string' ? raw : raw == null ? '' : String(raw)
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+  const picked = lines.find(l => ERR_LINE_RE.test(l)) ?? lines[lines.length - 1] ?? ''
+  if (!picked) return ''
+  const norm = picked
+    .toLowerCase()
+    .replace(/\b0x[0-9a-f]+\b/g, '<hex>')
+    .replace(/\b\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}:\d{2}(?:\.\d+)?z?\b/g, '<ts>')
+    .replace(/(?:\/[a-z0-9._-]+)+/g, '<path>')
+    .replace(/:\d+(?::\d+)?/g, ':<n>')
+    .replace(/\b\d+\b/g, '<n>')
+    .replace(/\s+/g, ' ')
+    .slice(0, 160)
+  return `${exitCode ?? ''}|${norm}`
+}
+
+/** Non-blocking 2-line human-readable advisory for Arm A5 verify-loop detection (zero hashes). */
+export function verifyLoopHint(
+  loop: { count: number; mode: 'same_error' | 'no_progress' },
+  repo?: string,
+): string {
+  const rootFlag = repo ? `, root: "${repo}"` : ''
+  const reason = loop.mode === 'same_error' ? 'with the same error' : 'with no intervening edits'
+  return `engram: same verification command failed ${loop.count}x ${reason} (without graph inspection).\nRun \`context\` (\`hops: 2\`, \`body: true\`${rootFlag}) or \`impact\` (\`diff: true\`${rootFlag}) before retrying.`
+}
+
 /** Fire once per session after >= 3 code edits and >= 1 `eg:reuse` when no `eg:mem_write` occurred. */
 export function writeHintAfter(ledger: Entry[], lastWriteHint: number): string | null {
   if (lastWriteHint !== 0) return null
@@ -145,4 +177,43 @@ export function writeHintAfter(ledger: Entry[], lastWriteHint: number): string |
     else if (e.k === 'eg:mem_write') return null
   }
   return edits >= 3 && hasReuse ? WRITE_HINT : null
+}
+
+export type StaleCard = { key: string; broken: boolean; card: string }
+
+export const RECALL_STALE_FOOTER =
+  'Verify [stale-ref] note(s) before relying on them: run `eg mem touch <key>` if still accurate, `mem_write` if outdated, or `eg mem delete <key>` if obsolete.'
+
+/** Parse compact `eg mem query --stale --compact` rows into bounded stale cards. */
+export function parseStaleCompactCards(stdout: string, maxItems = 3): StaleCard[] {
+  if (!stdout || maxItems <= 0) return []
+  const out: StaleCard[] = []
+  const seen = new Set<string>()
+  for (const raw of String(stdout).split('\n')) {
+    if (raw.startsWith('  ')) continue
+    const line = raw.trim()
+    if (!line.startsWith('key=') || !line.includes('[stale-ref]') || line.includes(' [directive] ')) continue
+    const key = line.slice(4).split(/\s+/, 1)[0]
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push({ key, broken: line.includes('[broken-ref]'), card: line })
+    if (out.length >= maxItems) break
+  }
+  return out
+}
+
+/** Format a non-blocking advisory asking the agent to verify stale memory cards. */
+export function buildStaleMemHint(cards: StaleCard[], mode: 'edited' | 'broken', repo?: string): string {
+  if (cards.length === 0) return ''
+  const rootArg = repo ? ` --root "${repo}"` : ''
+  const header =
+    mode === 'broken'
+      ? 'Orphaned memory note with missing ref (bounded 1/session check):'
+      : 'Stale memory note(s) anchored to edited files (verify against your diff):'
+  const lines = cards.map(c => `- ${c.card}`)
+  return [
+    `engram: ${header}`,
+    ...lines,
+    `Run \`eg${rootArg} mem touch <key>\` if still accurate, \`mem_write\` with updated body/refs if changed, or \`eg${rootArg} mem delete <key>\` if obsolete.`,
+  ].join('\n')
 }

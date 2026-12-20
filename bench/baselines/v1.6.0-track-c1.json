@@ -1,0 +1,575 @@
+{
+  "suite": "c1",
+  "eg_version": "eg 1.6.0",
+  "total_episodes": 300,
+  "total_cost_usd": 3.4189,
+  "summary": {
+    "anthropic/claude-haiku-5-5": {
+      "baseline-fs": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.8,
+          0.584,
+          0.9193
+        ],
+        "parse_ok_rate": 0.95,
+        "mean_tool_calls": 2.65,
+        "mean_eg_calls": 0.0,
+        "mean_input_tokens": 5273.9,
+        "mean_output_tokens": 667.4,
+        "total_cost_usd": 0.0165
+      },
+      "engram-nav": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.7,
+          0.481,
+          0.8545
+        ],
+        "parse_ok_rate": 0.75,
+        "mean_tool_calls": 2.95,
+        "mean_eg_calls": 0.1,
+        "mean_input_tokens": 7462.4,
+        "mean_output_tokens": 818.0,
+        "total_cost_usd": 0.0204
+      },
+      "engram-arch": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.9,
+          0.699,
+          0.9721
+        ],
+        "parse_ok_rate": 0.95,
+        "mean_tool_calls": 2.75,
+        "mean_eg_calls": 0.9,
+        "mean_input_tokens": 5083.8,
+        "mean_output_tokens": 487.2,
+        "total_cost_usd": 0.0139
+      }
+    },
+    "google/gemini-3.8-flash": {
+      "baseline-fs": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.7,
+          0.481,
+          0.8545
+        ],
+        "parse_ok_rate": 0.9,
+        "mean_tool_calls": 3.5,
+        "mean_eg_calls": 0.0,
+        "mean_input_tokens": 6880.1,
+        "mean_output_tokens": 159.2,
+        "total_cost_usd": 0.0985
+      },
+      "engram-nav": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.7,
+          0.481,
+          0.8545
+        ],
+        "parse_ok_rate": 0.9,
+        "mean_tool_calls": 3.15,
+        "mean_eg_calls": 0.05,
+        "mean_input_tokens": 5821.9,
+        "mean_output_tokens": 172.8,
+        "total_cost_usd": 0.0917
+      },
+      "engram-arch": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.8,
+          0.584,
+          0.9193
+        ],
+        "parse_ok_rate": 0.95,
+        "mean_tool_calls": 2.75,
+        "mean_eg_calls": 0.95,
+        "mean_input_tokens": 5202.2,
+        "mean_output_tokens": 144.9,
+        "total_cost_usd": 0.0864
+      }
+    },
+    "google/gemini-4-argon-vertex": {
+      "baseline-fs": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.65,
+          0.4329,
+          0.8188
+        ],
+        "parse_ok_rate": 0.65,
+        "mean_tool_calls": 3.85,
+        "mean_eg_calls": 0.0,
+        "mean_input_tokens": 10163.2,
+        "mean_output_tokens": 185.5,
+        "total_cost_usd": 0.7569
+      },
+      "engram-nav": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.75,
+          0.5313,
+          0.8881
+        ],
+        "parse_ok_rate": 0.8,
+        "mean_tool_calls": 3.35,
+        "mean_eg_calls": 0.8,
+        "mean_input_tokens": 9284.7,
+        "mean_output_tokens": 171.6,
+        "total_cost_usd": 0.7059
+      },
+      "engram-arch": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.95,
+          0.7639,
+          0.9911
+        ],
+        "parse_ok_rate": 1.0,
+        "mean_tool_calls": 2.1,
+        "mean_eg_calls": 1.15,
+        "mean_input_tokens": 4740.7,
+        "mean_output_tokens": 125.5,
+        "total_cost_usd": 0.4061
+      }
+    },
+    "openai/gpt-6.2-sol": {
+      "baseline-fs": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.95,
+          0.7639,
+          0.9911
+        ],
+        "parse_ok_rate": 0.95,
+        "mean_tool_calls": 1.9,
+        "mean_eg_calls": 0.0,
+        "mean_input_tokens": 2696.2,
+        "mean_output_tokens": 102.2,
+        "total_cost_usd": 0.0957
+      },
+      "engram-nav": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.8,
+          0.584,
+          0.9193
+        ],
+        "parse_ok_rate": 1.0,
+        "mean_tool_calls": 1.85,
+        "mean_eg_calls": 0.25,
+        "mean_input_tokens": 3105.9,
+        "mean_output_tokens": 109.0,
+        "total_cost_usd": 0.108
+      },
+      "engram-arch": {
+        "n": 20,
+        "accuracy_wilson95": [
+          1.0,
+          0.8389,
+          1.0
+        ],
+        "parse_ok_rate": 1.0,
+        "mean_tool_calls": 1.45,
+        "mean_eg_calls": 0.7,
+        "mean_input_tokens": 2179.2,
+        "mean_output_tokens": 77.6,
+        "total_cost_usd": 0.0906
+      }
+    },
+    "xai/grok-4.7": {
+      "baseline-fs": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.6,
+          0.3866,
+          0.7812
+        ],
+        "parse_ok_rate": 0.7,
+        "mean_tool_calls": 4.0,
+        "mean_eg_calls": 0.0,
+        "mean_input_tokens": 12625.4,
+        "mean_output_tokens": 513.2,
+        "total_cost_usd": 0.3477
+      },
+      "engram-nav": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.55,
+          0.3421,
+          0.7418
+        ],
+        "parse_ok_rate": 0.75,
+        "mean_tool_calls": 3.85,
+        "mean_eg_calls": 0.5,
+        "mean_input_tokens": 12660.8,
+        "mean_output_tokens": 435.0,
+        "total_cost_usd": 0.3298
+      },
+      "engram-arch": {
+        "n": 20,
+        "accuracy_wilson95": [
+          0.8,
+          0.584,
+          0.9193
+        ],
+        "parse_ok_rate": 0.95,
+        "mean_tool_calls": 2.6,
+        "mean_eg_calls": 1.15,
+        "mean_input_tokens": 9675.0,
+        "mean_output_tokens": 333.1,
+        "total_cost_usd": 0.2509
+      }
+    }
+  },
+  "pooled_summary": {
+    "baseline-fs": {
+      "n": 100,
+      "accuracy_wilson95": [
+        0.74,
+        0.6463,
+        0.816
+      ],
+      "parse_ok_rate": 0.83,
+      "mean_tool_calls": 3.18,
+      "mean_input_tokens": 7527.8,
+      "total_cost_usd": 1.3153
+    },
+    "engram-nav": {
+      "n": 100,
+      "accuracy_wilson95": [
+        0.7,
+        0.6042,
+        0.7811
+      ],
+      "parse_ok_rate": 0.84,
+      "mean_tool_calls": 3.03,
+      "mean_input_tokens": 7667.2,
+      "total_cost_usd": 1.2558
+    },
+    "engram-arch": {
+      "n": 100,
+      "accuracy_wilson95": [
+        0.89,
+        0.8137,
+        0.9375
+      ],
+      "parse_ok_rate": 0.97,
+      "mean_tool_calls": 2.33,
+      "mean_input_tokens": 5376.2,
+      "total_cost_usd": 0.8479
+    }
+  },
+  "comparisons": {
+    "anthropic/claude-haiku-5-5": {
+      "engram-arch_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.1,
+          "ci95": [
+            0.0,
+            0.25
+          ],
+          "win": 2,
+          "tie": 18,
+          "loss": 0
+        },
+        "exact_mcnemar_p": 0.5
+      },
+      "engram-arch_vs_engram-nav": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.2,
+          "ci95": [
+            0.05,
+            0.4
+          ],
+          "win": 4,
+          "tie": 16,
+          "loss": 0
+        },
+        "exact_mcnemar_p": 0.125
+      },
+      "engram-nav_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": -0.1,
+          "ci95": [
+            -0.25,
+            0.0
+          ],
+          "win": 0,
+          "tie": 18,
+          "loss": 2
+        },
+        "exact_mcnemar_p": 0.5
+      }
+    },
+    "google/gemini-3.8-flash": {
+      "engram-arch_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.1,
+          "ci95": [
+            0.0,
+            0.25
+          ],
+          "win": 2,
+          "tie": 18,
+          "loss": 0
+        },
+        "exact_mcnemar_p": 0.5
+      },
+      "engram-arch_vs_engram-nav": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.1,
+          "ci95": [
+            0.0,
+            0.25
+          ],
+          "win": 2,
+          "tie": 18,
+          "loss": 0
+        },
+        "exact_mcnemar_p": 0.5
+      },
+      "engram-nav_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.0,
+          "ci95": [
+            -0.2,
+            0.2
+          ],
+          "win": 2,
+          "tie": 16,
+          "loss": 2
+        },
+        "exact_mcnemar_p": 1.0
+      }
+    },
+    "google/gemini-4-argon-vertex": {
+      "engram-arch_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.3,
+          "ci95": [
+            0.1,
+            0.5
+          ],
+          "win": 6,
+          "tie": 14,
+          "loss": 0
+        },
+        "exact_mcnemar_p": 0.0312
+      },
+      "engram-arch_vs_engram-nav": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.2,
+          "ci95": [
+            0.05,
+            0.4
+          ],
+          "win": 4,
+          "tie": 16,
+          "loss": 0
+        },
+        "exact_mcnemar_p": 0.125
+      },
+      "engram-nav_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.1,
+          "ci95": [
+            0.0,
+            0.25
+          ],
+          "win": 2,
+          "tie": 18,
+          "loss": 0
+        },
+        "exact_mcnemar_p": 0.5
+      }
+    },
+    "openai/gpt-6.2-sol": {
+      "engram-arch_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.05,
+          "ci95": [
+            0.0,
+            0.15
+          ],
+          "win": 1,
+          "tie": 19,
+          "loss": 0
+        },
+        "exact_mcnemar_p": 1.0
+      },
+      "engram-arch_vs_engram-nav": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.2,
+          "ci95": [
+            0.05,
+            0.4
+          ],
+          "win": 4,
+          "tie": 16,
+          "loss": 0
+        },
+        "exact_mcnemar_p": 0.125
+      },
+      "engram-nav_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": -0.15,
+          "ci95": [
+            -0.3,
+            0.0
+          ],
+          "win": 0,
+          "tie": 17,
+          "loss": 3
+        },
+        "exact_mcnemar_p": 0.25
+      }
+    },
+    "xai/grok-4.7": {
+      "engram-arch_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.2,
+          "ci95": [
+            0.0,
+            0.45
+          ],
+          "win": 5,
+          "tie": 14,
+          "loss": 1
+        },
+        "exact_mcnemar_p": 0.2188
+      },
+      "engram-arch_vs_engram-nav": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": 0.25,
+          "ci95": [
+            -0.05,
+            0.5
+          ],
+          "win": 7,
+          "tie": 11,
+          "loss": 2
+        },
+        "exact_mcnemar_p": 0.1797
+      },
+      "engram-nav_vs_baseline-fs": {
+        "n": 20,
+        "bootstrap_acc": {
+          "mean_diff": -0.05,
+          "ci95": [
+            -0.25,
+            0.15
+          ],
+          "win": 2,
+          "tie": 15,
+          "loss": 3
+        },
+        "exact_mcnemar_p": 1.0
+      }
+    }
+  },
+  "by_category": {
+    "cycle_real": {
+      "baseline-fs": {
+        "n": 20,
+        "correct": 9,
+        "acc": 0.45
+      },
+      "engram-nav": {
+        "n": 20,
+        "correct": 9,
+        "acc": 0.45
+      },
+      "engram-arch": {
+        "n": 20,
+        "correct": 10,
+        "acc": 0.5
+      }
+    },
+    "decoy_negative": {
+      "baseline-fs": {
+        "n": 20,
+        "correct": 19,
+        "acc": 0.95
+      },
+      "engram-nav": {
+        "n": 20,
+        "correct": 18,
+        "acc": 0.9
+      },
+      "engram-arch": {
+        "n": 20,
+        "correct": 20,
+        "acc": 1.0
+      }
+    },
+    "god_module_real": {
+      "baseline-fs": {
+        "n": 20,
+        "correct": 11,
+        "acc": 0.55
+      },
+      "engram-nav": {
+        "n": 20,
+        "correct": 10,
+        "acc": 0.5
+      },
+      "engram-arch": {
+        "n": 20,
+        "correct": 20,
+        "acc": 1.0
+      }
+    },
+    "hub_real": {
+      "baseline-fs": {
+        "n": 20,
+        "correct": 15,
+        "acc": 0.75
+      },
+      "engram-nav": {
+        "n": 20,
+        "correct": 14,
+        "acc": 0.7
+      },
+      "engram-arch": {
+        "n": 20,
+        "correct": 20,
+        "acc": 1.0
+      }
+    },
+    "seeded_mutation": {
+      "baseline-fs": {
+        "n": 20,
+        "correct": 20,
+        "acc": 1.0
+      },
+      "engram-nav": {
+        "n": 20,
+        "correct": 19,
+        "acc": 0.95
+      },
+      "engram-arch": {
+        "n": 20,
+        "correct": 19,
+        "acc": 0.95
+      }
+    }
+  }
+}

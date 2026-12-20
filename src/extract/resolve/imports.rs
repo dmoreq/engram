@@ -315,28 +315,26 @@ pub(super) fn reconcile_python_imports(t: &mut Tables) {
 }
 
 fn collect_python_src_roots(t: &Tables) -> HashSet<String> {
-    if t.module_paths.contains("src") {
+    if t.file_by_module
+        .get("src")
+        .is_some_and(|&fi| t.file_ctx[fi].lang == Lang::Python)
+    {
         return HashSet::new();
     }
     let root_pkgs: HashSet<&str> = t
-        .module_paths
+        .file_ctx
         .iter()
-        .filter(|m| !m.starts_with("src."))
-        .filter_map(|m| m.split('.').next())
+        .filter(|fc| fc.lang == Lang::Python && !fc.module.starts_with("src."))
+        .filter_map(|fc| fc.module.split('.').next())
         .collect();
     let mut roots = HashSet::new();
-    for m in &t.module_paths {
-        let Some(rest) = m.strip_prefix("src.") else {
+    for fc in &t.file_ctx {
+        if fc.lang != Lang::Python {
+            continue;
+        }
+        let Some(rest) = fc.module.strip_prefix("src.") else {
             continue;
         };
-        if rest.ends_with(".html") || rest.ends_with(".css") || rest.ends_with(".svg") {
-            continue;
-        }
-        if let Some(&fi) = t.file_by_module.get(m) {
-            if t.file_ctx[fi].lang != Lang::Python {
-                continue;
-            }
-        }
         let Some(pkg) = rest.split('.').next() else {
             continue;
         };

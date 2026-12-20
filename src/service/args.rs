@@ -146,6 +146,7 @@ fn unknown_tool(tool: &str) -> EgError {
 
 pub fn from_tool_args(tool: &str, args: &serde_json::Value) -> Result<crate::cli::Cmd> {
     let a = ArgReader(args);
+    reject_unknown_keys(tool, a.0)?;
     if tool.starts_with("mem_") {
         from_mem_tool(tool, &a)
     } else {
@@ -384,7 +385,7 @@ fn suggest_param(key: &str, params: &[ParamSpec]) -> Option<&'static str> {
         .find(|cand| params.iter().any(|p| p.name == *cand))
 }
 
-fn reject_unknown_mem_keys(tool: &str, args: &serde_json::Value) -> Result<()> {
+fn reject_unknown_keys(tool: &str, args: &serde_json::Value) -> Result<()> {
     let Some(obj) = args.as_object() else {
         return Ok(());
     };
@@ -392,7 +393,7 @@ fn reject_unknown_mem_keys(tool: &str, args: &serde_json::Value) -> Result<()> {
         return Ok(());
     };
     for key in obj.keys() {
-        if key == "root" || (tool == "mem_query" && key == "reference") {
+        if key == "root" {
             continue;
         }
         if !spec.params.iter().any(|p| p.name == key) {
@@ -415,7 +416,6 @@ fn reject_unknown_mem_keys(tool: &str, args: &serde_json::Value) -> Result<()> {
 
 fn from_mem_tool(tool: &str, a: &ArgReader<'_>) -> Result<crate::cli::Cmd> {
     use crate::cli::{Cmd, MemAction};
-    reject_unknown_mem_keys(tool, a.0)?;
     let action = match tool {
         "mem_write" => MemAction::Write {
             key: a.req("key")?,

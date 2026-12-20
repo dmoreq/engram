@@ -2,7 +2,7 @@
 
 use crate::query::{cap_lines_by_bytes, sanitize};
 
-use super::{ArchDiffReport, ArchFocus, ArchReport};
+use super::{ArchDiffReport, ArchFocus, ArchReport, CYCLE_PREVIEW};
 
 pub(super) fn render_report(
     report: &ArchReport,
@@ -24,8 +24,17 @@ pub(super) fn render_report(
     if matches!(focus, ArchFocus::All | ArchFocus::Cycles) && !report.cycles.is_empty() {
         lines.push(format!("cycles ({}):", report.cycles.len()));
         for c in &report.cycles {
-            let preview: Vec<String> = c.members.iter().take(6).map(|s| sanitize(s)).collect();
-            let suffix = if c.members.len() > 6 { ", ..." } else { "" };
+            let preview: Vec<String> = c
+                .members
+                .iter()
+                .take(CYCLE_PREVIEW)
+                .map(|s| sanitize(s))
+                .collect();
+            let suffix = if c.members.len() > CYCLE_PREVIEW {
+                ", ..."
+            } else {
+                ""
+            };
             lines.push(format!(
                 "  SCC(size={}, cross_edges={}): [{}{}]",
                 c.members.len(),

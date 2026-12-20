@@ -37,9 +37,9 @@ impl RepoRef {
     /// refused upstream by `discover_root`.
     pub fn resolve(explicit: Option<&Path>) -> Result<Self> {
         let start = discover_root(explicit)?;
-        // Walk from an absolute path: a relative start makes the git-root walk
-        // terminate on the empty path, which is not a root at all.
-        let start = std::path::absolute(&start).unwrap_or(start);
+        let start = std::fs::canonicalize(&start)
+            .or_else(|_| std::path::absolute(&start))
+            .unwrap_or(start);
         // A directory that already carries its own `.engram/` is a repository in
         // its own right, even when it sits inside a larger work tree: a nested
         // project or a test fixture must not have its writes redirected to the
@@ -160,6 +160,22 @@ pub fn resolve_git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
             } else {
                 main_git.to_path_buf()
             };
+            // Verify reverse back-pointer `<git_dir>/gitdir` -> `<root>/.git`
+            // so a spoofed `.git` file cannot attach an unrelated directory to
+            // another repository's worktree metadata or shared memory store.
+            let back_ptr_path = git_dir.join("gitdir");
+            let back_raw = crate::walk::read_capped(&back_ptr_path, 4096)?;
+            let back_trimmed = Path::new(back_raw.trim());
+            let back_resolved = if back_trimmed.is_absolute() {
+                back_trimmed.to_path_buf()
+            } else {
+                git_dir.join(back_trimmed)
+            };
+            let back_canon = std::fs::canonicalize(&back_resolved).ok()?;
+            let ptr_canon = std::fs::canonicalize(&pointer).ok()?;
+            if back_canon != ptr_canon {
+                return None;
+            }
             Some((git_dir, common))
         }
         _ => None,
@@ -395,7 +411,14 @@ pub(crate) fn git_status_source_entries_for_paths(
     for chunk in paths.chunks(200) {
         let mut cmd = clean_git_command(
             Some(root),
-            &["status", "--porcelain=v1", "-z", "-uall", "--"],
+            &[
+                "--literal-pathspecs",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "-uall",
+                "--",
+            ],
         );
         cmd.args(chunk);
         let Ok(out) = cmd.output() else {
@@ -438,56 +461,4 @@ fn parse_git_status_source_entries(stdout: &[u8]) -> Vec<GitStatusEntry> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::is_main_git_repo;
-    use crate::db::test_support::{make_dir_all, remove_tree, stripped_git, temp_root, write_file};
-
-    #[test]
-    fn is_main_git_repo_distinguishes_main_worktree_and_plain_dir() {
-        let root = temp_root("repo-main-wt");
-        assert!(!is_main_git_repo(&root));
-
-        let main = root.join("main");
-        make_dir_all(&main).unwrap();
-        assert!(stripped_git()
-            .current_dir(&main)
-            .args(["init", "-q"])
-            .status()
-            .unwrap()
-            .success());
-        write_file(main.join("a.py"), b"def f():\n    return 1\n").unwrap();
-        assert!(stripped_git()
-            .current_dir(&main)
-            .args(["add", "a.py"])
-            .status()
-            .unwrap()
-            .success());
-        assert!(stripped_git()
-            .current_dir(&main)
-            .args([
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@e",
-                "commit",
-                "-q",
-                "-m",
-                "init",
-            ])
-            .status()
-            .unwrap()
-            .success());
-        assert!(is_main_git_repo(&main));
-
-        let wt = root.join("wt");
-        assert!(stripped_git()
-            .current_dir(&main)
-            .args(["worktree", "add", "-q", "-b", "wt-b"])
-            .arg(&wt)
-            .status()
-            .unwrap()
-            .success());
-        assert!(!is_main_git_repo(&wt));
-        remove_tree(&root);
-    }
-}
+mod tests;

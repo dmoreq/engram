@@ -48,11 +48,12 @@ Query `eg` before reading whole files or running repo-wide greps; read only poin
 
 ## Pillar 2: Anti-Reinvention
 - **Pre-Write**: Run `eg search '<terms>' [--max-bytes 2048]` before authoring helpers; reuse high-`[callers=N]` canonicals.
+- Verify the matching helper against the source and call it from the new code.
 - **Post-Edit**: Run `eg reuse [edited_files] [--deep]` (`eg reuse` runs diff-scoped YAGNI + structural checks automatically whether `paths` are omitted or scoped to edited files; `--deep` lazily populates `symbol_embeddings`, runs Layer 2 `D5` + gray-zone arbitration with co-branch/domain-role vetoes, and surfaces anchored `decisions (N):`). Record intentional duplicates via `mem_write` key `reuse-allow/<target>-><canonical>` with `--refs` and `confirm: true` (`--confirm`).
 
 ## Pillar 3: Project Memory Lifecycle
 - **Pre-Task**: Run `eg mem query "<terms>" --limit 5 --max-bytes 2048 [--compact]` (or `--ref <path_or_symbol>`, `--stale`, `--limit 10` for orientation), including before claiming missing auth, env vars, or tool setup; local queries automatically expand 1 hop across `index.db` call/import/inherit/co-change neighbors and fuse `memory_embeddings` semantic cosine (`--features judge`). Cite matching decisions/gotchas/directives. `mem_get`, `compact`, and `max_bytes` are all available in `eg mcp --compact`; for `mem_touch` on `--compact` MCP hosts, use CLI `eg mem touch <key>`.
-- **`[stale-ref]` Refresh**: Verify `[stale-ref]` (`[modified-ref]` / `[broken-ref]`) against source. If still accurate, run `eg mem touch <key>` (`mem_touch`) to clear `[stale-ref]` without revision churn; if outdated, update in place with `eg mem write <key> ...` (`mem_write`) using the exact `key=` value.
+- **`[stale-ref]` Refresh**: `--compact` queries and prompt recall preserve `[stale-ref]` (`[modified-ref]` / `[broken-ref]`) tags. Lifecycle hooks automatically surface stale notes anchored to edited files at the post-edit checkpoint and drain at most `1` orphaned `[broken-ref]` note per session on Turn 0. Verify against source: run `eg mem touch <key>` (`mem_touch`) if still accurate, `eg mem write <key> ...` (`mem_write`) if outdated, or `eg mem delete <key>` if obsolete — always copying the exact `key=` value.
 - **Memory Key verbatim**: row headers print `key=<bare-key> r<rev> ...`. Copy the exact `key=` value into `mem_write`, `mem_touch`, or `mem_get`; never retype or rephrase it.
 - **Post-Fix**: Capture non-obvious bugs/decisions/directives via `eg mem write <key> --kind decision|gotcha|fact|procedure|directive --body <prose> [--tags ...] [--refs ...] [--global]`. Bounded JIT self-heal: `<= 1` stale-note repair per turn.
 

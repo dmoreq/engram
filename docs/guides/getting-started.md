@@ -29,7 +29,7 @@ To install from a tarball, use the tag from [GitHub Releases](https://github.com
 ```bash
 (
   set -e
-  version=v1.6.1
+  version=v1.6.2
   target=aarch64-apple-darwin
   asset="eg-$version-$target"
   url="https://github.com/dmoreq/engram/releases/download/$version/$asset.tar.gz"
@@ -212,7 +212,7 @@ eg arch
 eg arch --diff
 ```
 
-Launch the 5-tab terminal dashboard (`1 Pulse`, `2 Efficiency`, `3 Reuse`, `4 Memories`, `5 Arch`) at any time:
+Launch the 4-screen Story terminal dashboard (`1 Recap`, `2 Replay`, `3 Memory`, `4 Health`) at any time:
 
 ```bash
 eg dashboard

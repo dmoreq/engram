@@ -2,43 +2,72 @@
   const POLL_LIVE_MS = 400;
   const POLL_ACTIVE_MS = 1500;
   const POLL_HIDDEN_MS = 60000;
+  const TAB_ORDER = ['overview', 'evidence', 'engine', 'tools'];
 
   const {
     esc,
-    formatAgeLine,
     renderHeader,
-    renderLiveStrip,
-    renderCapsule,
     renderTabs,
-    renderMetaAndWindow,
-    renderFooter,
+    renderWindowPills,
+    renderInflightNotice,
+    renderSystemState,
     renderOverview,
     renderTools,
   } = window.EngramViews;
   const { renderEvidence, renderEngine } = window.EngramTabs;
 
+  function loadThemeOverride() {
+    try {
+      const v = window.localStorage?.getItem('engram-sidebar-theme');
+      return v === 'light' || v === 'dark' ? v : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveThemeOverride(v) {
+    try {
+      window.localStorage?.setItem('engram-sidebar-theme', v);
+    } catch {
+      // Ignore storage errors in sandboxed webviews.
+    }
+  }
+
   const state = {
     tab: 'overview',
     win: 'session',
-    subagents: 'all',
-    activityMode: 'calls', // 'calls' | 'saved'
     selectedTool: '',
-    capsule: 'hidden', // 'hidden' | 'values' | 'rings'
+    theme: 'light',
+    themeOverride: loadThemeOverride(),
     etag: '',
     payload: null,
+    pollError: '',
     windowCache: new Map(),
     reqSeq: 0,
     pollTimer: null,
     inFlight: false,
     buildStatus: 'idle', // 'idle' | 'running' | 'error'
     buildMsg: '',
+    engineDeep: null,
+    engineDeepRepo: '',
+    engineDeepInFlight: false,
   };
 
   const root = document.getElementById('app');
 
-  function syncScheme() {
+  function applyTheme(theme) {
+    state.theme = theme;
+    const html = document.documentElement;
+    if (html.dataset) html.dataset.theme = theme;
+    if (html.classList) {
+      html.classList.remove('so-light', 'so-dark');
+      html.classList.add(theme === 'dark' ? 'so-dark' : 'so-light');
+    }
+  }
+
+  function detectHostTheme() {
     const probe = document.createElement('span');
-    probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background, #F6F5F2)';
+    probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background, #F2F2F3)';
     document.documentElement.appendChild(probe);
     const c = getComputedStyle(probe).color;
     probe.remove();
@@ -49,22 +78,24 @@
       const [r, g, b] = nums.slice(0, 3).map((v) => v / scale);
       theme = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5 ? 'dark' : 'light';
     }
-    if (document.documentElement.dataset.theme !== theme) {
-      document.documentElement.dataset.theme = theme;
-    }
+    return theme;
   }
+
+  function syncScheme() {
+    applyTheme(state.themeOverride || detectHostTheme());
+  }
+
   syncScheme();
-  new MutationObserver(syncScheme).observe(document.documentElement, {
+  new MutationObserver(() => {
+    if (!state.themeOverride) {
+      const prev = state.theme;
+      syncScheme();
+      if (state.theme !== prev) render();
+    }
+  }).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['style'],
   });
-
-  function updateAgeOnly(generatedAt) {
-    const el = root.querySelector('[data-age]');
-    if (!el || !state.payload?.vm) return;
-    const calls = state.payload.meta?.totalCalls ?? state.payload.vm.tools.reduce((n, t) => n + t.calls, 0);
-    el.textContent = formatAgeLine(generatedAt, calls, state.payload.meta?.scopeLabel);
-  }
 
   function sidecarFetch(path, init = {}) {
     const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
@@ -104,11 +135,11 @@
         {
           key: 'body-error',
           html: `
-            <div class="card" style="box-shadow:inset 0 0 0 1px var(--bad)">
-              <span class="mono" style="font-size:12.5px;color:var(--bad)">couldn’t read engram data</span>
-              <span class="sub">${esc(p.error || 'The ledger file is unreadable or eg did not answer.')}</span>
-              <div><button type="button" class="act" style="text-decoration:underline" data-act="refresh">retry</button></div>
-            </div>
+            <section class="hero hero-bad">
+              <span class="eyebrow" style="color:var(--danger-ink)" title="x Error"><span class="sr-only">x </span>Couldn't read engram's data</span>
+              <span class="body">${esc(p.error || "The ledger file can't be opened, or the helper didn't answer. Your code is untouched.")}</span>
+              <div><button type="button" class="btn btn-bad" data-act="refresh">Try again</button></div>
+            </section>
           `,
         },
       ]);
@@ -118,27 +149,17 @@
 
     const vm = p.vm;
     const meta = p.meta || null;
-    if (vm.kind !== 'ready') {
-      const hasInflight = Array.isArray(vm.pending) && vm.pending.length > 0;
-      const stateHtml = hasInflight
-        ? `<div class="card">
-            <div class="row-center"><span class="dot"></span><span class="mono" style="font-size:12.5px">${esc(vm.pending[0].k)} running</span><span class="mono n sub" style="margin-left:auto;font-size:12px">${Math.max(0, (Date.now() - (vm.pending[0].startedMs || Date.now())) / 1000).toFixed(1)}s</span></div>
-            <div class="track"><div class="track-fill" style="width:38%"></div></div>
-            <span class="sub">First call is still in flight. Totals will fill in when it returns.</span>
-          </div>`
-        : vm.kind === 'waiting'
-          ? `<div class="card"><span class="mono sub" style="font-size:12.5px">&gt; waiting for first call_</span><span class="sub">Ask the agent to search or analyse code. Numbers appear after the first engram call.</span></div>`
-          : `<div class="card" style="gap:0;padding-top:12px;padding-bottom:6px">
-              <span class="sub" style="padding-bottom:8px">This chat is working outside the current repo.${Array.isArray(vm.elsewhereRepos) && vm.elsewhereRepos.length > 0 ? ` Calls logged in: ${esc(vm.elsewhereRepos.join(', '))}.` : ' Calls exist in other repositories:'}</span>
-              <div class="elsewhere-row"><span class="mono trunc" style="font-size:12px">No calls in this repository yet</span><span class="mono n sub" style="font-size:11px">0 calls</span></div>
-            </div>`;
-
+    const alertBanner = state.pollError
+      ? `<div class="card notice-card" role="alert"><span class="caption" style="color:var(--danger-ink)">${esc(state.pollError)}</span></div>`
+      : '';
+    if (vm.kind !== 'ready' && state.tab !== 'engine') {
+      const panelHtml = `<div role="tabpanel" id="panel-${state.tab}" aria-labelledby="tab-${state.tab}" style="display:flex;flex-direction:column;gap:14px">${renderSystemState(vm, meta, state)}</div>`;
       patch(root, [
         { key: 'header', html: renderHeader(vm, state) },
-        { key: 'strip', html: renderLiveStrip(vm, state) },
-        { key: 'capsule', html: renderCapsule(vm, state) },
-        { key: 'win', html: renderMetaAndWindow(vm, meta, state) },
-        { key: `body-${vm.kind}`, html: `${stateHtml}${renderFooter(vm, meta)}` },
+        { key: 'tabs', html: renderTabs(state) },
+        { key: 'win', html: renderWindowPills(state) },
+        ...(alertBanner ? [{ key: 'alert', html: alertBanner }] : []),
+        { key: `body-${vm.kind}`, html: panelHtml },
       ]);
       window.scrollTo(0, scrollY);
       return;
@@ -146,7 +167,7 @@
 
     const body =
       state.tab === 'evidence'
-        ? renderEvidence(vm, meta)
+        ? renderEvidence(vm, meta, state)
         : state.tab === 'engine'
           ? renderEngine(vm, meta, state)
           : state.tab === 'tools'
@@ -155,11 +176,11 @@
 
     patch(root, [
       { key: 'header', html: renderHeader(vm, state) },
-      { key: 'strip', html: renderLiveStrip(vm, state) },
-      { key: 'capsule', html: renderCapsule(vm, state) },
-      { key: 'tabs', html: renderTabs(vm, state) },
-      { key: 'win', html: renderMetaAndWindow(vm, meta, state) },
-      { key: `body-${state.tab}`, html: body },
+      { key: 'tabs', html: renderTabs(state) },
+      { key: 'win', html: renderWindowPills(state) },
+      ...(alertBanner ? [{ key: 'alert', html: alertBanner }] : []),
+      { key: 'notice', html: renderInflightNotice(vm, state) },
+      { key: `body-${state.tab}`, html: `<div role="tabpanel" id="panel-${state.tab}" aria-labelledby="tab-${state.tab}" style="display:flex;flex-direction:column;gap:14px">${body}</div>` },
     ]);
     window.scrollTo(0, scrollY);
   }
@@ -168,35 +189,70 @@
     if (state.inFlight && !force && !immediate) return;
     const seq = ++state.reqSeq;
     const reqWin = state.win;
-    const reqSub = state.subagents;
     state.inFlight = true;
     try {
       const conv = encodeURIComponent(currentConv());
       const win = encodeURIComponent(reqWin);
       const etag = force ? '' : encodeURIComponent(state.etag);
-      const sub = encodeURIComponent(reqSub);
-      const path = `/api/session?conversationId=${conv}&window=${win}&subagents=${sub}&etag=${etag}${force ? '&force=1' : ''}`;
+      const token = force ? sidecarBuildToken() : '';
+      const path = `/api/session?conversationId=${conv}&window=${win}&etag=${etag}${force ? `&force=1&buildToken=${encodeURIComponent(token)}` : ''}`;
+      const headers = {};
+      if (background) headers['X-Sidecar-Background-Poll'] = '1';
+      if (force) headers['X-Engram-Build-Token'] = token;
       const res = await sidecarFetch(path, {
         method: 'GET',
-        headers: background ? { 'X-Sidecar-Background-Poll': '1' } : {},
+        headers,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (seq !== state.reqSeq || state.win !== reqWin || state.subagents !== reqSub) return;
+      if (seq !== state.reqSeq || state.win !== reqWin) return;
+      state.pollError = '';
       if (data.etag) state.etag = data.etag;
-      if (data.unchanged) {
-        updateAgeOnly(data.generatedAt);
-      } else {
-        if (data.ok) state.windowCache.set(`${reqWin}\0${reqSub}`, data);
+      if (!data.unchanged) {
+        if (data.ok) state.windowCache.set(reqWin, data);
         state.payload = data;
         render();
       }
     } catch (err) {
-      if (seq !== state.reqSeq || state.win !== reqWin || state.subagents !== reqSub) return;
-      state.payload = { ok: false, error: err?.message || 'Failed to contact sidecar', vm: null };
+      if (seq !== state.reqSeq || state.win !== reqWin) return;
+      state.etag = '';
+      const msg = err?.message || 'Failed to contact sidecar';
+      if (background && state.payload?.ok) {
+        state.pollError = msg;
+      } else {
+        state.pollError = '';
+        state.payload = { ok: false, error: msg, vm: null };
+      }
       render();
     } finally {
       if (seq === state.reqSeq) state.inFlight = false;
+    }
+  }
+
+  async function loadEngineDeep({ force = false } = {}) {
+    const repo = state.payload?.meta?.repo || '';
+    if (!repo || state.engineDeepInFlight) return;
+    if (!force && state.engineDeep && state.engineDeepRepo === repo) return;
+    state.engineDeepInFlight = true;
+    try {
+      const conv = encodeURIComponent(currentConv());
+      const token = force ? sidecarBuildToken() : '';
+      const headers = force ? { 'X-Engram-Build-Token': token } : {};
+      const res = await sidecarFetch(`/api/engine-deep?conversationId=${conv}${force ? `&force=1&buildToken=${encodeURIComponent(token)}` : ''}`, {
+        method: 'GET',
+        headers,
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.ok) {
+        state.engineDeep = { arch: data.arch ?? null, reuse: data.reuse ?? null };
+        state.engineDeepRepo = data.repo || repo;
+        if (state.tab === 'engine') render();
+      }
+    } catch {
+      // Optional deep cards fail closed by staying hidden.
+    } finally {
+      state.engineDeepInFlight = false;
     }
   }
 
@@ -216,12 +272,13 @@
     if (btn.dataset.tab) {
       state.tab = btn.dataset.tab;
       render();
+      if (state.tab === 'engine') void loadEngineDeep();
       return;
     }
     if (btn.dataset.win) {
       if (btn.dataset.win === state.win) return;
       state.win = btn.dataset.win;
-      const cached = state.windowCache.get(`${state.win}\0${state.subagents}`);
+      const cached = state.windowCache.get(state.win);
       if (cached) {
         state.payload = cached;
         state.etag = cached.etag || '';
@@ -242,27 +299,25 @@
     if (act === 'refresh') {
       state.windowCache.clear();
       state.etag = '';
-      void poll({ force: true }).then(scheduleNext);
-    } else if (act === 'toggle-capsule') {
-      state.capsule = state.capsule === 'hidden' ? 'values' : 'hidden';
+      state.engineDeep = null;
+      state.engineDeepRepo = '';
+      void poll({ force: true }).then(() => {
+        if (state.tab === 'engine') void loadEngineDeep({ force: true });
+        scheduleNext();
+      });
+    } else if (act === 'toggle-theme') {
+      const next = state.theme === 'dark' ? 'light' : 'dark';
+      state.themeOverride = next;
+      saveThemeOverride(next);
+      applyTheme(next);
       render();
-    } else if (act === 'cycle-capsule') {
-      state.capsule = state.capsule === 'values' ? 'rings' : 'values';
+    } else if (act === 'jump-attention') {
+      state.tab = 'engine';
       render();
-    } else if (act === 'hist-mode') {
-      state.activityMode = btn.dataset.mode === 'saved' ? 'saved' : 'calls';
+      void loadEngineDeep();
+    } else if (act === 'tab-evidence') {
+      state.tab = 'evidence';
       render();
-    } else if (act === 'toggle-subagents') {
-      state.subagents = state.subagents === 'all' ? 'parent' : 'all';
-      const cached = state.windowCache.get(`${state.win}\0${state.subagents}`);
-      if (cached) {
-        state.payload = cached;
-        state.etag = cached.etag || '';
-      } else {
-        state.etag = '';
-      }
-      render();
-      void poll({ immediate: true }).then(scheduleNext);
     } else if (act === 'rebuild-index') {
       const repo = state.payload?.meta?.repo || '';
       if (!repo || state.buildStatus === 'running') return;
@@ -271,7 +326,10 @@
       render();
       void sidecarFetch('/api/build', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Engram-Build-Token': sidecarBuildToken(),
+        },
         body: JSON.stringify({ conversationId: currentConv(), repo, buildToken: sidecarBuildToken() }),
       })
         .then((r) => r.json())
@@ -280,7 +338,12 @@
           state.buildMsg = res.ok ? '' : res.error || 'build failed';
           state.windowCache.clear();
           state.etag = '';
-          void poll({ force: true }).then(scheduleNext);
+          state.engineDeep = null;
+          state.engineDeepRepo = '';
+          void poll({ force: true }).then(() => {
+            if (state.tab === 'engine') void loadEngineDeep({ force: true });
+            scheduleNext();
+          });
         })
         .catch((err) => {
           state.buildStatus = 'error';
@@ -288,6 +351,25 @@
           render();
         });
     }
+  });
+
+  root.addEventListener('keydown', (ev) => {
+    const tabBtn = ev.target.closest?.('[role="tab"][data-tab]');
+    if (!tabBtn) return;
+    const idx = TAB_ORDER.indexOf(tabBtn.dataset.tab);
+    if (idx < 0) return;
+    let nextIdx = -1;
+    if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % TAB_ORDER.length;
+    else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length;
+    else if (ev.key === 'Home') nextIdx = 0;
+    else if (ev.key === 'End') nextIdx = TAB_ORDER.length - 1;
+    if (nextIdx < 0) return;
+    ev.preventDefault();
+    state.tab = TAB_ORDER[nextIdx];
+    render();
+    if (state.tab === 'engine') void loadEngineDeep();
+    const target = root.querySelector?.(`[data-tab="${state.tab}"]`);
+    target?.focus?.();
   });
 
   document.addEventListener('visibilitychange', () => {

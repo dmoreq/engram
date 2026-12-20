@@ -1,0 +1,246 @@
+{
+  "eg_version": "eg 1.6.0",
+  "total_episodes": 216,
+  "total_cost_usd": 0.7369,
+  "summary": {
+    "anthropic/claude-haiku-5-5": {
+      "A0": {
+        "n": 24,
+        "mean_score": 0.5597,
+        "parse_ok_rate": 1.0,
+        "eg_calls": 4,
+        "grep_calls": 33,
+        "effective_eg_adoption": 0.1081,
+        "voluntary_eg_share": 0.1081,
+        "redirects": 0,
+        "retry_escapes": 0,
+        "false_blocks": 0,
+        "mean_input_tokens": 5728.4,
+        "mean_turns": 3.29,
+        "total_cost_usd": 0.0195
+      },
+      "A1": {
+        "n": 24,
+        "mean_score": 0.5013,
+        "parse_ok_rate": 1.0,
+        "eg_calls": 34,
+        "grep_calls": 14,
+        "effective_eg_adoption": 0.7083,
+        "voluntary_eg_share": 0.7083,
+        "redirects": 0,
+        "retry_escapes": 0,
+        "false_blocks": 0,
+        "mean_input_tokens": 6226.2,
+        "mean_turns": 3.38,
+        "total_cost_usd": 0.0198
+      },
+      "A4": {
+        "n": 24,
+        "mean_score": 0.4844,
+        "parse_ok_rate": 1.0,
+        "eg_calls": 40,
+        "grep_calls": 11,
+        "effective_eg_adoption": 0.8103,
+        "voluntary_eg_share": 0.7843,
+        "redirects": 7,
+        "retry_escapes": 3,
+        "false_blocks": 0,
+        "mean_input_tokens": 6485.5,
+        "mean_turns": 3.83,
+        "total_cost_usd": 0.0153
+      }
+    },
+    "google/gemini-3.8-flash": {
+      "A0": {
+        "n": 24,
+        "mean_score": 0.4457,
+        "parse_ok_rate": 0.6667,
+        "eg_calls": 7,
+        "grep_calls": 37,
+        "effective_eg_adoption": 0.1591,
+        "voluntary_eg_share": 0.1591,
+        "redirects": 0,
+        "retry_escapes": 0,
+        "false_blocks": 0,
+        "mean_input_tokens": 6423.9,
+        "mean_turns": 3.62,
+        "total_cost_usd": 0.0964
+      },
+      "A1": {
+        "n": 24,
+        "mean_score": 0.2844,
+        "parse_ok_rate": 0.625,
+        "eg_calls": 18,
+        "grep_calls": 23,
+        "effective_eg_adoption": 0.439,
+        "voluntary_eg_share": 0.439,
+        "redirects": 0,
+        "retry_escapes": 0,
+        "false_blocks": 0,
+        "mean_input_tokens": 4516.4,
+        "mean_turns": 3.79,
+        "total_cost_usd": 0.084
+      },
+      "A4": {
+        "n": 24,
+        "mean_score": 0.3626,
+        "parse_ok_rate": 0.6667,
+        "eg_calls": 15,
+        "grep_calls": 17,
+        "effective_eg_adoption": 0.6047,
+        "voluntary_eg_share": 0.4688,
+        "redirects": 11,
+        "retry_escapes": 8,
+        "false_blocks": 0,
+        "mean_input_tokens": 6302.9,
+        "mean_turns": 3.79,
+        "total_cost_usd": 0.1056
+      }
+    },
+    "openai/gpt-6.2-sol": {
+      "A0": {
+        "n": 24,
+        "mean_score": 0.521,
+        "parse_ok_rate": 1.0,
+        "eg_calls": 5,
+        "grep_calls": 26,
+        "effective_eg_adoption": 0.1613,
+        "voluntary_eg_share": 0.1613,
+        "redirects": 0,
+        "retry_escapes": 0,
+        "false_blocks": 0,
+        "mean_input_tokens": 2728.9,
+        "mean_turns": 2.96,
+        "total_cost_usd": 0.1454
+      },
+      "A1": {
+        "n": 24,
+        "mean_score": 0.5848,
+        "parse_ok_rate": 1.0,
+        "eg_calls": 34,
+        "grep_calls": 1,
+        "effective_eg_adoption": 0.9714,
+        "voluntary_eg_share": 0.9714,
+        "redirects": 0,
+        "retry_escapes": 0,
+        "false_blocks": 0,
+        "mean_input_tokens": 2790.1,
+        "mean_turns": 2.75,
+        "total_cost_usd": 0.1297
+      },
+      "A4": {
+        "n": 24,
+        "mean_score": 0.5431,
+        "parse_ok_rate": 1.0,
+        "eg_calls": 34,
+        "grep_calls": 0,
+        "effective_eg_adoption": 1.0,
+        "voluntary_eg_share": 1.0,
+        "redirects": 0,
+        "retry_escapes": 0,
+        "false_blocks": 0,
+        "mean_input_tokens": 2552.9,
+        "mean_turns": 2.58,
+        "total_cost_usd": 0.1212
+      }
+    }
+  },
+  "comparisons": {
+    "anthropic/claude-haiku-5-5": {
+      "A1_vs_A0": {
+        "n": 24,
+        "score_delta": {
+          "mean_diff": -0.0584,
+          "ci95": [
+            -0.1972,
+            0.0468
+          ]
+        }
+      },
+      "A4_vs_A0": {
+        "n": 24,
+        "score_delta": {
+          "mean_diff": -0.0753,
+          "ci95": [
+            -0.2385,
+            0.0647
+          ]
+        }
+      },
+      "A4_vs_A1": {
+        "n": 24,
+        "score_delta": {
+          "mean_diff": -0.0169,
+          "ci95": [
+            -0.1228,
+            0.0642
+          ]
+        }
+      }
+    },
+    "google/gemini-3.8-flash": {
+      "A1_vs_A0": {
+        "n": 24,
+        "score_delta": {
+          "mean_diff": -0.1613,
+          "ci95": [
+            -0.3696,
+            0.0429
+          ]
+        }
+      },
+      "A4_vs_A0": {
+        "n": 24,
+        "score_delta": {
+          "mean_diff": -0.0831,
+          "ci95": [
+            -0.2964,
+            0.1282
+          ]
+        }
+      },
+      "A4_vs_A1": {
+        "n": 24,
+        "score_delta": {
+          "mean_diff": 0.0782,
+          "ci95": [
+            -0.0039,
+            0.1982
+          ]
+        }
+      }
+    },
+    "openai/gpt-6.2-sol": {
+      "A1_vs_A0": {
+        "n": 24,
+        "score_delta": {
+          "mean_diff": 0.0638,
+          "ci95": [
+            -0.0093,
+            0.17
+          ]
+        }
+      },
+      "A4_vs_A0": {
+        "n": 24,
+        "score_delta": {
+          "mean_diff": 0.0221,
+          "ci95": [
+            -0.0134,
+            0.0798
+          ]
+        }
+      },
+      "A4_vs_A1": {
+        "n": 24,
+        "score_delta": {
+          "mean_diff": -0.0417,
+          "ci95": [
+            -0.125,
+            0.0
+          ]
+        }
+      }
+    }
+  }
+}

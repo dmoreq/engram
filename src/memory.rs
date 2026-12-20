@@ -27,7 +27,8 @@ fn ends_with_delim(haystack: &str, needle: &str) -> bool {
     })
 }
 
-/// Check if a note's `refs` matches a target path or symbol.
+/// Check if a note's `refs` matches a target path or symbol (supports
+/// Citation-Lock `file#Symbol` and `file:start-end` anchors).
 pub fn ref_matches_target(refs: &str, target: &str) -> bool {
     let target = target.trim();
     if target.is_empty() {
@@ -36,9 +37,31 @@ pub fn ref_matches_target(refs: &str, target: &str) -> bool {
     let target_norm = target.trim_start_matches("./");
     refs.split_whitespace().any(|r| {
         let r_norm = r.trim_start_matches("./");
-        r_norm == target_norm
+        if r_norm == target_norm
             || ends_with_delim(r_norm, target_norm)
             || ends_with_delim(target_norm, r_norm)
+        {
+            return true;
+        }
+        let parsed = crate::db::parse_ref_spec(r_norm);
+        let file_norm = parsed.file_path.trim_start_matches("./");
+        if file_norm == target_norm
+            || ends_with_delim(file_norm, target_norm)
+            || ends_with_delim(target_norm, file_norm)
+        {
+            return true;
+        }
+        if !parsed.symbol_name.is_empty() {
+            let sym_norm = parsed.symbol_name.replace("::", ".");
+            let t_sym = target_norm.replace("::", ".");
+            if sym_norm == t_sym
+                || ends_with_delim(&sym_norm, &t_sym)
+                || ends_with_delim(&t_sym, &sym_norm)
+            {
+                return true;
+            }
+        }
+        false
     })
 }
 

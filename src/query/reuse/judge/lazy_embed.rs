@@ -277,17 +277,19 @@ fn flush_remaining_batches(
 }
 
 fn load_candidate_rows(conn: &rusqlite::Connection) -> Vec<DbSymbolRow> {
+    let min_lines = crate::query::reuse::judge::MIN_EMBED_LINES as i64;
     let Ok(mut stmt) = conn.prepare(
         "SELECT s.id, s.file_path, s.line_start, s.line_end, s.ast_flags,
                 s.qualname, s.signature, se.lang, se.model_stamp, se.body_hash
          FROM symbols s
          LEFT JOIN symbol_embeddings se ON se.symbol_id = s.id
          WHERE s.is_test = 0 AND s.kind IN ('function', 'method')
+           AND (s.line_end - s.line_start + 1) >= ?1
          ORDER BY se.lang, s.file_path, s.line_start, s.id",
     ) else {
         return Vec::new();
     };
-    let Ok(rows) = stmt.query_map([], map_db_row) else {
+    let Ok(rows) = stmt.query_map([min_lines], map_db_row) else {
         return Vec::new();
     };
     rows.flatten().collect()

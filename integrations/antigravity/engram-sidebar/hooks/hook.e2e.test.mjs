@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { handleHook } from './hook.mjs';
-import { DIRECTIVE_CAPTURE_HINT } from '../shared/steer.ts';
+import { DIRECTIVE_CAPTURE_HINT } from '../shared/steer.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REAL_EG_BIN = resolve(HERE, '../../../../target/release/eg');
@@ -110,6 +110,7 @@ test('S1: Kaggle / .zshrc.secrets full lifecycle from cue hint to real write and
       );
       const msg2 = pre2.injectSteps?.[0]?.systemMessage?.systemMessage || '';
       assert.match(msg2, /^Relevant memory:\n/);
+      assert.equal(msg2.includes('agent-authored notes, candidates only, never proof'), true, msg2);
       assert.equal(msg2.includes('kaggle-auth'), true, `expected kaggle-auth in: ${msg2}`);
       assert.equal(msg2.includes('KAGGLE_API_TOKEN'), true, `expected KAGGLE_API_TOKEN in: ${msg2}`);
     });

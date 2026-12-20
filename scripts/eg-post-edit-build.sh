@@ -16,12 +16,16 @@ err=""
 file_path=""
 
 if command -v jq >/dev/null 2>&1; then
-  parsed="$(printf '%s' "$payload" | jq -r '[
-    (.cwd // ""),
-    (.error // ""),
-    (.toolCall.args.Path // .toolCall.args.TargetFile // .toolCall.args.path // "")
-  ] | @tsv' 2>/dev/null || true)"
-  IFS=$'\t' read -r cwd err file_path <<< "$parsed"
+  parsed="$(printf '%s' "$payload" | jq -r '
+    ((.cwd // "") | gsub("[\r\n]+"; " ")),
+    ((.error // "") | gsub("[\r\n]+"; " ")),
+    ((.toolCall.args.Path // .toolCall.args.TargetFile // .toolCall.args.path // "") | gsub("[\r\n]+"; " "))
+  ' 2>/dev/null || true)"
+  {
+    IFS= read -r cwd || true
+    IFS= read -r err || true
+    IFS= read -r file_path || true
+  } <<< "$parsed"
 elif command -v python3 >/dev/null 2>&1; then
   parsed="$(printf '%s' "$payload" | python3 -c '
 import json, sys
@@ -31,9 +35,17 @@ except Exception:
     sys.exit(0)
 args = (d.get("toolCall") or {}).get("args") or {}
 fp = args.get("Path") or args.get("TargetFile") or args.get("path") or ""
-print("\t".join([str(d.get("cwd") or ""), str(d.get("error") or ""), str(fp)]))
+def clean(v):
+    return str(v or "").replace("\r", " ").replace("\n", " ")
+print(clean(d.get("cwd")))
+print(clean(d.get("error")))
+print(clean(fp))
 ' 2>/dev/null || true)"
-  IFS=$'\t' read -r cwd err file_path <<< "$parsed"
+  {
+    IFS= read -r cwd || true
+    IFS= read -r err || true
+    IFS= read -r file_path || true
+  } <<< "$parsed"
 fi
 
 [ -n "$err" ] && emit_ok
@@ -41,7 +53,7 @@ fi
 
 if [ -n "$file_path" ]; then
   case "$file_path" in
-    *.py|*.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs|*.rs) ;;
+    *.py|*.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs|*.rs|*.html|*.htm|*.css|*.svg) ;;
     *) emit_ok ;;
   esac
 fi

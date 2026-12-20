@@ -1,13 +1,13 @@
-import { createHash, randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SidecarApp, Response } from 'sidecar_sdk'
-import { SessionController } from '../../shared/controller.ts'
-import { clearEgCache, inferLatestRepoFromGlobalLog, runEgBuild, runEgSession } from '../../shared/eg-runner.mjs'
-import { scopeSessionDocToConversation } from '../../shared/session-scope.ts'
-import { toViewModel, WINDOWS, windowSince } from '../../shared/session-view.ts'
+import { SessionController } from '../../shared/controller.mjs'
+import { clearEgCache, inferLatestRepoFromGlobalLog, runEgBuild, runEgEngineDeep, runEgSession } from '../../shared/eg-runner.mjs'
+import { scopeSessionDocToConversation } from '../../shared/session-scope.mjs'
+import { toViewModel, WINDOWS, windowSince } from '../../shared/session-view.mjs'
 import { TailCache } from '../../shared/tail-cache.mjs'
 import { clearStateCache, convEgCallsFromLedger, readConversationState } from './state_reader.mjs'
 
@@ -25,10 +25,56 @@ const STATIC = {
 }
 
 const tailCache = new TailCache()
+const engineDeepCache = new Map()
+const engineDeepInFlight = new Map()
+const LOOPBACK_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i
+
+function readHeader(req, name) {
+  const headers = req?.headers
+  if (!headers) return ''
+  if (typeof headers.get === 'function') return String(headers.get(name) || '')
+  const lower = name.toLowerCase()
+  const val = headers[lower] ?? headers[name] ?? ''
+  return Array.isArray(val) ? String(val[0] || '') : String(val)
+}
+
+function isAllowedLoopbackHost(req) {
+  const host = readHeader(req, 'host').trim()
+  if (!host) return true
+  return LOOPBACK_HOST_RE.test(host)
+}
+
+function hasValidBuildToken(data, req) {
+  const fromHeader = readHeader(req, 'x-engram-build-token')
+  const fromData = typeof data?.buildToken === 'string' ? data.buildToken : ''
+  const provided = fromHeader || fromData
+  if (!provided || provided.length !== SIDECAR_BUILD_TOKEN.length) return false
+  try {
+    return timingSafeEqual(Buffer.from(provided, 'utf8'), Buffer.from(SIDECAR_BUILD_TOKEN, 'utf8'))
+  } catch {
+    return false
+  }
+}
+
+function forbiddenJson(error = 'forbidden', status = 403) {
+  return new Response(JSON.stringify({ ok: false, error }), {
+    status,
+    contentType: 'application/json',
+  })
+}
 const controller = new SessionController({
   runSession: (opts) => runEgSession(opts),
   runBuild: (root) => runEgBuild(root),
 })
+
+function fileStamp(path) {
+  try {
+    const st = statSync(path)
+    return `${st.ino}:${st.size}:${st.mtimeMs}`
+  } catch {
+    return ''
+  }
+}
 
 const VALID_WINDOWS = new Set(WINDOWS.map((w) => w.id))
 
@@ -76,7 +122,9 @@ export function makeSessionEtag({ winId, repo, error, doc, ledger, pending = [],
     engine: doc?.engine ?? null,
     recentTop: doc?.recent?.[0]?.t ?? null,
     tools: doc?.tools?.map((t) => [t.tool, t.calls, t.saved_tokens, t.errors, t.misses]) ?? null,
+    previous: doc?.previous ?? null,
     elsewhereCalls: doc?.elsewhere?.calls ?? 0,
+    elsewhereRepos: doc?.elsewhere?.repos ?? null,
     ledgerLen: ledger.length,
     ledgerLast: ledger[ledger.length - 1] ?? null,
     pending,
@@ -171,6 +219,7 @@ async function buildSessionPayload(data) {
         generatedAt: doc.generated_at ?? nowSec,
         scopeLabel: winId === 'session' ? 'this chat' : 'repo',
         repo,
+        repoName: repo ? basename(repo) : '',
         subagentCount: conv.subagentCount,
       }
     : null
@@ -209,34 +258,66 @@ for (const [route, [file, contentType]] of Object.entries(STATIC)) {
   )
 }
 
-app.api('/api/session', async (data) => buildSessionPayload(data), 'GET')
+app.api('/api/session', async (data, req) => {
+  if (!isAllowedLoopbackHost(req)) return forbiddenJson('invalid host')
+  const force = data?.force === '1' || data?.force === 'true'
+  if (force && !hasValidBuildToken(data, req)) return forbiddenJson('missing or invalid build token')
+  return buildSessionPayload(data)
+}, 'GET')
 
-app.api('/api/refresh', async (data) => buildSessionPayload({ ...data, force: '1' }), 'POST')
-
-app.api('/api/build', async (data) => {
-  const token = typeof data?.buildToken === 'string' ? data.buildToken : ''
-  if (token !== SIDECAR_BUILD_TOKEN) {
-    return new Response(JSON.stringify({ ok: false, error: 'forbidden' }), {
-      status: 403,
-      contentType: 'application/json',
-    })
+app.api('/api/engine-deep', async (data, req) => {
+  if (!isAllowedLoopbackHost(req)) return forbiddenJson('invalid host')
+  const force = data?.force === '1' || data?.force === 'true'
+  if (force && !hasValidBuildToken(data, req)) return forbiddenJson('missing or invalid build token')
+  const convId = String(data?.conversationId || app.config.conversationId || '')
+  const conv = readConversationState(convId)
+  const repo = conv.repo || inferLatestRepoFromGlobalLog()
+  if (!repo) return { ok: false, arch: null, reuse: null, error: 'no repo detected' }
+  const idxStamp = fileStamp(join(repo, '.engram', 'index.db'))
+  const memStamp = fileStamp(join(repo, '.engram', 'memory.db'))
+  const key = `${repo}\0${idxStamp}\0${memStamp}`
+  if (!force && engineDeepCache.has(key)) {
+    return { ok: true, repo, ...engineDeepCache.get(key) }
   }
+  let pending = engineDeepInFlight.get(key)
+  if (!pending) {
+    pending = runEgEngineDeep(repo).finally(() => {
+      if (engineDeepInFlight.get(key) === pending) {
+        engineDeepInFlight.delete(key)
+      }
+    })
+    engineDeepInFlight.set(key, pending)
+  }
+  const res = await pending
+  if (!res.error) {
+    if (engineDeepCache.size >= 16) {
+      const oldest = engineDeepCache.keys().next().value
+      if (oldest !== undefined) engineDeepCache.delete(oldest)
+    }
+    engineDeepCache.set(key, { arch: res.arch, reuse: res.reuse })
+  }
+  return { ok: !res.error, repo, arch: res.arch, reuse: res.reuse, error: res.error || '' }
+}, 'GET')
+
+app.api('/api/refresh', async (data, req) => {
+  if (!isAllowedLoopbackHost(req)) return forbiddenJson('invalid host')
+  if (!hasValidBuildToken(data, req)) return forbiddenJson('missing or invalid build token')
+  return buildSessionPayload({ ...data, force: '1' })
+}, 'POST')
+
+app.api('/api/build', async (data, req) => {
+  if (!isAllowedLoopbackHost(req)) return forbiddenJson('invalid host')
+  if (!hasValidBuildToken(data, req)) return forbiddenJson('missing or invalid build token')
   const convId = String(data?.conversationId || app.config.conversationId || '')
   const conv = readConversationState(convId)
   const expectedRepo = conv.repo || inferLatestRepoFromGlobalLog()
   const reqRepo = typeof data?.repo === 'string' ? data.repo : ''
   if (!expectedRepo || reqRepo !== expectedRepo) {
-    return new Response(JSON.stringify({ ok: false, error: 'repo mismatch' }), {
-      status: 400,
-      contentType: 'application/json',
-    })
+    return forbiddenJson('repo mismatch', 400)
   }
   const res = await controller.runSingleFlightBuild(expectedRepo)
   if (res.conflict) {
-    return new Response(JSON.stringify({ ok: false, error: res.error }), {
-      status: 409,
-      contentType: 'application/json',
-    })
+    return forbiddenJson(res.error, 409)
   }
   tailCache.clear()
   return { ok: res.ok, error: res.error, durationMs: res.durationMs }

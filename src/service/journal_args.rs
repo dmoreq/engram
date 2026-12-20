@@ -17,7 +17,32 @@ pub(super) fn journal_args(cmd: &Cmd) -> JournalArgs {
         Cmd::Doctor { .. } | Cmd::Mcp { .. } | Cmd::Dashboard { .. } => {}
         _ => nav_args(cmd, &mut out),
     }
+    for (_, val) in &mut out {
+        *val = sanitize_journal_arg(val);
+    }
     out
+}
+
+fn sanitize_journal_arg(raw: &str) -> String {
+    if crate::memory::secret::suspected_secret(raw).is_some() {
+        return "[REDACTED]".to_string();
+    }
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    const MAX_ARG_BYTES: usize = 256;
+    if cleaned.len() <= MAX_ARG_BYTES {
+        return cleaned;
+    }
+    let hash = crate::hash::fnv1a64(cleaned.as_bytes());
+    let suffix = format!("…#{hash:016x}");
+    let budget = MAX_ARG_BYTES.saturating_sub(suffix.len());
+    let mut end = budget.min(cleaned.len());
+    while end > 0 && !cleaned.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{suffix}", &cleaned[..end])
 }
 
 /// Graph navigation commands.

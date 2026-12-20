@@ -339,13 +339,14 @@ eg usage [--global] [--quality]
 Export session-scoped telemetry from the repository journal for host sidebars and status lines. Numbers come from the same aggregation as `eg usage` and `eg dashboard`, so the three never disagree.
 
 ```bash
-eg session [--json] [--since <UNIX_SECONDS>] [--window <session|1h|24h|7d|30d>] [--engine-only] [--compare] [--agent <NAME>] [--session <ID>]
+eg session [--json] [--since <UNIX_SECONDS>] [--window <session|1h|24h|7d|30d>] [--engine-only] [--engine-deep] [--compare] [--agent <NAME>] [--session <ID>]
 ```
 
 - `--json`: Emits the `engram.session/2` document: `calls`, `errors`, `misses`, `stale`, `reliability_pct`, `miss_rate_pct`, `stale_rate_pct`, `p50_ms`, `p95_ms`, `saved_tokens`, `net_saved_tokens`, `src_bytes`, `saved_dollars{low,high}`, `engine{index,judge,memory}`, per-tool `tools[]` (with `p50_ms`, `p95_ms`, `miss_rate_pct`, and `items`, the sum of items returned by successful calls), per-pillar `pillars[]`, a 24-bucket `timeline[]`, `recent[]` (the newest 12 calls in scope, newest first, each with `t`, `tool`, `outcome`, `latency_ms`, `items`, `saved_tokens`, `net_saved_tokens`, `src_bytes`, `dup`, `autobuild_ms`, `mem_keys`, and `stale`), the outcome `funnel`, and the applied `scope`. Without `--json`, prints one summary line.
 - `--since`: Keeps journal lines at or after the timestamp. A host passes its session start time.
 - `--window`: Selects a preset window (`session`, `1h`, `24h`, `7d`, `30d`) and merges 1-hour / 1-day rollups (`usage.rollup.jsonl`) for `7d` and `30d` windows.
 - `--engine-only`: Emits `{ schema, generated_at, engine }` without scanning the usage journal.
+- `--engine-deep`: Emits `{ schema, engram_version, generated_at, arch, reuse }` for lazy architecture and reuse cards.
 - `--compare`: Adds `previous`, the same metrics for the window of equal length that ends at `--since`. Requires `--since`.
 - `--agent`: Keeps one canonical agent slug, for example `claude-code`.
 - `--session`: Keeps lines tagged with the id (set through `ENGRAM_SESSION` or the MCP session).
@@ -360,21 +361,26 @@ binary (falling back to `cargo run` in a source checkout) and executes
 eg-dashboard [dashboard flags]
 ```
 
-- All flags pass through to `eg dashboard`: `--local`, `--refresh-ms <MS>`, `--no-color`.
+- All flags pass through to `eg dashboard`: `--local`, `--refresh-ms <MS>`, `--no-color`, `--recap`, `--lang <en|vi>`, `--theme <dark|light>`.
 - The launcher adds no binary: `eg dashboard` remains the single native implementation.
 
 ### Native Dashboard (`eg dashboard`)
-Launch the interactive 5-tab terminal dashboard (`1 Pulse`, `2 Efficiency`, `3 Reuse`, `4 Memories`, `5 Arch`) built with Ratatui and Crossterm inside the native Rust binary, with zero network sockets and zero Python dependencies. By default, telemetry is aggregated globally across all repositories (`~/.engram/`).
+Launch the interactive 4-screen Story terminal dashboard (`1 Recap`, `2 Replay`, `3 Memory`, `4 Health`) built with Ratatui and Crossterm inside the native Rust binary, with zero network sockets, zero LLM calls, and zero Python dependencies. By default, telemetry is aggregated globally across all repositories (`~/.engram/`).
 
 ```bash
-eg dashboard [--local] [--refresh-ms 5000] [--no-color]
+eg dashboard [--local] [--refresh-ms 5000] [--no-color] [--recap] [--lang en|vi] [--theme dark|light]
 ```
 
 - `--local`: Scope telemetry exclusively to the current repository (`.engram/usage.log`) instead of global.
 - `--refresh-ms <MS>`: Auto-refresh interval in milliseconds (default: `5000`; `0` disables auto-refresh).
-- `--no-color`: Disable ANSI colors in the terminal UI.
+- `--no-color`: Disable ANSI colors in the terminal UI (keeps glyph cues).
+- `--recap`: Print the session Recap once to stdout and exit without entering the alternate screen.
+- `--lang <en|vi>`: Override UI language (`$ENGRAM_LANG`, `LC_ALL`/`LANG` `vi*`, default `en`).
+- `--theme <dark|light>`: Override Soft One color theme (auto-detected from `COLORFGBG` when omitted).
 
-Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — disappear from the repository tables, the active-repo count, and the Recent Queries feed, and are purged from the log at startup, matching `eg usage --global`.
+Responsive widths: `< 100` cols (compact), `100..=159` cols (vertical report), `>= 160` cols (report + live feed & activity lanes). Keys: `1-4` screen, `←/→` session, `w` window (`session`/`1h`/`24h`/`7d`), `j/k` row, `n/p` chapter (Replay), `Enter` detail drawer/action, `/` search and `g` global (Memory), `b` run `eg build` into `.engram/` (Recap/Health), `r` refresh, `?` help, `Esc` back/close, `q` quit.
+
+Entries without a live repository identity — deleted repositories, legacy lines, calls that resolved no repository — disappear from the dashboard and are purged from the log at startup, matching `eg usage --global`.
 
 Calls recorded in a linked git worktree fold into the main repository's row instead of adding a second row: the main root is resolved from the worktree's `.git` pointer file, the repository table shows a per-worktree breakdown behind an expandable row, and Recent Queries feed rows keep the worktree name with a `from <main-repo>` note. In global mode the dashboard also treats repository roots under the OS temp directory (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`) as scratch identities — probe fixtures and throwaway checkouts never reach the tables, and dashboard start drops their lines from the global journal.
 

@@ -342,7 +342,8 @@ pub fn load_carried_embeddings(conn: &Connection) -> Result<Vec<CarriedEmbedding
         "SELECT s.file_path, s.qualname, se.lang, se.model_stamp, se.body_hash, se.dim, se.vec, se.search_vec
          FROM symbol_embeddings se
          JOIN symbols s ON s.id = se.symbol_id
-         WHERE se.dim > 0 AND se.dim <= 4096 AND length(se.vec) = se.dim * 2",
+         WHERE se.dim > 0 AND se.dim <= 4096 AND length(se.vec) = se.dim * 2
+         ORDER BY s.file_path, s.qualname, s.line_start, s.id",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(CarriedEmbedding {

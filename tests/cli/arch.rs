@@ -237,3 +237,48 @@ fn arch_v23_visibility_assets_static_hotspots_and_largest_files() {
         "intra-package cycle should auto-fallback to file level under --path:\n{cyc_txt}"
     );
 }
+
+#[test]
+fn arch_file_cycle_preview_prioritizes_scoped_reciprocal_edges() {
+    let repo = temp_repo("arch-file-cycle-preview");
+    for i in 0..7 {
+        let next = if i == 6 {
+            "zone/y".to_string()
+        } else {
+            format!("a{}", i + 1)
+        };
+        write(
+            &repo,
+            &format!("src/a{i}.ts"),
+            &format!("import {{ g as next }} from './{next}';\nexport function g() {{ return next(); }}\n"),
+        );
+    }
+    write(
+        &repo,
+        "src/zone/y.ts",
+        "import { f } from './z';\nexport function g() { return f(); }\n",
+    );
+    write(
+        &repo,
+        "src/zone/z.ts",
+        "import { g } from './y';\nimport { g as back } from '../a0';\nexport function f() { return g() + back(); }\n",
+    );
+    let (code, stdout, stderr) = build(&repo);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let preview = |scope: &str| {
+        let out = eg(&repo)
+            .args([
+                "arch", "--focus", "cycles", "--level", "file", "--path", scope,
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let dir = preview("src/zone/");
+    assert!(dir.contains("SCC(size=9,"), "{dir}");
+    assert!(dir.contains("[src/zone/y.ts, src/zone/z.ts,"), "{dir}");
+    let file = preview("src/zone/z.ts");
+    assert!(file.contains("[src/zone/z.ts, src/zone/y.ts,"), "{file}");
+    assert!(file.contains(", ...]"), "{file}");
+}

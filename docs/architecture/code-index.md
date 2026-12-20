@@ -256,6 +256,13 @@ Grounded in [RepoReuse](https://arxiv.org/abs/2609.35357) (*Ma et al., 2026*) an
 
 For corpora larger than 1,000 symbols, `analyze_corpus` builds an in-memory **Inverted Posting Index** (`by_callee`, `by_token_pair`, `by_raw_client`), reducing pairwise detection from $O(N \times M)$ to a sparse posting lookup while preserving 100% byte parity with the linear scan.
 
+The diff-scoped orphan check skips functions used as callbacks. It checks
+direct arguments, Python dictionary values, JavaScript and TypeScript object
+values (including shorthand), and Rust tail expressions in functions that
+declare a `fn` pointer return type. The resolver follows scope and imports.
+Only a unique target receives `AST_FLAG_CALLBACK_REF`. Taking a reference
+adds no call edge. Unresolved calls retain their separate name-based veto.
+
 Detector hits are candidates, never proof. `eg reuse` reports the overlap
 percentage, the shared items, and the canonical symbol with its caller count.
 

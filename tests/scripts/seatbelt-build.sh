@@ -7,12 +7,13 @@
 # sandbox is expected to deny it.
 set -euo pipefail
 AW="$1"; REPO="$2"
-PROFILE="$(mktemp -t eg-seatbelt.XXXXXX).sb"
+TMPDIR_LOCAL="$(mktemp -d -t eg-seatbelt.XXXXXX)"
+PROFILE="$TMPDIR_LOCAL/profile.sb"
 PORT="${ENGRAM_SEATBELT_PORT:-$((20000 + RANDOM % 20000))}"
 SERVER_PID=""
 cleanup() {
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
-  rm -f "$PROFILE"
+  rm -rf "$TMPDIR_LOCAL"
 }
 trap cleanup EXIT
 cat > "$PROFILE" <<'SB'

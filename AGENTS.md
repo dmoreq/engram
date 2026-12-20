@@ -38,7 +38,7 @@ Read the governing specifications before changing schemas, resolution semantics,
 | Storage & Schemas | [`src/build.rs`](src/build.rs), [`src/db.rs`](src/db.rs), [`schema/index.sql`](schema/index.sql), [`schema/indexes.sql`](schema/indexes.sql), [`schema/memory.sql`](schema/memory.sql) | Advisory `flock` (`build.lock`), no-op fast path, atomic `.engram/index.db.new` swap, local/global `memory.db` |
 | Query, Reuse & Memory | [`src/query.rs`](src/query.rs), [`src/query/graph_csr.rs`](src/query/graph_csr.rs), [`src/query/ppr.rs`](src/query/ppr.rs), [`src/query/arch.rs`](src/query/arch.rs), [`src/query/callgraph.rs`](src/query/callgraph.rs), [`src/query/impact.rs`](src/query/impact.rs), [`src/query/analysis.rs`](src/query/analysis.rs), [`src/query/reuse.rs`](src/query/reuse.rs), [`src/query/scope.rs`](src/query/scope.rs), [`src/insights.rs`](src/insights.rs), [`src/memory.rs`](src/memory.rs) | Shared flat CSR graph, PPR architectural map, `eg arch` network diagnostics, graph traversal, FTS5 symbol search, anti-reinvention detectors, layered local/global memory retrieval |
 | Diagnostics & Telemetry | [`src/doctor.rs`](src/doctor.rs), [`src/journal.rs`](src/journal.rs), [`src/repo.rs`](src/repo.rs) | Integrity/staleness checks, `--invalidate`, dual-write usage/payload JSONL journals, canonical worktree/repo identity |
-| Native Dashboard | [`src/dashboard.rs`](src/dashboard.rs), [`src/dashboard/tui.rs`](src/dashboard/tui.rs), [`src/dashboard/tui/`](src/dashboard/tui), [`src/dashboard/data.rs`](src/dashboard/data.rs) | Native Ratatui/Crossterm terminal dashboard (`eg dashboard`) and typed data aggregation |
+| Native Dashboard | [`src/dashboard.rs`](src/dashboard.rs), [`src/dashboard/data/pillar.rs`](src/dashboard/data/pillar.rs), [`src/dashboard/data/engine.rs`](src/dashboard/data/engine.rs), [`src/dashboard/data/story.rs`](src/dashboard/data/story.rs), [`src/dashboard/data/story/`](src/dashboard/data/story), [`src/dashboard/tui.rs`](src/dashboard/tui.rs), [`src/dashboard/tui/`](src/dashboard/tui) | Native Ratatui/Crossterm 4-screen Story dashboard (`eg dashboard`: Recap, Replay, Memory, Health, `--recap`, EN/VI i18n, Soft One palette, UTF-8/ASCII glyph fallback) |
 | Agent Surfaces & Setup | [`src/mcp.rs`](src/mcp.rs), [`skills/engram-first/SKILL.md`](skills/engram-first/SKILL.md), [`scripts/install.sh`](scripts/install.sh) | Newline-delimited JSON-RPC 2.0 MCP stdio server, 3-pillar agent routing policy, multi-agent installer |
 
 ## 3. Storage, SQL & Output Contracts
@@ -57,8 +57,8 @@ Read the governing specifications before changing schemas, resolution semantics,
 
 ## 4. Dashboard & UI Hygiene
 
-- **Pure-Rust Terminal UI**: The dashboard under [`src/dashboard/tui/`](src/dashboard/tui) renders directly via `ratatui` and `crossterm` with ASCII-only borders (`+ - |`) and zero network sockets.
-- **Visual & Terminal Discipline**: Follow Zen Minimalism (Shibumi Utilitarian light/dark/`--no-color` tokens). Maintain zero emojis and zero Unicode sparkline/bar characters across the TUI and CLI output.
+- **Pure-Rust Story Terminal UI**: The 4-screen Story dashboard (`1 Recap`, `2 Replay`, `3 Memory`, `4 Health`) under [`src/dashboard/tui/`](src/dashboard/tui) renders directly via `ratatui` and `crossterm` with zero network sockets, zero LLM calls, and strictly read-only access except when the user explicitly presses `b` to run `eg build` into `.engram/`.
+- **Visual & Terminal Discipline**: Uses the Soft One palette (`onedark` / `onelight` RGB on truecolor, ANSI-16 fallback, `--no-color` glyph cues). UTF-8 Story sparkline/bar glyphs (`\u{2581}`–`\u{258F}`) live strictly in [`src/dashboard/tui/glyphs.rs`](src/dashboard/tui/glyphs.rs) with automatic ASCII fallback on non-UTF-8 locales. Zero emojis anywhere in the repository.
 
 ## 5. Cross-Surface Synchronization Gate
 

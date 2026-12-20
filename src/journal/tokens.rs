@@ -75,18 +75,24 @@ pub fn estimated_tokens_saved(
     calls: usize,
 ) -> usize {
     match tool {
-        "context" | "callers" | "callees" | "impact" | "imports" | "arch" => {
-            shown * GRAPH_ROW_TOKENS + calls * QUERY_CALL_TOKENS
-        }
-        "search" => shown * SEARCH_ROW_TOKENS + calls * QUERY_CALL_TOKENS,
+        "context" | "callers" | "callees" | "impact" | "imports" | "arch" => shown
+            .saturating_mul(GRAPH_ROW_TOKENS)
+            .saturating_add(calls.saturating_mul(QUERY_CALL_TOKENS)),
+        "search" => shown
+            .saturating_mul(SEARCH_ROW_TOKENS)
+            .saturating_add(calls.saturating_mul(QUERY_CALL_TOKENS)),
         // An empty reuse result leaves the agent with the same work as
         // before: no rows were replaced, so no call overhead is priced.
-        "reuse" if result_count == 0 => 0,
-        "reuse" => result_count * REUSE_RESULT_TOKENS + calls * REUSE_CALL_TOKENS,
-        "symbols" => shown * SYMBOL_ROW_TOKENS,
-        "mem_query" | "mem_get" if result_count == 0 => 0,
-        "mem_query" | "mem_get" => shown * MEMORY_ROW_TOKENS + calls * QUERY_CALL_TOKENS,
-        "build" => calls * BUILD_CALL_TOKENS,
+        "reuse" if shown == 0 || result_count == 0 => 0,
+        "reuse" => shown
+            .saturating_mul(REUSE_RESULT_TOKENS)
+            .saturating_add(calls.saturating_mul(REUSE_CALL_TOKENS)),
+        "symbols" => shown.saturating_mul(SYMBOL_ROW_TOKENS),
+        "mem_query" | "mem_get" if shown == 0 || result_count == 0 => 0,
+        "mem_query" | "mem_get" => shown
+            .saturating_mul(MEMORY_ROW_TOKENS)
+            .saturating_add(calls.saturating_mul(QUERY_CALL_TOKENS)),
+        "build" => calls.saturating_mul(BUILD_CALL_TOKENS),
         // Deliberately unpriced journaled tools (see UNPRICED_TOOLS).
         t if UNPRICED_TOOLS.contains(&t) => 0,
         // Legacy names from older journal generations, no longer dispatchable.

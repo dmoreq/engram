@@ -296,6 +296,10 @@ fn merge_embedded(fx: &mut FileExtraction, mut sub: FileExtraction, offset: usiz
         site.line += offset;
         fx.calls.push(site);
     }
+    for mut site in bindings.callback_refs {
+        site.line += offset;
+        fx.bindings.callback_refs.push(site);
+    }
     for mut edge in std::mem::take(&mut sub.import_edges) {
         edge.line += offset;
         fx.import_edges.push(edge);

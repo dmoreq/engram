@@ -25,10 +25,13 @@ pub(super) fn carry_forward_embeddings(
     if carried.is_empty() {
         return Vec::new();
     }
-    let carried_map: HashMap<(&str, &str), &CarriedEmbedding> = carried
-        .iter()
-        .map(|c| ((c.file_path.as_str(), c.qualname.as_str()), c))
-        .collect();
+    let mut carried_map: HashMap<(&str, &str), Vec<&CarriedEmbedding>> = HashMap::new();
+    for c in carried {
+        carried_map
+            .entry((c.file_path.as_str(), c.qualname.as_str()))
+            .or_default()
+            .push(c);
+    }
     let mut canon_root: Option<std::path::PathBuf> = None;
     let by_file = group_eligible_symbols(symbols, sym_ids);
     let mut out = Vec::new();
@@ -55,16 +58,25 @@ pub(super) fn carry_forward_embeddings(
 fn carry_unchanged_file_embeddings(
     path: &str,
     file_syms: &[(&NewSymbol, i64)],
-    carried_map: &HashMap<(&str, &str), &CarriedEmbedding>,
+    carried_map: &HashMap<(&str, &str), Vec<&CarriedEmbedding>>,
     out: &mut Vec<SymbolEmbeddingRow>,
 ) {
+    let mut used: HashMap<(&str, &str), usize> = HashMap::new();
     for &(sym, sym_id) in file_syms {
         let Some(lang_name) = language_name(language_family_for(path, sym.ast_flags)) else {
             continue;
         };
-        let Some(c) = carried_map.get(&(path, sym.qualname.as_str())).copied() else {
+        let key = (path, sym.qualname.as_str());
+        let Some(candidates) = carried_map.get(&key) else {
             continue;
         };
+        let idx = used.entry(key).or_insert(0);
+        // Only carry unambiguously ordered entries for duplicate-qualname symbols
+        // (`@property` getter/setter, overloads); skip if candidate count differs.
+        let Some(c) = candidates.get(*idx).copied() else {
+            continue;
+        };
+        *idx += 1;
         if c.lang != lang_name {
             continue;
         }
@@ -102,7 +114,7 @@ fn carry_file_embeddings(
     roots: (&Path, &Path),
     path: &str,
     file_syms: &[(&NewSymbol, i64)],
-    carried_map: &HashMap<(&str, &str), &CarriedEmbedding>,
+    carried_map: &HashMap<(&str, &str), Vec<&CarriedEmbedding>>,
     out: &mut Vec<SymbolEmbeddingRow>,
 ) {
     let (root, canon_root) = roots;
@@ -119,17 +131,18 @@ fn carry_file_embeddings(
         let Some(lang_name) = language_name(language_family_for(path, sym.ast_flags)) else {
             continue;
         };
-        let Some(c) = carried_map.get(&(path, sym.qualname.as_str())).copied() else {
+        let Some(candidates) = carried_map.get(&(path, sym.qualname.as_str())) else {
             continue;
         };
-        if c.lang != lang_name {
-            continue;
-        }
         let Some(body) = slice_lines(&lines, sym.line_start, sym.line_end) else {
             continue;
         };
         let body_hash = crate::hash::fnv1a64(body.as_bytes()) as i64;
-        if c.body_hash == body_hash {
+        if let Some(c) = candidates
+            .iter()
+            .copied()
+            .find(|c| c.lang == lang_name && c.body_hash == body_hash)
+        {
             out.push(SymbolEmbeddingRow {
                 symbol_id: sym_id,
                 lang: c.lang.clone(),

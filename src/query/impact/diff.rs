@@ -179,8 +179,11 @@ fn map_hunks_to_symbols(
         if syms.is_empty() {
             continue;
         }
+        let use_head_base = merge_base.is_none() && !stale;
         let sigs = if let Some(rev) = merge_base {
             extract_sigs_from_git(qctx.root, rev, &df.rel_path, df.deleted).map(Arc::new)
+        } else if use_head_base {
+            extract_sigs_from_git(qctx.root, "HEAD", &df.rel_path, df.deleted).map(Arc::new)
         } else {
             super::diff_cache::classify_file_symbols_cached(
                 qctx.root,
@@ -193,7 +196,7 @@ fn map_hunks_to_symbols(
             if !seen_ids.insert(row.id) {
                 continue;
             }
-            let class = if merge_base.is_some() {
+            let class = if merge_base.is_some() || use_head_base {
                 classify_base_symbol(&row, df.deleted, sigs.as_deref())
             } else {
                 classify_symbol(&row, sigs.as_deref())

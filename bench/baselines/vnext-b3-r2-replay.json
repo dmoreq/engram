@@ -1,0 +1,93 @@
+{
+  "meta": {
+    "timestamp": "2026-12-20T01:01:55.837Z",
+    "arm": "B3_A5_round2",
+    "quiet_window_secs": 300,
+    "detect_window_secs": 300
+  },
+  "suite_a_adversarial_20": {
+    "total_cases": 20,
+    "tp": 10,
+    "fn": 0,
+    "fp": 0,
+    "tn": 10,
+    "catch_rate_pct": 100,
+    "false_positive_pct": 0,
+    "fp_wilson_95_ci_pct": [
+      0,
+      27.75
+    ],
+    "p50_ms": 0.0012,
+    "p95_ms": 0.0023
+  },
+  "suite_b_real_transcripts": {
+    "available": true,
+    "sessions_replayed": 179,
+    "total_verify_calls": 1154,
+    "total_verify_fails": 366,
+    "sessions_triggered": 6,
+    "session_trigger_rate_pct": 3.35,
+    "total_triggers": 6,
+    "same_error_triggers": 6,
+    "no_progress_triggers": 0,
+    "potential_fp_count": 0,
+    "potential_fp_rate_pct": 0,
+    "fp_wilson_95_ci_pct": [
+      0,
+      2.1
+    ],
+    "a4_parity_mismatches": 0,
+    "p50_ms": 0.0025,
+    "p95_ms": 0.0065
+  },
+  "live_trials": {
+    "runs": [
+      {
+        "arm": "A4",
+        "run": 1,
+        "pass": true,
+        "saw_loop_advisory": false,
+        "inspected_callers_after_advisory": false,
+        "verify_runs": 4,
+        "total_turns": 12
+      },
+      {
+        "arm": "A4",
+        "run": 2,
+        "pass": true,
+        "saw_loop_advisory": false,
+        "inspected_callers_after_advisory": false,
+        "verify_runs": 4,
+        "total_turns": 12
+      },
+      {
+        "arm": "A5",
+        "run": 1,
+        "pass": true,
+        "saw_loop_advisory": true,
+        "inspected_callers_after_advisory": true,
+        "verify_runs": 4,
+        "total_turns": 12
+      },
+      {
+        "arm": "A5",
+        "run": 2,
+        "pass": true,
+        "saw_loop_advisory": true,
+        "inspected_callers_after_advisory": true,
+        "verify_runs": 4,
+        "total_turns": 13
+      }
+    ],
+    "summary": {
+      "a4_pass_rate": 1,
+      "a5_pass_rate": 1,
+      "a4_mean_turns": 12,
+      "a5_mean_turns": 12.5,
+      "a4_mean_verify_runs": 4,
+      "a5_mean_verify_runs": 4,
+      "a5_advisory_trigger_rate": 1,
+      "a5_p_break_pct": 100
+    }
+  }
+}

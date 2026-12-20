@@ -9,7 +9,7 @@ use super::super::{ReuseCandidate, ReuseConfidence};
 use super::{beats_best_match, eligible_pair, make_candidate, Corpus, DetectorId};
 
 const MIN_AST_NODES_MED: u32 = 12;
-const MIN_AST_NODES_HIGH: u32 = 18;
+const MIN_AST_NODES_HIGH: u32 = 36;
 const MINHASH_THRESH_MED: f64 = 0.75;
 const MINHASH_THRESH_HIGH: f64 = 0.88;
 const MIN_SHARED_STMTS: usize = 2;

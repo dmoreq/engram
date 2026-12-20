@@ -157,10 +157,12 @@ pub(super) fn resolve_base_chain(
         } else {
             format!("{parent}.{chain_str}")
         };
-        match class_match_count(t, &candidate) {
-            1 => return BaseChain::Unique(candidate),
-            count if count > 1 => return BaseChain::Ambiguous(candidate),
-            _ => {}
+        if candidate != inheriting_qn {
+            match class_match_count(t, &candidate) {
+                1 => return BaseChain::Unique(candidate),
+                count if count > 1 => return BaseChain::Ambiguous(candidate),
+                _ => {}
+            }
         }
         match parent.rsplit_once('.') {
             Some((p, _)) => parent = p,

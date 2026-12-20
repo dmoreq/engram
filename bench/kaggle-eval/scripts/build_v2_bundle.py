@@ -80,7 +80,8 @@ def copy_pristine(dest: Path) -> Path:
     shutil.copytree(
         CORPUS,
         dest,
-        ignore=shutil.ignore_patterns(".engram", ".git", "__pycache__", ".pytest_cache"),
+        ignore=shutil.ignore_patterns(".engram", ".git", ".env*", "__pycache__", ".pytest_cache"),
+        symlinks=True,
     )
     subprocess.run(["git", "init", "-q"], cwd=dest, check=True)
     decisions = DECISIONS
@@ -188,9 +189,30 @@ def capture_pytest_excerpt(sample: dict) -> str:
     return excerpt[:700]
 
 
+def pack_judge_model(model: Path, output: Path) -> None:
+    # The registry validates every listed directory, including unused languages.
+    index = json.loads((model.parent / "index.json").read_text(encoding="utf-8"))
+    selected = {k: v for k, v in index["languages"].items() if v["dir"] == model.name}
+    if len(selected) != 1 or not model.is_dir() or model.is_symlink():
+        raise ValueError("expected one registered model directory")
+    index.update(default=next(iter(selected)), languages=selected)
+    with tempfile.TemporaryDirectory() as scratch, tarfile.open(output, "w:gz") as archive:
+        manifest = Path(scratch) / "index.json"
+        manifest.write_text(json.dumps(index), encoding="utf-8")
+        archive.add(manifest, arcname="index.json")
+        for rel in ("encoder/config.json", "tokenizer/tokenizer.json", "model.safetensors", "recipe.json"):
+            file = model / rel
+            if not file.is_file() or file.resolve() != model.resolve() / rel:
+                raise ValueError(f"missing or linked model component: {rel}")
+            archive.add(file, arcname=f"{model.name}/{rel}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="", help="corpus config JSON (default: cattrs v2)")
+    parser.add_argument("--git-history-dir", default="", help="optional 500-commit git repo dir to supply .git for co_changes/churn during eg build")
+    parser.add_argument("--embed", action="store_true", help="run eg build --embed for search_vec + memory_embeddings")
+    parser.add_argument("--pack-judge-model", default="", help="optional ~/.engram/judge/models/<lang>-6l-v4 dir to pack into judge_models.pack")
     args = parser.parse_args()
     if args.config:
         apply_config(Path(args.config))
@@ -207,7 +229,14 @@ def main() -> int:
     env = eg_env(global_dir)
 
     base = copy_pristine(WORK / "v2-base")
-    code, out = run([EG_BIN, "--no-journal", "build"], base, env)
+    if args.git_history_dir:
+        hist_git = Path(args.git_history_dir) / ".git"
+        if not hist_git.is_dir():
+            raise SystemExit(f"missing .git in --git-history-dir: {hist_git}")
+        shutil.rmtree(base / ".git", ignore_errors=True)
+        shutil.copytree(hist_git, base / ".git")
+    build_cmd = [EG_BIN, "--no-journal", "build"] + (["--embed"] if args.embed else [])
+    code, out = run(build_cmd, base, env)
     if code != 0:
         raise SystemExit(f"eg build failed: {out[-400:]}")
     load_v2_memory(base, env)
@@ -216,6 +245,8 @@ def main() -> int:
     tar_path = BUNDLE / "corpus.pack"
     def skip_noise(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo | None:
         parts = tarinfo.name.split("/")
+        if tarinfo.issym() or tarinfo.islnk() or any(p.startswith(".env") for p in parts):
+            return None
         if any(p in {".git", ".tmp", "target", "__pycache__", ".pytest_cache"} for p in parts):
             return None
         return tarinfo
@@ -257,6 +288,11 @@ def main() -> int:
 
     shutil.copy2(LINUX_EG, BUNDLE / "eg-linux-x86_64")
     (BUNDLE / "eg-linux-x86_64").chmod(0o755)
+    judge_pack = BUNDLE / "judge_models.pack"
+    if args.pack_judge_model:
+        pack_judge_model(Path(args.pack_judge_model), judge_pack)
+    elif judge_pack.exists():
+        judge_pack.unlink()
 
     eg_ver = run([EG_BIN, "--version"], base, env)[1].strip()
     eg_sha = run(["git", "rev-parse", "--short", "HEAD"], ROOT.parents[1])[1].strip()

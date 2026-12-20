@@ -97,6 +97,7 @@ fn note_inputs<'a>(
     parsed: &'a [crate::memory::NormalizedImport],
     ref_vecs: &'a [Vec<crate::db::MemoryRefRecord>],
     session: &'a str,
+    now: i64,
 ) -> Vec<crate::db::MemNoteInput<'a>> {
     parsed
         .iter()
@@ -110,9 +111,9 @@ fn note_inputs<'a>(
             session,
             body: &note.body,
             source: "import",
-            created_at: note.created_at,
-            updated_at: note.updated_at,
-            initial_rev: Some(note.rev.max(1)),
+            created_at: note.created_at.map(|t| t.min(now)),
+            updated_at: note.updated_at.map(|t| t.min(now)),
+            initial_rev: Some(note.rev.clamp(1, 1_000_000)),
         })
         .collect()
 }
@@ -127,7 +128,7 @@ fn commit_import(
     judge: &mut Option<crate::query::reuse::judge::JudgeSession>,
 ) -> Result<ArmOut> {
     let session = crate::journal::session_tag();
-    let inputs = note_inputs(parsed, ref_vecs, &session);
+    let inputs = note_inputs(parsed, ref_vecs, &session, now);
     let stats = crate::db::memory_write_batch(conn, &inputs, now, force)?;
     crate::db::evict_mcp_mem_cache();
     super::mem_embed::embed_missing_memories(conn, judge);

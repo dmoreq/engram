@@ -58,6 +58,7 @@ pub(super) fn run_with_judge(
             agent,
             window,
             engine_only,
+            engine_deep,
         } => super::session::run_session(
             root_arg,
             &super::session::SessionParams {
@@ -68,6 +69,7 @@ pub(super) fn run_with_judge(
                 compare: *compare,
                 window: window.as_deref(),
                 engine_only: *engine_only,
+                engine_deep: *engine_deep,
             },
         ),
         Cmd::Mem { action } => match action {

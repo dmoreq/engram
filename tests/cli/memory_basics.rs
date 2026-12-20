@@ -79,6 +79,16 @@ fn mem_write_query_get_shapes_and_idempotent_replay() {
     );
 }
 
+fn clean_stderr(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|l| l.trim() != "eg-judge: Metal support is not compiled in; continuing on CPU")
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
 #[test]
 fn mem_query_cap_showing_line_and_stderr_notice() {
     let repo = temp_repo("mem-cap");
@@ -101,7 +111,7 @@ fn mem_query_cap_showing_line_and_stderr_notice() {
     );
     assert_eq!(lines.last(), Some(&"showing 5 of 15"), "{stdout:?}");
     assert_eq!(
-        stderr.trim(),
+        clean_stderr(&stderr),
         "[eg] capped at 5 results (15 total)",
         "{stderr}"
     );
@@ -110,7 +120,7 @@ fn mem_query_cap_showing_line_and_stderr_notice() {
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stdout.ends_with("showing 12 of 15\n"), "{stdout:?}");
     assert_eq!(
-        stderr.trim(),
+        clean_stderr(&stderr),
         "[eg] capped at 12 results (15 total)",
         "{stderr}"
     );
@@ -133,7 +143,7 @@ fn mem_empty_and_missing_store_are_exit1() {
     // /var to /private/var, so the expectation must canonicalize too.
     let expected_root = std::fs::canonicalize(&repo).unwrap_or_else(|_| repo.to_path_buf());
     assert_eq!(
-        stderr.trim(),
+        clean_stderr(&stderr),
         format!(
             "eg: no-memory: no .engram/memory.db under {} — write with eg mem write",
             expected_root.display()

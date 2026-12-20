@@ -8,13 +8,6 @@
     return `${Math.round(n / 1000)}k`;
   }
 
-  function formatTightNum(s) {
-    const str = String(s ?? '0');
-    const dot = str.indexOf('.');
-    if (dot < 0) return esc(str);
-    return `${esc(str.slice(0, dot))}<span style="margin:0 -0.2em">.</span>${esc(str.slice(dot + 1))}`;
-  }
-
   function formatBytes(b) {
     if (typeof b !== 'number' || b <= 0) return '0 B';
     if (b < 1024) return `${b} B`;
@@ -22,441 +15,515 @@
     return `${(b / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  function formatAgeLine(generatedAt, calls, scopeLabel) {
-    const scopePart = scopeLabel ? ` · ${scopeLabel}` : '';
-    if (typeof generatedAt !== 'number') return `${calls} calls${scopePart}`;
-    const secs = Math.max(0, Math.floor(Date.now() / 1000) - generatedAt);
-    const age = secs < 90 ? `${secs}s ago` : `${Math.round(secs / 60)}m ago`;
-    return `updated ${age} · ${calls} calls${scopePart}`;
+  function logoSvg() {
+    return '<svg class="logo-mark" width="22" height="24" viewBox="9 7 46 50" fill="none" role="img" aria-label="engram"><g transform="translate(8 8)" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M 41.32 14 L 24 4 L 6.68 14 L 6.68 34 L 24 44 L 41.32 34"></path><line x1="41.32" y1="14" x2="24" y2="24"></line></g><g fill="currentColor" transform="translate(8 8)"><circle cx="24" cy="4" r="3.6"></circle><circle cx="41.32" cy="14" r="3.6"></circle><circle cx="41.32" cy="34" r="3.6"></circle><circle cx="24" cy="44" r="3.6"></circle><circle cx="6.68" cy="34" r="3.6"></circle><circle cx="6.68" cy="14" r="3.6"></circle><circle cx="24" cy="24" r="3.8"></circle></g></svg>';
   }
 
-  function logoSvg(w = 22, h = 24) {
-    return `<svg class="logo-mark" width="${w}" height="${h}" viewBox="9 7 46 50" fill="none" role="img" aria-label="engram"><g transform="translate(8 8)" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M 41.32 14 L 24 4 L 6.68 14 L 6.68 34 L 24 44 L 41.32 34"></path><line x1="41.32" y1="14" x2="24" y2="24"></line></g><g fill="currentColor" transform="translate(8 8)"><circle cx="24" cy="4" r="3.6"></circle><circle cx="41.32" cy="14" r="3.6"></circle><circle cx="41.32" cy="34" r="3.6"></circle><circle cx="24" cy="44" r="3.6"></circle><circle cx="6.68" cy="34" r="3.6"></circle><circle cx="6.68" cy="14" r="3.6"></circle><circle cx="24" cy="24" r="3.8"></circle></g></svg>`;
+  function sunIconSvg() {
+    return '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"></circle><path d="M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3 3l1.1 1.1M11.9 11.9 13 13M3 13l1.1-1.1M11.9 4.1 13 3"></path></svg>';
   }
 
-  function capsuleIconSvg() {
-    return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="8" width="18" height="8" rx="4"></rect><path d="M9 12h6"></path></svg>`;
+  function moonIconSvg() {
+    return '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 9.6A5.7 5.7 0 0 1 6.4 2.5a5.7 5.7 0 1 0 7.1 7.1z"></path></svg>';
   }
 
-  function refreshIconSvg() {
-    return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg>`;
+  function periodLabel(win) {
+    if (win === '1h') return 'hour';
+    if (win === '24h') return '24 hours';
+    if (win === '7d') return '7 days';
+    if (win === '30d') return '30 days';
+    return 'session';
   }
 
-  function sparklineSvg(series) {
-    const vals = Array.isArray(series) && series.length > 1 ? series : [0, 0];
-    const max = Math.max(1, ...vals);
-    const w = 120;
-    const h = 70;
-    const pad = 4;
-    const pts = vals.map((v, i) => {
-      const x = (i / (vals.length - 1)) * w;
-      const y = h - pad - (v / max) * (h - pad * 2);
-      return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
-    });
-    const d = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' ');
-    const [lx, ly] = pts[pts.length - 1];
-    return `<svg class="sparkline-svg" viewBox="0 0 120 70" width="120" height="70" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"></path><circle cx="${lx}" cy="${ly}" r="2.8" fill="currentColor"></circle></svg>`;
-  }
-
-  function ringSvg(pct, tone = 'var(--accent)', label = '') {
-    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
-    const dash = Math.round((clamped / 100) * 44);
-    return `<svg width="18" height="18" viewBox="0 0 20 20" role="img" aria-label="${esc(label)}"><circle cx="10" cy="10" r="7" fill="none" stroke="var(--track)" stroke-width="3"></circle><circle cx="10" cy="10" r="7" fill="none" stroke="${tone}" stroke-width="3" stroke-linecap="round" stroke-dasharray="${dash} 44" transform="rotate(-90 10 10)"></circle></svg>`;
+  function scaleCounts(items, maxCells) {
+    const nonZero = items.filter((it) => it.count > 0);
+    const total = nonZero.reduce((s, it) => s + it.count, 0);
+    if (total === 0) return [];
+    if (total <= maxCells) return nonZero.map((it) => ({ ...it, cells: it.count }));
+    const scaled = nonZero.map((it) => ({
+      ...it,
+      cells: Math.max(1, Math.round((it.count / total) * maxCells)),
+    }));
+    let diff = scaled.reduce((s, it) => s + it.cells, 0) - maxCells;
+    while (diff > 0) {
+      const largest = scaled.filter((it) => it.cells > 1).sort((a, b) => b.cells - a.cells)[0];
+      if (!largest) break;
+      largest.cells--;
+      diff--;
+    }
+    while (diff < 0) {
+      const largest = scaled.sort((a, b) => b.cells - a.cells)[0];
+      if (!largest) break;
+      largest.cells++;
+      diff++;
+    }
+    return scaled;
   }
 
   function renderHeader(vm, state) {
-    const pill = vm?.status?.pill || 'Idle · OK';
-    const level = vm?.status?.level || 'idle';
-    const capActive = state.capsule !== 'hidden';
+    const attnCount = vm?.attention?.length ?? 0;
+    const isDark = state.theme === 'dark';
+    const checkChip =
+      attnCount > 0
+        ? `<button type="button" class="chip c-warn" data-act="jump-attention" title="! ${attnCount} to check"><span class="chip-dot" aria-hidden="true"></span><span class="sr-only">! </span>${attnCount} to check</button>`
+        : '';
     return `
-      <header class="card header-card">
-        ${logoSvg(22, 24)}
+      <header class="hdr">
+        ${logoSvg()}
         <span class="wordmark" aria-label="engram">ngram</span>
-        <span class="status-pill ${esc(level)}"><span class="dot ${esc(level)}" aria-hidden="true"></span>${esc(pill)}</span>
-        <button type="button" class="icon-btn ${capActive ? 'active' : ''}" data-act="toggle-capsule" title="Capsule mode" aria-label="Capsule mode">${capsuleIconSvg()}</button>
-        <button type="button" class="icon-btn" data-act="refresh" title="Refresh" aria-label="Refresh">${refreshIconSvg()}</button>
+        ${checkChip}
+        <button type="button" class="ib" data-act="toggle-theme" aria-label="${isDark ? 'Switch to One Light' : 'Switch to One Dark Pro'}" title="${isDark ? 'Switch to One Light' : 'Switch to One Dark Pro'}">
+          ${isDark ? moonIconSvg() : sunIconSvg()}
+        </button>
       </header>
     `;
   }
 
-  function renderLiveStrip(vm, state) {
-    const pending = Array.isArray(vm?.pending) ? vm.pending : [];
-    const idxBuilding = Boolean(vm?.engine?.index?.building) || state.buildStatus === 'running';
-    const emb = vm?.engine?.judge?.embed_status;
-    const embRunning = emb?.state === 'running';
-    if (!idxBuilding && !embRunning && pending.length === 0) return '';
-
-    let tag = 'ACTIVE';
-    let title = '';
-    let right = '';
-    let pct = null;
-    let meta = '';
-
-    if (idxBuilding) {
-      tag = 'BUILD';
-      title = 'eg build · indexing';
-      right = 'running';
-    } else if (embRunning) {
-      tag = 'EMBED';
-      const done = emb.done ?? 0;
-      const total = emb.total ?? 0;
-      pct = total > 0 ? Math.round((done / total) * 100) : 0;
-      title = `${emb.lang || 'symbols'} ${done.toLocaleString()} / ${total.toLocaleString()}`;
-      right = `${pct}%`;
-      if (emb.sym_per_sec) {
-        const left = total > done && emb.sym_per_sec > 0 ? ` · ${((total - done) / emb.sym_per_sec).toFixed(1)}s left` : '';
-        meta = `${Math.round(emb.sym_per_sec)} sym/s${left}`;
-      }
-    } else {
-      const top = pending[pending.length - 1];
-      const secs = Math.max(0, (Date.now() - (top.startedMs || Date.now())) / 1000).toFixed(1);
-      title = `${top.k}${top.sub ? ' (sub)' : ''}`;
-      right = `${secs}s`;
-      if (pending.length > 1) meta = `${pending.length} active calls`;
-    }
-
-    return `
-      <div class="card strip-card">
-        <div class="row-center">
-          <span class="mono strip-tag">${tag}</span>
-          <span class="mono trunc" style="font-size:12px;font-weight:500">${esc(title)}</span>
-          <span class="mono n" style="font-size:12px;color:var(--accent)">${esc(right)}</span>
-        </div>
-        ${pct !== null ? `<div class="strip-track"><div class="track-fill" style="width:${Math.max(2, Math.min(100, pct))}%"></div></div>` : ''}
-        ${meta ? `<span class="mono n sub" style="font-size:11px">${esc(meta)}</span>` : ''}
-      </div>
-    `;
-  }
-
-  function renderCapsule(vm, state) {
-    if (state.capsule === 'hidden' || !vm) return '';
-    const adVal = vm.capsule?.find((s) => s.label === 'engram')?.value || `${Math.round(vm.adoption?.pct ?? 0)}%`;
-    const savedVal = vm.capsule?.find((s) => s.label === 'saved')?.value || vm.saved?.value || '0';
-    const lastVal = vm.capsule?.find((s) => s.label === 'last')?.value || '-';
-    const idxVal = vm.capsule?.find((s) => s.label === 'idx')?.value || 'ok';
-
-    if (state.capsule === 'rings') {
-      const adPct = vm.adoption?.pct ?? 0;
-      const hitTile = vm.tiles?.find((t) => t.label === 'Hit rate');
-      const hitPct = parseFloat(hitTile?.value || '0') || 0;
-      return `
-        <div class="card capsule-bar rings" data-act="cycle-capsule" title="Click to switch capsule view">
-          <span class="ring-slot n">${ringSvg(adPct, 'var(--accent)', `Adoption ${Math.round(adPct)}%`)}<span class="mono" style="color:var(--accent)">${Math.round(adPct)}%</span></span>
-          <span class="ring-slot n capsule-hide-compact">${ringSvg(hitPct, 'var(--a2)', `First-try hit ${Math.round(hitPct)}%`)}<span class="mono">${esc(hitTile?.value || '-')}</span></span>
-          <span class="mono n">${esc(savedVal)}</span>
-          <span class="n capsule-hide-compact"><span class="sub">last</span> <span class="mono">${esc(lastVal)}</span></span>
-        </div>
-      `;
-    }
-
-    const idxColor = idxVal === 'ok' ? 'var(--sub)' : 'var(--warn)';
-    return `
-      <div class="card capsule-bar" data-act="cycle-capsule" title="Click to switch capsule view">
-        <span class="mono n" style="color:var(--accent);font-weight:500">${esc(adVal)}</span>
-        <span class="capsule-sep"></span>
-        <span class="mono n">${esc(savedVal)}</span>
-        <span class="capsule-sep capsule-hide-compact"></span>
-        <span class="n capsule-hide-compact"><span class="sub">last</span> <span class="mono">${esc(lastVal)}</span></span>
-        <span class="capsule-sep"></span>
-        <span class="mono" style="color:${idxColor}">${esc(idxVal === 'ok' ? 'idx ok' : idxVal)}</span>
-      </div>
-    `;
-  }
-
-  function renderTabs(vm, state) {
-    const toolsCount = vm?.tools?.length ?? 0;
+  function renderTabs(state) {
     const defs = [
-      ['overview', 'Overview', ''],
-      ['evidence', 'Evidence', ''],
-      ['engine', 'Engine', ''],
-      ['tools', 'Tools', toolsCount > 0 ? `<span class="mono n tab-count">${toolsCount}</span>` : ''],
+      ['overview', 'Overview'],
+      ['evidence', 'Evidence'],
+      ['engine', 'Engine'],
+      ['tools', 'Tools'],
     ];
     return `
-      <nav class="tabs" role="tablist" aria-label="Engram views">
+      <nav class="tabbar" role="tablist" aria-label="Engram views">
         ${defs
           .map(
-            ([id, label, countHtml]) =>
-              `<button type="button" role="tab" aria-selected="${state.tab === id}" class="tab ${state.tab === id ? 'active' : ''}" data-tab="${id}">${label}${countHtml}</button>`,
+            ([id, label]) =>
+              `<button type="button" role="tab" id="tab-${id}" aria-controls="panel-${id}" aria-selected="${state.tab === id}" tabindex="${state.tab === id ? '0' : '-1'}" class="tab" data-tab="${id}">${label}</button>`,
           )
           .join('')}
       </nav>
     `;
   }
 
-  function renderMetaAndWindow(vm, meta, state) {
-    const wins = ['session', '1h', '24h', '7d', '30d'];
-    const line = meta?.generatedAt
-      ? formatAgeLine(meta.generatedAt, meta.totalCalls ?? 0, meta.scopeLabel)
-      : vm?.updated || '0 calls';
-    const subCount = vm?.subagentCount ?? 0;
-    const subBtn =
-      subCount > 0
-        ? `<button type="button" class="mono sub-pill ${state.subagents === 'parent' ? 'off' : ''}" data-act="toggle-subagents">${state.subagents === 'parent' ? 'parent only' : `+${subCount} sub`}</button>`
-        : '';
+  function renderWindowPills(state) {
+    const wins = [
+      ['session', 'Session'],
+      ['1h', '1h'],
+      ['24h', '24h'],
+      ['7d', '7d'],
+      ['30d', '30d'],
+    ];
     return `
-      <div class="meta-row">
-        <span class="eb n" data-age>${esc(line)}</span>
-        ${subBtn}
-      </div>
-      <div class="win-bar">
+      <div class="pill-group" role="group" aria-label="Time window">
         ${wins
-          .map((id) => `<button type="button" class="win-btn ${state.win === id ? 'active' : ''}" data-win="${id}">${id}</button>`)
+          .map(
+            ([id, label]) =>
+              `<button type="button" class="pill" aria-pressed="${state.win === id}" data-win="${id}">${label}</button>`,
+          )
           .join('')}
       </div>
     `;
   }
 
-  function renderFooter(vm, meta, customText) {
-    if (customText) return `<div class="eb footer-line">${esc(customText)}</div>`;
-    const idx = vm.index;
+  function renderInflightNotice(vm, state) {
+    const pending = Array.isArray(vm?.pending) ? vm.pending : [];
+    const idxBuilding = Boolean(vm?.engine?.index?.building) || state.buildStatus === 'running';
+    const emb = vm?.engine?.judge?.embed_status;
+    const embRunning = emb?.state === 'running';
+    if (!idxBuilding && !embRunning && pending.length === 0) return '';
+
+    let text = '';
+    let pct = null;
+    if (idxBuilding) {
+      text = 'Rebuilding the code index...';
+    } else if (embRunning) {
+      const done = emb.done ?? 0;
+      const total = emb.total ?? 0;
+      pct = total > 0 ? Math.round((done / total) * 100) : 0;
+      text = `Learning ${emb.lang || 'symbols'} (${done.toLocaleString()} / ${total.toLocaleString()})`;
+    } else {
+      const top = pending[pending.length - 1];
+      const secs = Math.max(0, (Date.now() - (top.startedMs || Date.now())) / 1000).toFixed(1);
+      text = `Running ${top.k}${top.sub ? ' (sub)' : ''} · ${secs}s`;
+    }
+    return `
+      <div class="card notice-card" aria-live="off">
+        <div class="notice-row">
+          <span class="notice-dot" aria-hidden="true"></span>
+          <span class="label trunc">${esc(text)}</span>
+          ${pct !== null ? `<span class="pct n">${pct}%</span>` : ''}
+        </div>
+        ${pct !== null ? `<div class="track"><div class="bar-fill" style="width:${Math.max(2, Math.min(100, pct))}%"></div></div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderSystemState(vm, meta, state) {
+    const hasInflight = Array.isArray(vm.pending) && vm.pending.length > 0;
+    let body = '';
+    if (hasInflight) {
+      const top = vm.pending[vm.pending.length - 1];
+      const secs = Math.max(0, (Date.now() - (top.startedMs || Date.now())) / 1000).toFixed(1);
+      body = `
+        <section class="hero hero-ok" aria-live="off">
+          <span class="eyebrow" style="color:var(--ok-ink)" title="+ Running"><span class="sr-only">+ </span>Engram is on it</span>
+          <span class="kpi n">${esc(top.k)}</span>
+          <div class="track track-surface"><div class="bar-fill" style="width:38%"></div></div>
+          <span class="body">The first answer is still coming, ${esc(secs)}s so far. Totals will fill in when it lands.</span>
+        </section>
+      `;
+    } else if (vm.kind === 'waiting') {
+      body = `
+        <section class="card">
+          <span class="title">Nothing to show yet</span>
+          <span class="body" style="color:var(--ink-muted)">Ask the agent to search or look into your code. Numbers show up after the first engram call.</span>
+        </section>
+      `;
+    } else {
+      const repos = Array.isArray(vm.elsewhereRepos) ? vm.elsewhereRepos : [];
+      body = `
+        <section class="card" style="gap:0;padding-bottom:6px">
+          <span class="heading">This chat is working outside the current repo</span>
+          <span class="caption" style="padding:2px 0 8px">Pick where you'd like to look.</span>
+          ${
+            repos.length > 0
+              ? repos
+                  .map((r, i) => {
+                    const ini = String(r.name || '??').replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase().padEnd(2, '?');
+                    return `
+                      <div class="row ${i === 0 ? 'row-first' : ''}">
+                        <span class="av">${esc(ini)}</span>
+                        <div class="row-meta">
+                          <div class="label trunc">${esc(r.name)}</div>
+                          <div class="caption">Logged outside this repository</div>
+                        </div>
+                        <span class="chip c-neutral n">${r.calls} ${r.calls === 1 ? 'call' : 'calls'}</span>
+                      </div>
+                    `;
+                  })
+                  .join('')
+              : `<div class="row row-first"><span class="caption">No calls in this repository yet.</span></div>`
+          }
+        </section>
+      `;
+    }
+    return `${body}${renderFooter(vm, meta)}`;
+  }
+
+  function renderFooter(vm, meta) {
+    const idx = vm?.index;
     if (idx) {
       const ver = meta?.version ? `engram ${meta.version}` : 'engram';
-      const idxText =
+      const staleText =
         idx.staleFiles === 0
           ? 'index fresh'
-          : idx.staleFiles !== null
-            ? `${idx.staleFiles} stale files`
-            : 'index ok';
-      return `<div class="eb n footer-line">${esc(`${ver} · ${idxText} · ${idx.symbols.toLocaleString()} symbols`)}</div>`;
+          : idx.staleFiles != null
+            ? `${idx.staleFiles} ${idx.staleFiles === 1 ? 'file' : 'files'} to refresh`
+            : 'index ready';
+      return `<div class="caption n footer">${esc(`${ver} \u00B7 ${staleText} \u00B7 ${idx.symbols.toLocaleString()} symbols`)}</div>`;
     }
-    return `<div class="eb n footer-line">${esc(vm.footer)}</div>`;
+    return `<div class="caption n footer">${esc(vm?.footer || 'engram')}</div>`;
+  }
+
+  function cumulativeBars(timeline) {
+    const raw = (timeline || []).map((b) => Math.max(0, b.calls ? (b.saved ?? b.saved_tokens ?? 0) : 0));
+    const source = raw.length > 0 ? raw : [];
+    if (source.length === 0) return '';
+    const count = 40;
+    let run = 0;
+    const cum = [];
+    for (let i = 0; i < count; i++) {
+      const idx = Math.min(source.length - 1, Math.floor((i / count) * source.length));
+      const nextIdx = Math.min(source.length, Math.floor(((i + 1) / count) * source.length));
+      if (nextIdx > idx) {
+        for (let j = idx; j < nextIdx; j++) run += source[j] || 0;
+      }
+      cum.push(run);
+    }
+    const max = Math.max(1, cum[cum.length - 1] || 0);
+    return `
+      <div class="cum-bars" aria-hidden="true">
+        ${cum
+          .map((v, i) => {
+            const h = Math.max(4, Math.round((v / max) * 100));
+            return `<div class="cum-col ${i === count - 1 ? 'cum-col-last' : ''}" style="height:${h}%"></div>`;
+          })
+          .join('')}
+      </div>
+    `;
   }
 
   function renderOverview(vm, meta, state) {
-    const netVal = typeof vm.netSavedTokens === 'number' ? formatTok(vm.netSavedTokens) : vm.saved.value;
     const saved = vm.saved;
-    const ad = vm.adoption;
-    const hitTile = vm.tiles.find((t) => t.label === 'Hit rate') || { value: '-', caption: '' };
-    const p95Tile = vm.tiles.find((t) => t.label === 'p95') || { value: '-', unit: '', caption: '' };
-    const errTile = vm.tiles.find((t) => t.label === 'Errors');
-    const relTile = vm.tiles.find((t) => t.label === 'Reliability');
-    const autoCalls = (vm.live?.rows || []).filter((r) => r.tool === 'autobuild' || r.detail?.includes('autobuild'));
-
-    const deltaHtml = saved.delta
-      ? `<span class="n" style="font-size:12px;font-weight:600;color:${saved.delta.level === 'warn' ? 'var(--warn)' : 'var(--accent)'}">${saved.delta.level === 'ok' ? '↑ ' : saved.delta.level === 'warn' ? '↓ ' : ''}${esc(saved.delta.text)} vs prev ${esc(state.win)}</span>`
+    const isRawDelta = Boolean(saved.delta && saved.delta.text.startsWith('was '));
+    const cleanDeltaText = saved.delta ? saved.delta.text.replace(/^[+-]/, '') : '';
+    const deltaChip = saved.delta
+      ? isRawDelta
+        ? `<span class="chip n c-surface">${esc(saved.delta.text)} before</span>`
+        : `<span class="chip n ${saved.delta.level === 'warn' ? 'c-surface-warn' : saved.delta.level === 'ok' ? 'c-surface-ok' : 'c-surface'}">${saved.delta.level === 'ok' ? '\u25B2 ' : saved.delta.level === 'warn' ? '\u25BC ' : ''}${esc(cleanDeltaText)} vs the ${esc(state.win)} before</span>`
       : '';
+    const dollarChip = saved.caption ? `<span class="chip c-surface n">${esc(saved.caption)}</span>` : '';
 
-    const pillarColors = { accent: 'var(--accent)', accent60: 'var(--a2)', accent30: 'var(--a3)' };
-    const totalSaved = vm.pillars.reduce((n, p) => n + p.savedTokens, 0);
-    const totalCalls = vm.pillars.reduce((n, p) => n + p.calls, 0);
+    const pillars = vm.pillars || [];
+    const totalSaved = pillars.reduce((s, p) => s + (p.savedTokens || 0), 0);
+    const pillarCls = { graph: 'seg-g', reuse: 'seg-r', memory: 'seg-m' };
+    const swCls = { graph: 'sw-g', reuse: 'sw-r', memory: 'sw-m' };
 
-    const wfSteps = [];
-    if (vm.workflow) {
-      const mem = vm.workflow.find((s) => s.label.toLowerCase().includes('memory'));
-      const rest = vm.workflow.filter((s) => s !== mem);
-      if (vm.impactStep) rest.splice(1, 0, vm.impactStep);
-      wfSteps.push({ mem, rest });
-    }
+    const cumInput = (vm.activity?.bars || []).map((b, i) => ({
+      calls: b.calls,
+      saved: vm.activity?.saved?.[i] ?? 0,
+    }));
 
-    const feedRows = vm.live?.rows || [];
-    const lastAge = feedRows.find((r) => r.source === 'engram')?.age || '-';
+    const lanes = vm.swimlanes || { engram: [], grep: [], edits: [], secondLookCount: 0, grepCount: 0, editCount: 0, chatAdoptionPct: null, spanLabel: '' };
+    const otherGrepCount = Math.max(0, lanes.grepCount - lanes.secondLookCount);
+    const laneScopeLabel =
+      state.win !== 'session' && lanes.spanLabel && lanes.spanLabel !== 'this chat'
+        ? `this chat \u00B7 ${lanes.spanLabel}`
+        : lanes.spanLabel || (state.win === 'session' ? 'this chat' : `last ${periodLabel(state.win)}`);
+    const displayAdPct =
+      state.win !== 'session' && typeof lanes.chatAdoptionPct === 'number'
+        ? `${lanes.chatAdoptionPct}%`
+        : vm.adoption?.value;
+    const adSummary =
+      displayAdPct && displayAdPct !== '-'
+        ? `${displayAdPct} of lookups in this chat started with engram.`
+        : 'Engram answered your code lookups in this chat.';
+    const secondSummary =
+      lanes.secondLookCount > 0
+        ? ` ${lanes.secondLookCount} amber ${lanes.secondLookCount === 1 ? 'dot was' : 'dots were'} a second-look grep within 3 calls after engram.`
+        : otherGrepCount > 0
+          ? ` ${otherGrepCount} muted ${otherGrepCount === 1 ? 'dot was' : 'dots were'} other grep calls.`
+          : '';
 
     return `
-      <div class="card" style="flex-direction:row;align-items:stretch;gap:12px">
-        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px">
-          <span class="eb">net saved</span>
-          <div class="n" style="display:flex;align-items:baseline;gap:5px">
-            <span class="mono hero hero-lg">${formatTightNum(netVal)}</span>
-            <span class="sub">tok</span>
-          </div>
-          <span class="sub n">${esc(saved.caption)}${typeof vm.netSavedTokens === 'number' ? ' · net of answer size' : ''}</span>
-          ${deltaHtml}
+      <section class="hero hero-ok">
+        <span class="eyebrow" style="color:var(--ok-ink)" title="+ Saved"><span class="sr-only">+ </span>Engram saved you</span>
+        <div class="val-row">
+          <span class="kpi-xl n">${esc(saved.value)}</span>
+          <span class="body" style="color:var(--ink-muted)">tokens</span>
         </div>
-        ${sparklineSvg(vm.activity?.saved)}
-      </div>
-
-      <div class="grid-3">
-        <div class="card" style="padding:12px;gap:5px">
-          <span class="eb">adoption</span>
-          <span class="mono n tile-num">${esc(ad.value)}</span>
-          <div class="track"><div class="track-fill" style="width:${Math.max(0, Math.min(100, ad.pct))}%"></div><div class="tick"></div></div>
-          <span class="sub n" style="font-size:11px;line-height:1.35">${esc(ad.caption)} · target 75%</span>
-        </div>
-        <div class="card" style="padding:12px;gap:5px">
-          <span class="eb">first-try hit</span>
-          <span class="mono n tile-num">${esc(hitTile.value)}</span>
-          <div class="track"><div class="track-fill" style="width:${Math.max(0, Math.min(100, parseFloat(hitTile.value) || 0))}%"></div></div>
-          <span class="sub n" style="font-size:11px;line-height:1.35">${esc(hitTile.caption)}</span>
-        </div>
-        <div class="card" style="padding:12px;gap:5px">
-          <span class="eb">query p95</span>
-          <span class="mono n tile-num">${esc(p95Tile.value)}<span class="sub" style="margin-left:2px;font-family:Inter,sans-serif;letter-spacing:0">${esc(p95Tile.unit)}</span></span>
-          <span class="sub n" style="font-size:11px;line-height:1.35">${esc(p95Tile.caption)}</span>
-          ${autoCalls.length > 0 ? `<span class="sub n" style="font-size:11px;line-height:1.35">auto-build ${autoCalls.length}×</span>` : ''}
-        </div>
-      </div>
-
-      ${
-        errTile && Number(errTile.value) > 0
-          ? `<div class="card" style="flex-direction:row;align-items:center;gap:10px;padding:10px 14px">
-              <span class="eb" style="color:var(--bad)">errors</span>
-              <span class="mono n" style="font-size:16px;font-weight:300;color:var(--bad)">${esc(errTile.value)}</span>
-              <span class="sub n">${esc(relTile?.value || '')} reliable · ${esc(errTile.caption || 'below 98% target')}</span>
-            </div>`
-          : ''
-      }
-
-      ${
-        vm.pillars.length > 0
-          ? `<div class="card">
-              <div class="row-base"><span class="eb">pillars</span><span class="eb n">${totalCalls} calls · ${formatTok(totalSaved)} saved</span></div>
-              <div class="seg-bar">
-                ${vm.pillars
-                  .filter((p) => p.sharePct > 0)
-                  .map((p) => `<div style="width:${Math.max(2, Math.round(p.sharePct))}%;background:${pillarColors[p.hue] || 'var(--accent)'}"></div>`)
-                  .join('')}
-              </div>
-              <div class="col-stack" style="gap:7px;font-size:12.5px">
-                ${vm.pillars
-                  .map(
-                    (p) => `
-                  <div class="row-center">
-                    <span class="sq" style="background:${pillarColors[p.hue] || 'var(--accent)'}"></span>
-                    <span style="flex:1">${esc(p.label)}</span>
-                    <span class="mono n" style="font-size:12px"><span class="sub">${p.calls} calls</span> &nbsp;${esc(p.saved)}</span>
-                  </div>
-                `,
-                  )
-                  .join('')}
-              </div>
-            </div>`
-          : ''
-      }
-
-      ${
-        wfSteps.length > 0
-          ? `<div class="card">
-              <div class="row-base"><span class="eb">loop</span><span class="eb n">around edit rounds</span></div>
-              ${
-                wfSteps[0].mem
-                  ? `<div style="display:flex;align-items:baseline;gap:6px"><span style="font-size:12.5px;font-weight:500">Memory first</span><span class="sub">mem_query before any edit</span><span class="mono" style="margin-left:auto;font-size:12px">${esc(wfSteps[0].mem.value)}</span></div>`
-                  : ''
-              }
-              ${wfSteps[0].rest
-                .map((s) => {
-                  const pct = Math.max(0, Math.min(100, s.pct ?? 0));
-                  const fill = pct >= 75 ? 'var(--accent)' : 'var(--warn)';
-                  return `
-                    <div class="col-stack" style="gap:6px">
-                      <div style="display:flex;align-items:baseline;gap:6px">
-                        <span style="font-size:12.5px;font-weight:500">${esc(s.label)}</span>
-                        <span class="sub n">${esc(s.value)}</span>
-                        <span class="mono n" style="margin-left:auto;font-size:12px;color:${pct >= 75 ? 'var(--text)' : 'var(--warn)'}">${pct}%</span>
-                      </div>
-                      <div class="track"><div style="height:100%;width:${pct}%;background:${fill}"></div><div class="tick"></div></div>
-                    </div>
-                  `;
-                })
-                .join('')}
-            </div>`
-          : ''
-      }
-
-      <div class="card" style="gap:6px">
-        <div class="row-between"><span class="eb">live</span><span class="eb n">last engram call ${esc(lastAge)} ago</span></div>
+        ${deltaChip || dollarChip ? `<div class="check-chips">${deltaChip}${dollarChip}</div>` : ''}
+        ${cumulativeBars(cumInput)}
         ${
-          feedRows.length === 0
-            ? '<span class="sub">No recent calls in this window.</span>'
-            : feedRows
-                .slice(0, 8)
-                .map((r) => {
-                  const dotCls = r.source === 'engram' ? 'tool' : r.tool === 'autobuild' || r.tool === 'mem_inject' ? 'auto' : 'host';
-                  const nameStyle = dotCls === 'host' ? 'color:var(--sub)' : 'font-weight:500;color:var(--text)';
-                  return `
-                    <div class="feed-row">
-                      <span class="mono n sub" style="flex:none;width:24px;font-size:11px">${esc(r.age)}</span>
-                      <span class="feed-dot ${dotCls}"></span>
-                      <span class="mono" style="flex:none;font-size:12px;${nameStyle}">${esc(r.tool)}</span>
-                      <span class="mono trunc sub" style="font-size:11.5px">${esc(r.detail)}</span>
-                      ${r.sub ? '<span class="mono badge-sub">sub</span>' : ''}
-                      ${r.dup ? '<span class="mono badge-dup">dup</span>' : ''}
-                    </div>
-                  `;
-                })
-                .join('')
+          totalSaved > 0
+            ? `<div class="seg-row" role="img" aria-label="${esc(pillars.map((p) => `${p.label} ${p.saved}`).join(', '))}">
+                ${pillars
+                  .filter((p) => p.savedTokens > 0)
+                  .map((p) => `<div class="seg ${pillarCls[p.key] || 'seg-g'}" style="flex:${p.savedTokens}"></div>`)
+                  .join('')}
+              </div>
+              <div class="legend caption n">
+                ${pillars.map((p) => `<span class="legend-item"><span class="sw ${swCls[p.key] || 'sw-g'}" aria-hidden="true"></span>${esc(p.label)} ${esc(formatTok(p.savedTokens))}</span>`).join('')}
+              </div>`
+            : ''
         }
-        <div class="eb" style="display:flex;gap:14px;padding-top:4px;border-top:1px solid var(--line)">
-          <span style="display:inline-flex;align-items:center;gap:5px"><span class="feed-dot tool"></span>engram call</span>
-          <span style="display:inline-flex;align-items:center;gap:5px"><span class="feed-dot auto"></span>injected / auto</span>
-          <span>host</span>
+        <span class="sr-only">${esc(`Engram saved ${saved.value} tokens in the ${periodLabel(state.win)} window.`)}</span>
+      </section>
+
+      <section class="card">
+        <div class="row-head">
+          <span class="heading">Your session</span>
+          <span class="caption">${esc(laneScopeLabel)}</span>
         </div>
-      </div>
+        <div class="lanes" role="img" aria-label="${esc(`${lanes.engram.length} engram calls, ${lanes.grepCount} grep calls (${lanes.secondLookCount} second look), ${lanes.editCount} edits.`)}">
+          <div class="lane-row">
+            <span class="micro lane-label">Engram</span>
+            <div class="lane">
+              ${lanes.engram.map((d) => `<span class="lane-dot lane-dot-e" style="left:${d.posPct}%" title="${esc(d.tool)}"></span>`).join('')}
+            </div>
+          </div>
+          <div class="lane-row">
+            <span class="micro lane-label">Grep</span>
+            <div class="lane">
+              ${lanes.grep.map((d) => `<span class="lane-dot ${d.secondLook ? 'lane-dot-w' : 'lane-dot-m'}" style="left:${d.posPct}%" title="${d.secondLook ? '! Second look after engram' : 'Other grep'}"></span>`).join('')}
+            </div>
+          </div>
+          <div class="lane-row">
+            <span class="micro lane-label">Edits</span>
+            <div class="lane">
+              ${lanes.edits.map((d) => `<span class="lane-tick" style="left:${d.posPct}%" title="Code edit"></span>`).join('')}
+            </div>
+          </div>
+        </div>
+        <div class="legend caption">
+          <span class="legend-item"><span class="sw sw-ok" aria-hidden="true"></span>engram answered</span>
+          <span class="legend-item"><span class="sw sw-warn" aria-hidden="true"></span>second look</span>
+          ${otherGrepCount > 0 ? `<span class="legend-item"><span class="sw sw-mute" aria-hidden="true"></span>other grep</span>` : ''}
+        </div>
+        <span class="body" style="color:var(--ink-muted)">${esc(adSummary + secondSummary)}</span>
+      </section>
 
       ${renderFooter(vm, meta)}
     `;
   }
 
-  function renderTools(vm, meta, state) {
-    const act = vm.activity || { bars: [], saved: [], peak: 0, peakAt: '', rate: '', from: '', to: '' };
-    const isCalls = state.activityMode === 'calls';
-    const rawSeries = isCalls ? act.bars.map((b) => b.calls) : act.saved || [];
-    const maxVal = Math.max(1, ...rawSeries);
-    const totalLabel = isCalls ? `${act.bars.reduce((s, b) => s + b.calls, 0)} calls` : `${formatTok(rawSeries.reduce((s, v) => s + v, 0))} saved`;
-    const peakLabel = isCalls ? String(act.peak ?? 0) : formatTok(Math.max(0, ...rawSeries));
-
-    const tools = vm.tools || [];
-    const maxShare = Math.max(1, ...tools.map((t) => t.sharePct || 0));
+  function renderTreemap(tools) {
+    const saving = tools.filter((t) => (t.savedTokens || 0) > 0);
+    if (saving.length < 2) return '';
+    const [t0, t1, t2, ...rest] = saving;
+    const total = saving.reduce((s, t) => s + t.savedTokens, 0) || 1;
+    const w0 = Math.max(20, Math.round(((t0?.savedTokens || 0) / total) * 100));
+    const midSum = (t1?.savedTokens || 0) + (t2?.savedTokens || 0);
+    const restSum = rest.reduce((s, t) => s + t.savedTokens, 0);
+    const wMid = Math.max(18, Math.round((midSum / total) * 100));
+    const wRight = restSum > 0 ? Math.max(12, Math.round((restSum / total) * 100)) : 0;
 
     return `
-      <div class="card">
-        <div class="row-between">
-          <span class="eb">activity</span>
-          <div class="hist-toggle">
-            <button type="button" class="hist-mode ${isCalls ? 'active' : ''}" data-act="hist-mode" data-mode="calls">Calls</button>
-            <button type="button" class="hist-mode ${!isCalls ? 'active' : ''}" data-act="hist-mode" data-mode="saved">Saved</button>
+      <section class="card">
+        <div class="row-head">
+          <span class="heading">Who earned the savings</span>
+          <span class="caption">size = tokens saved</span>
+        </div>
+        <div class="treemap" role="img" aria-label="${esc(saving.slice(0, 5).map((t) => `${t.name} ${t.saved}`).join(', '))}">
+          <div class="tm-col" style="flex:${w0}">
+            <div class="tm-tile tm-0 label" style="flex:1"><span class="trunc">${esc(t0.name)}</span><span class="n" style="font-weight:500">${esc(t0.saved)}</span></div>
           </div>
+          ${
+            t1
+              ? `<div class="tm-col" style="flex:${wMid}">
+                  <div class="tm-tile tm-1 label" style="flex:${Math.max(1, t1.savedTokens)}"><span class="trunc">${esc(t1.name)}</span><span class="n" style="font-weight:500">${esc(t1.saved)}</span></div>
+                  ${t2 ? `<div class="tm-tile tm-2 label" style="flex:${Math.max(1, t2.savedTokens)}"><span class="trunc">${esc(t2.name)}</span><span class="n" style="font-weight:500">${esc(t2.saved)}</span></div>` : ''}
+                </div>`
+              : ''
+          }
+          ${
+            rest.length > 0
+              ? `<div class="tm-col" style="flex:${wRight}">
+                  ${rest.slice(0, 3).map((t) => `<div class="tm-tile tm-s" style="flex:${Math.max(1, t.savedTokens)}" title="${esc(`${t.name} ${t.saved}`)}"></div>`).join('')}
+                </div>`
+              : ''
+          }
         </div>
-        <div class="eb n row-between"><span>${esc(act.rate || '0/min')} · ${esc(totalLabel)}</span><span>peak ${esc(peakLabel)} at ${esc(act.peakAt || '-')}</span></div>
-        <div class="hist">
-          ${rawSeries
-            .map((v, i) => {
-              const open = i === rawSeries.length - 1;
-              const h = Math.max(3, Math.round((v / maxVal) * 100));
-              const bg = v === maxVal && v > 0 ? 'var(--accent)' : 'var(--a3)';
-              return `<div class="hist-bar ${open ? 'open' : ''}" style="height:${h}%;${open ? '' : `background:${bg}`}"></div>`;
-            })
-            .join('')}
-        </div>
-        <div class="eb n row-between">
-          <span>${esc(act.from || '')}</span>
-          <span style="display:inline-flex;align-items:center;gap:5px"><span class="sq" style="box-shadow:inset 0 0 0 1px var(--accent)"></span>open bucket</span>
-          <span>${esc(act.to || 'now')}</span>
-        </div>
-      </div>
+        ${
+          rest.length > 0
+            ? `<span class="caption n">Small tiles: ${esc(rest.map((t) => `${t.name} ${t.saved}`).join(' \u00B7 '))}</span>`
+            : ''
+        }
+      </section>
+    `;
+  }
 
-      <div class="card" style="gap:2px;padding:14px 8px 8px">
-        <div class="row-base" style="padding:0 6px 6px"><span class="eb">tools</span><span class="eb">by saved tokens</span></div>
-        ${tools
-          .map((t, i) => {
-            const open = state.selectedTool === t.name;
-            const barW = Math.max(2, Math.round(((t.sharePct || 0) * 100) / maxShare));
-            return `
-              <button type="button" class="tool-btn ${open ? 'open' : ''}" data-tool="${esc(t.name)}">
-                <div style="display:flex;align-items:baseline;gap:8px">
-                  <span class="eb n" style="width:12px">${i + 1}</span>
-                  <span class="mono" style="font-size:12.5px;font-weight:500;color:var(--text)">${esc(t.name)}</span>
-                  <span class="mono n" style="margin-left:auto;font-size:12px;color:var(--accent)">${esc(t.saved)}</span>
-                  <span class="mono n sub" style="font-size:11px;min-width:28px;text-align:right">${Math.round(t.sharePct)}%</span>
-                </div>
-                <div class="track"><div class="track-fill" style="width:${barW}%"></div></div>
-                <div class="mono n sub" style="display:flex;gap:12px;font-size:11px">
-                  <span>calls ${t.calls}</span>
-                  ${(t.chips || []).map((c) => `<span style="color:${c.level === 'bad' ? 'var(--bad)' : c.level === 'warn' ? 'var(--warn)' : 'var(--sub)'}">${esc(c.label)} ${esc(c.value)}</span>`).join('')}
-                </div>
-                ${
-                  open
-                    ? `<div class="tool-detail n">${(t.detail || [])
-                        .map((d) => `<div class="row-between"><span class="sub">${esc(d.label)}</span><span class="mono">${esc(d.value)}</span></div>`)
-                        .join('')}</div>`
-                    : ''
-                }
-              </button>
-            `;
-          })
-          .join('')}
-      </div>
+  function renderTools(vm, meta, state) {
+    const tools = vm.tools || [];
+    const top = tools[0];
+    const totalSaved = Math.max(1, tools.reduce((s, t) => s + (t.savedTokens || 0), 0));
+    const topShare = top ? Math.round((100 * (top.savedTokens || 0)) / totalSaved) : 0;
 
-      ${renderFooter(vm, meta, 'click a tool for latency, second-look and budget detail.')}
+    const act = vm.activity || { bars: [], peak: 0, peakAt: '', summary: '' };
+    const bars = act.bars || [];
+    const peak = Math.max(1, ...bars.map((b) => b.calls || 0));
+    const totalCalls = bars.reduce((s, b) => s + (b.calls || 0), 0);
+    const hasPillarSplit = bars.some((b) => typeof b.graph === 'number' || typeof b.reuse === 'number' || typeof b.memory === 'number');
+
+    const projects = vm.projects || [];
+    const topProjects = projects.slice(0, 3);
+    const projClasses = ['seg-g', 'seg-r', 'seg-m'];
+    const projSw = ['sw-g', 'sw-r', 'sw-m'];
+
+    const maxSaved = Math.max(1, ...tools.map((t) => t.savedTokens || 0));
+
+    return `
+      ${
+        top
+          ? `<section class="hero hero-ok">
+              <span class="eyebrow" style="color:var(--ok-ink)">Your most useful tool</span>
+              <span class="kpi-xl">${esc(top.name)}</span>
+              <span class="body n">Saved ${esc(top.saved)} tokens over ${top.calls} ${top.calls === 1 ? 'call' : 'calls'}, about ${topShare}% of everything engram saved.</span>
+            </section>`
+          : `<section class="hero hero-ok">
+              <span class="eyebrow" style="color:var(--ok-ink)">Tools</span>
+              <span class="body">No tool calls recorded in this window yet.</span>
+            </section>`
+      }
+
+      ${renderTreemap(tools)}
+
+      ${
+        bars.length > 0
+          ? `<section class="card">
+              <div class="row-head">
+                <span class="heading">Activity</span>
+                <span class="caption n">${totalCalls} calls${act.peakAt ? ` \u00B7 busiest at ${esc(act.peakAt)}` : ''}</span>
+              </div>
+              <div class="act-bars" role="img" aria-label="${esc(`${totalCalls} calls across ${bars.length} time buckets${act.peakAt ? `, busiest at ${act.peakAt}` : ''}.`)}">
+                ${bars
+                  .map((b) => {
+                    if (!b.calls) return '<div class="act-empty"></div>';
+                    const h = Math.max(6, Math.round((b.calls / peak) * 100));
+                    if (!hasPillarSplit) {
+                      return `<div class="act-col bg-hue" style="height:${h}%"></div>`;
+                    }
+                    const g = b.graph || 0;
+                    const r = b.reuse || 0;
+                    const m = b.memory || 0;
+                    if (g + r + m === 0) {
+                      return `<div class="act-col bg-hue" style="height:${h}%"></div>`;
+                    }
+                    const sum = g + r + m;
+                    const a = Math.round((g / sum) * 100);
+                    const p2 = a + Math.round((r / sum) * 100);
+                    return `<div class="act-col" style="height:${h}%;background:linear-gradient(to top,var(--hue) 0 ${a}%,var(--hue-65) ${a}% ${p2}%,var(--hue-soft) ${p2}% 100%)"></div>`;
+                  })
+                  .join('')}
+              </div>
+              ${
+                hasPillarSplit
+                  ? `<div class="legend caption">
+                      <span class="legend-item"><span class="sw sw-g" aria-hidden="true"></span>Graph</span>
+                      <span class="legend-item"><span class="sw sw-r" aria-hidden="true"></span>Reuse</span>
+                      <span class="legend-item"><span class="sw sw-m" aria-hidden="true"></span>Memory</span>
+                    </div>`
+                  : ''
+              }
+            </section>`
+          : ''
+      }
+
+      ${
+        topProjects.length > 1
+          ? `<section class="card">
+              <div class="row-head">
+                <span class="heading">Across your projects</span>
+              </div>
+              <div class="seg-row seg-row-lg" role="img" aria-label="${esc(topProjects.map((p) => `${p.name} ${p.calls} calls`).join(', '))}">
+                ${topProjects
+                  .map((p, i) => `<div class="seg ${projClasses[i] || 'seg-m'}" style="flex:${p.calls}"></div>`)
+                  .join('')}
+              </div>
+              <div class="legend caption n">
+                ${topProjects
+                  .map((p, i) => `<span class="legend-item"><span class="sw ${projSw[i] || 'sw-m'}" aria-hidden="true"></span>${esc(p.name)} ${p.calls}${i === 0 ? ' calls' : ''}</span>`)
+                  .join('')}
+              </div>
+            </section>`
+          : ''
+      }
+
+      ${
+        tools.length > 0
+          ? `<section class="card">
+              <div class="row-head">
+                <span class="heading">Tools</span>
+                <span class="caption">tap one to inspect</span>
+              </div>
+              ${tools
+                .map((t, i) => {
+                  const open = state.selectedTool === t.name;
+                  const hasSaved = (t.savedTokens || 0) > 0;
+                  const barW = hasSaved ? Math.max(2, Math.round((t.savedTokens / maxSaved) * 100)) : 0;
+                  return `
+                    <div class="tool-item ${i === 0 ? 'tool-item-first' : ''}">
+                      <button type="button" class="tool-row-btn" data-tool="${esc(t.name)}" aria-expanded="${open}">
+                        <span class="av ${t.level === 'bad' ? 'av-bad' : t.level === 'warn' ? 'av-warn' : ''}">${esc(t.abbr)}</span>
+                        <div class="row-meta">
+                          <div class="label trunc">${esc(t.name)} \u00B7 ${t.calls} ${t.calls === 1 ? 'call' : 'calls'}</div>
+                          <div class="track track-sm" style="margin-top:4px"><div class="bar-fill" style="width:${barW}%"></div></div>
+                        </div>
+                        <span class="label n" style="${hasSaved ? '' : 'color:var(--ink-muted)'}">${hasSaved ? esc(t.saved) : '\u2014'}</span>
+                      </button>
+                      ${open ? `<div class="tile"><span class="caption n">${esc(t.detailLine)}</span></div>` : ''}
+                    </div>
+                  `;
+                })
+                .join('')}
+            </section>`
+          : ''
+      }
+
+      ${renderFooter(vm, meta)}
     `;
   }
 
@@ -464,12 +531,13 @@
     esc,
     formatTok,
     formatBytes,
-    formatAgeLine,
+    periodLabel,
+    scaleCounts,
     renderHeader,
-    renderLiveStrip,
-    renderCapsule,
     renderTabs,
-    renderMetaAndWindow,
+    renderWindowPills,
+    renderInflightNotice,
+    renderSystemState,
     renderFooter,
     renderOverview,
     renderTools,

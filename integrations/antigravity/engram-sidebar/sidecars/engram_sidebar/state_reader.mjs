@@ -12,7 +12,8 @@ import {
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 import { nearestUnusedIndex, readFirstTranscriptTs, readJson, readLedgerRows } from '../../hooks/node_io.mjs';
-import { classifyTool, isCodeLookup, isCodePath, isPureEgShell, isRepoDiscovery, LEDGER_KEEP_SECS, LEDGER_MAX } from '../../shared/ledger.ts';
+import { normalizeRepoRoot } from '../../shared/eg-runner.mjs';
+import { classifyTool, isCodeLookup, isCodePath, isPureEgShell, isRepoDiscovery, LEDGER_KEEP_SECS, LEDGER_MAX } from '../../shared/ledger.mjs';
 
 const DIAG_EG = new Set(['session', 'usage', 'stats', 'doctor', 'dashboard', 'other']);
 
@@ -25,6 +26,7 @@ const TRANSCRIPT_TAIL_BYTES = 16 * 1024 * 1024;
 const META_TTL_MS = 2000;
 const PENDING_LIVE_TTL_MS = 300_000;
 const CONV_STATE_CACHE_MAX = 32;
+const TRANSCRIPT_CACHE_MAX = 32;
 const CONV_STATE_TTL_SEC = 60;
 
 export function isValidConversationId(id) {
@@ -102,10 +104,19 @@ export function brainPath(appData, convId, ...rel) {
     if (!realTarget.startsWith(realPrefix)) return null;
     return realTarget;
   } catch {
-    // Target may not exist yet; verify sub itself if it exists.
+    // Target may not exist yet; verify the nearest existing ancestor inside root.
     try {
       const realRoot = realpathSync(root);
       const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
+      let cur = target;
+      while (cur !== dirname(cur)) {
+        if (existsSync(cur)) {
+          const realCur = realpathSync(cur);
+          if (realCur !== realRoot && !realCur.startsWith(realPrefix)) return null;
+          break;
+        }
+        cur = dirname(cur);
+      }
       if (existsSync(sub) && !realpathSync(sub).startsWith(realPrefix)) return null;
     } catch {
       return null;
@@ -144,15 +155,18 @@ function fileStampKey(path) {
 
 function findRepoRootFromPath(filePath) {
   if (typeof filePath !== 'string' || !filePath.startsWith('/')) return '';
-  let cur = filePath;
+  const home = resolvePath(homedir());
+  let cur = resolvePath(filePath);
   try {
     if (existsSync(cur) && statSync(cur).isFile()) cur = dirname(cur);
   } catch {
     cur = dirname(cur);
   }
   for (let i = 0; i < 12; i++) {
+    if (cur === '/' || cur === home) break;
     if (existsSync(join(cur, '.git')) || existsSync(join(cur, '.engram'))) {
-      return cur;
+      const valid = normalizeRepoRoot(cur);
+      if (valid) return valid;
     }
     const parent = dirname(cur);
     if (parent === cur) break;
@@ -250,6 +264,9 @@ export function readTranscriptInfo(transcriptPath) {
     const st = fstatSync(fd);
     const hit = transcriptCache.get(transcriptPath);
     if (hit && hit.ino === st.ino && hit.size === st.size && hit.mtime === st.mtimeMs) {
+      // Promote hit to most-recently-used.
+      transcriptCache.delete(transcriptPath);
+      transcriptCache.set(transcriptPath, hit);
       return {
         entries: hit.entries,
         firstTs: hit.firstTs,
@@ -259,14 +276,18 @@ export function readTranscriptInfo(transcriptPath) {
       };
     }
     if (hit && hit.ino === st.ino && st.size >= hit.readOffset) {
+      transcriptCache.delete(transcriptPath);
+      transcriptCache.set(transcriptPath, hit);
       const delta = st.size - hit.readOffset;
       if (delta > 0) {
         const buf = Buffer.allocUnsafe(delta);
         const read = readSync(fd, buf, 0, delta, hit.readOffset);
-        const text = hit.rem + buf.subarray(0, read).toString('utf8');
-        const lastNl = text.lastIndexOf('\n');
-        const complete = lastNl >= 0 ? text.slice(0, lastNl) : '';
-        hit.rem = lastNl >= 0 ? text.slice(lastNl + 1) : text;
+        const combined = hit.remBuf.length > 0
+          ? Buffer.concat([hit.remBuf, buf.subarray(0, read)])
+          : buf.subarray(0, read);
+        const lastNl = combined.lastIndexOf(0x0a);
+        const complete = lastNl >= 0 ? combined.subarray(0, lastNl).toString('utf8') : '';
+        hit.remBuf = lastNl >= 0 ? Buffer.from(combined.subarray(lastNl + 1)) : Buffer.from(combined);
         hit.readOffset += read;
         hit.size = st.size;
         hit.mtime = st.mtimeMs;
@@ -286,19 +307,19 @@ export function readTranscriptInfo(transcriptPath) {
     const pos = Math.max(0, st.size - len);
     const buf = Buffer.allocUnsafe(len);
     const read = readSync(fd, buf, 0, len, pos);
-    let text = buf.subarray(0, read).toString('utf8');
+    let chunk = buf.subarray(0, read);
     if (pos > 0) {
-      const firstNl = text.indexOf('\n');
-      text = firstNl >= 0 ? text.slice(firstNl + 1) : '';
+      const firstNl = chunk.indexOf(0x0a);
+      chunk = firstNl >= 0 ? chunk.subarray(firstNl + 1) : Buffer.alloc(0);
     }
-    const lastNl = text.lastIndexOf('\n');
-    const complete = lastNl >= 0 ? text.slice(0, lastNl) : '';
+    const lastNl = chunk.lastIndexOf(0x0a);
+    const complete = lastNl >= 0 ? chunk.subarray(0, lastNl).toString('utf8') : '';
     const fresh = {
       ino: st.ino,
       size: st.size,
       mtime: st.mtimeMs,
       readOffset: pos + read,
-      rem: lastNl >= 0 ? text.slice(lastNl + 1) : text,
+      remBuf: lastNl >= 0 ? Buffer.from(chunk.subarray(lastNl + 1)) : Buffer.from(chunk),
       pendingQueue: [],
       entries: [],
       subagentIds: new Set(),
@@ -307,6 +328,11 @@ export function readTranscriptInfo(transcriptPath) {
       truncated: pos > 0,
     };
     if (complete) parseTranscriptStepList(complete.split('\n'), fresh);
+    transcriptCache.delete(transcriptPath);
+    if (transcriptCache.size >= TRANSCRIPT_CACHE_MAX) {
+      const oldest = transcriptCache.keys().next().value;
+      if (oldest !== undefined) transcriptCache.delete(oldest);
+    }
     transcriptCache.set(transcriptPath, fresh);
     return {
       entries: fresh.entries,
@@ -356,10 +382,25 @@ export function mergeLedgers(hookEntries, transcriptEntries) {
 function readPendingEntries(appData, convId, nowMs) {
   const pendingDir = brainPath(appData, convId, 'scratch', '.engram_sidebar', 'pending');
   if (!pendingDir || !existsSync(pendingDir)) return [];
+  let realPrefix = '';
+  try {
+    const realDir = realpathSync(pendingDir);
+    realPrefix = realDir.endsWith(sep) ? realDir : realDir + sep;
+  } catch {
+    return [];
+  }
   const out = [];
   for (const name of safeReaddir(pendingDir)) {
     if (!name.endsWith('.json')) continue;
-    const data = readJson(join(pendingDir, name), null);
+    const candidate = join(pendingDir, name);
+    let realCandidate = '';
+    try {
+      realCandidate = realpathSync(candidate);
+    } catch {
+      continue;
+    }
+    if (!realCandidate.startsWith(realPrefix)) continue;
+    const data = readJson(realCandidate, null);
     if (!data || typeof data.startedMs !== 'number' || typeof data.k !== 'string') continue;
     if (nowMs - data.startedMs > PENDING_LIVE_TTL_MS) continue;
     out.push({ id: name.slice(0, -5), ...data });
@@ -444,7 +485,7 @@ export function readConversationState(convId, appDataDirs = findAppDataDirs(), o
     }
   }
 
-  const repo = (typeof meta?.repo === 'string' && meta.repo) || transcript.inferredRepo || '';
+  const repo = normalizeRepoRoot(meta?.repo) || normalizeRepoRoot(transcript.inferredRepo) || '';
   const tsCandidates = [meta?.startedAt, transcript.firstTs].filter((v) => typeof v === 'number' && v > 0);
   const startedAt = tsCandidates.length > 0 ? Math.min(...tsCandidates) : nowSec;
   const injectedDirectiveCards =

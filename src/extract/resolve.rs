@@ -61,6 +61,7 @@ struct ResolvedBindings {
     self_fields: Vec<SelfField>,
     /// Raw function/method/`@property` return type chains, resolved in `resolve_types_and_fields`.
     return_types: Vec<(String, Vec<String>)>,
+    callback_refs: Vec<CallSite>,
     /// Cross-language web references, resolved in `web::resolve_web_refs`.
     web_refs: Vec<WebRef>,
 }
@@ -107,8 +108,6 @@ struct Tables {
     /// module -> file_ctx index (first fresh file wins, matching the linear
     /// search it replaced), for the re-export binding walk.
     file_by_module: HashMap<String, usize>,
-    /// Leaf names of functions/methods passed as value arguments across files.
-    callback_refs: HashSet<String>,
 }
 
 impl Tables {
@@ -174,7 +173,6 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
         module_paths: HashSet::with_capacity(files.len()),
         file_ctx: Vec::with_capacity(files.len()),
         file_by_module: HashMap::with_capacity(files.len()),
-        callback_refs: HashSet::new(),
     };
     merge_fresh(&mut t, &mut files);
     carried::merge_carried(&mut t, carried);
@@ -207,13 +205,7 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
         &mut stats,
     );
     let (module_exports, module_stars) = exports::collect_module_exports(&t);
-    for sym in &mut t.symbols {
-        if matches!(sym.kind, SymbolKind::Function | SymbolKind::Method)
-            && t.callback_refs.contains(&sym.name)
-        {
-            sym.ast_flags |= fingerprint::AST_FLAG_CALLBACK_REF;
-        }
-    }
+    mark_callbacks(&mut t);
     pagerank::compute_symbol_pagerank(&mut t.symbols, &t.edges);
     Resolution {
         symbols: t.symbols,
@@ -225,6 +217,22 @@ pub fn resolve(mut files: Vec<FileExtraction>, carried: CarriedIndex) -> Resolut
         stats,
         unresolved_per_file,
         unresolved_calls,
+    }
+}
+
+/// A callback can use an import alias or share its name with unrelated helpers.
+/// Resolve each value in its lexical scope without changing the call graph.
+fn mark_callbacks(t: &mut Tables) {
+    for (fi, file) in t.file_ctx.iter().enumerate() {
+        for site in &file.bindings.callback_refs {
+            let (Outcome::Extracted(idx), _) = raw_resolve_call(t, fi, site) else {
+                continue;
+            };
+            let sym = &mut t.symbols[idx];
+            if matches!(sym.kind, SymbolKind::Function | SymbolKind::Method) {
+                sym.ast_flags |= fingerprint::AST_FLAG_CALLBACK_REF;
+            }
+        }
     }
 }
 
@@ -274,7 +282,6 @@ fn merge_fresh(t: &mut Tables, files: &mut Vec<FileExtraction>) {
                 t.file_by_module.insert(module.clone(), file_idx);
             }
         }
-        t.callback_refs.extend(fx.bindings.callback_refs.drain());
         let mut bindings = fold_binding_maps(&mut fx.bindings);
         let web_refs = std::mem::take(&mut bindings.web_refs);
         t.file_ctx.push(FileCtx {
@@ -348,6 +355,7 @@ fn fold_binding_maps(fx: &mut FileBindings) -> ResolvedBindings {
         params,
         self_fields: bindings.self_fields,
         return_types: bindings.return_types,
+        callback_refs: bindings.callback_refs,
         web_refs: bindings.web_refs,
     }
 }

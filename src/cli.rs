@@ -302,6 +302,10 @@ pub enum Cmd {
         /// Emit only `{schema, engram_version, generated_at, engine}` for fast refresh
         #[arg(long)]
         engine_only: bool,
+
+        /// Emit `{schema, engram_version, generated_at, arch, reuse}` for lazy Engine deep cards
+        #[arg(long)]
+        engine_deep: bool,
     },
     /// Project memory: agent-authored notes persisted in .engram/memory.db
     /// (write/query/touch/get/delete/export/import). Notes are
@@ -316,7 +320,7 @@ pub enum Cmd {
         #[arg(long)]
         compact: bool,
     },
-    /// Launch interactive terminal telemetry, anti-reinvention, and memory dashboard
+    /// Launch interactive terminal Story dashboard (Recap, Replay, Memory, Health)
     Dashboard {
         /// Scope dashboard telemetry exclusively to current repository (.engram/)
         #[arg(long)]
@@ -327,6 +331,15 @@ pub enum Cmd {
         /// Disable ANSI colors in the terminal UI
         #[arg(long)]
         no_color: bool,
+        /// Print session recap once to stdout without opening the interactive UI
+        #[arg(long)]
+        recap: bool,
+        /// UI language (en or vi; overrides $ENGRAM_LANG and locale)
+        #[arg(long)]
+        lang: Option<String>,
+        /// Color theme override (dark or light; auto-detected when omitted)
+        #[arg(long)]
+        theme: Option<String>,
     },
 }
 
