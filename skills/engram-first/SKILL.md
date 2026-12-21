@@ -4,11 +4,13 @@ description: >-
   Routing policy for code agents with the eg code index available. Query eg
   (CLI or MCP engram) first for callers, callees, impact, call paths,
   symbol surroundings, imports, helper search, duplicate detection, and memory.
+  Not for pure semantic/non-repo questions or cross-module DTO/enum duplication
+  or Fowler smell refactor plans.
 ---
 
 # engram-first Routing Policy
 
-Prefer `engram` MCP tools over shell CLI when configured. See [docs/usage.md](../../docs/guides/usage.md) for full flag reference.
+Prefer `engram` MCP tools over shell CLI when configured. Run `eg --help` for full CLI flag reference (or see `docs/guides/usage.md` in the `engram` repo).
 
 ## Pillar 0: Contrastive Directives & Env Reminders (Durable Memory)
 When the user corrects agent behavior, states a lasting preference, or reminds where workstation auth/env/config lives, persist it immediately via `mem_write` (`eg mem write <key> --kind directive|gotcha --tags ... --body ... [--global]`):
@@ -18,6 +20,7 @@ When the user corrects agent behavior, states a lasting preference, or reminds w
 
 ## Pillar 1: Graph Navigation First (Pre-Read)
 Query `eg` before reading whole files or running repo-wide greps; read only pointed `path:line` ranges.
+For `1–2` known short files (`<= 800` lines) with no caller/reuse lookup needed, read directly instead of calling `eg` (never skip Compliance Gate checks when `.engram/index.db` exists).
 
 | Intent | Command / Tool | Notes |
 |---|---|---|

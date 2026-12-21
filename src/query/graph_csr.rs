@@ -461,9 +461,19 @@ mod tests {
             .unwrap();
         crate::build::run_build(Some(&root), false, 0.05).unwrap();
         let conn1 = crate::db::open_for_query(&root).unwrap();
-        let g1 = super::CsrGraph::load_cached(&root, &conn1).unwrap();
-        let g2 = super::CsrGraph::load_cached(&root, &conn1).unwrap();
-        assert!(std::sync::Arc::ptr_eq(&g1, &g2));
+        // Other unit tests run in parallel and call `run_build`, which bumps
+        // `MCP_CACHE_EPOCH` and evicts the single global CSR slot between calls.
+        let mut hit = false;
+        let mut g1 = super::CsrGraph::load_cached(&root, &conn1).unwrap();
+        for _ in 0..8 {
+            let g2 = super::CsrGraph::load_cached(&root, &conn1).unwrap();
+            if std::sync::Arc::ptr_eq(&g1, &g2) {
+                hit = true;
+                break;
+            }
+            g1 = g2;
+        }
+        assert!(hit, "expected CSR cache hit across consecutive loads");
 
         crate::db::test_support::write_file(
             root.join("a.py"),

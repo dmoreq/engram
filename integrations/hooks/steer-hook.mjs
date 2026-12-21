@@ -451,7 +451,7 @@ function extractGrepSymbolTerm(toolInput, repo) {
   let scope = '';
   if (typeof toolInput.path === 'string' && toolInput.path.trim()) {
     const rawPath = toolInput.path.trim();
-    if (!isCodePath(rawPath)) return { term: '', scope: '' };
+    if (!isCodePath(rawPath, repo)) return { term: '', scope: '' };
     if (rawPath.startsWith('/')) {
       const rel = normalizeRepoRel(rawPath, repo);
       if (rel.startsWith('/')) return { term: '', scope: '' };
@@ -727,7 +727,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
     kind === 'discover'
       ? isRepoDiscovery(command, repo)
       : kind === 'edit'
-        ? editTargets.length === 0 || editTargets.some((p) => isCodePath(p))
+        ? editTargets.length === 0 || editTargets.some((p) => isCodePath(p, repo))
         : undefined;
   const entry = {
     t: now,
@@ -752,7 +752,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
 
   if (isPhaseArm && !toolFailed) {
     if (kind === 'edit' && code !== false) {
-      const codeTargets = editTargets.filter((p) => isCodePath(p));
+      const codeTargets = editTargets.filter((p) => isCodePath(p, repo));
       for (const p of codeTargets.length > 0 ? codeTargets : ['edited-file']) {
         const rel = normalizeRepoRel(p, repo) || p;
         needReuse = pushUniqueCapped(needReuse, rel);

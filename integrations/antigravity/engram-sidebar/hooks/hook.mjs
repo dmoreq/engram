@@ -394,7 +394,7 @@ function handlePreToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
     kind === 'discover'
       ? isRepoDiscovery(command, repo)
       : kind === 'edit'
-        ? isCodePath(targetPath)
+        ? isCodePath(targetPath, repo)
         : undefined;
 
   if ((arm === 'A4' || arm === 'A5') && kind === 'discover' && code === true && hasEngramIndex(repo)) {
@@ -531,7 +531,7 @@ function handlePostToolUse(payload, dir, metaPath, ledgerPath, now, nowMs) {
       : finalKind === 'discover'
         ? isRepoDiscovery(command, repo)
         : finalKind === 'edit'
-          ? isCodePath(targetPath)
+          ? isCodePath(targetPath, repo)
           : undefined;
   const ms = typeof pending?.startedMs === 'number' ? Math.max(0, nowMs - pending.startedMs) : undefined;
   const entry = {

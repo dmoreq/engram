@@ -59,6 +59,7 @@ Empirical measurement eras, reproducible suites, and frozen JSON baselines:
 | **[Graph v23 Optimization Ablation (2026-12-18)](benchmarks/reports/2026-12-18_graph-v23-optimization-ablation.md)** | Era 10 (`v21` vs `v22` vs `v23`) 4-axis ablation across `eg arch`, PPR, and 2-hop ego-graphs. |
 | **[Era 11 R1–R4 Latency Ablation (2026-12-18)](benchmarks/reports/2026-12-18_perf-r4-latency-ablation.md)** | Head-to-head `db6c4a2` vs `baded7a` Cold CLI and Warm MCP latency (`13.83x` `impact`, `8.47x` `context`). |
 | **[Era 11 Antigravity Steering Ablation (2026-12-18)](benchmarks/reports/2026-12-18_antigravity-steering-ablation.md)** | `A0`–`A4` lifecycle steering ablation (`n=18` replay + `n=6` live trials, `88.2%` adoption). |
+| **[Antigravity Live Activity (2026-12-21)](benchmarks/reports/2026-12-21_antigravity-live-activity.md)** | Post-`A4` production telemetry (`115` sessions, `3,049` calls): `85.0%` code adoption, `97.1%` `reuse`/`impact`, `23.6 ms` `p50`. |
 
 ---
 
