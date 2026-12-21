@@ -103,6 +103,8 @@ test('antigravity tools and impactCoverage map cleanly', () => {
   assert.equal(isPureEgShell('unzip -l a.zip && eg mem query x'), false)
   assert.equal(isPureEgShell('rg foo src/'), false)
   assert.equal(isCodePath('/repo/src/main.rs'), true)
+  assert.equal(isCodePath('/tmp/eg-repo/src/main.rs', '/tmp/eg-repo'), true)
+  assert.equal(isCodePath('/tmp/eg-repo/src/main.rs'), false)
   assert.equal(isCodePath('/repo/plugin.json'), false)
   assert.equal(isCodePath('/repo/docs/guide.md'), false)
   assert.equal(isRepoDiscovery('rg foo ~/.gemini/config/'), false)

@@ -92,9 +92,10 @@ export function isCodeLookup(command: string | undefined): boolean {
 }
 
 /** True when a file path is source code inside a repository rather than docs, config, or tool state. */
-export function isCodePath(path: string | undefined): boolean {
+export function isCodePath(path: string | undefined, repoRoot?: string): boolean {
   if (!path) return true
-  return !NON_CODE_PATH.test(path) && !NON_CODE_DIR.test(path)
+  const check = repoRoot && path.startsWith(repoRoot) ? path.slice(repoRoot.length) : path
+  return !NON_CODE_PATH.test(check) && !NON_CODE_DIR.test(check)
 }
 
 /** Extract deduplicated file paths from a Codex `apply_patch` body. */
