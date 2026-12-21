@@ -219,7 +219,7 @@ function parseTranscriptStepList(lines, state) {
           k === 'discover'
             ? isRepoDiscovery(cmd, state.inferredRepo)
             : k === 'edit'
-              ? isCodePath(typeof pathArg === 'string' ? pathArg : undefined)
+              ? isCodePath(typeof pathArg === 'string' ? pathArg : undefined, state.inferredRepo)
               : undefined;
         state.pendingQueue.push({
           entry: k
