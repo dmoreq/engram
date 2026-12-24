@@ -5,12 +5,13 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildReport, navTarget, readLines } from './monitor.mjs';
 import { findSymbolLookup } from './shared/ledger.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const HOOK = join(here, 'steer-hook.mjs');
+const MONITOR = join(here, 'monitor.mjs');
 const DEPLOY = join(here, '..', '..', 'scripts', 'deploy-hooks.mjs');
-const readLines = (path) => readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
 
 function sandbox(t) {
   const root = mkdtempSync(join(tmpdir(), 'eg-monitor-'));
@@ -83,6 +84,20 @@ test('chained search gets index hits once, logs the decision, and never logs com
   assert.doesNotMatch(readFileSync(join(s.global, 'monitor', 'events.jsonl'), 'utf8'), /topsecret|load_ids/);
 });
 
+test('every session that recorded a cycle stays out of later reports', (t) => {
+  const s = sandbox(t);
+  const now = Date.now();
+  mkdirSync(join(s.global, 'monitor'));
+  writeFileSync(join(s.global, 'monitor', 'events.jsonl'), ['old', 'new', 'user']
+    .map((session) => JSON.stringify({ ts_ms: now, host: 'claude', session, event: 'PostToolUse', indexed: true, nav_eligible: true })).join('\n'));
+  const report = (id, ...args) => JSON.parse(spawnSync(process.execPath, [MONITOR, 'report', '--json', ...args], {
+    encoding: 'utf8', env: { ...s.env, CLAUDE_CODE_SESSION_ID: id },
+  }).stdout);
+  assert.equal(report('old', '--record').kpi.nav.shell, 2);
+  assert.equal(report('new').kpi.nav.shell, 1);
+  assert.equal(report('new', '--include-self').kpi.nav.shell, 3);
+});
+
 test('subagents get their own card and are attributed; failed tools are logged under their own event', (t) => {
   const s = sandbox(t);
   const card = s.hook({ hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'Explore' });
@@ -103,6 +118,64 @@ test('errors are logged without their message, and an unwritable log never break
   rmSync(join(s.global, 'monitor'), { recursive: true });
   writeFileSync(join(s.global, 'monitor'), 'a file, not a directory');
   assert.match(s.hook({ hook_event_name: 'SessionStart' }).hookSpecificOutput.additionalContext, /engram/);
+});
+
+test('tuning changes hook behavior, is range-checked, and ignores a corrupt file', (t) => {
+  const s = sandbox(t);
+  const tune = (...args) => spawnSync(process.execPath, [MONITOR, 'tune', ...args], { env: s.env, encoding: 'utf8' });
+  assert.equal(tune('inline_max_per_10m=99', '--why', 'x').status, 1);
+  assert.equal(tune('inline_max_per_10m=0').status, 1);
+  assert.equal(tune('inline_max_per_10m=0', '--why', 'too noisy').status, 0);
+  const cmd = 'ls; rg load_ids src';
+  assert.doesNotMatch(JSON.stringify(s.hook(bash('PostToolUse', cmd))), /src\/a\.py:3/);
+  assert.equal(s.events()[0].tuning_rev, 1);
+  assert.equal(readLines(join(s.global, 'monitor', 'decisions.jsonl'))[0].rollback, 'inline_max_per_10m=4');
+  writeFileSync(join(s.global, 'monitor', 'tuning.json'), '{broken');
+  assert.match(JSON.stringify(s.hook(bash('PostToolUse', cmd, { session_id: 's2' }))), /src\/a\.py:3/);
+});
+
+const NOW = 1_000_000;
+const ev = (over) => ({ host: 'claude', session: 'a', agent_id: '', event: 'PostToolUse', indexed: true, action: 'none', reason: '', hook_ms: 50, bundle: 'b', ts_ms: (NOW - 60) * 1000, ...over });
+const many = (n, over) => Array.from({ length: n }, () => ev(over));
+
+test('buildReport computes adoption, excludes the monitoring session, and flags violations', () => {
+  const events = [
+    ...many(18, { nav_eligible: true, kind: 'discover' }),
+    ...many(2, { kind: 'eg:search' }),
+    ...many(50, { session: 'monitor', kind: 'eg:search' }),
+    ...many(9, { indexed: false, nav_eligible: true }),
+    ev({ action: 'error' }),
+  ];
+  const usage = [{ ts: NOW - 5, agent: 'claude-code', tool: 'search', exit_code: 6, latency_us: 1000, session: 'a' }];
+  const r = buildReport({ events, usage, now: NOW, excludeSessions: ['monitor'] });
+  assert.deepEqual(r.kpi.nav, { eg: 2, shell: 18, rate: 0.1 });
+  assert.equal(r.unindexed_eligible, 9);
+  assert.deepEqual(r.violations.map((v) => v.id), ['hook_errors', 'engine_errors:search', 'nav_adoption']);
+});
+
+test('buildReport widens the window and withholds judgement on thin data', () => {
+  const old = many(25, { nav_eligible: true, ts_ms: (NOW - 5 * 3600) * 1000 });
+  const wide = buildReport({ events: old, usage: [], now: NOW });
+  assert.deepEqual([wide.window_secs, wide.sufficient, wide.fresh_opportunities], [21600, true, 0]);
+  const thin = buildReport({ events: old.slice(0, 5), usage: [], now: NOW });
+  assert.deepEqual([thin.window_secs, thin.sufficient, thin.violations], [86400, false, []]);
+});
+
+test('edit loop counts only finished sessions that ran reuse and impact after editing', () => {
+  const edit = (session) => ev({ session, kind: 'edit', code: true });
+  const events = [
+    edit('a'), ev({ session: 'a', kind: 'eg:reuse', kinds: ['eg:reuse', 'eg:impact'] }), ev({ session: 'a', event: 'Stop' }),
+    ev({ session: 'b', kind: 'eg:reuse' }), edit('b'), ev({ session: 'b', kind: 'eg:impact' }), ev({ session: 'b', event: 'Stop' }),
+    edit('c'),
+  ];
+  assert.deepEqual(buildReport({ events, usage: [], now: NOW }).kpi.edit_loop, { done: 1, sessions: 2, rate: 0.5 });
+});
+
+test('navTarget rises after 24 consecutive fresh cycles that met stage one', () => {
+  const met = { sufficient: true, fresh_opportunities: 3, target_nav: 0.15, kpi: { nav: { rate: 0.2 } } };
+  assert.equal(navTarget(Array(23).fill(met)), 0.15);
+  assert.equal(navTarget([...Array(12).fill(met), { ...met, fresh_opportunities: 0 }, ...Array(12).fill(met)]), 0.3);
+  assert.equal(navTarget([...Array(23).fill(met), { ...met, kpi: { nav: { rate: 0.1 } } }, met]), 0.15);
 });
 
 test('deploy installs a working bundle, keeps unrelated hooks, and never replaces it with a broken one', (t) => {

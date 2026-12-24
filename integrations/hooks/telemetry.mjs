@@ -12,6 +12,7 @@ export const EVENTS_MAX_BYTES = 5 * 1024 * 1024;
 export const HOOK_FILES = [
   'steer-hook.mjs',
   'telemetry.mjs',
+  'monitor.mjs',
   'shared/hook-core.mjs',
   'shared/ledger.mjs',
   'shared/steer.mjs',

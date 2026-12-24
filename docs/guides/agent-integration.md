@@ -244,6 +244,34 @@ A host pane shows engram's effect on the current session in three layers:
   - **Hook deployment (`scripts/deploy-hooks.mjs`)**: `scripts/install.sh` calls it to stage the bundle, smoke-test it with real payloads, back up the previous copy under `~/.engram/backups/monitor/`, and swap it in. A bundle that fails the test never replaces the live one. Claude Code also gets `SubagentStart` (a routing card for each code subagent) and `PostToolUseFailure` hooks.
   - **Other automatically configured hosts (Claude Code, OpenCode, Zed, Codex, Grok, Zcode)**: receive MCP (`eg mcp` / `eg mcp --compact` with `EG_AUTO_BUILD=1`), `engram-first` skill, and global rules via `scripts/install.sh` (without separate sidebar plugins).
 
+### Watching Claude Code Adoption
+
+The steering hook logs one line per invocation to `~/.engram/monitor/events.jsonl`:
+what it did (`card`, `hint`, `redirect`, `stop_gate`, `error`, or `none`), why, how
+long it took, and whether the shell command was a repository-wide symbol search
+that engram could have answered. It never stores command text, prompts, or output.
+The log rotates at 5 MB and keeps one older file.
+
+```sh
+node ~/.engram/hooks/monitor.mjs follow
+node ~/.engram/hooks/monitor.mjs report --window 60m
+```
+
+- `follow` streams hook decisions together with Claude Code `eg` calls.
+- `report` shows the share of symbol lookups that went to engram (main session and
+  subagents), whether edited sessions ran `reuse` and `impact`, tool errors, hook
+  latency, and whether the installed hook or binary differs from its checkout.
+  With fewer than 20 lookups it widens the window to 6 h, then 24 h, and reports
+  `insufficient data` instead of a verdict when that is still too few. It leaves
+  out the session that runs it, and any session that recorded a cycle before, unless
+  `--include-self` is set. `--record` appends the result to `cycles.jsonl`.
+- `tune <key>=<value> --why "<reason>"` changes a hook limit within its allowed
+  range, effective on the next tool call, and records how to undo it.
+
+A search inside one named file is not counted: reading a known file directly is fine.
+A chained command such as `ls; rg load_config src` cannot be redirected without
+losing its other steps, so the hook attaches matching index entries to its result.
+
 ### Reuse Usage Telemetry
 
 Each `eg reuse` invocation journals the identities it surfaced under
