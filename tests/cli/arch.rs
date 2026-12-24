@@ -280,5 +280,36 @@ fn arch_file_cycle_preview_prioritizes_scoped_reciprocal_edges() {
     assert!(dir.contains("[src/zone/y.ts, src/zone/z.ts,"), "{dir}");
     let file = preview("src/zone/z.ts");
     assert!(file.contains("[src/zone/z.ts, src/zone/y.ts,"), "{file}");
-    assert!(file.contains(", ...]"), "{file}");
+    assert!(file.contains("src/a0.ts"), "{file}");
+    assert!(!file.contains(", ...]"), "{file}");
+    let unscoped_out = eg(&repo)
+        .args(["arch", "--focus", "cycles", "--level", "file"])
+        .output()
+        .unwrap();
+    assert!(unscoped_out.status.success(), "{unscoped_out:?}");
+    let unscoped_stdout = String::from_utf8(unscoped_out.stdout).unwrap();
+    assert!(unscoped_stdout.contains("SCC(size=9,"), "{unscoped_stdout}");
+    assert!(
+        unscoped_stdout.contains(", ... (+3 more; pass --path <dir>)]"),
+        "{unscoped_stdout}"
+    );
+    let all_out = eg(&repo)
+        .args([
+            "arch",
+            "--focus",
+            "all",
+            "--level",
+            "file",
+            "--path",
+            "src/zone/z.ts",
+        ])
+        .output()
+        .unwrap();
+    assert!(all_out.status.success(), "{all_out:?}");
+    let all_stdout = String::from_utf8(all_out.stdout).unwrap();
+    assert!(
+        all_stdout.contains("[src/zone/z.ts, src/zone/y.ts,"),
+        "{all_stdout}"
+    );
+    assert!(all_stdout.contains(", ...]"), "{all_stdout}");
 }
