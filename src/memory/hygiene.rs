@@ -1,5 +1,5 @@
 //! Write-time ref hygiene for `mem write`: blocks unsafe tokens,
-//! symlink-escaping refs, and transient/internal/external refs without `--confirm`.
+//! symlink-escaping refs, and internal/external refs without `--confirm`.
 
 use std::path::{Component, Path};
 
@@ -123,12 +123,6 @@ pub fn validate_and_normalize_refs(
             if let Some(Component::Normal(first)) =
                 p.components().find(|c| !matches!(c, Component::CurDir))
             {
-                if first == ".tmp" {
-                    return Err(reject_hygiene(
-                        "tmp_path",
-                        format!("ref '{clean}' points to '.tmp/' (use --confirm)"),
-                    ));
-                }
                 if first == ".engram" {
                     return Err(reject_hygiene(
                         "internal_store_path",

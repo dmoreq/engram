@@ -25,6 +25,9 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - **Subagent routing and chained searches**: Claude Code subagents receive a short engram card when they start, and symbol searches inside chained shell commands get matching index entries attached to their result.
 - **Safe hook deployment**: `scripts/deploy-hooks.mjs` smoke-tests a hook bundle before it replaces the installed one and restores the previous bundle on failure. `scripts/install.sh` now uses it.
 
+### Changed
+- **Scratch-file note refs**: `eg mem write` and `eg mem import` accept refs under `.tmp/` without `--confirm`, and `mem write` warns that the files may be deleted. Such a ref no longer makes the whole import fail.
+
 ### Fixed
 - **Shadowed Names Stay Unresolved**: Loop variables, `with`/`except` aliases, walrus targets, comprehension and lambda variables (Python), destructured declarations and parameters, `for...of` and `catch` bindings (TypeScript/JavaScript), and `for`, `if let`, `match` arm, tuple `let`, and closure bindings (Rust) now hide a same-named outer function, and an untyped parameter hides a typed outer variable of the same name. Calls through such names no longer produce a resolved edge to the outer symbol.
 - **`eg impact --diff` Truncation Notice**: A section cut by `--limit` now reads `impacted callers (showing N of M):`, the cap notice is returned on stderr, and a capped section no longer prints `(none)`.

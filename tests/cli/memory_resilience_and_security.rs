@@ -124,12 +124,11 @@ fn tc_g01_g05_import_hygiene_rev_preservation_and_v5_migration() {
         "revs count lost on import: {got}"
     );
 
-    // TC-G01 & TC-G05: Reject unsafe refs (`../`, `.engram/`, `.tmp/`, `-flag`) and `reuse-allow/*` on import with exit 2.
+    // TC-G01 & TC-G05: Reject unsafe refs (`../`, `.engram/`, `-flag`) and `reuse-allow/*` on import with exit 2.
     for (idx, bad_line) in [
         r#"{"key":"bad1","kind":"fact","body":"b","refs":"../../etc/passwd"}"#,
         r#"{"key":"bad2","kind":"fact","body":"b","refs":".engram/memory.db"}"#,
-        r#"{"key":"bad3","kind":"fact","body":"b","refs":".tmp/scratch.rs"}"#,
-        r#"{"key":"bad4","kind":"fact","body":"b","refs":"-evil-flag"}"#,
+        r#"{"key":"bad3","kind":"fact","body":"b","refs":"-evil-flag"}"#,
         r#"{"key":"reuse-allow/a->b","kind":"decision","body":"skip"}"#,
     ]
     .iter()
