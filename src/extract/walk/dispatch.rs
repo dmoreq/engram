@@ -89,6 +89,7 @@ fn run_steps<'a>(
 /// The per-language matches keep the original arm precedence: overlapping
 /// kinds (`import_statement`, `mod_item`) are separated by language here.
 fn visit_node<'a>(w: &mut Walker<'a, '_, '_>) {
+    shadow::record_pattern_bindings(w);
     let handled = match w.fx.lang {
         Lang::Rust => rust::visit_rust_node(w),
         Lang::Python => python::visit_python_node(w),

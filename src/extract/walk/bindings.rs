@@ -43,13 +43,12 @@ fn push_param_local(
     scope: &str,
     is_method_receiver: bool,
 ) {
-    let Some(var) = param_binding(p, w.src) else {
-        return;
-    };
-    if (var == "self" || var == "cls" || var == "this") && is_method_receiver {
-        return;
+    for var in shadow::param_bindings(p, w.src) {
+        if (var == "self" || var == "cls" || var == "this") && is_method_receiver {
+            continue;
+        }
+        w.push_local(scope, var);
     }
-    w.push_local(scope, var);
 }
 
 fn push_annotated_param(w: &mut Walker<'_, '_, '_>, p: Node<'_>, scope: &str) {
@@ -123,7 +122,7 @@ pub(super) fn collect_arrow_params(
         if range.is_some() {
             let mut cursor = params.walk();
             for p in params.children(&mut cursor) {
-                if let Some(var) = param_binding(p, w.src) {
+                for var in shadow::param_bindings(p, w.src) {
                     push_arrow_binding(w.fx, scope, var, range);
                 }
                 if w.fx.lang.is_ts_js() {

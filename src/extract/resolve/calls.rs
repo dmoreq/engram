@@ -191,6 +191,9 @@ pub(super) fn receiver_binding_chain<'a>(
         if let Some(chain) = latest_binding(fctx, current, var, site_line) {
             return (!chain.is_empty()).then_some(chain);
         }
+        if untyped_local(fctx, current, var) {
+            return None;
+        }
         let Some((parent, _)) = current.rsplit_once('.') else {
             break;
         };
@@ -230,6 +233,9 @@ pub(super) fn resolve_var_class(
                 return None;
             }
             return resolve_target_class(t, fi, target, scope, scope_class, site_line, depth);
+        }
+        if untyped_local(fctx, s, var) {
+            return None;
         }
     }
     None
