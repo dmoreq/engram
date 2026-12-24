@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -7,6 +7,9 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+
+// Inside a commit hook these point at the real repository, and `git init` would reconfigure it.
+for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key];
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const LOADER = join(homedir(), '.gemini', 'antigravity', 'lib', 'node_modules', 'sidecar_sdk', 'register_loader.js');
@@ -32,7 +35,17 @@ test('sidecar E2E serves Soft One Story UI, session/2 payload, and enforces buil
   const convId = '33333333-3333-4333-8333-333333333333';
   const scratch = join(appData, 'brain', convId, 'scratch', '.engram_sidebar');
   mkdirSync(scratch, { recursive: true });
-  const repoRoot = join(__dirname, '..', '..', '..', '..', '..');
+  // A private repository and journal: the rendered page must not depend on this machine's own eg usage.
+  const repoRoot = join(tmp, 'repo');
+  const globalDir = join(tmp, 'global');
+  mkdirSync(globalDir);
+  mkdirSync(repoRoot);
+  writeFileSync(join(repoRoot, 'a.py'), 'def sidecar_probe():\n    return 1\n');
+  const egEnv = { ...process.env, ENGRAM_GLOBAL_DIR: globalDir, ENGRAM_AGENT: 'antigravity' };
+  execFileSync('git', ['init', '-q', repoRoot]);
+  for (const args of [['build'], ['search', 'sidecar_probe'], ['context', 'sidecar_probe', '--body']]) {
+    execFileSync(process.env.ENGRAM_BIN || 'eg', ['--root', repoRoot, ...args], { env: egEnv, stdio: 'ignore' });
+  }
   writeFileSync(join(scratch, 'meta.json'), JSON.stringify({ repo: repoRoot, startedAt: Math.floor(Date.now() / 1000) - 60 }));
 
   const port = await freePort();
@@ -40,6 +53,7 @@ test('sidecar E2E serves Soft One Story UI, session/2 payload, and enforces buil
   const child = spawn(process.execPath, [`--import=file://${LOADER}`, join(__dirname, 'main.mjs')], {
     env: {
       ...process.env,
+      ENGRAM_GLOBAL_DIR: globalDir,
       ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
       ANTIGRAVITY_CSRF_TOKEN: 'e2e-csrf',
       ANTIGRAVITY_SIDECAR_WEB_PORT: String(port),
