@@ -53,3 +53,20 @@ fn blocks_relative_symlink_escape() {
     remove_tree(&root);
     remove_tree(&outside);
 }
+
+#[test]
+fn splits_comma_separated_refs_and_checks_each_one() {
+    let root = std::env::current_dir().unwrap();
+    let check = |raw: &str| validate_and_normalize_refs(Some(raw), Some(&root), None, false, false);
+    assert_eq!(
+        check("src/main.rs,src/cli.rs:12, src/db.rs,,")
+            .unwrap()
+            .as_deref(),
+        Some("src/main.rs src/cli.rs:12 src/db.rs")
+    );
+    assert_eq!(check(" , ").unwrap().as_deref(), Some(""));
+
+    let err = check("src/main.rs,.tmp/run.log").unwrap_err().to_string();
+    assert!(err.contains("ref '.tmp/run.log'"), "{err}");
+    assert!(check("src/main.rs,../outside.rs").is_err());
+}

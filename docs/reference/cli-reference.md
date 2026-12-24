@@ -251,7 +251,7 @@ eg mem write <KEY> --body <TEXT> --kind <KIND> [OPTIONS]
 | `--body <TEXT>` | Required | Note body prose ($\le 8192$ bytes, never verbatim source dumps). |
 | `--kind <KIND>` | Required | Note category: `decision`, `gotcha`, `fact`, `procedure`, or `directive`. |
 | `--tags <TOKENS>` | None | Whitespace-separated lowercase tags ($\le 16$ tags, $\le 32$ chars each; e.g. `always` or domain tags for directives). |
-| `--refs <NAMES>` | None | Whitespace-separated AST qualnames or paths ($\le 16$ refs, $\le 256$ chars each). |
+| `--refs <NAMES>` | None | Space- or comma-separated AST qualnames or paths ($\le 16$ refs, $\le 256$ chars each). |
 | `--global` | `false` | Persist to global store (`~/.engram/memory.db`) instead of repository (`.engram/memory.db`). |
 | `--confirm` | `false` | Required for `reuse-allow/...` writes over MCP and to override ref hygiene checks. |
 
