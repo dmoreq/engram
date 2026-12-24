@@ -481,6 +481,17 @@ function lookupScope(paths          , globs          , repoRoot        )        
   return code.every(p => /\.[A-Za-z]\w{0,5}$/.test(p) && !p.includes('*')) ? 'file_scope' : 'ok'
 }
 
+/** `cd` targets that apply when the first `rg`/`grep` of a command runs, in order. */
+export function searchDirs(command                    )           {
+  const dirs           = []
+  for (const stages of shellChunks((command ?? '').replace(HEREDOC_RE, '\n'))) {
+    const words = stripPrefix(stages[0] ?? [])
+    if (words[0] === 'cd') dirs.push(words[1] ?? '~')
+    else if (SEARCH_HEADS.has(words[0] ?? '') || (words[0] === 'git' && words[1] === 'grep')) break
+  }
+  return dirs
+}
+
 /**
  * Find repository-wide symbol searches inside any shell command, chained or piped.
  * A search confined to named files is `file_scope`: reading a known file directly is legitimate.
@@ -488,12 +499,15 @@ function lookupScope(paths          , globs          , repoRoot        )        
 export function findSymbolLookup(command                    , repoRoot        )               {
   let reason                         = 'no_search'
   const terms           = []
+  let dir = ''
   let outside = false
   for (const stages of shellChunks((command ?? '').replace(HEREDOC_RE, '\n'))) {
     let words = stripPrefix(stages[0] ?? [])
     if (words[0] === 'cd') {
-      const to = words[1] ?? ''
-      if (/^[/~$]/.test(to)) outside = to !== repoRoot && !to.startsWith(`${repoRoot}/`)
+      const to = (words[1] ?? '~').replace(/(.)\/+$/, '$1')
+      if (/^[/~$]/.test(to)) dir = to
+      else if (dir) dir = `${dir}/${to}`
+      outside = dir !== '' && dir !== repoRoot && !dir.startsWith(`${repoRoot}/`)
       continue
     }
     if (words[0] === 'git' && words[1] === 'grep') words = words.slice(1)

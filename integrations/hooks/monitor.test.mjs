@@ -22,7 +22,7 @@ function sandbox(t) {
   mkdirSync(global);
   writeFileSync(join(repo, '.engram', 'index.db'), 'fake');
   const eg = join(root, 'eg-stub');
-  writeFileSync(eg, '#!/usr/bin/env bash\nterm="${@: -1}"\n[[ "$term" == load_* ]] && echo "src/a.py:3 function a.$term def $term() [2L] [callers=4]"\nexit 0\n');
+  writeFileSync(eg, '#!/usr/bin/env bash\nterm="${@: -1}"\nline=3; [[ "$2" == */wt ]] && line=9\n[[ "$term" == load_* ]] && echo "src/a.py:$line function a.$term def $term() [2L] [callers=4]"\nexit 0\n');
   chmodSync(eg, 0o755);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = { ...process.env, ENGRAM_GLOBAL_DIR: global, EG_BIN: eg };
@@ -64,6 +64,7 @@ test('findSymbolLookup rejects text, docs, single files, other repositories, and
     ['rg load_ids src/a.py', 'file_scope'],
     ['rg load_ids /other/src', 'out_of_repo'],
     ['cd /r2 && rg load_ids', 'out_of_repo'],
+    ['cd /r2; cd sub && rg load_ids', 'out_of_repo'],
     ['cd ~/x; rg load_ids src', 'out_of_repo'],
   ];
   for (const [cmd, reason] of no) assert.deepEqual(findSymbolLookup(cmd, '/r'), { eligible: false, reason, terms: [] }, cmd);
@@ -82,6 +83,28 @@ test('chained search gets index hits once, logs the decision, and never logs com
   assert.deepEqual([post.action, post.reason, post.indexed, post.tuning_rev], ['hint', 'inline_hits', true, 0]);
   assert.ok(post.hook_ms > 0);
   assert.doesNotMatch(readFileSync(join(s.global, 'monitor', 'events.jsonl'), 'utf8'), /topsecret|load_ids/);
+});
+
+test('a search inside a nested worktree is answered from that worktree, never from the session repository', (t) => {
+  const s = sandbox(t);
+  const wt = join(s.repo, '.tmp', 'wt');
+  mkdirSync(join(s.global, 'monitor'));
+  writeFileSync(join(s.global, 'monitor', 'tuning.json'), '{"rev":1,"inline_max_per_10m":20}');
+  mkdirSync(join(wt, '.engram'), { recursive: true });
+  writeFileSync(join(wt, '.git'), 'gitdir: elsewhere');
+  const run = (command, extra) => s.hook(bash('PostToolUse', command, extra)).hookSpecificOutput?.additionalContext || '';
+
+  const unindexed = run(`cd ${wt} && ls; rg -n load_none src`);
+  assert.doesNotMatch(unindexed, /src\/a\.py/);
+  assert.deepEqual([s.events().at(-1).repo, s.events().at(-1).indexed], [wt, false]);
+
+  writeFileSync(join(wt, '.engram', 'index.db'), 'fake');
+  assert.match(run(`cd ${wt} && cat run.log; rg -n load_abs ${wt}/src`), /src\/a\.py:9 /);
+  assert.match(run('cd .tmp && cd wt; rg -n load_rel src'), /src\/a\.py:9 /);
+  assert.match(run(`cd ${s.repo}/; ls; cd .tmp/wt && rg -n load_two src`), /src\/a\.py:9 /);
+  assert.match(run('ls; rg -n load_cwd src', { cwd: wt }), /src\/a\.py:9 /);
+  assert.match(run('ls; rg -n load_top src; cd .tmp/wt'), /src\/a\.py:3 /);
+  assert.ok(s.events().every((e) => e.nav_eligible));
 });
 
 test('every session that recorded a cycle stays out of later reports', (t) => {

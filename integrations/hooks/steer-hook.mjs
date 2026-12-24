@@ -48,6 +48,7 @@ import {
   isCodePath,
   isPureSymbolSearch,
   isRepoDiscovery,
+  searchDirs,
   isVerifyCommand,
   LEDGER_KEEP_SECS,
   LEDGER_MAX,
@@ -126,6 +127,14 @@ function findGitRoot(cwd) {
     if (parent === cur) return resolve(cwd);
     cur = parent;
   }
+}
+
+/** Checkout a shell search runs in: a nested worktree has its own index, and the session repo's lines can differ. */
+function searchRepo(command, cwd, repo) {
+  const dirs = searchDirs(command).map((d) => d.replace(/^~(?=\/|$)/, homedir()));
+  if (dirs.some((d) => /[$`]/.test(d) || d === '-')) return repo;
+  const root = findGitRoot(resolve(cwd || repo || '.', ...dirs));
+  return existsSync(join(root, '.git')) ? root : repo;
 }
 
 function hasEngramIndex(repo) {
@@ -605,12 +614,13 @@ function inlineHits(meta, repo, lookup, recent, now) {
 function handlePreToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
   const arm = resolveSteerArm();
   const meta = readJson(metaPath, {});
-  const repo = meta.repo || findGitRoot(payload.cwd);
+  const toolName = typeof payload.tool_name === 'string' ? payload.tool_name : '';
+  const toolInput = payload.tool_input;
+  const sessionRepo = meta.repo || findGitRoot(payload.cwd);
+  const repo = toolName === 'Bash' ? searchRepo(extractCommand(toolInput), payload.cwd, sessionRepo) : sessionRepo;
   if (arm !== 'A4' && arm !== 'A5') return skip('arm_off');
   if (!hasEngramIndex(repo)) return skip('no_index');
 
-  const toolName = typeof payload.tool_name === 'string' ? payload.tool_name : '';
-  const toolInput = payload.tool_input;
   let term = '';
   let scope = '';
 
@@ -618,7 +628,7 @@ function handlePreToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
     const cmd = extractCommand(toolInput);
     const lookup = findSymbolLookup(cmd, repo);
     note({ nav_eligible: lookup.eligible });
-    if (!isRepoDiscovery(cmd, repo)) return skip(lookup.eligible ? 'non_code' : lookup.reason);
+    if (!isRepoDiscovery(cmd, repo)) return skip(lookup.eligible ? 'compound' : lookup.reason);
     const parsed = isPureSymbolSearch(cmd);
     if (!parsed.ok) return skip(lookup.eligible ? 'compound' : lookup.reason);
     const words = cmd.trim().split(/\s+/);
@@ -694,7 +704,9 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
   let inlineTerms = meta.inlineTerms;
   let hint = '';
   let why = '';
-  const lookup = toolName === 'Bash' ? findSymbolLookup(command, repo) : { eligible: false, terms: [] };
+  const lookupRepo = toolName === 'Bash' ? searchRepo(command, payload.cwd, repo) : repo;
+  const lookup = toolName === 'Bash' ? findSymbolLookup(command, lookupRepo) : { eligible: false, terms: [] };
+  if (lookup.eligible) note({ repo: lookupRepo, indexed: hasEngramIndex(lookupRepo) });
   note({ kind: kind || '', nav_eligible: lookup.eligible || (toolName === 'Grep' && Boolean(extractGrepSymbolTerm(toolInput, repo).term)) });
 
   if (!kind) {
@@ -772,7 +784,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
   const editTargets = kind === 'edit' ? extractEditTargets(toolName, toolInput) : [];
   const code =
     kind === 'discover'
-      ? isRepoDiscovery(command, repo)
+      ? lookup.eligible || isRepoDiscovery(command, repo)
       : kind === 'edit'
         ? editTargets.length === 0 || editTargets.some((p) => isCodePath(p, repo))
         : undefined;
@@ -843,7 +855,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
     }
 
     if (!hint && (arm === 'A4' || arm === 'A5') && allEgKinds.size === 0) {
-      const inline = inlineHits(meta, repo, lookup, recent, now);
+      const inline = inlineHits(meta, lookupRepo, lookup, recent, now);
       if (inline) {
         inlineTerms = inline.shown;
         metaDirty = true;
@@ -853,11 +865,11 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
       }
     }
 
-    if (!hint && kind === 'discover' && code !== false && hasEngramIndex(repo)) {
+    if (!hint && kind === 'discover' && code !== false && hasEngramIndex(lookupRepo)) {
       const lastDisc = recent.length > 0 ? recent[recent.length - 1] : null;
       const consecutiveSym = Boolean(entry.sym) && lastDisc?.k === 'discover' && Boolean(lastDisc?.sym);
       if (hintAfter(recent, lastDiscoveryHint, now, command) || (consecutiveSym && now - lastDiscoveryHint >= tuning.discovery_quiet_secs)) {
-        hint = `engram: use \`mcp__engram__search\` (terms, root="${repo}"), \`callers\`, or \`context\` for path:line + caller counts before Bash/Grep.`;
+        hint = `engram: use \`mcp__engram__search\` (terms, root="${lookupRepo}"), \`callers\`, or \`context\` for path:line + caller counts before Bash/Grep.`;
         why = 'discovery';
         lastDiscoveryHint = now;
         metaDirty = true;

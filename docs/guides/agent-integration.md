@@ -271,6 +271,8 @@ node ~/.engram/hooks/monitor.mjs report --window 60m
 A search inside one named file is not counted: reading a known file directly is fine.
 A chained command such as `ls; rg load_config src` cannot be redirected without
 losing its other steps, so the hook attaches matching index entries to its result.
+Entries come from the checkout the search runs in: after `cd` into a Git worktree the
+hook uses that worktree's index, and attaches nothing if it has none.
 
 ### Reuse Usage Telemetry
 
