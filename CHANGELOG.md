@@ -15,7 +15,7 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - Read [evaluation](docs/benchmarks/evaluation.md) for the public evidence summary and its limitations, not replacement original evidence.
 - Internal evaluation corpus names are neutralized as `corpus-a` and `corpus-b`.
 
-## [1.6.2] - 2026-12-20
+## [1.6.2] - 2026-12-24
 
 ### Added
 - **Soft One Story TUI & Antigravity Sidebar (`eg dashboard`)**: Replaced the 5-tab aggregate dashboard (`Pulse`, `Efficiency`, `Reuse`, `Memories`, `Arch`) with the 4-screen Story TUI (`1 Recap`, `2 Replay`, `3 Memory`, `4 Health`), `--recap`, EN/VI i18n (`--lang`), Soft One theme override (`--theme`), ASCII glyph fallback, and matching Soft One web sidebar views.
