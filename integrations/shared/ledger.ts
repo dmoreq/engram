@@ -492,6 +492,37 @@ export function searchDirs(command: string | undefined): string[] {
 }
 
 /**
+ * Files changed by in-place `sed`/`perl`, each as path segments to resolve in order (`cd` targets, then the file).
+ * Null when a target cannot be read from the command text.
+ */
+export function shellEditTargets(command: string | undefined): string[][] | null {
+  const dirs: string[] = []
+  const out: string[][] = []
+  for (const stages of shellChunks((command ?? '').replace(HEREDOC_RE, '\n'))) {
+    const words = stripPrefix(stages[0] ?? [])
+    if (words[0] === 'cd') dirs.push(words[1] ?? '~')
+    if (!/^(?:sed|perl)$/.test(words[0] ?? '') || !words.some(w => /^-\w*i/.test(w))) continue
+    let scripted = false
+    const operands: string[] = []
+    for (let i = 1; i < words.length; i++) {
+      const w = words[i]!
+      if (w === '-e' || w === '-f' || (words[0] === 'perl' && /^-\w*e$/.test(w))) {
+        scripted = true
+        i++
+      } else if (/^\d?>/.test(w)) {
+        if (/>$/.test(w)) i++
+      } else if (w && !w.startsWith('-')) {
+        operands.push(w)
+      }
+    }
+    const files = scripted ? operands : operands.slice(1)
+    if (files.length === 0 || [...dirs, ...files].some(f => /[$`*?{[]/.test(f))) return null
+    for (const f of files) out.push([...dirs, f])
+  }
+  return out.length > 0 ? out : null
+}
+
+/**
  * Find repository-wide symbol searches inside any shell command, chained or piped.
  * A search confined to named files is `file_scope`: reading a known file directly is legitimate.
  */

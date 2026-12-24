@@ -49,6 +49,7 @@ import {
   isPureSymbolSearch,
   isRepoDiscovery,
   searchDirs,
+  shellEditTargets,
   isVerifyCommand,
   LEDGER_KEEP_SECS,
   LEDGER_MAX,
@@ -431,6 +432,28 @@ function extractCommand(toolInput) {
   return undefined;
 }
 
+/** Files an in-place shell edit changed; empty when unknown, which keeps the edit counted. */
+function shellEditFiles(command, cwd) {
+  const files = [];
+  for (const parts of shellEditTargets(command) || []) {
+    const steps = parts.map((d) => d.replace(/^~(?=\/|$)/, homedir()));
+    // The payload cwd can already include the command's own `cd`.
+    const file = [resolve(cwd || '.', ...steps), resolve(cwd || '.', steps.at(-1))].find((f) => existsSync(f));
+    if (!file) return [];
+    files.push(file);
+  }
+  return files;
+}
+
+/** Source that `eg reuse` and `eg impact --diff` can check: Git-ignored files are neither indexed nor in a diff. */
+function isCheckableEdit(path, cwd, repo) {
+  if (!isCodePath(path, repo)) return false;
+  const file = resolve(cwd || repo || '.', path);
+  const root = findGitRoot(dirname(file));
+  if (!existsSync(join(root, '.git'))) return Boolean(repo) && file.startsWith(`${repo}/`);
+  return spawnSync('git', ['-C', root, 'check-ignore', '-q', '--', file], { stdio: 'ignore', timeout: 500 }).status !== 0;
+}
+
 function extractEditTargets(toolName, toolInput) {
   if (toolName === 'apply_patch') {
     const raw =
@@ -781,12 +804,13 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
     return postHint(hint, why);
   }
 
-  const editTargets = kind === 'edit' ? extractEditTargets(toolName, toolInput) : [];
+  const editTargets = kind !== 'edit' ? [] : toolName === 'Bash' ? shellEditFiles(command, payload.cwd) : extractEditTargets(toolName, toolInput);
+  const codeTargets = editTargets.filter((p) => isCheckableEdit(p, payload.cwd, repo));
   const code =
     kind === 'discover'
       ? lookup.eligible || isRepoDiscovery(command, repo)
       : kind === 'edit'
-        ? editTargets.length === 0 || editTargets.some((p) => isCodePath(p, repo))
+        ? editTargets.length === 0 || codeTargets.length > 0
         : undefined;
   const entry = {
     t: now,
@@ -813,7 +837,6 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
 
   if (isPhaseArm && !toolFailed) {
     if (kind === 'edit' && code !== false) {
-      const codeTargets = editTargets.filter((p) => isCodePath(p, repo));
       for (const p of codeTargets.length > 0 ? codeTargets : ['edited-file']) {
         const rel = normalizeRepoRel(p, repo) || p;
         needReuse = pushUniqueCapped(needReuse, rel);

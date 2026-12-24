@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildReport, navTarget, readLines } from './monitor.mjs';
-import { findSymbolLookup } from './shared/ledger.mjs';
+import { findSymbolLookup, shellEditTargets } from './shared/ledger.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const HOOK = join(here, 'steer-hook.mjs');
@@ -105,6 +105,42 @@ test('a search inside a nested worktree is answered from that worktree, never fr
   assert.match(run('ls; rg -n load_cwd src', { cwd: wt }), /src\/a\.py:9 /);
   assert.match(run('ls; rg -n load_top src; cd .tmp/wt'), /src\/a\.py:3 /);
   assert.ok(s.events().every((e) => e.nav_eligible));
+});
+
+test('shellEditTargets reads in-place sed and perl targets, and gives up on unclear ones', () => {
+  const cases = [
+    ["sed -i '' 's/a/b/' x.py", [['x.py']]],
+    ["cd d && sed -i.bak -e 's/a/b/' -e 's/c/d/' x.py y.py; ls", [['d', 'x.py'], ['d', 'y.py']]],
+    ["perl -0pi -e 's/a/b/' src/x.rs 2>/dev/null", [['src/x.rs']]],
+    ["sed -i '' 's/a/b/' $F", null],
+    ["sed -i '' 's/a/b/' src/*.rs", null],
+    ["sed -n '1,5p' x.py", null],
+  ];
+  for (const [cmd, want] of cases) assert.deepEqual(shellEditTargets(cmd), want, cmd);
+});
+
+test('edits that Git ignores never ask for post-edit checks; tracked, new, and unclear edits still do', (t) => {
+  const s = sandbox(t);
+  for (const key of Object.keys(s.env)) if (key.startsWith('GIT_')) delete s.env[key];
+  rmSync(join(s.repo, '.git'), { recursive: true });
+  assert.equal(spawnSync('git', ['init', '-q', s.repo], { env: s.env }).status, 0);
+  writeFileSync(join(s.repo, '.gitignore'), '.tmp/\n');
+  mkdirSync(join(s.repo, '.tmp'));
+  for (const f of ['.tmp/probe.py', 'app.py']) writeFileSync(join(s.repo, f), 'x = 1\n');
+  writeFileSync(join(s.root, 'outside.py'), 'x = 1\n');
+  const blocked = (session_id, tool) => {
+    s.hook({ hook_event_name: 'PostToolUse', session_id, ...tool });
+    return s.hook({ hook_event_name: 'Stop', session_id }).decision === 'block';
+  };
+  const write = (file_path) => ({ tool_name: 'Write', tool_input: { file_path } });
+  const shell = (command, cwd = s.repo) => ({ tool_name: 'Bash', tool_input: { command }, cwd });
+  assert.equal(blocked('a', write(join(s.repo, '.tmp/probe.py'))), false);
+  assert.equal(blocked('b', write(join(s.root, 'outside.py'))), false);
+  assert.equal(blocked('c', shell("sed -i '' 's/1/2/' .tmp/probe.py")), false);
+  assert.equal(blocked('d', shell("cd .tmp && sed -i '' 's/1/2/' probe.py", join(s.repo, '.tmp'))), false);
+  assert.equal(blocked('e', write(join(s.repo, 'app.py'))), true);
+  assert.equal(blocked('f', shell("sed -i '' 's/1/2/' .tmp/probe.py app.py")), true);
+  assert.equal(blocked('g', shell("sed -i '' 's/1/2/' $FILE")), true);
 });
 
 test('every session that recorded a cycle stays out of later reports', (t) => {
