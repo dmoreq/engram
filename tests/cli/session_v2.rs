@@ -2,6 +2,8 @@
 
 use std::process::Command;
 
+use super::common::stripped_git;
+
 #[test]
 fn session_v2_exports_engine_and_supports_engine_only() {
     let root = std::env::temp_dir().join(format!("eg-sess-v2-{}", std::process::id()));
@@ -101,17 +103,17 @@ fn session_v2_exports_engine_and_supports_engine_only() {
     assert_eq!(no_idx_doc["engine"]["index"]["orphans"], 1);
 
     // Real git repo reports working_tree_dirty false (clean) -> true (modified tracked file).
-    let git_ok = Command::new("git")
+    let git_ok = stripped_git()
         .args(["init"])
         .current_dir(&root)
         .status()
         .is_ok_and(|s| s.success());
     if git_ok {
-        let _ = Command::new("git")
+        let _ = stripped_git()
             .args(["add", "src/a.py"])
             .current_dir(&root)
             .status();
-        let _ = Command::new("git")
+        let _ = stripped_git()
             .args([
                 "-c",
                 "user.name=test",

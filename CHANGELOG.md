@@ -30,7 +30,7 @@ patch because a version mismatch resets `.engram/index.db` by contract.
 - **Git DIRC, Resolution, Reuse & Hybrid RRF**: Fixed racy-git `working_tree_dirty` detection with targeted `git --literal-pathspecs diff-index`, fixed TS/Web/Rust scope and workspace resolution, fixed post-build `impact --diff` and `ego` 2-hop determinism, added deterministic tie-breakers to PPR FTS5 seeding, stabilized `D_AST` (`MIN_AST_NODES_HIGH = 36` with scoped variant RHS preserved) and `YAGNI` vetoes, and lowered the hybrid RRF popularity tie-breaker to `5e-6`.
 - **CI, Installer & Evaluation Gates**: Scoped `release.yml` write permissions to the `publish` job (preserving Homebrew tap automation), added `setup-node`, `sync-sidebar-view.sh --check`, `--features judge`, and `node --test` checks to `ci.yml`, added atomic `.bak` writes and ES2022 `.mjs` hook deployment to `scripts/install.sh`, and hardened benchmark/eval scorers.
 - **Session attribution**: `eg` CLI calls made by Claude Code now carry its session id instead of an empty `session` field in `usage.log`.
-- **Tests under a commit hook**: Node end-to-end tests ignore inherited `GIT_*` variables, so committing from a worktree no longer marks the main repository as bare.
+- **Tests under a commit hook**: Node end-to-end tests and the Rust session test ignore inherited `GIT_*` variables, so committing from a worktree no longer marks the main repository as bare.
 
 ## [1.6.1] - 2026-12-19
 
