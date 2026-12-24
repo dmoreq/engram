@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { handleHook } from './hook.mjs';
 import { DIRECTIVE_CAPTURE_HINT } from '../shared/steer.mjs';
 
+// Inside a commit hook these point at the real repository, and `git init` would reconfigure it.
+for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key];
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REAL_EG_BIN = resolve(HERE, '../../../../target/release/eg');
 

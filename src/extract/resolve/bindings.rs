@@ -470,3 +470,15 @@ pub(super) fn chain_from_module(
     }
     Outcome::Unresolved
 }
+
+/// An untyped parameter or local of `scope` hides every outer binding of the
+/// same name: `db = Database()` at module level says nothing about the type
+/// of a parameter named `db`.
+pub(super) fn untyped_local(fctx: &FileCtx, scope: &str, var: &str) -> bool {
+    !scope.is_empty()
+        && fctx
+            .bindings
+            .locals
+            .get(scope)
+            .is_some_and(|names| names.contains(var))
+}

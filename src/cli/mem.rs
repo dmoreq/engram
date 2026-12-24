@@ -19,7 +19,7 @@ pub enum MemAction {
         /// several values or a repeated flag.
         #[arg(long, num_args = 1..)]
         tags: Vec<String>,
-        /// Whitespace-separated qualnames / repo paths the note is about
+        /// Space- or comma-separated qualnames / repo paths the note is about
         /// (<= 16 x 256 chars). Accepts several values or a repeated flag.
         #[arg(long, num_args = 1..)]
         refs: Vec<String>,

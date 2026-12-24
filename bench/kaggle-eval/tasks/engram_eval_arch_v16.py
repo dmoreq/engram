@@ -454,7 +454,11 @@ def engram_eval_arch_v16(llm, task_id: str, suite: str, arm: str) -> float:
                 reply = llm.prompt(next_msg, **prompt_options)
                 if not (reply or "").strip() and not retried_blank_reply:
                     retried_blank_reply = True
-                    reply = llm.prompt(next_msg, **prompt_options)
+                    retry_options = {**prompt_options, "reasoning": "none", "seed": 1}
+                    reply = llm.prompt(
+                        f"{next_msg}\nRespond directly with one valid JSON object only.",
+                        **retry_options,
+                    )
                 if not (reply or "").strip():
                     break
                 doc, ok = extract_json(reply)

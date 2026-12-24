@@ -8,7 +8,8 @@
 //! which the agent worktree shell sets, is trusted.
 //!
 //! Only a marker's presence is read, never its value: several of these
-//! variables ship secrets.
+//! variables ship secrets. The one value read is `CLAUDE_CODE_SESSION_ID`, an
+//! opaque id used as the session tag.
 
 use std::cell::RefCell;
 
@@ -31,18 +32,22 @@ static MCP_SESSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Session attribution for memory rows and journal lines: an explicit
 /// `$ENGRAM_SESSION` override wins over the process-lifetime MCP session id.
+/// A plain CLI call falls back to the session id Claude Code exports to its
+/// shells. An MCP server never does: one server process can outlive a session
+/// and serve several repositories, so its inherited id would misattribute.
 pub fn session_tag() -> String {
     resolve_session_tag(
         env_tag("ENGRAM_SESSION"),
         MCP_SESSION.get().map(String::as_str),
+        env_tag("CLAUDE_CODE_SESSION_ID"),
     )
 }
 
-fn resolve_session_tag(explicit: String, mcp: Option<&str>) -> String {
+fn resolve_session_tag(explicit: String, mcp: Option<&str>, host: String) -> String {
     if !explicit.is_empty() {
         explicit
     } else {
-        mcp.unwrap_or_default().to_string()
+        mcp.map_or(host, str::to_string)
     }
 }
 
@@ -201,4 +206,20 @@ fn identify(current: Option<String>, lookup: impl Fn(&str) -> Option<String>) ->
         return "zed".to_string();
     }
     "user".to_string()
+}
+
+#[cfg(test)]
+mod session_tag_tests {
+    use super::resolve_session_tag;
+
+    #[test]
+    fn session_tag_prefers_override_then_mcp_then_host() {
+        let tag = |explicit: &str, mcp: Option<&str>, host: &str| {
+            resolve_session_tag(explicit.to_string(), mcp, host.to_string())
+        };
+        assert_eq!(tag("task", Some("mcp-1"), "host"), "task");
+        assert_eq!(tag("", Some("mcp-1"), "host"), "mcp-1");
+        assert_eq!(tag("", None, "host"), "host");
+        assert_eq!(tag("", None, ""), "");
+    }
 }

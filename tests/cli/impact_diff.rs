@@ -267,3 +267,61 @@ fn impact_diff_base_classifies_body_sig_and_added_and_rejects_bad_refs() {
         assert_eq!(res.status.code(), Some(2), "expected exit 2 for {bad:?}");
     }
 }
+
+#[test]
+fn impact_diff_states_the_cut_when_limit_hides_callers() {
+    let repo = temp_repo("impact-diff-cap-notice");
+    init_git_repo(&repo);
+    write(&repo, "core.py", "def core():\n    return 1\n");
+    for i in 0..6 {
+        write(
+            &repo,
+            &format!("u{i}.py"),
+            &format!("from core import core\n\ndef user_{i}():\n    return core()\n"),
+        );
+    }
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let (code, _, err) = build(&repo);
+    assert_eq!(code, 0, "{err}");
+    write(&repo, "core.py", "def core():\n    return 2\n");
+
+    let full = eg(&repo)
+        .args(["impact", "--diff", "--limit", "1000"])
+        .output()
+        .unwrap();
+    let full_out = String::from_utf8_lossy(&full.stdout);
+    assert_eq!(full.status.code(), Some(0));
+    assert!(!full_out.contains("showing"), "{full_out}");
+    let total = full_out.matches("(hop 1)").count();
+    assert!(total >= 6, "{full_out}");
+
+    let capped = eg(&repo)
+        .args(["impact", "--diff", "--limit", "2"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&capped.stdout);
+    let err = String::from_utf8_lossy(&capped.stderr);
+    assert_eq!(capped.status.code(), Some(0));
+    assert!(
+        out.contains(&format!("impacted callers (showing 2 of {total}):")),
+        "{out}"
+    );
+    assert!(err.contains("[eg] capped at"), "{err}");
+
+    let zero = eg(&repo)
+        .args(["impact", "--diff", "--limit", "0"])
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&zero.stdout);
+    assert!(
+        out.contains(&format!("impacted callers (showing 0 of {total}):")),
+        "{out}"
+    );
+    assert!(
+        !out.contains(&format!(
+            "impacted callers (showing 0 of {total}):\n  (none)"
+        )),
+        "a capped section must not read as empty: {out}"
+    );
+}

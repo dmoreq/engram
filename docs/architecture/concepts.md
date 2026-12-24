@@ -75,8 +75,7 @@ shop/models.py:20 [ambiguous] shop.models.DiscountedOrder.discount
 groups rows by caller file by default; `--sites` lists each site, `--diff` maps uncommitted git hunks to affected callers and tests, and `--co-change` surfaces files historically edited together.
 
 `--explain` is supported on `eg reuse` (appending detector and reason codes to each
-candidate) and `eg mem query` (appending one causal `why:` line per shown
-ranked note).
+candidate).
 
 ## Exit codes
 

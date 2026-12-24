@@ -145,11 +145,12 @@ pub fn impact_diff(
     };
 
     let mod_syms: Vec<String> = modified.iter().map(|m| m.row.qualname.clone()).collect();
-    let (mut lines, shown) = format_diff_output(&modified, &callers, &reuse_hints, &co_hits, limit);
+    let (mut lines, shown, total) =
+        format_diff_output(&modified, &callers, &reuse_hints, &co_hits, limit);
     crate::query::mem_surface::append_anchored_memories(qctx, &mod_files, &mod_syms, &mut lines);
     crate::journal::set_src_bytes(crate::query::sum_src_bytes(qctx.conn, &mod_files));
     crate::journal::record_result(crate::journal::OutcomeCounts::of(shown, shown), false, 0);
-    let mut lq = LineQuery::new(lines, String::new(), shown);
+    let mut lq = LineQuery::new(lines, crate::query::cap_stderr(shown, total), shown);
     lq.truncated = callers.len() >= limit;
     Ok(lq)
 }
@@ -362,13 +363,25 @@ fn collect_modified_files(modified: &[ModifiedSymbol]) -> Vec<String> {
     files
 }
 
+/// Section header that states the cut when `--limit` hides rows, so a capped
+/// section is never mistaken for the complete dependent set.
+fn section_header(header: &str, shown: usize, total: usize) -> String {
+    if total <= shown {
+        return header.to_string();
+    }
+    format!(
+        "{} (showing {shown} of {total}):",
+        header.trim_end_matches(':')
+    )
+}
+
 fn format_modified_section(
     modified: &[ModifiedSymbol],
     limit: usize,
     lines: &mut Vec<String>,
 ) -> usize {
-    lines.push("modified symbols:".to_string());
     let shown = modified.len().min(limit);
+    lines.push(section_header("modified symbols:", shown, modified.len()));
     for m in modified.iter().take(limit) {
         lines.push(format!(
             "  {}:{}-{} {} {} [{}]",
@@ -389,9 +402,9 @@ fn format_caller_section(
     limit: usize,
     lines: &mut Vec<String>,
 ) -> usize {
-    lines.push(header.to_string());
     let shown = items.len().min(limit);
-    if shown == 0 {
+    lines.push(section_header(header, shown, items.len()));
+    if items.is_empty() {
         lines.push("  (none)".to_string());
     } else {
         for item in items.iter().take(limit) {
@@ -413,7 +426,7 @@ fn format_diff_output(
     reuse_hints: &[String],
     co_hits: &[super::cochange::CoChangeHit],
     limit: usize,
-) -> (Vec<String>, usize) {
+) -> (Vec<String>, usize, usize) {
     let mut lines = vec![
         "eg: impact --diff — resolved static edges only (depth <= 3); dynamic dispatch may hide dependents".to_string(),
     ];
@@ -436,5 +449,7 @@ fn format_diff_output(
     }
     super::cochange::format_co_change_section(co_hits, &mut lines);
 
-    (lines, mod_shown + tests_shown + prod_shown + co_hits.len())
+    let shown = mod_shown + tests_shown + prod_shown + co_hits.len();
+    let total = modified.len() + callers.len() + co_hits.len();
+    (lines, shown, total)
 }

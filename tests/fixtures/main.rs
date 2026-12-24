@@ -16,5 +16,6 @@ mod python_src_layout;
 mod resolver_accuracy;
 mod rust;
 mod rust_chains;
+mod shadowing;
 mod typescript;
 mod web;

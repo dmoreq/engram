@@ -366,10 +366,10 @@ EG_TOOLS_DOC = (
 
 ROUTING_DOC = (
     "Route by task:\n"
-    "- Impact: eg_impact(symbol=qualname, split_tests=true). Merge both sections and check references with grep_search.\n"
-    "- Root cause: eg_context([\"file:line\"], body=true, hops=2).\n"
-    "- Reuse: eg_search(concepts) then verify the helper body and call it.\n"
-    "- Memory: eg_mem_query(API names). Check defaults too. Copy the full key after key=.\n"
+    "- Impact: eg_impact(symbol=qualname, split_tests=true, depth=1) first.\n"
+    "- Root cause: eg_context([\"file:line\"], body=true, hops=2) first.\n"
+    "- Reuse: eg_search(concept terms, semantic=true) first.\n"
+    "- Memory: eg_mem_query(API names) first. Copy the full key after key=.\n"
 )
 
 
@@ -613,13 +613,17 @@ def engram_eval_v2(llm, sample_id: str, arm: str) -> float:
             empty_abort = False
             with kbench.chats.new(chat_tag):
                 next_msg = build_initial_prompt(row, arm)
+                if attempt > 0:
+                    next_msg += "\nRespond directly with one valid JSON object only."
+                prompt_kwargs = {
+                    "reasoning": "none" if attempt > 0 else os.environ.get("REASONING", "low"),
+                    "extra_api_params": {"max_tokens": MAX_OUTPUT_TOKENS},
+                }
+                if attempt > 0:
+                    prompt_kwargs["seed"] = attempt
                 for turn in range(1, MAX_TURNS + 1):
                     turns = turn
-                    reply = llm.prompt(
-                        next_msg,
-                        reasoning=os.environ.get("REASONING", "low"),
-                        extra_api_params={"max_tokens": MAX_OUTPUT_TOKENS},
-                    )
+                    reply = llm.prompt(next_msg, **prompt_kwargs)
                     if not (reply or "").strip():
                         # OpenAICompletionSerializer serializes "" as null, which causes HTTP 400 on subsequent turns.
                         empty_abort = True

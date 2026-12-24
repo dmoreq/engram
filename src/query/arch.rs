@@ -16,6 +16,7 @@ mod render;
 mod slim;
 
 const CYCLE_PREVIEW: usize = 6;
+const CYCLE_FOCUS_PREVIEW: usize = 64;
 pub const DEFAULT_ARCH_MAX_BYTES: usize = 4096;
 pub const MIN_ARCH_MAX_BYTES: usize = 256;
 pub const MAX_ARCH_MAX_BYTES: usize = 32_768;
@@ -356,7 +357,7 @@ pub fn run_arch(ctx: &QueryCtx<'_>, opts: ArchOpts) -> Result<LineQuery> {
         (l, t, tr, paths)
     } else {
         let paths = collect_referenced_paths(&report);
-        let (l, t, tr) = render::render_report(&report, opts.focus, max_bytes);
+        let (l, t, tr) = render::render_report(&report, opts.focus, opts.path.is_some(), max_bytes);
         (l, t, tr, paths)
     };
 

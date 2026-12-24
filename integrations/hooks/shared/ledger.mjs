@@ -367,3 +367,189 @@ export function detectVerifyLoop(
   }
   return null
 }
+
+/** Why a shell command is, or is not, a symbol lookup that the engram index could answer. */
+
+
+
+
+
+
+const HEREDOC_RE = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g
+const LOOKUP_VALUE_FLAGS = new Set([...VALUE_FLAGS, '-g', '--glob', '--include', '--exclude', '--exclude-dir', '--color', '-d', '--max-depth', '-r', '--replace'])
+const GREP_VALUE_FLAGS = new Set([...LOOKUP_VALUE_FLAGS].filter(f => f !== '-r' && f !== '-T' && f !== '-t'))
+const DECL_PREFIX_RE = /^(?:(?:pub|export|async|static|public|private)(?:\\s[+*]?|\s)+)*(?:def|class|fn|function|struct|enum|trait|impl|interface|type|const|let|var)(?:\\s[+*]?|\s)+/
+const SYMBOL_SHAPE_RE = /_|[a-z][A-Z]|^[A-Z][a-z]+[A-Z]|\w\.\w|::/
+
+/** Split on unquoted shell separators; each chunk becomes pipeline stages of unquoted words. */
+function shellChunks(command        )               {
+  const chunks               = [[[]]]
+  let word = ''
+  let inWord = false
+  let quote = ''
+  const stage = () => chunks[chunks.length - 1] [chunks[chunks.length - 1] .length - 1]
+  const flush = () => {
+    if (inWord) stage().push(word)
+    word = ''
+    inWord = false
+  }
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]
+    if (quote) {
+      if (ch === quote) quote = ''
+      else if (ch === '\\' && quote === '"' && /["\\$`]/.test(command[i + 1] ?? '')) word += command[++i]
+      else word += ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+      inWord = true
+    } else if (ch === '\\' && i + 1 < command.length) {
+      word += command[++i]
+      inWord = true
+    } else if (ch === ';' || ch === '\n' || ((ch === '&' || ch === '|') && command[i + 1] === ch)) {
+      flush()
+      if (ch === '&' || ch === '|') i++
+      chunks.push([[]])
+    } else if (ch === '|') {
+      flush()
+      chunks[chunks.length - 1] .push([])
+    } else if (/\s/.test(ch)) {
+      flush()
+    } else {
+      word += ch
+      inWord = true
+    }
+  }
+  flush()
+  return chunks
+}
+
+const FILE_NAME_RE = /\.(?:md|mdx|txt|jsonl?|ya?ml|toml|lock|csv|tsv|log|io|com|org|svg|png|parquet|xz|gz|zip|sh|py|rs|tsx?|m?js|html|css)$/i
+
+/**
+ * Symbols named by a search pattern: `def foo|Bar\(` gives `foo`, `Bar`.
+ * Plain lowercase words, file names, and patterns that are mostly free text give nothing,
+ * because an index of definitions cannot answer them.
+ */
+function patternSymbols(pattern        )           {
+  const parts = pattern.replace(/\\\|/g, '|').split('|').filter(Boolean)
+  const out           = []
+  for (const part of parts) {
+    const bare = part.replace(/\\b/g, '').replace(/^[\^(]+/, '')
+    const declared = DECL_PREFIX_RE.test(bare)
+    const called = /\w\\?\($/.test(bare)
+    const name = bare.replace(DECL_PREFIX_RE, '').replace(/(?:\\?[(){:]|\\s\*?|\))+$/, '').replace(/\\\./g, '.')
+    if (!SYMBOL_IDENT_RE.test(name) || name.includes('-') || FILE_NAME_RE.test(name)) continue
+    if (declared || called || SYMBOL_SHAPE_RE.test(name)) out.push(name)
+  }
+  return out.length * 2 >= parts.length ? [...new Set(out)] : []
+}
+
+/** Pattern, path operands, and glob filters of one `rg`/`grep` stage; null when it lists files or inverts the match. */
+function searchOperands(words          )                                                               {
+  const valueFlags = words[0] === 'rg' ? LOOKUP_VALUE_FLAGS : GREP_VALUE_FLAGS
+  const operands           = []
+  const globs           = []
+  let pattern
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i]
+    if (/^\d?>/.test(w)) {
+      if (/>$/.test(w)) i++
+    } else if (w === '--files' || w === '-f' || w === '-v' || w === '--invert-match' || w === '--type-list') {
+      return null
+    } else if (w === '-e' || w === '--regexp') {
+      pattern = pattern === undefined ? words[++i] ?? '' : `${pattern}|${words[++i] ?? ''}`
+    } else if (/^--(?:glob|include)=/.test(w)) {
+      globs.push(w.slice(w.indexOf('=') + 1))
+    } else if (valueFlags.has(w)) {
+      const value = words[++i] ?? ''
+      if (w === '-g' || w === '--glob' || w === '--include') globs.push(value)
+    } else if (!w.startsWith('-') || w === '-') {
+      operands.push(w)
+    }
+  }
+  if (pattern === undefined) pattern = operands.shift()
+  return pattern ? { pattern, paths: operands, globs: globs.filter(g => !g.startsWith('!')) } : null
+}
+
+function lookupScope(paths          , globs          , repoRoot        )                         {
+  if (globs.length > 0 && globs.every(g => NON_CODE_PATH.test(g.replace(/\}$/, '')))) return 'non_code'
+  if (paths.length === 0) return 'ok'
+  const inRepo = paths.filter(p => !/^[~$]/.test(p) && !/^\.\.(?:\/|$)/.test(p) && (!p.startsWith('/') || p === repoRoot || p.startsWith(`${repoRoot}/`)))
+  if (inRepo.length === 0) return 'out_of_repo'
+  const code = inRepo.filter(p => isCodePath(p, repoRoot) && !/(?:^|\/)(?:docs?|logs?|\.tmp|\.venv|dist)(?:\/|$)/.test(p.slice(p.startsWith(repoRoot) ? repoRoot.length : 0)))
+  if (code.length === 0) return 'non_code'
+  return code.every(p => /\.[A-Za-z]\w{0,5}$/.test(p) && !p.includes('*')) ? 'file_scope' : 'ok'
+}
+
+/** `cd` targets that apply when the first `rg`/`grep` of a command runs, in order. */
+export function searchDirs(command                    )           {
+  const dirs           = []
+  for (const stages of shellChunks((command ?? '').replace(HEREDOC_RE, '\n'))) {
+    const words = stripPrefix(stages[0] ?? [])
+    if (words[0] === 'cd') dirs.push(words[1] ?? '~')
+    else if (SEARCH_HEADS.has(words[0] ?? '') || (words[0] === 'git' && words[1] === 'grep')) break
+  }
+  return dirs
+}
+
+/**
+ * Files changed by in-place `sed`/`perl`, each as path segments to resolve in order (`cd` targets, then the file).
+ * Null when a target cannot be read from the command text.
+ */
+export function shellEditTargets(command                    )                    {
+  const dirs           = []
+  const out             = []
+  for (const stages of shellChunks((command ?? '').replace(HEREDOC_RE, '\n'))) {
+    const words = stripPrefix(stages[0] ?? [])
+    if (words[0] === 'cd') dirs.push(words[1] ?? '~')
+    if (!/^(?:sed|perl)$/.test(words[0] ?? '') || !words.some(w => /^-\w*i/.test(w))) continue
+    let scripted = false
+    const operands           = []
+    for (let i = 1; i < words.length; i++) {
+      const w = words[i]
+      if (w === '-e' || w === '-f' || (words[0] === 'perl' && /^-\w*e$/.test(w))) {
+        scripted = true
+        i++
+      } else if (/^\d?>/.test(w)) {
+        if (/>$/.test(w)) i++
+      } else if (w && !w.startsWith('-')) {
+        operands.push(w)
+      }
+    }
+    const files = scripted ? operands : operands.slice(1)
+    if (files.length === 0 || [...dirs, ...files].some(f => /[$`*?{[]/.test(f))) return null
+    for (const f of files) out.push([...dirs, f])
+  }
+  return out.length > 0 ? out : null
+}
+
+/**
+ * Find repository-wide symbol searches inside any shell command, chained or piped.
+ * A search confined to named files is `file_scope`: reading a known file directly is legitimate.
+ */
+export function findSymbolLookup(command                    , repoRoot        )               {
+  let reason                         = 'no_search'
+  const terms           = []
+  let dir = ''
+  let outside = false
+  for (const stages of shellChunks((command ?? '').replace(HEREDOC_RE, '\n'))) {
+    let words = stripPrefix(stages[0] ?? [])
+    if (words[0] === 'cd') {
+      const to = (words[1] ?? '~').replace(/(.)\/+$/, '$1')
+      if (/^[/~$]/.test(to)) dir = to
+      else if (dir) dir = `${dir}/${to}`
+      outside = dir !== '' && dir !== repoRoot && !dir.startsWith(`${repoRoot}/`)
+      continue
+    }
+    if (words[0] === 'git' && words[1] === 'grep') words = words.slice(1)
+    if (!SEARCH_HEADS.has(words[0] ?? '')) continue
+    const found = searchOperands(words)
+    if (!found) continue
+    const symbols = patternSymbols(found.pattern)
+    let verdict                         = symbols.length === 0 ? 'not_symbol' : lookupScope(found.paths, found.globs, repoRoot)
+    if (outside && !found.paths.some(p => p.startsWith(`${repoRoot}/`))) verdict = 'out_of_repo'
+    if (verdict === 'ok') terms.push(...symbols)
+    if (reason !== 'ok') reason = verdict
+  }
+  return { eligible: terms.length > 0, reason, terms: [...new Set(terms)] }
+}

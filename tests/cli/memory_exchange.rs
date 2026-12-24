@@ -228,3 +228,43 @@ fn mem_import_migrates_v5_jsonl_payloads() {
     assert_eq!(code, 0);
     assert!(stdout.contains("later updated_at wins"), "{stdout}");
 }
+
+#[test]
+fn scratch_refs_are_stored_with_a_warning_and_survive_import() {
+    let repo = temp_repo("mem-scratch-refs");
+    let write_ref = |key: &str, refs: &str| {
+        mem_out(
+            &repo,
+            &[
+                "write",
+                key,
+                "--kind",
+                "fact",
+                "--refs",
+                refs,
+                "--body",
+                "probe result",
+            ],
+        )
+    };
+    let (code, out, err) = write_ref("probe", ".tmp/diag/a.py,.tmp/run.log,src/lib.rs");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("warning: '.tmp/' refs may be deleted (.tmp/diag/a.py, .tmp/run.log)"),
+        "{out}"
+    );
+    let (code, out, err) = write_ref("durable", "src/lib.rs");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("warning:"), "{out}");
+    let (code, out, _) = write_ref("internal", ".engram/index.db");
+    assert_eq!(code, 2, "{out}");
+
+    let (code, dump, err) = mem_out(&repo, &["export"]);
+    assert_eq!(code, 0, "{err}");
+    let other = temp_repo("mem-scratch-refs-import");
+    let path = other.join("notes.jsonl");
+    fs::write(&path, dump).unwrap();
+    let (code, out, err) = mem_out(&other, &["import", path.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("imported 2"), "{out}");
+}

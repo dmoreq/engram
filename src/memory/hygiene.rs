@@ -1,5 +1,5 @@
 //! Write-time ref hygiene for `mem write`: blocks unsafe tokens,
-//! symlink-escaping refs, and transient/internal/external refs without `--confirm`.
+//! symlink-escaping refs, and internal/external refs without `--confirm`.
 
 use std::path::{Component, Path};
 
@@ -62,7 +62,8 @@ fn split_ref_suffix(tok: &str) -> (&str, &str) {
     (clean, &tok[clean.len()..])
 }
 
-/// Validate `--refs` for `mem write`.
+/// Validate `--refs` for `mem write`. Refs are stored space-separated; commas are
+/// accepted because agents write `a.rs,b.rs`, which would be stored as one missing path.
 pub fn validate_and_normalize_refs(
     refs: Option<&str>,
     root: Option<&Path>,
@@ -73,7 +74,10 @@ pub fn validate_and_normalize_refs(
     let Some(raw) = refs else {
         return Ok(None);
     };
-    let tokens: Vec<&str> = raw.split_whitespace().collect();
+    let tokens: Vec<&str> = raw
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|t| !t.is_empty())
+        .collect();
     if tokens.is_empty() {
         return Ok(Some(String::new()));
     }
@@ -119,12 +123,6 @@ pub fn validate_and_normalize_refs(
             if let Some(Component::Normal(first)) =
                 p.components().find(|c| !matches!(c, Component::CurDir))
             {
-                if first == ".tmp" {
-                    return Err(reject_hygiene(
-                        "tmp_path",
-                        format!("ref '{clean}' points to '.tmp/' (use --confirm)"),
-                    ));
-                }
                 if first == ".engram" {
                     return Err(reject_hygiene(
                         "internal_store_path",

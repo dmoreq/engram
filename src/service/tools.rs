@@ -310,7 +310,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
                 "decision, gotcha, fact, procedure, directive"
             ),
             p_str!("tags", false, "Space-sep lowercase tags"),
-            p_str!("refs", false, "Space-sep paths/symbols"),
+            p_str!("refs", false, "Space/comma-sep paths/symbols"),
             p_bool!("global", "Write to global store"),
             p_bool!("confirm", "Required for reuse-allow/override refs"),
         ],

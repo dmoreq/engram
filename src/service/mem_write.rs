@@ -131,6 +131,17 @@ fn append_write_hints(
     global: bool,
     stdout: &mut String,
 ) -> Result<()> {
+    let transient: Vec<&str> = note
+        .refs
+        .split_whitespace()
+        .filter(|r| !global && r.starts_with(".tmp/"))
+        .collect();
+    if !transient.is_empty() {
+        stdout.push_str(&format!(
+            "warning: '.tmp/' refs may be deleted ({}) — also anchor a durable repo path or symbol if one applies\n",
+            transient.join(", ")
+        ));
+    }
     if !global && !ref_records.is_empty() {
         let mut seen_files = std::collections::HashSet::new();
         for rec in ref_records {

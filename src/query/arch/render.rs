@@ -2,11 +2,12 @@
 
 use crate::query::{cap_lines_by_bytes, sanitize};
 
-use super::{ArchDiffReport, ArchFocus, ArchReport, CYCLE_PREVIEW};
+use super::{ArchDiffReport, ArchFocus, ArchReport, CYCLE_FOCUS_PREVIEW, CYCLE_PREVIEW};
 
 pub(super) fn render_report(
     report: &ArchReport,
     focus: ArchFocus,
+    scoped: bool,
     max_bytes: usize,
 ) -> (Vec<String>, usize, bool) {
     let mut lines = Vec::new();
@@ -22,18 +23,30 @@ pub(super) fn render_report(
     );
 
     if matches!(focus, ArchFocus::All | ArchFocus::Cycles) && !report.cycles.is_empty() {
+        let member_cap = if matches!(focus, ArchFocus::Cycles) && scoped {
+            CYCLE_FOCUS_PREVIEW
+        } else {
+            CYCLE_PREVIEW
+        };
         lines.push(format!("cycles ({}):", report.cycles.len()));
         for c in &report.cycles {
             let preview: Vec<String> = c
                 .members
                 .iter()
-                .take(CYCLE_PREVIEW)
+                .take(member_cap)
                 .map(|s| sanitize(s))
                 .collect();
-            let suffix = if c.members.len() > CYCLE_PREVIEW {
-                ", ..."
+            let suffix = if c.members.len() > member_cap {
+                if matches!(focus, ArchFocus::Cycles) && !scoped {
+                    format!(
+                        ", ... (+{} more; pass --path <dir>)",
+                        c.members.len() - member_cap
+                    )
+                } else {
+                    ", ...".to_string()
+                }
             } else {
-                ""
+                String::new()
             };
             lines.push(format!(
                 "  SCC(size={}, cross_edges={}): [{}{}]",
