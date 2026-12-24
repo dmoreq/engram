@@ -28,7 +28,6 @@ import { pathToFileURL } from 'node:url';
 import {
   DEFAULT_STEER_ARM,
   DIRECTIVE_INJECT_MAX_BYTES,
-  DISC_QUIET_ARM_SECS,
   MEM_CLEAR_TOOLS,
   MEM_STALE_KEYS_CAP,
   NAV_EG_SET,
@@ -44,6 +43,7 @@ import {
   classifyTool,
   detectVerifyLoop,
   extractPatchPaths,
+  findSymbolLookup,
   isCodeLookup,
   isCodePath,
   isPureSymbolSearch,
@@ -67,15 +67,15 @@ import {
   verifyLoopHint,
   writeHintAfter,
 } from './shared/steer.mjs';
+import { globalEngramDir as globalEnDir, loadTuning, note, startTrace, writeEvent } from './telemetry.mjs';
 
 const SYMBOL_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_.:-]{2,63}$/;
 const SESSION_TTL_MS = LEDGER_KEEP_SECS * 1000;
 const COMPACT_LOCK_STALE_MS = 10_000;
 const COMPACT_MIN_BYTES = 32 * 1024;
-
-function globalEnDir() {
-  return process.env.ENGRAM_GLOBAL_DIR || join(homedir(), '.engram');
-}
+/** Built-in subagents that never navigate repository code. */
+const NON_CODE_AGENTS = new Set(['web-fetch', 'claude-code-guide', 'statusline-setup']);
+let tuning = loadTuning();
 
 function resolveEgBin() {
   if (process.env.EG_BIN) return process.env.EG_BIN;
@@ -492,6 +492,7 @@ function handleSessionStart(payload, host, metaPath, now) {
   }
   writeJsonAtomic(metaPath, nextMeta);
   if (parts.length === 0) return {};
+  note({ action: 'card' });
   return hookContext('SessionStart', parts.join('\n\n'));
 }
 
@@ -562,14 +563,51 @@ function handleUserPromptSubmit(payload, host, metaPath, now) {
   }
   if (dirty) writeJsonAtomic(metaPath, nextMeta);
   if (parts.length === 0) return {};
+  note({ action: 'card' });
   return hookContext('UserPromptSubmit', parts.join('\n\n'));
+}
+
+function skip(reason) {
+  note({ reason });
+  return {};
+}
+
+function handleSubagentStart(payload, metaPath) {
+  if (resolveSteerArm() === 'A0' || !tuning.subagent_card) return skip('arm_off');
+  if (NON_CODE_AGENTS.has(payload.agent_type)) return skip('non_code_agent');
+  const repo = readJson(metaPath, {}).repo || findGitRoot(payload.cwd);
+  if (!hasEngramIndex(repo)) return skip('no_index');
+  note({ action: 'card' });
+  return hookContext('SubagentStart', [
+    `engram: a code graph of ${repo} is indexed. For symbol lookups run these in Bash before rg/grep:`,
+    '- `eg search "<sym>"` (definitions + caller counts), `eg context <sym> --body` (source, callers, callees), `eg callers <sym>`',
+    '- Use rg/grep for free text, comments, docs, or when `eg` returns no match.',
+  ].join('\n'));
+}
+
+/** Attach index hits to a chained symbol search that already ran: it cannot be denied without losing its other steps. */
+function inlineHits(meta, repo, lookup, recent, now) {
+  if (!lookup.eligible || !hasEngramIndex(repo)) return null;
+  if (recent.some((x) => x.t >= now - tuning.recent_nav_secs && NAV_EG_SET.has(x.k))) return null;
+  const shown = {};
+  for (const [term, ts] of Object.entries(meta.inlineTerms || {})) if (now - ts < 3600) shown[term] = ts;
+  if (new Set(Object.values(shown).filter((ts) => now - ts < 600)).size >= tuning.inline_max_per_10m) return null;
+  const lines = [];
+  for (const term of lookup.terms.filter((t) => !shown[t]).slice(0, tuning.inline_max_terms)) {
+    const probe = runEg(['--root', repo, '--no-journal', 'search', '--limit', '5', '--', term], 600);
+    shown[term] = now;
+    if (probe.status === 0) lines.push(...extractProbeHits(probe.stdout, term, '').slice(0, 3));
+  }
+  const text = lines.length === 0 ? '' : `engram index hits for this search:\n${lines.join('\n')}\nFor source, callers, and callees use \`eg context <sym> --body\` or \`mcp__engram__context\` (root="${repo}") instead of another rg/grep.`;
+  return { shown, text };
 }
 
 function handlePreToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
   const arm = resolveSteerArm();
   const meta = readJson(metaPath, {});
   const repo = meta.repo || findGitRoot(payload.cwd);
-  if ((arm !== 'A4' && arm !== 'A5') || !hasEngramIndex(repo)) return {};
+  if (arm !== 'A4' && arm !== 'A5') return skip('arm_off');
+  if (!hasEngramIndex(repo)) return skip('no_index');
 
   const toolName = typeof payload.tool_name === 'string' ? payload.tool_name : '';
   const toolInput = payload.tool_input;
@@ -578,12 +616,14 @@ function handlePreToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
 
   if (toolName === 'Bash') {
     const cmd = extractCommand(toolInput);
-    if (!isRepoDiscovery(cmd, repo)) return {};
+    const lookup = findSymbolLookup(cmd, repo);
+    note({ nav_eligible: lookup.eligible });
+    if (!isRepoDiscovery(cmd, repo)) return skip(lookup.eligible ? 'non_code' : lookup.reason);
     const parsed = isPureSymbolSearch(cmd);
-    if (!parsed.ok) return {};
+    if (!parsed.ok) return skip(lookup.eligible ? 'compound' : lookup.reason);
     const words = cmd.trim().split(/\s+/);
     const index = words.findIndex((word) => word.replace(/^['"]|['"]$/g, '') === parsed.term);
-    if (index < 1 || words.length > index + 2) return {};
+    if (index < 1 || words.length > index + 2) return skip('compound');
     term = parsed.term;
     scope = (words[index + 1] || '').replace(/\/$/, '').replace(/^\.\/?$/, '');
   } else if (toolName === 'Grep') {
@@ -591,20 +631,20 @@ function handlePreToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
     term = extracted.term;
     scope = extracted.scope;
   }
-  if (!term) return {};
+  if (!term) return skip('not_symbol');
 
   const recent = readLedgerTail(ledgerPath, now - LEDGER_KEEP_SECS);
-  if (recent.some((x) => x.t >= now - 60 && NAV_EG_SET.has(x.k))) return {};
+  if (recent.some((x) => x.t >= now - tuning.recent_nav_secs && NAV_EG_SET.has(x.k))) return skip('recent_nav');
 
   const redirectedTerms = meta.redirectedTerms && typeof meta.redirectedTerms === 'object' ? { ...meta.redirectedTerms } : {};
-  if (typeof redirectedTerms[term] === 'number' && now - redirectedTerms[term] < 300) return {};
+  if (typeof redirectedTerms[term] === 'number' && now - redirectedTerms[term] < tuning.redirect_term_quiet_secs) return skip('retry');
   const recentRedirects = Object.values(redirectedTerms).filter((t) => typeof t === 'number' && now - t < 600).length;
-  if (recentRedirects >= 3) return {};
+  if (recentRedirects >= tuning.redirect_max_per_10m) return skip('redirect_cap');
 
   const probe = runEg(['--root', repo, '--no-journal', 'search', '--limit', '5', '--', term], 600);
-  if (probe.status !== 0) return {};
+  if (probe.status !== 0) return skip('probe_failed');
   const hits = extractProbeHits(probe.stdout, term, scope);
-  if (hits.length === 0) return {};
+  if (hits.length === 0) return skip('probe_miss');
 
   redirectedTerms[term] = now;
   for (const [k, ts] of Object.entries(redirectedTerms)) {
@@ -620,6 +660,7 @@ function handlePreToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
   });
   appendLedger(ledgerPath, { t: now, ts_ms: nowMs, k: 'eg:redirect', repo, sym: true }, now);
 
+  note({ action: 'redirect', reason: 'symbol' });
   const reason = `engram already indexed \`${term}\`:\n${hits.join('\n')}\nUse mcp__engram__context/callers/search (load via ToolSearch if deferred) or \`eg context <sym> --body\`; retry Bash/Grep immediately if you need raw text or comments.`;
   return {
     hookSpecificOutput: {
@@ -650,14 +691,18 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
   let lastPostEditRemindedSeq = typeof meta.lastPostEditRemindedSeq === 'number' ? meta.lastPostEditRemindedSeq : 0;
   let lastWriteHint = typeof meta.lastWriteHint === 'number' ? meta.lastWriteHint : 0;
   let metaDirty = meta.steerArm !== arm || meta.repo !== repo;
+  let inlineTerms = meta.inlineTerms;
   let hint = '';
+  let why = '';
+  const lookup = toolName === 'Bash' ? findSymbolLookup(command, repo) : { eligible: false, terms: [] };
+  note({ kind: kind || '', nav_eligible: lookup.eligible || (toolName === 'Grep' && Boolean(extractGrepSymbolTerm(toolInput, repo).term)) });
 
   if (!kind) {
     let lastLoopHint = typeof meta.lastLoopHint === 'number' ? meta.lastLoopHint : 0;
     if (isPhaseArm && hasEngramIndex(repo) && (needReuse.length > 0 || needImpact.length > 0 || needMem.length > 0)) {
       nonEditSinceLastEdit += 1;
       metaDirty = true;
-      if (lastPostEditRemindedSeq !== editSeq && (isVerifyCommand(command) || nonEditSinceLastEdit >= 2)) {
+      if (lastPostEditRemindedSeq !== editSeq && (isVerifyCommand(command) || nonEditSinceLastEdit >= tuning.post_edit_calls)) {
         const hintParts = [];
         if (needReuse.length > 0 || needImpact.length > 0) {
           hintParts.push(buildPostEditHint(host, repo, needReuse, needImpact));
@@ -671,6 +716,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
           needMem = [];
         }
         hint = hintParts.join('\n\n');
+        why = 'post_edit';
         lastPostEditRemindedSeq = editSeq;
       }
     }
@@ -700,6 +746,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
           if (loop) {
             const lg = verifyLoopHint(loop, repo);
             hint = hint ? `${hint}\n${lg}` : lg;
+            why = 'verify_loop';
             lastLoopHint = now;
             metaDirty = true;
           }
@@ -719,7 +766,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
         staleMemRemindedKeys: remindedKeys,
       });
     }
-    return hint ? hookContext('PostToolUse', hint) : {};
+    return postHint(hint, why);
   }
 
   const editTargets = kind === 'edit' ? extractEditTargets(toolName, toolInput) : [];
@@ -734,12 +781,14 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
     ts_ms: nowMs,
     k: kind,
     ...(repo ? { repo } : {}),
+    ...(payload.agent_id ? { sub: true } : {}),
     ...(code !== undefined ? { code } : {}),
     ...(kind === 'discover' ? { sym: Boolean(code) && isCodeLookup(command) } : {}),
   };
   const shellKinds = toolName === 'Bash' && typeof command === 'string' ? classifyShellAll(command) : [];
   const allEgKinds = new Set(shellKinds.filter((k) => k.startsWith('eg:')));
   if (kind.startsWith('eg:')) allEgKinds.add(kind);
+  note({ ...(code !== undefined ? { code } : {}), ...(allEgKinds.size > 1 ? { kinds: [...allEgKinds] } : {}) });
   const recent = readLedgerTail(ledgerPath, now - LEDGER_KEEP_SECS);
 
   const toolResp = payload.tool_response;
@@ -770,6 +819,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
         }
         if (writeHintAfter([...recent, entry], lastWriteHint)) {
           hint = WRITE_HINT;
+          why = 'mem_write';
           lastWriteHint = now;
           metaDirty = true;
         }
@@ -792,11 +842,23 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
       }
     }
 
+    if (!hint && (arm === 'A4' || arm === 'A5') && allEgKinds.size === 0) {
+      const inline = inlineHits(meta, repo, lookup, recent, now);
+      if (inline) {
+        inlineTerms = inline.shown;
+        metaDirty = true;
+        hint = inline.text;
+        why = hint ? 'inline_hits' : 'probe_miss';
+        if (hint) lastDiscoveryHint = now;
+      }
+    }
+
     if (!hint && kind === 'discover' && code !== false && hasEngramIndex(repo)) {
       const lastDisc = recent.length > 0 ? recent[recent.length - 1] : null;
       const consecutiveSym = Boolean(entry.sym) && lastDisc?.k === 'discover' && Boolean(lastDisc?.sym);
-      if (hintAfter(recent, lastDiscoveryHint, now, command) || (consecutiveSym && now - lastDiscoveryHint >= DISC_QUIET_ARM_SECS)) {
+      if (hintAfter(recent, lastDiscoveryHint, now, command) || (consecutiveSym && now - lastDiscoveryHint >= tuning.discovery_quiet_secs)) {
         hint = `engram: use \`mcp__engram__search\` (terms, root="${repo}"), \`callers\`, or \`context\` for path:line + caller counts before Bash/Grep.`;
+        why = 'discovery';
         lastDiscoveryHint = now;
         metaDirty = true;
       }
@@ -808,7 +870,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
       hasEngramIndex(repo) &&
       (needReuse.length > 0 || needImpact.length > 0 || needMem.length > 0) &&
       lastPostEditRemindedSeq !== editSeq &&
-      (isVerifyCommand(command) || nonEditSinceLastEdit >= 2)
+      (isVerifyCommand(command) || nonEditSinceLastEdit >= tuning.post_edit_calls)
     ) {
       const hintParts = [];
       if (needReuse.length > 0 || needImpact.length > 0) {
@@ -823,6 +885,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
         needMem = [];
       }
       hint = hintParts.join('\n\n');
+      why = 'post_edit';
       lastPostEditRemindedSeq = editSeq;
       metaDirty = true;
     }
@@ -835,6 +898,7 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
       host,
       steerArm: arm,
       startedAt: meta.startedAt || now,
+      inlineTerms,
       lastDiscoveryHint,
       lastWriteHint,
       lastPostEditRemindedSeq,
@@ -848,8 +912,13 @@ function handlePostToolUse(payload, host, metaPath, ledgerPath, now, nowMs) {
   }
   appendLedger(ledgerPath, entry, now);
   for (const extraKind of shellKinds.filter((k) => k.startsWith('eg:') && k !== kind)) {
-    appendLedger(ledgerPath, { t: now, ts_ms: nowMs, k: extraKind, ...(repo ? { repo } : {}) }, now);
+    appendLedger(ledgerPath, { t: now, ts_ms: nowMs, k: extraKind, ...(repo ? { repo } : {}), ...(payload.agent_id ? { sub: true } : {}) }, now);
   }
+  return postHint(hint, why);
+}
+
+function postHint(hint, why) {
+  note({ action: hint ? 'hint' : 'none', reason: why });
   return hint ? hookContext('PostToolUse', hint) : {};
 }
 
@@ -892,6 +961,7 @@ function handleStop(payload, host, metaPath) {
     lastStopGateEditSeq: editSeq,
     stopGateCount: (typeof meta.stopGateCount === 'number' ? meta.stopGateCount : 0) + 1,
   });
+  note({ action: 'stop_gate', reason: 'post_edit' });
   return {
     decision: 'block',
     reason,
@@ -907,8 +977,11 @@ export function handleHook(payload, host = 'claude', nowMs = Date.now()) {
   mkdirSync(sessDir, { recursive: true });
   const now = Math.floor(nowMs / 1000);
   const event = payload.hook_event_name;
+  tuning = loadTuning();
   const metaPath = join(sessDir, 'meta.json');
   const ledgerPath = join(sessDir, 'ledger.jsonl');
+  const repo = readJson(metaPath, {}).repo || findGitRoot(payload.cwd);
+  startTrace({ repo, indexed: hasEngramIndex(repo), tuning_rev: tuning.rev });
 
   if (event === 'SessionStart') {
     pruneOldSessions(hostDir, nowMs);
@@ -917,6 +990,14 @@ export function handleHook(payload, host = 'claude', nowMs = Date.now()) {
   if (event === 'UserPromptSubmit') return handleUserPromptSubmit(payload, resolvedHost, metaPath, now);
   if (event === 'PreToolUse') return handlePreToolUse(payload, resolvedHost, metaPath, ledgerPath, now, nowMs);
   if (event === 'PostToolUse') return handlePostToolUse(payload, resolvedHost, metaPath, ledgerPath, now, nowMs);
+  if (event === 'PostToolUseFailure') {
+    const failed = { ...payload, error: payload.error || 'failed' };
+    const out = handlePostToolUse(failed, resolvedHost, metaPath, ledgerPath, now, nowMs);
+    if (out.hookSpecificOutput) out.hookSpecificOutput.hookEventName = event;
+    note({ failed: true });
+    return out;
+  }
+  if (event === 'SubagentStart') return handleSubagentStart(payload, metaPath);
   if (event === 'Stop') return handleStop(payload, resolvedHost, metaPath);
   return {};
 }
@@ -928,15 +1009,21 @@ function parseHostArg(argv) {
 }
 
 function main() {
+  const host = parseHostArg(process.argv.slice(2));
+  let payload = {};
+  let out = {};
+  startTrace({});
   try {
-    const host = parseHostArg(process.argv.slice(2));
     const raw = readFileSync(0, 'utf8');
-    const payload = raw.trim() ? JSON.parse(raw) : {};
-    const out = handleHook(payload, host);
-    process.stdout.write(`${JSON.stringify(out)}\n`);
-  } catch {
-    process.stdout.write('{}\n');
+    payload = raw.trim() ? JSON.parse(raw) : {};
+    out = handleHook(payload, host);
+  } catch (err) {
+    // Name and code only: messages can quote user input.
+    note({ action: 'error', reason: 'exception', err: [err?.name, err?.code].filter(Boolean).join(':') });
   }
+  process.stdout.write(`${JSON.stringify(out)}\n`);
+  // `performance.now()` counts from process start, so Node startup is included.
+  writeEvent(payload, host, Date.now(), performance.now());
 }
 
 function isDirectInvocation() {

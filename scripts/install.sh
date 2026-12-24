@@ -564,70 +564,18 @@ if install_hooks and os.path.isfile(os.path.join(steer_src_dir, "steer-hook.mjs"
         print("  [warn] node not found; skipping Claude Code/Codex headless hooks")
 
 if node_hooks_ok:
-    shared_dst_dir = os.path.join(steer_dst_dir, "shared")
-    os.makedirs(shared_dst_dir, exist_ok=True)
-    for stale in os.listdir(shared_dst_dir):
-        if stale.endswith(".ts"):
-            os.remove(os.path.join(shared_dst_dir, stale))
-    shutil.copyfile(os.path.join(steer_src_dir, "steer-hook.mjs"), steer_dst_mjs)
-    os.chmod(steer_dst_mjs, 0o755)
-    for mod in ("hook-core.mjs", "ledger.mjs", "steer.mjs"):
-        shutil.copyfile(os.path.join(steer_src_dir, "shared", mod), os.path.join(shared_dst_dir, mod))
-
-    def _upsert_steer_hooks(path, host, tool_matcher):
-        cmd = f'node "{steer_dst_mjs}" --host {host}'
-        desired_events = {
-            "SessionStart": "",
-            "UserPromptSubmit": "",
-            "PreToolUse": tool_matcher,
-            "PostToolUse": tool_matcher,
-            "Stop": "",
-        }
-        def _upd(data):
-            hooks_root = data.setdefault("hooks", {})
-            changed = False
-            for ev, matcher in desired_events.items():
-                existing = hooks_root.get(ev, [])
-                if not isinstance(existing, list):
-                    existing = []
-                filtered = []
-                for grp in existing:
-                    if not isinstance(grp, dict):
-                        filtered.append(grp)
-                        continue
-                    subhooks = [
-                        h for h in (grp.get("hooks") if isinstance(grp.get("hooks"), list) else [])
-                        if not (isinstance(h, dict) and "steer-hook.mjs" in str(h.get("command", "")))
-                    ]
-                    if subhooks:
-                        new_grp = dict(grp)
-                        new_grp["hooks"] = subhooks
-                        filtered.append(new_grp)
-                new_grp = {
-                    "matcher": matcher,
-                    "hooks": [{"type": "command", "command": cmd, "timeout": 5}],
-                }
-                updated_list = filtered + [new_grp]
-                if hooks_root.get(ev) != updated_list:
-                    hooks_root[ev] = updated_list
-                    changed = True
-            return changed
-        return update_json(path, _upd)
-
-    if os.path.exists(os.path.expanduser("~/.claude")):
-        _upsert_steer_hooks(
-            claude_settings_json,
-            "claude",
-            "Bash|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|mcp__engram__.*",
-        )
-        print("  ├─ Claude Code: configured headless steering hooks (~/.claude/settings.json)")
-    if os.path.exists(os.path.expanduser("~/.codex")):
-        _upsert_steer_hooks(
-            codex_hooks_json,
-            "codex",
-            "Bash|apply_patch|mcp__engram__.*",
-        )
-        print("  ├─ OpenAI Codex: configured headless steering hooks (~/.codex/hooks.json; run /hooks once in Codex to trust)")
+    hook_hosts = [h for h in ("claude", "codex") if os.path.exists(os.path.expanduser(f"~/.{h}"))]
+    deploy = subprocess.run(
+        [node_bin, os.path.join(repo_root, "scripts", "deploy-hooks.mjs"), "--register", ",".join(hook_hosts)],
+        text=True, capture_output=True, timeout=120,
+    )
+    if deploy.returncode != 0:
+        print(f"  [warn] Headless steering hooks not installed: {deploy.stderr.strip()}")
+    else:
+        if "claude" in hook_hosts:
+            print("  ├─ Claude Code: configured headless steering hooks (~/.claude/settings.json)")
+        if "codex" in hook_hosts:
+            print("  ├─ OpenAI Codex: configured headless steering hooks (~/.codex/hooks.json; run /hooks once in Codex to trust)")
 
 # --- Post-Install Verification Gate ---
 failures, checked = [], 0
