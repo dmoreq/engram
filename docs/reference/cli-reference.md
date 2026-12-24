@@ -41,7 +41,7 @@ Optional variables adjust runtime behaviour without flags. They apply to the CLI
 | `EG_ENGRAM_MODELS` | `~/.engram/judge/models` | Directory containing the `engram-judge` registry `index.json` (used by `--features judge` for `eg build --embed`, `eg reuse --deep`, `eg search --semantic`, and `eg mem query`). |
 | `EG_AUTO_BUILD_MAX_FILES` | `50000` | Maximum indexed files for a lazy build. A larger tree skips the build and keeps the exit `1` answer. |
 | `ENGRAM_GLOBAL_DIR` | `~/.engram` | Override directory for global memory (`memory.db`) and global telemetry logs. |
-| `ENGRAM_SESSION` | unset | Explicit session identifier for attributing concurrent agent sessions in `usage.log` and `eg session --json`. |
+| `ENGRAM_SESSION` | unset | Explicit session identifier for attributing concurrent agent sessions in `usage.log` and `eg session --json`. When unset, MCP calls use the server's own session tag and CLI calls use the `CLAUDE_CODE_SESSION_ID` that Claude Code exports to its shells. |
 | `ENGRAM_BIN` | auto-detected | Override path to the `eg` binary used by the Antigravity sidebar and hook adapters. |
 | `ENGRAM_STEER_ARM` | `A4` | Antigravity lifecycle steering mode (`A0`..`A4`; default `A4` enables Turn-0 routing, verification-phase post-edit reminders, `Stop` backstop, and `PreToolUse` inline-answer soft-redirect). |
 
